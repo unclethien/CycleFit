@@ -226,8 +226,33 @@ describe("the logger with no workout in progress", () => {
     // The app's one plain-date formatter, so the day reads the same here as it
     // does on the plan the cycle belongs to.
     expect(waiting.textContent).toContain(dayDate("2027-01-04", 0));
+    expect(waiting.textContent).toContain("Your first cycle starts");
+    expect(waiting.textContent).toContain("Nothing to log until then.");
     expect(screen.queryByTestId("today-workout-none")).toBeNull();
     expect(screen.queryByTestId("start-workout")).toBeNull();
+  });
+
+  it("calls a waiting cycle the new plan when an earlier plan sits behind it", async () => {
+    renderLogger(
+      snapshot({
+        todayPlan: null,
+        preferences: {
+          ...snapshot().preferences,
+          upcomingCycleStartsOn: "2027-01-04",
+          upcomingCycleHasEarlierPlan: true,
+        },
+      }),
+    );
+
+    const waiting = await screen.findByTestId("today-workout-upcoming");
+    expect(waiting.textContent).toContain(
+      `Your new plan starts ${dayDate("2027-01-04", 0)}`,
+    );
+    // "Nothing to log" would be false: only planned work waits, and the user
+    // can still log a workout of their own.
+    expect(waiting.textContent).toContain("No planned workout until then.");
+    expect(waiting.textContent).not.toContain("Nothing to log");
+    expect(waiting.textContent).not.toContain("first cycle");
   });
 
   /**

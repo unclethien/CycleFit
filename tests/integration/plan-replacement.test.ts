@@ -316,13 +316,13 @@ describe("planning the replacement", () => {
     );
   });
 
-  it("refuses once any workout on the plan has been started", async () => {
+  it("refuses while a workout on the plan is in progress", async () => {
     const { requestId } = await recordedReset();
     await startedSession();
 
     expect(
       await generateReplacementCycle(userId, cycleId, { requestId, regenerate: false }),
-    ).toEqual({ ok: false, reason: "started_workout" });
+    ).toEqual({ ok: false, reason: "workout_in_progress" });
     expect((await storedRequest(requestId)).draftId).toBeNull();
   });
 
@@ -543,7 +543,7 @@ describe("approving the reset", () => {
 
     expect(await applyPlanChange(userId, cycleId, approval)).toMatchObject({
       ok: false,
-      reason: "started_workout",
+      reason: "workout_in_progress",
     });
     expect((await cycleRow())?.status).toBe("active");
     expect((await cycleRow(replacementId))?.status).toBe("draft");
@@ -591,14 +591,14 @@ describe("approving the reset", () => {
     return sessionId;
   }
 
-  it("counts an abandoned session with a logged set as a started plan", async () => {
+  it("counts an abandoned session with a logged set as training done today", async () => {
     const { requestId, approval } = await recordedReset();
     await generatedReplacement(requestId);
     await abandonedSession({ loggedSets: 1 });
 
     expect(await applyPlanChange(userId, cycleId, approval)).toMatchObject({
       ok: false,
-      reason: "started_workout",
+      reason: "trained_today",
     });
   });
 
@@ -699,7 +699,7 @@ describe("approving the reset", () => {
       expect(current?.status).toBe("archived");
       expect((await cycleRow(replacementId))?.status).toBe("active");
     } else {
-      expect(applied.reason).toBe("started_workout");
+      expect(applied.reason).toBe("workout_in_progress");
       expect(current?.status).toBe("active");
       expect((await storedRequest(requestId)).status).toBe("stale");
     }
@@ -850,7 +850,7 @@ describe("routes", () => {
     );
     expect(planned.status).toBe(409);
     expect(await planned.json()).toMatchObject({
-      error: { code: "conflict", details: { reason: "started_workout" } },
+      error: { code: "conflict", details: { reason: "workout_in_progress" } },
     });
     const unknown = await routes.cancel(
       httpRequest("/cancel", { requestId: uuidv7() }),

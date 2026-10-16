@@ -64,6 +64,8 @@ const RESET_PREVIEW = {
   kind: "reset",
   currentStartsOn: "2026-09-07",
   currentEndsOn: "2026-09-20",
+  startsOn: "2026-09-07",
+  loggedWorkouts: 0,
   keepsCurrentPlan: true,
   requiresReplacementApproval: true,
 };
@@ -161,6 +163,29 @@ describe("ResetPlanControl", () => {
     expect(screen.getByTestId("reset-plan-gate").textContent).toContain(
       "Wait until this phone",
     );
+  });
+
+  it("states what resetting a trained plan costs and records no start day of its own", async () => {
+    stubNetwork({
+      "/preview": () =>
+        json({
+          preview: { ...RESET_PREVIEW, loggedWorkouts: 2, startsOn: "2026-09-07" },
+        }),
+    });
+    const user = userEvent.setup();
+    renderControl();
+
+    await user.click(screen.getByTestId("reset-plan-begin"));
+    const confirm = await screen.findByTestId("reset-plan-confirm");
+    expect(confirm.textContent).toContain(
+      "Your 2 logged workouts stay in history; your current plan won't get a review.",
+    );
+    expect(screen.getByTestId("reset-starts").textContent).toMatch(/^Starts /);
+
+    await user.click(screen.getByTestId("reset-plan-draft"));
+    await screen.findByTestId("reset-plan-approve");
+    // This flow replaces the plan today: the intent names no other day.
+    expect(sent[1]!.body).not.toHaveProperty("startsOn");
   });
 
   it("previews without recording, drafts against the recorded intent, then approves it", async () => {

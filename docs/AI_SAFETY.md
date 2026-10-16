@@ -304,6 +304,21 @@ What the model may and may not do:
   variant in the response schema, no offer for one and no applier for a recorded
   one, and the prompt tells the coach to point the user to the Plan page, where
   they delete a plan themselves.
+- **A reset's start day is an offered date, and a reset may follow training.**
+  A client that claims `reset_starts_on` is offered `startDates`: today to six
+  days ahead, minus today when a workout was logged today (read by date, ad-hoc
+  workouts included). The proposal's `startsOn` must be one of them. A date
+  outside today to six days ahead, or any date for a client shown none, fails the
+  turn like any forged value; a date inside the window that was not offered (today,
+  after training today) is an unavailable offer, so the proposal is dropped and the
+  reply kept. A client that does not claim the capability is never given a day and
+  is not offered a reset of a plan with logged workouts, whose card could not say
+  what archiving costs; a recorded reset carrying a day is withheld from such a
+  client on replay and stays pending. The date is checked again at preview, when the
+  replacement is drafted and under the cycle's row lock at approval, so a day that
+  has passed becomes a stale refusal, never an error. The consequence line on the
+  card (the logged workouts that stay in the history, and that the plan gets no
+  review) is written by the server from the preview.
 - **Every number and date in a proposal is an offered value or passes a pure
   bound.** A swap or a reschedule names only dates the server listed this turn.
   A rewrite names no date at all: the server records its own today (in the

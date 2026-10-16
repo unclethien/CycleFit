@@ -266,22 +266,38 @@ and the activation; sheets another screen opened are left alone. A plan that
 moved while it was being stored is caught as well, and abandons the activation
 rather than starting a cycle of something else.
 Groups: normal/superset/circuit — grouping independent of exercise identity.
-**Trained day.** One rule decides whether a day can still be moved, reset or
-deleted: a day is trained when a workout on it is open or finished, or was
+**Trained day.** One rule decides whether a day can still be moved or
+deleted, and whether a plan can start on it: a day is trained when a workout on it is open or finished, or was
 abandoned after at least one set was logged. A workout started by mistake and
 abandoned with nothing logged is discarded: the header offers "Discard workout"
 while no set is logged ("Abandon" after one), it works offline like any
-abandon, and the day stays open to swap, rotate, edit, reset and delete. The
+abandon, and the day stays open to swap, rotate, edit, start a plan on and delete. The
 session row is never deleted; history shows it as "Discarded" and the cycle
 review does not count it as an abandoned workout. Swap, rest-day rotation, the
-coach's edit permissions, reset, delete, rewrite and review adherence all read
+coach's edit permissions, a reset's start day, delete, rewrite and review adherence all read
 this one rule ([`trained-session.ts`](../src/domain/workouts/trained-session.ts)).
 
-**Reset**: an active cycle with no trained day can be replaced. The current
-cycle stays active and usable while the replacement is planned and reviewed; the
-swap happens only when the user approves the draft, and cancelling leaves the
-original untouched. A trained day refuses the reset and says so. Endpoint
-contract: docs/DATA_MODEL.md.
+**Reset**: an active cycle can be replaced, including one the user has trained
+on. The current cycle stays active and usable while the replacement is planned
+and reviewed; the swap happens only when the user approves the draft, and
+cancelling leaves the original untouched. A workout open on the plan refuses the
+reset and says so. A reset may name the day the new plan starts on, from today
+to six days ahead (Kai offers those days and the plan page's sheet starts it
+today); with no day it starts today, as before. A day nobody trained, in any
+plan or as an ad-hoc workout, is the only day a plan can start on today, so a
+workout logged today closes today and leaves tomorrow. Approval archives the old
+plan and starts the new one on that day. Archiving a trained plan keeps its
+logged workouts in the history and the stats, but the plan never gets a review,
+the rotation tenure, which ignores archived plans, restarts, and progress carries
+forward through the starting weights of the new plan; the review card says what
+is kept from the server's own count. Until the start day Today shows "Your new
+plan starts {weekday, date}" and no planned workout, and ad-hoc logging stays
+available. The new plan is sized like a first cycle from its start day (a Friday
+start runs 17 days), and a day that has passed by the time the user approves
+refuses as stale. Kai can propose a reset, with the user's schedule wish and,
+when the user names a day ("from tomorrow"), one of the offered start days; an
+app version that cannot show the start day is not offered a reset of a trained
+plan and is never given a day. Endpoint contract: docs/DATA_MODEL.md.
 
 **End and delete**: an active cycle can be ended at any time except while a
 workout on it is in progress. Ending archives it: its logged workouts stay in the
@@ -385,7 +401,8 @@ and the editor's week groups all read these weeks.
   1. The workout slot: today's workout with its estimated minutes, start, "short
      on time" and take rest today, each exercise opening a preview with its
      videos and what was done last time; or the rest-day, nothing-planned and
-     first-cycle-not-started states. Once the active cycle's days are over, a
+     plan-not-started states ("Your first cycle starts …", or "Your new plan
+     starts …" when an earlier plan exists, as after a reset on a later day). Once the active cycle's days are over, a
      "Cycle finished" box takes the slot, because there is no workout until the
      cycle is reviewed, and offers "Review this cycle". A workout already under
      way keeps the slot, so the way back into it is never put behind a review.

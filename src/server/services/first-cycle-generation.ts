@@ -112,6 +112,12 @@ export async function generateFirstCycle(
      */
     startsOn?: string;
     /**
+     * The instant "today" is read at, in the profile's zone, and the starting
+     * weights' history window ends at. The current time when absent; a caller
+     * that judged a start day at one instant passes it so the two agree.
+     */
+    now?: Date;
+    /**
      * What the lifter asked a new plan to do about its order, from Kai's reset.
      * Goes to the model's prompt as an untrusted request and nowhere else: the
      * template fallback ignores it, and no gate reads it.
@@ -149,7 +155,10 @@ export async function generateFirstCycle(
 
   // The user's today, not the server's calendar date: the bound the client
   // checked was relative to the same day, and the two must agree.
-  const today = localDate(new Date(), resolveTimeZone(planning.timeZone));
+  const today = localDate(
+    options.now ?? new Date(),
+    resolveTimeZone(planning.timeZone),
+  );
   const issue =
     options.startsOn === undefined ? null : startDateIssue(options.startsOn, today);
   if (issue !== null)
@@ -173,6 +182,7 @@ export async function generateFirstCycle(
       dayCount,
       planning,
       ...(options.wish === undefined ? {} : { scheduleWish: options.wish }),
+      ...(options.now === undefined ? {} : { now: options.now }),
     });
   } catch (error) {
     if (error instanceof UnsupportedScheduleError) {

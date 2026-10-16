@@ -13,7 +13,7 @@ import {
   assertAccountCurrent,
   type AccountSnapshot,
 } from "@/lib/auth/active-account";
-import { formatDateRange } from "@/lib/cycles/describe";
+import { ResetPreviewDetails } from "@/features/cycles/plan-change-preview";
 import { TRAINING_CYCLE_SOURCE_LABELS } from "@/lib/cycles/labels";
 import {
   approvePlanChange,
@@ -31,7 +31,7 @@ import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { cycleKeys, workoutKeys } from "@/lib/query/keys";
 
 /**
- * "Reset plan" for an active cycle nobody has trained on.
+ * "Reset plan" for an active cycle, trained on or not.
  *
  * The current plan stays live through every step here. Confirming records the
  * intent and has a replacement drafted; the user reviews that draft on its own
@@ -160,8 +160,8 @@ export function ResetPlanControl({
       {preview === null ? (
         <div className="nx-control-body">
           <p className="text-nx-muted">
-            Not the right plan? Reset it before your first workout and have a new one
-            drafted. Your profile, equipment and history stay.
+            Not the right plan? Reset it and have a new one drafted that starts today.
+            Your profile, equipment and history stay.
           </p>
           <Button
             variant="ghost"
@@ -186,11 +186,7 @@ export function ResetPlanControl({
           data-testid="reset-plan-confirm"
         >
           <legend className="nx-control-title">Reset this plan</legend>
-          <p>
-            Your current plan (
-            {formatDateRange(preview.currentStartsOn, preview.currentEndsOn)}) stays in
-            place until you approve a replacement. Nothing is archived yet.
-          </p>
+          <ResetPreviewDetails preview={preview} />
           <div className="nx-control-acts">
             <Button
               variant="primary"

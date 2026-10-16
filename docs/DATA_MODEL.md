@@ -313,8 +313,13 @@ Applying a change is three further steps, each idempotent by client request id:
 as a draft cycle bound to that request, then
 [approve](../src/app/api/cycles/[cycleId]/changes/apply/route.ts). The recorded
 `kind` decides what approval runs; the [shared resolver](../src/server/services/plan-change-approval.ts)
-refuses a mismatched fingerprint or revision and replays an applied row. A reset
-snapshots and archives the old cycle, links the replacement through
+refuses a mismatched fingerprint or revision and replays an applied row. A reset's
+payload may carry `startsOn` (an ISO date, today to six days ahead in the user's
+zone) and a `wish`; there is no column or kind for it. Preview, drafting and
+approval each re-check the day (`workout_in_progress`, `invalid_start_date` and
+`trained_today` refusals) before the fingerprint, and a refusal under the lock
+marks the request stale. The replacement is sized from `startsOn` as a first
+cycle. A reset snapshots and archives the old cycle, links the replacement through
 `previous_cycle_id` and activates it in one transaction (see the
 [replacement service](../src/server/services/plan-replacement.ts)); a
 [cancel](../src/app/api/cycles/[cycleId]/changes/cancel/route.ts) discards the draft.

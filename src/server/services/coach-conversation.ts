@@ -11,6 +11,7 @@ import { coachInputByteBudget, fitHistoryToBudget } from "@/lib/coach/input-budg
 import { limitToEditWindow } from "@/lib/coach/plan-window";
 import { withCoachDefaults } from "@/lib/coach/preferences";
 import type { PlanChangeRequest } from "@/lib/cycles/plan-controls";
+import { resetStartDates, shiftDate } from "@/lib/cycles/start-date";
 import { getAiGateway } from "@/server/ai/gateway";
 import type {
   AiGateway,
@@ -298,7 +299,11 @@ export async function sendCoachMessage(
       return { ok: true, replayed: false, message: toView(refused), proposal: null };
     }
 
-    const accepted = acceptProposal(result.data.proposal, offers);
+    const accepted = acceptProposal(
+      result.data.proposal,
+      offers,
+      assembled.context.today,
+    );
     if (!accepted.ok) {
       await failCoachTurn(userId, threadId, requestId, "failed");
       return refuse("failed", pending.id);
@@ -313,6 +318,7 @@ export async function sendCoachMessage(
           result.data.proposal,
           accepted.offer,
           result.data.proposalReason,
+          now(),
         );
       } catch (error) {
         if (!(error instanceof CoachRepositoryError)) throw error;
@@ -454,10 +460,12 @@ async function offersFor(
   if (cycle === null || cycle.status !== "active") return { offers: [], limits: [] };
   const canSwap = clientCanShow("swap", capabilities);
   const canReschedule = clientCanShow("reschedule", capabilities);
+  const canChooseStart = capabilities.has("reset_starts_on");
+  const today = assembled.context.today;
   // A kind the client cannot show is not even previewed: an offer nobody can
   // display is budget spent on a proposal the model must be told not to make.
   const exitRequest = { expectedRevision: cycle.revision } as const;
-  const [rest, reset, edits, swap, end, rewrite] = await Promise.all([
+  const [rest, resetNow, resetLater, edits, swap, end, rewrite] = await Promise.all([
     previewPlanControl(
       userId,
       cycle.id,
@@ -468,12 +476,32 @@ async function offersFor(
       },
       now,
     ),
+    // A client that can show the day a plan starts on is offered the whole
+    // window, so today and tomorrow are asked separately: a day trained today
+    // closes today only, and the days after it stay open. Any other client's
+    // reset opens today, as it always did.
     previewPlanControl(
       userId,
       cycle.id,
-      { kind: "reset", expectedRevision: cycle.revision },
+      {
+        kind: "reset",
+        expectedRevision: cycle.revision,
+        ...(canChooseStart ? { startsOn: today } : {}),
+      },
       now,
     ),
+    canChooseStart
+      ? previewPlanControl(
+          userId,
+          cycle.id,
+          {
+            kind: "reset",
+            expectedRevision: cycle.revision,
+            startsOn: shiftDate(today, 1),
+          },
+          now,
+        )
+      : null,
     computeEditOffers(userId, cycle.id, cycle.revision, now),
     // Not even read for a client that could not show the result: the dates are
     // the offer, and an offer nobody can display is budget spent on a proposal
@@ -516,15 +544,7 @@ async function offersFor(
             offer: { kind: "rest_today", available: false, reason: rest.message },
             preview: null,
           },
-      reset.ok
-        ? {
-            offer: { kind: "reset_plan", available: true, reason: null },
-            preview: reset.preview,
-          }
-        : {
-            offer: { kind: "reset_plan", available: false, reason: reset.message },
-            preview: null,
-          },
+      resetOffer(resetNow, resetLater, today, canChooseStart),
       ...(end === null ? [] : [controlOffer("end_plan", end)]),
       ...(rewrite === null ? [] : [controlOffer("rewrite_days", rewrite)]),
       ...(swap === null || !canSwap ? [] : [swapOffer(swap)]),
@@ -535,6 +555,75 @@ async function offersFor(
     // A row the engine cannot raise yet is not an offer, but the reason is the
     // answer to "why can't I go up?", and only the server knows it.
     limits: window.limits,
+  };
+}
+
+/**
+ * The reset offer, with the days a fresh plan may start on when the client can
+ * show the day.
+ *
+ * Such a client may follow training, because its card says what archiving costs
+ * and which day the plan starts. One that cannot is not offered a reset of a
+ * plan with workouts logged, where an unlabelled card would archive training
+ * without saying so, and never names a start day.
+ */
+function resetOffer(
+  now: Awaited<ReturnType<typeof previewPlanControl>>,
+  later: Awaited<ReturnType<typeof previewPlanControl>> | null,
+  today: string,
+  canChooseStart: boolean,
+): OfferWithPreview {
+  if (!canChooseStart) {
+    if (!now.ok)
+      return {
+        offer: {
+          kind: "reset_plan",
+          available: false,
+          reason:
+            now.reason === "trained_today"
+              ? "You already trained today, so a new plan can start tomorrow at the earliest."
+              : now.message,
+        },
+        preview: null,
+      };
+    if (now.preview.kind === "reset" && now.preview.loggedWorkouts > 0)
+      return {
+        offer: {
+          kind: "reset_plan",
+          available: false,
+          reason:
+            "A fresh plan after training needs a newer version of the app. Update it, then ask again.",
+        },
+        preview: null,
+      };
+    return {
+      offer: { kind: "reset_plan", available: true, reason: null },
+      preview: now.preview,
+    };
+  }
+
+  // Tomorrow is open exactly when nothing but the date stands in the way, and
+  // so is every day after it.
+  const startDates = [
+    ...(now.ok ? [today] : []),
+    ...(later?.ok ? resetStartDates(today, shiftDate(today, 1)) : []),
+  ];
+  const open = now.ok ? now : later?.ok ? later : null;
+  if (open === null) {
+    const refused = later ?? now;
+    return {
+      offer: {
+        kind: "reset_plan",
+        available: false,
+        reason: refused.ok ? null : refused.message,
+        startDates: [],
+      },
+      preview: null,
+    };
+  }
+  return {
+    offer: { kind: "reset_plan", available: true, reason: null, startDates },
+    preview: open.preview,
   };
 }
 
@@ -664,11 +753,15 @@ function rescheduleOffer(
  * `rewrite_days`) that was offered and is currently unavailable. The model was
  * shown the server's reason and is told to explain it, so naming the control
  * anyway is a refusal rather than a forgery: the proposal is dropped, the reply
- * stays, and nothing is recorded.
+ * stays, and nothing is recorded. A reset's start day follows the same line: a
+ * day the turn listed is accepted, a day inside the window that was not listed
+ * (today, after a workout today) drops the proposal, and a day outside the
+ * window, or any day for a client that was never shown one, is forged.
  */
 function acceptProposal(
   proposal: CoachProposal | null,
   offers: OfferWithPreview[],
+  today: string,
 ): { ok: true; offer: OfferWithPreview | null } | { ok: false } {
   if (proposal === null) return { ok: true, offer: null };
 
@@ -677,7 +770,11 @@ function acceptProposal(
       case "rest_today":
         return offer.kind === "rest_today" && offer.available;
       case "reset_plan":
-        return offer.kind === "reset_plan" && offer.available;
+        return (
+          offer.kind === "reset_plan" &&
+          offer.available &&
+          resetStartVerdict(proposal.startsOn, offer, today) === "ok"
+        );
       case "end_plan":
         return offer.kind === "end_plan" && offer.available;
       case "rewrite_days":
@@ -726,14 +823,41 @@ function acceptProposal(
   });
 
   if (match) return { ok: true, offer: match };
+  if (proposal.kind === "reset_plan") {
+    const offered = offers.find(({ offer }) => offer.kind === "reset_plan")?.offer;
+    if (
+      offered?.kind === "reset_plan" &&
+      resetStartVerdict(proposal.startsOn, offered, today) !== "forged"
+    )
+      return { ok: true, offer: null };
+    return { ok: false };
+  }
   if (
-    (proposal.kind === "reset_plan" ||
-      proposal.kind === "end_plan" ||
-      proposal.kind === "rewrite_days") &&
+    (proposal.kind === "end_plan" || proposal.kind === "rewrite_days") &&
     offers.some(({ offer }) => offer.kind === proposal.kind)
   )
     return { ok: true, offer: null };
   return { ok: false };
+}
+
+/**
+ * Whether the start day a reset proposal names is one this turn offered.
+ *
+ * No day means today, which is offered unless a workout today closed it. A
+ * client that was shown no days (`startDates` absent) can only mean today.
+ */
+function resetStartVerdict(
+  startsOn: string | null | undefined,
+  offer: Extract<CoachActionOffer, { kind: "reset_plan" }>,
+  today: string,
+): "ok" | "unavailable" | "forged" {
+  if (startsOn === null || startsOn === undefined)
+    return offer.startDates === undefined || offer.startDates.includes(today)
+      ? "ok"
+      : "unavailable";
+  if (offer.startDates === undefined || !resetStartDates(today).includes(startsOn))
+    return "forged";
+  return offer.startDates.includes(startsOn) ? "ok" : "unavailable";
 }
 
 type RecordedProposal = {
@@ -754,6 +878,7 @@ async function recordProposal(
   proposal: CoachProposal,
   accepted: OfferWithPreview,
   reason: string | null,
+  now: Date,
 ): Promise<RecordedProposal> {
   const cycleId = cycle.id;
   if (
@@ -862,8 +987,25 @@ async function recordProposal(
     };
   }
 
-  const preview = accepted.preview;
+  let preview = accepted.preview;
   if (preview === null) throw new CoachRepositoryError("conflict");
+  // A named start day is previewed on its own, as a swap's pair is: the card
+  // must show the day the proposal names, and the server judges that exact day
+  // against the plan it reads now.
+  if (proposal.kind === "reset_plan" && proposal.startsOn) {
+    const previewed = await previewPlanControl(
+      userId,
+      cycleId,
+      {
+        kind: "reset",
+        expectedRevision: cycle.revision,
+        startsOn: proposal.startsOn,
+      },
+      now,
+    );
+    if (!previewed.ok) throw new CoachRepositoryError("conflict");
+    preview = previewed.preview;
+  }
 
   const base = {
     schemaVersion: 1,
@@ -877,6 +1019,10 @@ async function recordProposal(
     proposal.wish
       ? { wish: proposal.wish }
       : {};
+  const startsOn =
+    proposal.kind === "reset_plan" && proposal.startsOn
+      ? { startsOn: proposal.startsOn }
+      : {};
   let request: PlanChangeRequest;
   switch (preview.kind) {
     case "skip":
@@ -884,7 +1030,7 @@ async function recordProposal(
       break;
     case "reset":
       // The wish rides on the recorded intent, where drafting reads it.
-      request = { ...base, kind: "reset", ...wish };
+      request = { ...base, kind: "reset", ...wish, ...startsOn };
       break;
     case "end":
       request = { ...base, kind: "end" };
@@ -919,6 +1065,14 @@ async function recordedProposalView(
   const recorded = await findPlanChangeRequestById(userId, proposalId);
   if (!recorded) return null;
   if (!clientCanShow(recorded.kind, capabilities)) return null;
+  // A reset that names its start day is withheld from a client that cannot
+  // show the day, as a kind it cannot display is.
+  if (
+    recorded.kind === "reset" &&
+    recorded.payload.startsOn !== undefined &&
+    !capabilities.has("reset_starts_on")
+  )
+    return null;
   return {
     proposalId: recorded.id,
     requestId: recorded.requestId,

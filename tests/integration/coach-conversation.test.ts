@@ -1793,6 +1793,214 @@ describe("a reset with a schedule wish", () => {
   });
 });
 
+describe("a reset on a chosen day", () => {
+  const WITH_START = [...CURRENT_BUILD, "reset_starts_on"];
+  const TOMORROW = addDays(TODAY, 1);
+
+  async function requests() {
+    return db
+      .select()
+      .from(planChangeRequests)
+      .where(eq(planChangeRequests.userId, ownerId));
+  }
+  function resetOfferOf(capture: { seen: () => CoachReplyInput }) {
+    const offer = capture.seen().offers.find((entry) => entry.kind === "reset_plan");
+    if (offer?.kind !== "reset_plan") throw new Error("no reset offer");
+    return offer;
+  }
+  /**
+   * A finished workout on the plan: today's by default, which also closes
+   * today, or yesterday's, which trains the plan and leaves today open.
+   */
+  async function trainToday(when: "today" | "yesterday" = "today") {
+    const [day] = await db
+      .select({ id: workoutDays.id })
+      .from(workoutDays)
+      .where(
+        and(
+          eq(workoutDays.cycleId, cycleId),
+          eq(workoutDays.dayOffset, when === "today" ? 1 : 0),
+        ),
+      );
+    await seedSessionWithSets({
+      userId: ownerId,
+      cycleId,
+      workoutDayId: day!.id,
+      exerciseId,
+      status: "completed",
+      completedSets: 2,
+      ...(when === "yesterday"
+        ? { startedAt: new Date(NOW.getTime() - 24 * 3_600_000) }
+        : {}),
+    });
+  }
+
+  it("offers a week of start days to a client that claims the capability", async () => {
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "What is my plan?", uuidv7(), WITH_START);
+
+    const offer = resetOfferOf(capture);
+    expect(offer.available).toBe(true);
+    expect(offer.startDates).toEqual(
+      Array.from({ length: 7 }, (_unused, offset) => addDays(TODAY, offset)),
+    );
+  });
+
+  it("names no days to a client that cannot show one", async () => {
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "What is my plan?", uuidv7(), CURRENT_BUILD);
+
+    expect(resetOfferOf(capture)).not.toHaveProperty("startDates");
+  });
+
+  it("leaves today out of the days once a workout was logged today", async () => {
+    await trainToday();
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "What is my plan?", uuidv7(), WITH_START);
+
+    const offer = resetOfferOf(capture);
+    expect(offer.available).toBe(true);
+    expect(offer.startDates).toEqual(
+      Array.from({ length: 6 }, (_unused, offset) => addDays(TODAY, offset + 1)),
+    );
+  });
+
+  it("tells a client that cannot show the cost that a trained plan needs a newer app", async () => {
+    await trainToday("yesterday");
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "What is my plan?", uuidv7(), CURRENT_BUILD);
+
+    expect(resetOfferOf(capture)).toMatchObject({
+      available: false,
+      reason: expect.stringContaining("newer version"),
+    });
+  });
+
+  it("records the day with the intent and returns it with the proposal", async () => {
+    answerWithProposal(
+      { kind: "reset_plan", wish: "start with Legs", startsOn: TOMORROW },
+      "A fresh plan from tomorrow, Legs first.",
+    );
+    const threadId = await openThread();
+    const { response, json } = await send(
+      threadId,
+      "A fresh plan from tomorrow, Legs first",
+      uuidv7(),
+      WITH_START,
+    );
+
+    expect(response.status).toBe(200);
+    const proposal = json["proposal"] as Record<string, unknown>;
+    expect(proposal).toMatchObject({
+      kind: "reset",
+      cycleId,
+      wish: "start with Legs",
+      preview: { kind: "reset", startsOn: TOMORROW },
+    });
+    const [recorded] = await requests();
+    expect(recorded).toMatchObject({ kind: "reset", status: "pending" });
+    expect(recorded!.payload).toMatchObject({
+      kind: "reset",
+      startsOn: TOMORROW,
+      wish: "start with Legs",
+    });
+  });
+
+  it("records no day when the coach named none", async () => {
+    answerWithProposal({ kind: "reset_plan", wish: null, startsOn: null });
+    const threadId = await openThread();
+    const { json } = await send(threadId, "Reset my plan", uuidv7(), WITH_START);
+
+    expect(json["proposal"]).toMatchObject({
+      kind: "reset",
+      preview: { startsOn: TODAY },
+    });
+    const [recorded] = await requests();
+    expect(recorded!.payload).not.toHaveProperty("startsOn");
+  });
+
+  it("opens the recorded card on a day the plan can start when today is closed", async () => {
+    await trainToday();
+    answerWithProposal({ kind: "reset_plan", wish: null, startsOn: TOMORROW });
+    const threadId = await openThread();
+    const { json } = await send(threadId, "Fresh plan tomorrow", uuidv7(), WITH_START);
+
+    expect(json["proposal"]).toMatchObject({
+      kind: "reset",
+      preview: { startsOn: TOMORROW, loggedWorkouts: 1 },
+    });
+  });
+
+  it.each([
+    { label: "a week out", startsOn: addDays(TODAY, 7) },
+    { label: "already past", startsOn: addDays(TODAY, -1) },
+  ])("fails the turn for a start day $label", async ({ startsOn }) => {
+    answerWithProposal({ kind: "reset_plan", wish: null, startsOn });
+    const threadId = await openThread();
+    const { response, json } = await send(threadId, "Reset", uuidv7(), WITH_START);
+
+    expect(response.status).toBe(503);
+    expect(json).toMatchObject({ error: { details: { reason: "failed" } } });
+    expect(await requests()).toHaveLength(0);
+  });
+
+  it("fails the turn when a client shown no days is given one", async () => {
+    answerWithProposal({ kind: "reset_plan", wish: null, startsOn: TOMORROW });
+    const threadId = await openThread();
+    const { response } = await send(threadId, "Reset", uuidv7(), CURRENT_BUILD);
+
+    expect(response.status).toBe(503);
+    expect(await requests()).toHaveLength(0);
+  });
+
+  it("keeps the reply but drops a proposal for a day the server closed", async () => {
+    await trainToday();
+    answerWithProposal({ kind: "reset_plan", wish: null, startsOn: TODAY });
+    const threadId = await openThread();
+    const { response, json } = await send(
+      threadId,
+      "Reset today",
+      uuidv7(),
+      WITH_START,
+    );
+
+    expect(response.status).toBe(200);
+    expect(json["proposal"]).toBeNull();
+    expect(await requests()).toHaveLength(0);
+  });
+
+  it("withholds a recorded day from a client that cannot show it, without withdrawing it", async () => {
+    answerWithProposal({ kind: "reset_plan", wish: null, startsOn: TOMORROW });
+    const threadId = await openThread();
+    const original = await send(threadId, "Fresh plan tomorrow", uuidv7(), WITH_START);
+    const proposalId = (original.json["proposal"] as { proposalId: string }).proposalId;
+
+    for (const claimed of [null, [], CURRENT_BUILD]) {
+      const replay = await send(
+        threadId,
+        "Fresh plan tomorrow",
+        original.requestId,
+        claimed,
+      );
+      expect(replay.json["replayed"]).toBe(true);
+      expect(replay.json["proposal"], JSON.stringify(claimed)).toBeNull();
+    }
+    const shown = await send(
+      threadId,
+      "Fresh plan tomorrow",
+      original.requestId,
+      WITH_START,
+    );
+    expect(shown.json["proposal"]).toMatchObject({ proposalId, kind: "reset" });
+    const [recorded] = await requests();
+    expect(recorded).toMatchObject({ id: proposalId, status: "pending" });
+  });
+});
+
 describe("ending and rewriting the plan", () => {
   const ALL_CONTROLS = ["end_plan", "rewrite_days"];
 
