@@ -3,26 +3,58 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { restrictedPatternSlugsOf } from "@/domain/planning/candidate-pool";
+import {
+  COACH_EDIT_MESSAGES,
+  checkLoad,
+  checkNewRow,
+  checkRemoval,
+  checkTargets,
+  checkVolume,
+  coachLoadAnchor,
+  loadRange,
+  workingSetsOf,
+  type CoachEditRefusalResult,
+  type LoadAnchorResult,
+  type VolumeRow,
+} from "@/domain/planning/coach-edit-bounds";
 import type { PlannerProfile } from "@/domain/planning/contract";
 import {
   describe,
   EDIT_PERMISSION_POLICY_VERSION,
   editPermissionsFor,
   type EditPermission,
+  sameBundle,
   type TargetBundle,
   type TargetOption,
 } from "@/domain/planning/edit-permissions";
+import { planExercise } from "@/domain/planning/prescribe-exercise";
+import { gateDayMinutes } from "@/domain/planning/validate-first-cycle";
+import { introducedIssues } from "@/domain/planning/extend-cycle";
 import type { HistorySession } from "@/domain/progression/from-cyclefit";
 import { historySinceOf, type RowHistory } from "@/domain/progression/starting-load";
 import type { Unit } from "@/domain/progression/policies";
+import { coachEditWindow } from "@/lib/coach/plan-window";
 import {
   editProposalSchema,
+  isCoachEditItem,
+  type CoachEditItem,
   type EditProposal,
-  type EditProposalItem,
+  type EnvelopeItem,
 } from "@/lib/cycles/edit-proposal";
+import {
+  cyclePlanSchema,
+  PROGRESSION_STRATEGIES,
+  type CyclePlan,
+  type CyclePlanDay,
+} from "@/lib/cycles/plan-input";
 import type { PlanChangeApproval } from "@/lib/cycles/plan-controls";
 import { entryUnitFor, fromKilograms, toKilograms } from "@/lib/workouts/load-units";
-import type { CoachActionOffer, CoachEditLimit } from "@/server/ai/gateway/types";
+import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
+import type {
+  CoachActionOffer,
+  CoachDayEditRow,
+  CoachEditLimit,
+} from "@/server/ai/gateway/types";
 import { db, type TransactionRunner } from "@/server/db/client";
 import {
   exerciseMovementPatterns,
@@ -32,6 +64,7 @@ import {
   planDrafts,
   plannedExercises,
   users,
+  workoutDays,
 } from "@/server/db/schema";
 import {
   CoachRepositoryError,
@@ -57,9 +90,15 @@ import {
 } from "@/server/services/plan-change-approval";
 import {
   loadPlanControlContext,
+  storedPlanOf,
   trainedDayIds,
   type PlanControlContext,
 } from "@/server/services/plan-control-context";
+import { withPlannedInspirationCandidates } from "@/server/services/cycle-activation";
+import {
+  loadPlanningContext,
+  type PlanningContext,
+} from "@/server/services/planning-context";
 import { HISTORY_SESSIONS } from "@/server/services/workout-prescriptions";
 import { hashPayload } from "@/server/workouts/payload-hash";
 
@@ -78,6 +117,12 @@ import { hashPayload } from "@/server/workouts/payload-hash";
 
 export type EditOffers = {
   offers: CoachActionOffer[];
+  /**
+   * The rows and days Kai may edit directly, or null when there are none. Kept
+   * apart from `offers` because only a client that can show these edits is told
+   * about them.
+   */
+  dayEdits: DayEditOffers | null;
   optionsById: Map<string, TargetOption>;
   substitutesByPlanned: Map<string, { exerciseId: string; name: string }[]>;
   /** Why a planned exercise has no prescribed option, by planned exercise id. */
@@ -85,11 +130,20 @@ export type EditOffers = {
   explanations: Map<string, CoachEditLimit>;
 };
 
+/** What `offersFrom` works out for the coach's direct edits, before the prompt's pool is known. */
+export type DayEditOffers = {
+  rows: CoachDayEditRow[];
+  addDays: number[];
+};
+
 export type PlanEditChange = {
+  /** The row's id; an added exercise has no row yet, so this is a stand-in key for the card, not the id it is written with. */
   plannedExerciseId: string;
   dayOffset: number;
+  /** The day's calendar date, so a card can say "Tue" without counting offsets. */
+  date: string;
   exerciseName: string;
-  mode: EditProposalItem["mode"];
+  mode: EnvelopeItem["mode"];
   before: TargetBundle & { exerciseId: string };
   after: TargetBundle & { exerciseId: string };
   /** The engine's account, for a prescribed bundle. */
@@ -122,6 +176,7 @@ export type EditFailure =
   | "stale_revision"
   | "invalid_edit"
   | "not_editable"
+  | "out_of_bounds"
   | "evidence_consumed"
   | "context_changed";
 
@@ -142,6 +197,7 @@ export const EDIT_MESSAGES: Record<EditFailure, string> = {
   stale_revision: "The plan changed. Refresh it before editing again.",
   invalid_edit: "That edit names something the plan does not offer.",
   not_editable: "Only future workouts that have not been started can be edited.",
+  out_of_bounds: "That edit goes beyond what the coach may set on a plan.",
   evidence_consumed:
     "That progression was already applied from the same workouts. Log another session before raising it again.",
   context_changed: "The plan changed since you reviewed this edit. Review it again.",
@@ -150,6 +206,7 @@ export const EDIT_MESSAGES: Record<EditFailure, string> = {
 type PlannedRow = {
   id: string;
   workoutDayId: string;
+  groupId: string | null;
   exerciseId: string;
   exerciseName: string;
   /** The row's own exercise's, which a pool reshaped since may no longer hold. */
@@ -158,10 +215,22 @@ type PlannedRow = {
   repMin: number | null;
   repMax: number | null;
   targetLoadKg: string | null;
+  targetLoadSource: PlannedLoadSource | null;
   targetDurationSeconds: number | null;
   restSeconds: number | null;
   progressionStrategy: string;
   plannedSets: unknown;
+};
+
+type PlannedLoadSource = NonNullable<
+  (typeof plannedExercises.$inferSelect)["targetLoadSource"]
+>;
+
+/** The planning state a coach edit is judged against, read only when one is proposed. */
+type CoachPlanInputs = {
+  planning: PlanningContext;
+  stored: CyclePlan;
+  gates: PlanningContext["gates"];
 };
 
 /** Everything the permission layer needs for one cycle, read once. */
@@ -184,7 +253,19 @@ type EditInputs = {
   restrictedExercises: Set<string>;
   /** `exerciseId:evidenceFingerprint` keys already used by an applied edit. */
   consumed: Set<string>;
+  /**
+   * The history of each exercise a proposal adds, read the way a row of that
+   * day would be, keyed by `addKey`.
+   */
+  addedSessions: Map<string, HistorySession[]>;
+  /** Present only while a coach edit is being judged. */
+  coach: CoachPlanInputs | null;
+  /** Why `coach` could not be assembled, when a coach edit needed it. */
+  coachUnavailable: string | null;
 };
+
+const addKey = (dayOffset: number, exerciseId: string) =>
+  `add:${String(dayOffset)}:${exerciseId}`;
 
 const consumedKey = (key: { exerciseId: string; evidenceFingerprint: string }) =>
   `${key.exerciseId}:${key.evidenceFingerprint}`;
@@ -240,6 +321,8 @@ async function loadEditInputs(
   userId: string,
   context: PlanControlContext,
   now: Date,
+  /** The items being judged, so history and planning state are read for what they add. */
+  items: readonly EnvelopeItem[] = [],
 ): Promise<EditInputs> {
   const unit = entryUnitFor(
     context.profile?.unitSystem === "imperial" ? "imperial" : "metric",
@@ -250,6 +333,7 @@ async function loadEditInputs(
         .select({
           id: plannedExercises.id,
           workoutDayId: plannedExercises.workoutDayId,
+          groupId: plannedExercises.groupId,
           exerciseId: plannedExercises.exerciseId,
           exerciseName: exercises.name,
           exerciseModality: exercises.modality,
@@ -257,6 +341,7 @@ async function loadEditInputs(
           repMin: plannedExercises.repMin,
           repMax: plannedExercises.repMax,
           targetLoadKg: plannedExercises.targetLoadKg,
+          targetLoadSource: plannedExercises.targetLoadSource,
           targetDurationSeconds: plannedExercises.targetDurationSeconds,
           restSeconds: plannedExercises.restSeconds,
           progressionStrategy: plannedExercises.progressionStrategy,
@@ -271,13 +356,33 @@ async function loadEditInputs(
   const experience = (context.profile?.trainingExperience ??
     "beginner") as PlannerProfile["experience"];
 
+  const dayByOffset = new Map(context.days.map((day) => [day.dayOffset, day]));
+  const additions = items.filter(
+    (item): item is Extract<CoachEditItem, { mode: "add_exercise" }> =>
+      item.mode === "add_exercise",
+  );
+  // An addition on a day the plan lacks resolves to a refusal, so it needs no history.
+  const addedRows = additions.flatMap((item) => {
+    const day = dayByOffset.get(item.dayOffset);
+    return day
+      ? [
+          {
+            id: addKey(item.dayOffset, item.exerciseId),
+            workoutDayId: day.id,
+            exerciseId: item.exerciseId,
+          },
+        ]
+      : [];
+  });
+  const factIds = [...new Set([...exerciseIds, ...additions.map((i) => i.exerciseId)])];
+
   const [configs, facts, rowHistory, pool, patterns, consumed] = await Promise.all([
     findPlannedExerciseProgressionConfigs(
       planned.map((row) => row.id),
       tx,
     ),
-    findExerciseProgressionFacts(exerciseIds, tx),
-    loadRowSessions(tx, userId, context, planned, now),
+    findExerciseProgressionFacts(factIds, tx),
+    loadRowSessions(tx, userId, context, [...planned, ...addedRows], now),
     findPlanningCandidates(userId, experience, tx),
     exerciseIds.length
       ? tx
@@ -300,6 +405,10 @@ async function loadEditInputs(
     loadConsumedKeys(tx, userId),
   ]);
 
+  const coachInputs = items.some(isCoachEditItem)
+    ? await loadCoachPlanInputs(tx, userId, context, additions)
+    : null;
+
   return {
     context,
     unit,
@@ -308,12 +417,54 @@ async function loadEditInputs(
     configs,
     facts,
     sessions: rowHistory,
+    addedSessions: new Map(
+      addedRows.flatMap((row) => {
+        const sessions = rowHistory.get(row.id);
+        return sessions ? [[row.id, sessions] as const] : [];
+      }),
+    ),
     pool,
     patternByExercise: new Map(patterns.map((row) => [row.exerciseId, row.slug])),
     restrictedPatterns: restrictedPatternSlugsOf({ restrictions: pool.restrictions }),
     restrictedExercises: new Set(pool.restrictedExerciseIds),
     consumed,
+    coach: coachInputs && "planning" in coachInputs ? coachInputs : null,
+    coachUnavailable:
+      coachInputs && "unavailable" in coachInputs ? coachInputs.unavailable : null,
   };
+}
+
+/**
+ * The planning state a coach edit is held to: the plan as the stored schema reads
+ * it, and the gates a generated plan is held to, against the user as they are
+ * now. Rows an earlier review or inspiration put on the plan, and the exercises
+ * being added, are added back to the gates' pool by id.
+ */
+async function loadCoachPlanInputs(
+  tx: TransactionRunner,
+  userId: string,
+  context: PlanControlContext,
+  additions: readonly { exerciseId: string }[],
+): Promise<CoachPlanInputs | { unavailable: string }> {
+  const planning = await loadPlanningContext(userId, tx);
+  if (planning === null)
+    return { unavailable: "Finish onboarding before the plan can be edited." };
+  const stored = storedPlanOf(context);
+  if (!stored.success)
+    return {
+      unavailable:
+        "This plan cannot be checked for an edit as it stands. Ask for a fresh plan.",
+    };
+  const gates = await withPlannedInspirationCandidates(
+    userId,
+    planning,
+    [
+      ...stored.data.days.flatMap((day) => day.exercises.map((row) => row.exerciseId)),
+      ...additions.map((item) => item.exerciseId),
+    ],
+    tx,
+  );
+  return { planning, stored: stored.data, gates };
 }
 
 /**
@@ -325,7 +476,7 @@ async function loadRowSessions(
   tx: TransactionRunner,
   userId: string,
   context: PlanControlContext,
-  planned: readonly PlannedRow[],
+  planned: readonly Pick<PlannedRow, "id" | "workoutDayId" | "exerciseId">[],
   now: Date,
 ): Promise<Map<string, HistorySession[]>> {
   const nameOfDay = new Map(context.days.map((day) => [day.id, day.name]));
@@ -445,11 +596,13 @@ function offersFrom(
     { exerciseId: string; name: string }[]
   >();
   const explanations = new Map<string, CoachEditLimit>();
+  const editable = new Set<string>();
 
   for (const row of inputs.planned) {
     const computed = permissionFor(inputs, userId, row);
     if (!computed) continue;
     const { permission, dayOffset } = computed;
+    if (permission.ok) editable.add(row.id);
     const limit = (reason: string): CoachEditLimit => ({
       plannedExerciseId: row.id,
       exerciseName: row.exerciseName,
@@ -490,7 +643,89 @@ function offersFrom(
       });
     }
   }
-  return { offers, optionsById, substitutesByPlanned, explanations };
+  return {
+    offers,
+    dayEdits: dayEditOffersFrom(inputs, editable),
+    optionsById,
+    substitutesByPlanned,
+    explanations,
+  };
+}
+
+/**
+ * Whether a row may be edited directly, and how.
+ *
+ * Targets are offered through the offer window and structure (add, remove)
+ * through the days the coach reads in full, both only for a row the permission
+ * layer already allows: a future, untouched day, an exercise nothing restricts.
+ */
+function dayEditOffersFrom(
+  inputs: EditInputs,
+  editable: ReadonlySet<string>,
+): DayEditOffers | null {
+  const { context } = inputs;
+  const window = coachEditWindow(context.cycle, context.today);
+  const dayById = new Map(context.days.map((day) => [day.id, day]));
+  const trained = new Set(trainedDayIds(context));
+  const countByDay = new Map<string, number>();
+  for (const row of inputs.planned)
+    countByDay.set(row.workoutDayId, (countByDay.get(row.workoutDayId) ?? 0) + 1);
+
+  const rows: CoachDayEditRow[] = [];
+  for (const row of inputs.planned) {
+    const day = dayById.get(row.workoutDayId);
+    if (!day || !editable.has(row.id)) continue;
+    const date = plannedDate(context.cycle.startsOn, day.dayOffset);
+    const grouped = row.groupId !== null;
+    const targets = date <= window.targetsThrough;
+    const remove =
+      date <= window.structureThrough &&
+      !grouped &&
+      (countByDay.get(row.workoutDayId) ?? 0) > 1;
+    if (!targets && !remove) continue;
+
+    const anchor = targets ? anchorOf(inputs, row) : null;
+    rows.push({
+      plannedExerciseId: row.id,
+      exerciseName: row.exerciseName,
+      dayOffset: day.dayOffset,
+      targets,
+      sets: targets && !grouped && row.plannedSets === null,
+      remove,
+      ...(anchor?.ok ? { load: loadRange(anchor.anchor) } : {}),
+    });
+  }
+
+  const addDays = context.days
+    .filter(
+      (day) =>
+        !day.isRest &&
+        !trained.has(day.id) &&
+        plannedDate(context.cycle.startsOn, day.dayOffset) > context.today &&
+        plannedDate(context.cycle.startsOn, day.dayOffset) <= window.structureThrough,
+    )
+    .map((day) => day.dayOffset);
+
+  return rows.length === 0 && addDays.length === 0 ? null : { rows, addDays };
+}
+
+/** The anchor a weight edit on a planned row is held to, from the row's own history. */
+function anchorOf(inputs: EditInputs, row: PlannedRow): LoadAnchorResult {
+  const facts = inputs.facts.get(row.exerciseId);
+  if (!facts) return { ok: false, reason: "load_not_applicable" };
+  return coachLoadAnchor({
+    row: {
+      sets: row.sets,
+      repMin: row.repMin,
+      repMax: row.repMax,
+      targetDurationSeconds: row.targetDurationSeconds,
+      progressionStrategy: row.progressionStrategy,
+      plannedSets: row.plannedSets,
+    },
+    facts,
+    sessions: inputs.sessions.get(row.id) ?? [],
+    unit: inputs.unit,
+  });
 }
 
 /** Read-only: the edit actions the coach may offer for an active cycle right now. */
@@ -520,29 +755,65 @@ export async function computeEditOffers(
 
 // --- resolving items against live options -----------------------------------
 
+/** The columns an update writes to a planned row. */
+type RowWrite = {
+  exerciseId: string;
+  sets: number | null;
+  repMin: number | null;
+  repMax: number | null;
+  /** Kilograms to write; `null` clears the load (a substitution). */
+  targetLoadKg: string | null;
+  /**
+   * Whose number the load is from now on. The user's own typed target is
+   * `user` and Kai's is `coach`; every other write is the engine's number or no
+   * load, which nobody needs to vouch for, so the previous owner's claim is
+   * cleared. A coach edit that leaves the load alone leaves its owner alone too.
+   */
+  targetLoadSource: PlannedLoadSource | null;
+  targetDurationSeconds: number | null;
+  restSeconds: number | null;
+};
+
+/** A row Kai adds, as it will be written. */
+type NewRow = {
+  id: string;
+  dayId: string;
+  exerciseId: string;
+  position: number;
+  sets: number;
+  repMin: number | null;
+  repMax: number | null;
+  targetLoadKg: string | null;
+  targetLoadSource: "coach" | null;
+  targetRir: number | null;
+  targetDurationSeconds: number | null;
+  restSeconds: number | null;
+  progressionStrategy: ProgressionStrategy;
+};
+
+type ProgressionStrategy = (typeof PROGRESSION_STRATEGIES)[number];
+
 type Resolved = {
-  row: PlannedRow;
   dayOffset: number;
   change: PlanEditChange;
   /** Set for a prescribed option; the key the apply consumes. */
   consumes: { exerciseId: string; evidenceFingerprint: string } | null;
-  /** Kilograms to write; `null` clears the load (a substitution). */
-  write: {
-    exerciseId: string;
-    sets: number | null;
-    repMin: number | null;
-    repMax: number | null;
-    targetLoadKg: string | null;
-    /**
-     * Whose number the load is from now on. The user's own typed target is
-     * `user`; every other write is the engine's number or no load, which nobody
-     * needs to vouch for, so the previous owner's claim is cleared.
-     */
-    targetLoadSource: "user" | null;
-    targetDurationSeconds: number | null;
-    restSeconds: number | null;
-  };
-};
+} & (
+  | { op: "update"; row: PlannedRow; write: RowWrite }
+  | { op: "insert"; insert: NewRow }
+  | { op: "delete"; row: PlannedRow }
+);
+
+type ResolveOutcome =
+  | {
+      ok: true;
+      resolved: Resolved[];
+      /** Whole minutes of each day a coach edit added to or removed from. */
+      minutes: Map<number, number>;
+      /** Every touched day's exercises in their final order, by id. */
+      order: Map<number, string[]>;
+    }
+  | { ok: false; reason: EditFailure; message?: string };
 
 function bundleOf(row: PlannedRow, unit: Unit): TargetBundle & { exerciseId: string } {
   return {
@@ -560,20 +831,40 @@ function kgText(load: number | null, unit: Unit): string | null {
   return load === null ? null : toKilograms(load, unit).toFixed(2);
 }
 
+const refused = (
+  verdict: CoachEditRefusalResult,
+): { ok: false; reason: "out_of_bounds"; message: string } => ({
+  ok: false,
+  reason: "out_of_bounds",
+  message: verdict.message,
+});
+
 /**
  * Checks each item against options computed from the same inputs the caller
  * holds. The option id carries the whole bundle, so a match means the bundle,
  * the evidence and the binding all still hold.
+ *
+ * A coach edit has no option id to match: its numbers are checked against the
+ * coach limits and the weight band instead, and the whole batch is then judged
+ * as the plan it would leave behind.
  */
 function resolveItems(
   inputs: EditInputs,
   userId: string,
-  items: EditProposalItem[],
-): { ok: true; resolved: Resolved[] } | { ok: false; reason: EditFailure } {
+  items: readonly EnvelopeItem[],
+): ResolveOutcome {
   const offers = offersFrom(inputs, userId, false);
   const resolved: Resolved[] = [];
+  const lists = new CoachDayLists(inputs);
 
   for (const item of items) {
+    if (item.mode === "add_exercise") {
+      const added = resolveAddition(inputs, item, lists);
+      if (!added.ok) return added;
+      resolved.push(added.resolved);
+      continue;
+    }
+
     const row = inputs.planned.find(
       (candidate) => candidate.id === item.plannedExerciseId,
     );
@@ -582,6 +873,17 @@ function resolveItems(
     if (!computed) return { ok: false, reason: "invalid_edit" };
     if (!computed.permission.ok) return { ok: false, reason: "not_editable" };
     const before = bundleOf(row, inputs.unit);
+    const date = plannedDate(inputs.context.cycle.startsOn, computed.dayOffset);
+
+    if (item.mode === "coach_targets" || item.mode === "remove_exercise") {
+      const outcome =
+        item.mode === "coach_targets"
+          ? resolveTargets(inputs, item, row, computed.dayOffset, date, before)
+          : resolveRemoval(inputs, row, computed.dayOffset, date, before, lists);
+      if (!outcome.ok) return outcome;
+      resolved.push(outcome.resolved);
+      continue;
+    }
 
     if (item.mode === "permission") {
       const option = offers.optionsById.get(item.optionId);
@@ -591,11 +893,13 @@ function resolveItems(
       if (option.mode === "prescribed" && isConsumed(inputs, option))
         return { ok: false, reason: "evidence_consumed" };
       resolved.push({
+        op: "update",
         row,
         dayOffset: computed.dayOffset,
         change: {
           plannedExerciseId: row.id,
           dayOffset: computed.dayOffset,
+          date,
           exerciseName: row.exerciseName,
           mode: "permission",
           before,
@@ -632,11 +936,13 @@ function resolveItems(
       // A new exercise starts the way the template starts one: the slot's sets
       // and reps, no load. The first working weight is the user's to log.
       resolved.push({
+        op: "update",
         row,
         dayOffset: computed.dayOffset,
         change: {
           plannedExerciseId: row.id,
           dayOffset: computed.dayOffset,
+          date,
           exerciseName: `${row.exerciseName} → ${replacement.name}`,
           mode: "substitute",
           before,
@@ -661,11 +967,13 @@ function resolveItems(
     // user_explicit: bounds were checked by the schema; eligibility above.
     const targets = item.targets;
     resolved.push({
+      op: "update",
       row,
       dayOffset: computed.dayOffset,
       change: {
         plannedExerciseId: row.id,
         dayOffset: computed.dayOffset,
+        date,
         exerciseName: row.exerciseName,
         mode: "user_explicit",
         before,
@@ -693,7 +1001,506 @@ function resolveItems(
     });
   }
 
-  return { ok: true, resolved };
+  if (!items.some(isCoachEditItem))
+    return { ok: true, resolved, minutes: new Map(), order: new Map() };
+  const judged = judgeEditedPlan(inputs, resolved, lists);
+  if (!judged.ok) return judged;
+  return { ok: true, resolved, minutes: judged.minutes, order: lists.finalOrder() };
+}
+
+/**
+ * The exercises of each day a coach edit touches, in order, as the batch has
+ * left them so far. Two removals from a two-exercise day, or an addition placed
+ * after a removal, are judged against what the earlier items did, not against the
+ * day as it was stored.
+ */
+class CoachDayLists {
+  private readonly lists = new Map<number, string[]>();
+  private readonly touched = new Set<number>();
+  private readonly added = new Set<string>();
+
+  constructor(private readonly inputs: EditInputs) {}
+
+  /** The day's exercise ids as they stand, loading the stored order on first use. */
+  of(dayOffset: number): string[] {
+    const existing = this.lists.get(dayOffset);
+    if (existing) return existing;
+    const day = this.inputs.context.days.find((entry) => entry.dayOffset === dayOffset);
+    const ids = this.inputs.planned
+      .filter((row) => row.workoutDayId === day?.id)
+      .map((row) => row.id);
+    this.lists.set(dayOffset, ids);
+    return ids;
+  }
+
+  remove(dayOffset: number, id: string): void {
+    const list = this.of(dayOffset);
+    list.splice(list.indexOf(id), 1);
+    this.touched.add(dayOffset);
+  }
+
+  insert(
+    dayOffset: number,
+    id: string,
+    exerciseId: string,
+    position: number | undefined,
+  ): number {
+    const list = this.of(dayOffset);
+    const at = position ?? list.length;
+    list.splice(at, 0, id);
+    this.touched.add(dayOffset);
+    this.added.add(addKey(dayOffset, exerciseId));
+    return at;
+  }
+
+  /** An earlier item in the batch already added this exercise to the day. */
+  hasAdded(dayOffset: number, exerciseId: string): boolean {
+    return this.added.has(addKey(dayOffset, exerciseId));
+  }
+
+  finalOrder(): Map<number, string[]> {
+    return new Map([...this.touched].map((offset) => [offset, [...this.of(offset)]]));
+  }
+}
+
+function resolveTargets(
+  inputs: EditInputs,
+  item: Extract<CoachEditItem, { mode: "coach_targets" }>,
+  row: PlannedRow,
+  dayOffset: number,
+  date: string,
+  before: TargetBundle & { exerciseId: string },
+):
+  | { ok: true; resolved: Resolved }
+  | { ok: false; reason: "out_of_bounds" | "not_editable"; message?: string } {
+  if (date > coachEditWindow(inputs.context.cycle, inputs.context.today).targetsThrough)
+    return { ok: false, reason: "not_editable" };
+  const facts = inputs.facts.get(row.exerciseId);
+  if (!facts) return { ok: false, reason: "not_editable" };
+
+  const change = {
+    sets: item.sets,
+    repMin: item.repMin,
+    repMax: item.repMax,
+    targetLoad: item.targetLoad,
+  };
+  const structure = checkTargets(
+    {
+      sets: row.sets,
+      repMin: row.repMin,
+      repMax: row.repMax,
+      hasSetSequence: row.plannedSets !== null,
+      grouped: row.groupId !== null,
+      repBased: variantHasField(setVariantFor({ modality: facts.modality }), "reps"),
+    },
+    change,
+  );
+  if (structure) return refused(structure);
+  if (item.targetLoad !== undefined) {
+    const bad = checkLoad(item.targetLoad, anchorOf(inputs, row), inputs.unit);
+    if (bad) return refused(bad);
+  }
+
+  const after = {
+    ...before,
+    sets: item.sets ?? before.sets,
+    repMin: item.repMin ?? before.repMin,
+    repMax: item.repMax ?? before.repMax,
+    targetLoad: item.targetLoad ?? before.targetLoad,
+  };
+  if (sameBundle(after, before))
+    return refused({ reason: "no_change", message: COACH_EDIT_MESSAGES.no_change });
+
+  return {
+    ok: true,
+    resolved: {
+      op: "update",
+      row,
+      dayOffset,
+      change: {
+        plannedExerciseId: row.id,
+        dayOffset,
+        date,
+        exerciseName: row.exerciseName,
+        mode: "coach_targets",
+        before,
+        after,
+        why: null,
+      },
+      consumes: null,
+      write: {
+        exerciseId: row.exerciseId,
+        sets: after.sets,
+        repMin: after.repMin,
+        repMax: after.repMax,
+        targetLoadKg:
+          item.targetLoad === undefined
+            ? row.targetLoadKg
+            : kgText(item.targetLoad, inputs.unit),
+        targetLoadSource:
+          item.targetLoad === undefined ? row.targetLoadSource : "coach",
+        targetDurationSeconds: row.targetDurationSeconds,
+        restSeconds: row.restSeconds,
+      },
+    },
+  };
+}
+
+function resolveRemoval(
+  inputs: EditInputs,
+  row: PlannedRow,
+  dayOffset: number,
+  date: string,
+  before: TargetBundle & { exerciseId: string },
+  lists: CoachDayLists,
+):
+  | { ok: true; resolved: Resolved }
+  | { ok: false; reason: "out_of_bounds" | "not_editable"; message?: string } {
+  if (
+    date > coachEditWindow(inputs.context.cycle, inputs.context.today).structureThrough
+  )
+    return { ok: false, reason: "not_editable" };
+  const bad = checkRemoval({
+    grouped: row.groupId !== null,
+    dayExerciseCount: lists.of(dayOffset).length,
+  });
+  if (bad) return refused(bad);
+  lists.remove(dayOffset, row.id);
+
+  return {
+    ok: true,
+    resolved: {
+      op: "delete",
+      row,
+      dayOffset,
+      change: {
+        plannedExerciseId: row.id,
+        dayOffset,
+        date,
+        exerciseName: row.exerciseName,
+        mode: "remove_exercise",
+        before,
+        after: {
+          exerciseId: row.exerciseId,
+          sets: null,
+          repMin: null,
+          repMax: null,
+          targetLoad: null,
+          targetDurationSeconds: null,
+        },
+        why: null,
+      },
+      consumes: null,
+    },
+  };
+}
+
+/**
+ * An exercise added to a future day from the planner's own pool.
+ *
+ * It starts the way the template starts an accessory (the app's rest, effort
+ * and progression rule for its kind), with the sets and reps Kai names. It never
+ * joins a group. Its weight is held to the band around the engine's number for
+ * the exercise's own history, and there is no weight at all without one.
+ */
+function resolveAddition(
+  inputs: EditInputs,
+  item: Extract<CoachEditItem, { mode: "add_exercise" }>,
+  lists: CoachDayLists,
+):
+  | { ok: true; resolved: Resolved }
+  | { ok: false; reason: EditFailure; message?: string } {
+  const { context } = inputs;
+  const day = context.days.find((entry) => entry.dayOffset === item.dayOffset);
+  if (!day || day.isRest) return { ok: false, reason: "invalid_edit" };
+  const date = plannedDate(context.cycle.startsOn, day.dayOffset);
+  if (
+    date <= context.today ||
+    new Set(trainedDayIds(context)).has(day.id) ||
+    date > coachEditWindow(context.cycle, context.today).structureThrough
+  )
+    return { ok: false, reason: "not_editable" };
+
+  // Only the planner's own candidates: the pool already honours the user's
+  // equipment, experience and restrictions.
+  const candidate = inputs.pool.candidates.find(
+    (entry) => entry.exerciseId === item.exerciseId,
+  );
+  const profile = inputs.coach?.planning.profile;
+  if (!candidate || !profile) return { ok: false, reason: "invalid_edit" };
+  if (
+    lists.hasAdded(day.dayOffset, item.exerciseId) ||
+    inputs.planned.some(
+      (row) => row.workoutDayId === day.id && row.exerciseId === item.exerciseId,
+    )
+  )
+    return {
+      ok: false,
+      reason: "invalid_edit",
+      message: `${candidate.name} is already on that day.`,
+    };
+  const base = planExercise(candidate, profile, "accessory");
+  const progressionStrategy = PROGRESSION_STRATEGIES.find(
+    (strategy) => strategy === base?.progressionStrategy,
+  );
+  if (!base || !progressionStrategy) return { ok: false, reason: "invalid_edit" };
+
+  const repBased = base.repMin !== null;
+  const bounds = checkNewRow({
+    sets: item.sets,
+    repMin: item.repMin ?? null,
+    repMax: item.repMax ?? null,
+    repBased,
+  });
+  if (bounds) return refused(bounds);
+
+  // The weekly limit reads the exercise's muscles; without them it would be
+  // skipped, so an exercise the facts do not know cannot be added.
+  const facts = inputs.facts.get(item.exerciseId);
+  if (!facts) return { ok: false, reason: "invalid_edit" };
+  let targetLoad: number | null = null;
+  if (item.targetLoad !== undefined) {
+    const anchor = coachLoadAnchor({
+      row: {
+        sets: item.sets,
+        repMin: item.repMin ?? null,
+        repMax: item.repMax ?? null,
+        targetDurationSeconds: base.targetDurationSeconds,
+        progressionStrategy: base.progressionStrategy,
+        plannedSets: null,
+      },
+      facts,
+      sessions: inputs.addedSessions.get(addKey(item.dayOffset, item.exerciseId)) ?? [],
+      unit: inputs.unit,
+    });
+    const bad = checkLoad(item.targetLoad, anchor, inputs.unit);
+    if (bad) return refused(bad);
+    targetLoad = item.targetLoad;
+  }
+
+  const list = lists.of(item.dayOffset);
+  if (item.position !== undefined && item.position > list.length)
+    return {
+      ok: false,
+      reason: "invalid_edit",
+      message: `That day has ${String(list.length)} exercises, so an exercise goes at a place from 0 to ${String(list.length)}.`,
+    };
+  const id = uuidv7();
+  const position = lists.insert(item.dayOffset, id, item.exerciseId, item.position);
+
+  const insert: NewRow = {
+    id,
+    dayId: day.id,
+    exerciseId: item.exerciseId,
+    position,
+    sets: item.sets,
+    repMin: repBased ? (item.repMin ?? null) : null,
+    repMax: repBased ? (item.repMax ?? null) : null,
+    targetLoadKg: kgText(targetLoad, inputs.unit),
+    targetLoadSource: targetLoad === null ? null : "coach",
+    targetRir: base.targetRir,
+    targetDurationSeconds: base.targetDurationSeconds,
+    restSeconds: base.restSeconds,
+    progressionStrategy,
+  };
+  return {
+    ok: true,
+    resolved: {
+      op: "insert",
+      insert,
+      dayOffset: day.dayOffset,
+      change: {
+        plannedExerciseId: id,
+        dayOffset: day.dayOffset,
+        date,
+        exerciseName: candidate.name,
+        mode: "add_exercise",
+        before: {
+          exerciseId: item.exerciseId,
+          sets: null,
+          repMin: null,
+          repMax: null,
+          targetLoad: null,
+          targetDurationSeconds: null,
+        },
+        after: {
+          exerciseId: item.exerciseId,
+          sets: insert.sets,
+          repMin: insert.repMin,
+          repMax: insert.repMax,
+          targetLoad,
+          targetDurationSeconds: insert.targetDurationSeconds,
+        },
+        why: null,
+      },
+      consumes: null,
+    },
+  };
+}
+
+/** What each gate protects, as a sentence safe to show: the gate's own text names rows and paths. */
+const GATE_CAUSES: Record<number, string> = {
+  2: "a workout would no longer match the days the user trains",
+  3: "an exercise would fall outside what the planner offers",
+  4: "an exercise would need equipment the user does not have",
+  5: "an exercise would use a movement or exercise the user has restricted",
+  7: "an exercise would hold targets it cannot be given",
+  8: "the plan would no longer hold together",
+};
+
+/**
+ * The whole batch of coach edits, judged as the plan it leaves behind.
+ *
+ * The edited plan must still read as a stored plan, stay inside the volume
+ * limits, fit the user's session length, and raise no gate problem the plan did
+ * not already have: a stored plan can never become one that a later rewrite or
+ * extension would refuse. Run when a proposal is drafted and again under the
+ * lock when it is approved, on the plan read in that transaction.
+ */
+function judgeEditedPlan(
+  inputs: EditInputs,
+  resolved: readonly Resolved[],
+  lists: CoachDayLists,
+):
+  | { ok: true; minutes: Map<number, number> }
+  | { ok: false; reason: "out_of_bounds"; message: string } {
+  const coach = inputs.coach;
+  if (!coach)
+    return {
+      ok: false,
+      reason: "out_of_bounds",
+      message: inputs.coachUnavailable ?? EDIT_MESSAGES.out_of_bounds,
+    };
+
+  const edited = cyclePlanSchema.safeParse({
+    ...coach.stored,
+    days: coach.stored.days.map((day) => editedDay(day, resolved, lists)),
+  });
+  if (!edited.success)
+    return {
+      ok: false,
+      reason: "out_of_bounds",
+      message: "That edit would leave the plan in a state it cannot hold.",
+    };
+
+  const rowsOf = (plan: CyclePlan): VolumeRow[] =>
+    plan.days.flatMap((day) =>
+      day.exercises.map((exercise) => ({
+        dayOffset: day.dayOffset,
+        workingSets: workingSetsOf(exercise),
+        muscles: inputs.facts.get(exercise.exerciseId)?.targetMuscleSlugs ?? [],
+      })),
+    );
+  const touchedDays = [...new Set(resolved.map((item) => item.dayOffset))];
+  const volume = checkVolume({
+    before: rowsOf(coach.stored),
+    after: rowsOf(edited.data),
+    touchedDays,
+    dayCount: edited.data.days.length,
+  });
+  if (volume) return refused(volume);
+
+  // A day over the user's session length is refused only when the edit made it
+  // longer; a day that was already long can still be trimmed.
+  const minutes = new Map<number, number>();
+  const limit = coach.planning.profile.maxWorkoutMinutes;
+  for (const dayOffset of touchedDays) {
+    const was = coach.stored.days.find((day) => day.dayOffset === dayOffset);
+    const now = edited.data.days.find((day) => day.dayOffset === dayOffset);
+    if (!was || !now || now.isRest) continue;
+    const after = gateDayMinutes(now, coach.gates);
+    if (after > limit && after > gateDayMinutes(was, coach.gates))
+      return {
+        ok: false,
+        reason: "out_of_bounds",
+        message: `That day would take about ${String(after)} minutes, and ${String(limit)} is the most the user has for a workout.`,
+      };
+    minutes.set(dayOffset, after);
+  }
+
+  // Gate 9 is judged above, by the change in minutes; its message changes with
+  // every edit, so comparing it by text would flag a day that only got shorter.
+  const issue = introducedIssues(
+    coach.stored,
+    edited.data,
+    coach.gates,
+    "exercise",
+  ).find((entry) => entry.gate !== 9);
+  if (issue)
+    return {
+      ok: false,
+      reason: "out_of_bounds",
+      message: `That edit would break a check on the plan: ${GATE_CAUSES[issue.gate] ?? GATE_CAUSES[8]}.`,
+    };
+  return { ok: true, minutes };
+}
+
+/** One stored day with the batch's edits applied to its exercises. */
+function editedDay(
+  day: CyclePlanDay,
+  resolved: readonly Resolved[],
+  lists: CoachDayLists,
+): CyclePlanDay {
+  const here = resolved.filter((item) => item.dayOffset === day.dayOffset);
+  if (here.length === 0) return day;
+
+  const byId = new Map(day.exercises.map((exercise) => [exercise.id, exercise]));
+  const writes = new Map(
+    here.flatMap((item) =>
+      item.op === "update" ? [[item.row.id, item.write] as const] : [],
+    ),
+  );
+  const inserts = new Map(
+    here.flatMap((item) =>
+      item.op === "insert" ? [[item.insert.id, item.insert] as const] : [],
+    ),
+  );
+  const kg = (value: string | null) => (value === null ? null : Number(value));
+
+  const exercises = lists.of(day.dayOffset).flatMap((id): CyclePlanDay["exercises"] => {
+    const insert = inserts.get(id);
+    if (insert)
+      return [
+        {
+          id,
+          exerciseId: insert.exerciseId,
+          groupId: null,
+          sets: insert.sets,
+          plannedSets: null,
+          repMin: insert.repMin,
+          repMax: insert.repMax,
+          targetLoadKg: kg(insert.targetLoadKg),
+          targetLoadSource: insert.targetLoadSource,
+          targetAssistedLoadKg: null,
+          targetRir: insert.targetRir,
+          targetRpe: null,
+          targetDurationSeconds: insert.targetDurationSeconds,
+          targetDistanceM: null,
+          restSeconds: insert.restSeconds,
+          progressionStrategy: insert.progressionStrategy,
+          trainingMaxKg: null,
+          percentOfMax: null,
+          sourceType: "established",
+        },
+      ];
+    const existing = byId.get(id);
+    if (!existing) return [];
+    const write = writes.get(id);
+    return [
+      write
+        ? {
+            ...existing,
+            exerciseId: write.exerciseId,
+            sets: write.sets,
+            repMin: write.repMin,
+            repMax: write.repMax,
+            targetLoadKg: kg(write.targetLoadKg),
+            targetLoadSource: write.targetLoadSource,
+          }
+        : existing,
+    ];
+  });
+  return { ...day, exercises };
 }
 
 // --- drafting ---------------------------------------------------------------
@@ -709,12 +1516,16 @@ export async function draftEditProposal(
     expectedRevision: number;
     source: EditProposal["source"];
     reason: string | null;
-    items: EditProposalItem[];
+    items: EnvelopeItem[];
     /** The client's request id for a user-drafted edit; minted for a coach one. */
     requestId?: string;
   },
   now = new Date(),
 ): Promise<EditDraftOutcome> {
+  // A coach edit belongs to a coach proposal. The route's own schema already
+  // refuses one from a person; this is the same rule for any other caller.
+  if (input.source !== "coach" && input.items.some(isCoachEditItem))
+    return fail("invalid_edit");
   const drafted = await db.transaction(
     async (tx) => {
       const loaded = await loadPlanControlContext(tx, {
@@ -726,14 +1537,15 @@ export async function draftEditProposal(
         lock: false,
       });
       if (!loaded.ok) return { ok: false as const, reason: loaded.reason };
-      const inputs = await loadEditInputs(tx, userId, loaded.context, now);
+      const inputs = await loadEditInputs(tx, userId, loaded.context, now, input.items);
       const items = resolveItems(inputs, userId, input.items);
       if (!items.ok) return items;
       return { ok: true as const, inputs, resolved: items.resolved };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
-  if (!drafted.ok) return fail(drafted.reason);
+  if (!drafted.ok)
+    return fail(drafted.reason, "message" in drafted ? drafted.message : undefined);
   const { inputs, resolved } = drafted;
 
   const envelope = editProposalSchema.safeParse({
@@ -795,13 +1607,36 @@ export async function draftEditProposal(
   }
 }
 
+/**
+ * Whether a recorded edit draft holds one of the coach's direct edits, which only
+ * a client that can show them is told about.
+ */
+export async function draftCarriesCoachEdits(
+  userId: string,
+  draftId: string,
+): Promise<boolean> {
+  const [draft] = await db
+    .select({ payload: planDrafts.payload })
+    .from(planDrafts)
+    .where(and(eq(planDrafts.id, draftId), eq(planDrafts.userId, userId)));
+  const envelope = draft ? editProposalSchema.safeParse(draft.payload) : null;
+  return envelope?.success === true && envelope.data.items.some(isCoachEditItem);
+}
+
 function warningsFor(item: Resolved, inputs: EditInputs): string[] {
   const warnings: string[] = [];
+  if (item.change.mode === "add_exercise" && item.change.after.targetLoad === null) {
+    const key = addKey(item.dayOffset, item.change.after.exerciseId);
+    if ((inputs.addedSessions.get(key) ?? []).length === 0)
+      warnings.push(
+        `${item.change.exerciseName}: no workouts of it are logged, so it starts without a target load; log the first working weight.`,
+      );
+  }
   if (item.change.mode === "substitute")
     warnings.push(
       `${item.change.exerciseName}: the new exercise starts without a target load; log the first working weight.`,
     );
-  if (item.change.mode === "user_explicit") {
+  if (item.change.mode === "user_explicit" && item.op === "update") {
     const sessions = inputs.sessions.get(item.row.id) ?? [];
     const last = sessions.at(-1);
     if (last?.painFlag)
@@ -876,7 +1711,7 @@ export async function applyEditWithin(
     return { ok: false, reason: "invalid_edit" };
   }
 
-  const inputs = await loadEditInputs(tx, userId, context, now);
+  const inputs = await loadEditInputs(tx, userId, context, now, envelope.data.items);
   if (inputs.unit !== envelope.data.unit) {
     await markStale(tx, recorded, now);
     return { ok: false, reason: "context_changed" };
@@ -898,29 +1733,57 @@ export async function applyEditWithin(
 
   await captureCycleRevision(tx, userId, recorded.cycleId);
   for (const item of items.resolved) {
-    await tx
-      .update(plannedExercises)
-      .set({
-        exerciseId: item.write.exerciseId,
-        sets: item.write.sets,
-        repMin: item.write.repMin,
-        repMax: item.write.repMax,
-        targetLoadKg: item.write.targetLoadKg,
-        targetLoadSource: item.write.targetLoadSource,
-        targetDurationSeconds: item.write.targetDurationSeconds,
-        restSeconds: item.write.restSeconds,
-        ...(item.change.mode === "substitute" ? { targetAssistedLoadKg: null } : {}),
-      })
-      // The day is named as well as the row. The row id came from the locked
-      // owned cycle, so this cannot narrow the write today; it means the
-      // statement is still safe read on its own tomorrow.
-      .where(
-        and(
-          eq(plannedExercises.id, item.row.id),
-          eq(plannedExercises.workoutDayId, item.row.workoutDayId),
-        ),
-      );
+    if (item.op === "update")
+      await tx
+        .update(plannedExercises)
+        .set({
+          exerciseId: item.write.exerciseId,
+          sets: item.write.sets,
+          repMin: item.write.repMin,
+          repMax: item.write.repMax,
+          targetLoadKg: item.write.targetLoadKg,
+          targetLoadSource: item.write.targetLoadSource,
+          targetDurationSeconds: item.write.targetDurationSeconds,
+          restSeconds: item.write.restSeconds,
+          ...(item.change.mode === "substitute" ? { targetAssistedLoadKg: null } : {}),
+        })
+        // The day is named as well as the row. The row id came from the locked
+        // owned cycle, so this cannot narrow the write today; it means the
+        // statement is still safe read on its own tomorrow.
+        .where(
+          and(
+            eq(plannedExercises.id, item.row.id),
+            eq(plannedExercises.workoutDayId, item.row.workoutDayId),
+          ),
+        );
+    else if (item.op === "delete")
+      await tx
+        .delete(plannedExercises)
+        .where(
+          and(
+            eq(plannedExercises.id, item.row.id),
+            eq(plannedExercises.workoutDayId, item.row.workoutDayId),
+          ),
+        );
+    else
+      await tx.insert(plannedExercises).values({
+        id: item.insert.id,
+        workoutDayId: item.insert.dayId,
+        exerciseId: item.insert.exerciseId,
+        position: item.insert.position,
+        sets: item.insert.sets,
+        repMin: item.insert.repMin,
+        repMax: item.insert.repMax,
+        targetLoadKg: item.insert.targetLoadKg,
+        targetLoadSource: item.insert.targetLoadSource,
+        targetRir: item.insert.targetRir,
+        targetDurationSeconds: item.insert.targetDurationSeconds,
+        restSeconds: item.insert.restSeconds,
+        progressionStrategy: item.insert.progressionStrategy,
+        sourceType: "established",
+      });
   }
+  await renumberTouchedDays(tx, inputs, items.order, items.minutes);
   await advanceCycleRevision(tx, userId, recorded.cycleId);
   await markDecided(tx, userId, recorded.draftId, "approved");
 
@@ -936,6 +1799,36 @@ export async function applyEditWithin(
   return { ok: true, result };
 }
 
-function fail(reason: EditFailure): EditDraftOutcome {
-  return { ok: false, reason, message: EDIT_MESSAGES[reason] };
+/**
+ * Gives every row of a day a coach edit touched the position it now holds, so
+ * positions run 0, 1, 2 whatever was added or removed around them, and the
+ * day's estimate matches what it now holds. Run after the inserts and deletes.
+ */
+async function renumberTouchedDays(
+  tx: TransactionRunner,
+  inputs: EditInputs,
+  order: ReadonlyMap<number, string[]>,
+  minutes: ReadonlyMap<number, number>,
+): Promise<void> {
+  for (const [dayOffset, ids] of order) {
+    const day = inputs.context.days.find((entry) => entry.dayOffset === dayOffset);
+    if (!day) continue;
+    for (const [position, id] of ids.entries())
+      await tx
+        .update(plannedExercises)
+        .set({ position })
+        .where(
+          and(eq(plannedExercises.id, id), eq(plannedExercises.workoutDayId, day.id)),
+        );
+    const estimate = minutes.get(dayOffset);
+    if (estimate !== undefined)
+      await tx
+        .update(workoutDays)
+        .set({ estimatedMinutes: Math.min(estimate, 600) })
+        .where(eq(workoutDays.id, day.id));
+  }
+}
+
+function fail(reason: EditFailure, message?: string): EditDraftOutcome {
+  return { ok: false, reason, message: message ?? EDIT_MESSAGES[reason] };
 }

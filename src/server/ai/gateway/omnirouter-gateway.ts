@@ -532,7 +532,9 @@ function hashCoachInput(input: CoachReplyInput): string {
           ? offer.optionId
           : offer.kind === "substitute"
             ? `${offer.kind}:${offer.plannedExerciseId}`
-            : `${offer.kind}:${String(offer.available)}`,
+            : offer.kind === "day_edits"
+              ? `${offer.kind}:${String(offer.rows.length)}:${String(offer.addDays.length)}`
+              : `${offer.kind}:${String(offer.available)}`,
       ),
       conversation: sha256(
         JSON.stringify(input.history.map((turn) => [turn.role, turn.text])),

@@ -8,8 +8,10 @@ import {
   type CoachSend,
 } from "@/lib/coach/contracts";
 import { coachInputByteBudget, fitHistoryToBudget } from "@/lib/coach/input-budget";
+import { numbersWithinLimits } from "@/domain/planning/coach-edit-bounds";
 import { limitToEditWindow } from "@/lib/coach/plan-window";
 import { withCoachDefaults } from "@/lib/coach/preferences";
+import type { EnvelopeItem } from "@/lib/cycles/edit-proposal";
 import type { PlanChangeRequest } from "@/lib/cycles/plan-controls";
 import { EXTEND_WEEKS } from "@/domain/planning/extend-cycle";
 import { dayNameKey } from "@/domain/planning/start-with-day";
@@ -25,6 +27,10 @@ import type {
   CoachTurn,
 } from "@/server/ai/gateway/types";
 import { coachInputBytes } from "@/server/ai/prompts/coach-v1";
+import {
+  coachEditItemsOf,
+  MAX_COACH_NOTE_LENGTH,
+} from "@/server/ai/schemas/coach-response";
 import { env } from "@/server/env";
 import {
   beginCoachTurn,
@@ -44,7 +50,9 @@ import { findPreferences } from "@/server/repositories/profile";
 import { assembleCoachContext } from "@/server/services/coach-context";
 import {
   computeEditOffers,
+  draftCarriesCoachEdits,
   draftEditProposal,
+  type DayEditOffers,
   type PlanEditPreview,
 } from "@/server/services/coach-plan-proposal";
 import {
@@ -312,6 +320,7 @@ export async function sendCoachMessage(
     }
 
     let recorded: RecordedProposal | null = null;
+    let refusalNote: string | null = null;
     if (accepted.offer !== null && assembled.cycle !== null && result.data.proposal) {
       try {
         recorded = await recordProposal(
@@ -323,14 +332,16 @@ export async function sendCoachMessage(
           now(),
         );
       } catch (error) {
-        if (!(error instanceof CoachRepositoryError)) throw error;
-        // The plan moved under the conversation; the reply stands, the proposal does not.
+        if (error instanceof EditRefusal) refusalNote = error.message;
+        else if (!(error instanceof CoachRepositoryError)) throw error;
+        // The plan moved under the conversation, or an edit went past what the
+        // coach may set; the reply stands, the proposal does not.
         recorded = null;
       }
     }
 
     const completed = await completeCoachTurn(userId, threadId, requestId, {
-      text: assistantText(result.data, recorded !== null),
+      text: assistantText(result.data, recorded !== null, refusalNote),
       ...(isUuid(result.runId) ? { aiRunId: result.runId } : {}),
       ...(recorded ? { proposalId: recorded.id } : {}),
     });
@@ -552,6 +563,10 @@ async function offersFor(
     assembled.context.today,
   );
 
+  const dayEdits = capabilities.has("coach_day_edits")
+    ? dayEditOffer(edits?.dayEdits ?? null, window.offers)
+    : null;
+
   return {
     offers: [
       rest.ok
@@ -577,11 +592,39 @@ async function offersFor(
       ...(swap === null || !canReschedule ? [] : [rescheduleOffer(swap)]),
       // Edit offers carry their whole bundle in the option id; the draft records them.
       ...window.offers.map((offer) => ({ offer, preview: null })),
+      ...(dayEdits === null ? [] : [{ offer: dayEdits, preview: null }]),
     ],
     // A row the engine cannot raise yet is not an offer, but the reason is the
     // answer to "why can't I go up?", and only the server knows it.
     limits: window.limits,
   };
+}
+
+/**
+ * The direct edits Kai may propose, as one offer.
+ *
+ * An exercise may be added only from the candidates the substitute offers
+ * already list, so the pool is written once in the prompt and a proposal that
+ * names an exercise outside it is forged. With no such candidates there is
+ * nothing to add, and the days are not offered either.
+ */
+function dayEditOffer(
+  dayEdits: DayEditOffers | null,
+  windowed: readonly CoachActionOffer[],
+): Extract<CoachActionOffer, { kind: "day_edits" }> | null {
+  if (dayEdits === null) return null;
+  const addExerciseIds = [
+    ...new Set(
+      windowed.flatMap((offer) =>
+        offer.kind === "substitute"
+          ? offer.candidates.map((candidate) => candidate.exerciseId)
+          : [],
+      ),
+    ),
+  ];
+  const addDays = addExerciseIds.length > 0 ? dayEdits.addDays : [];
+  if (dayEdits.rows.length === 0 && addDays.length === 0) return null;
+  return { kind: "day_edits", rows: dayEdits.rows, addDays, addExerciseIds };
 }
 
 /**
@@ -867,6 +910,8 @@ function acceptProposal(
           offer.plannedExerciseId === proposal.plannedExerciseId &&
           offer.candidates.some((c) => c.exerciseId === proposal.replacementExerciseId)
         );
+      case "edit_days":
+        return offer.kind === "day_edits" && dayEditVerdict(proposal, offer) === "ok";
       case "swap_days": {
         if (offer.kind !== "swap_days" || !offer.available) return false;
         // Both dates must be ones this turn offered, and they must be two.
@@ -912,6 +957,12 @@ function acceptProposal(
       return { ok: true, offer: null };
     return { ok: false };
   }
+  if (proposal.kind === "edit_days") {
+    const offered = offers.find(({ offer }) => offer.kind === "day_edits")?.offer;
+    if (offered?.kind === "day_edits" && dayEditVerdict(proposal, offered) !== "forged")
+      return { ok: true, offer: null };
+    return { ok: false };
+  }
   if (
     (proposal.kind === "end_plan" ||
       proposal.kind === "rewrite_days" ||
@@ -920,6 +971,44 @@ function acceptProposal(
   )
     return { ok: true, offer: null };
   return { ok: false };
+}
+
+/**
+ * Whether a list of day edits names only what this turn offered.
+ *
+ * A row or day the offer never listed, an exercise outside the add pool, or any
+ * edit for a client that was shown none, is forged. An edit the offer did list
+ * but does not allow (a weight edit past the target window, a number outside
+ * the limits, a list that is not a well-formed edit) is a refusal: the proposal
+ * is dropped and the reply stays. The limits that need the plan itself (volume,
+ * minutes, the weight band) are judged against the plan the server reads when
+ * the edit is drafted.
+ */
+function dayEditVerdict(
+  proposal: Extract<CoachProposal, { kind: "edit_days" }>,
+  offer: Extract<CoachActionOffer, { kind: "day_edits" }>,
+): "ok" | "unavailable" | "forged" {
+  const items = coachEditItemsOf(proposal.items);
+  const rows = new Map(offer.rows.map((row) => [row.plannedExerciseId, row]));
+  let verdict: "ok" | "unavailable" = items === null ? "unavailable" : "ok";
+
+  for (const item of items ?? []) {
+    if (item.mode === "add_exercise") {
+      if (
+        !offer.addDays.includes(item.dayOffset) ||
+        !offer.addExerciseIds.includes(item.exerciseId)
+      )
+        return "forged";
+    } else {
+      const row = rows.get(item.plannedExerciseId);
+      if (row === undefined) return "forged";
+      if (item.mode === "remove_exercise" ? !row.remove : !row.targets)
+        verdict = "unavailable";
+    }
+    if (item.mode !== "remove_exercise" && numbersWithinLimits(item) !== null)
+      verdict = "unavailable";
+  }
+  return verdict;
 }
 
 /**
@@ -979,6 +1068,12 @@ function canonicalStartWith(
   );
 }
 
+/**
+ * A direct edit the plan's limits refuse, with the reason the server wrote. The
+ * proposal is dropped and the reason is appended to the reply.
+ */
+class EditRefusal extends Error {}
+
 type RecordedProposal = {
   id: string;
   request: PlanChangeRequest;
@@ -1002,15 +1097,24 @@ async function recordProposal(
   const cycleId = cycle.id;
   if (
     proposal.kind === "apply_target_option" ||
-    proposal.kind === "substitute_exercise"
+    proposal.kind === "substitute_exercise" ||
+    proposal.kind === "edit_days"
   ) {
-    if (accepted.offer.kind !== "target_option" && accepted.offer.kind !== "substitute")
-      throw new CoachRepositoryError("conflict");
-    const drafted = await draftEditProposal(userId, cycleId, {
-      expectedRevision: cycle.revision,
-      source: "coach",
-      reason,
-      items: [
+    let items: EnvelopeItem[];
+    if (proposal.kind === "edit_days") {
+      if (accepted.offer.kind !== "day_edits")
+        throw new CoachRepositoryError("conflict");
+      // Well-formed by the time it is accepted; a list that is not is a refusal.
+      const edits = coachEditItemsOf(proposal.items);
+      if (edits === null) throw new CoachRepositoryError("conflict");
+      items = edits;
+    } else {
+      if (
+        accepted.offer.kind !== "target_option" &&
+        accepted.offer.kind !== "substitute"
+      )
+        throw new CoachRepositoryError("conflict");
+      items = [
         proposal.kind === "apply_target_option"
           ? {
               mode: "permission",
@@ -1022,9 +1126,18 @@ async function recordProposal(
               plannedExerciseId: proposal.plannedExerciseId,
               replacementExerciseId: proposal.replacementExerciseId,
             },
-      ],
+      ];
+    }
+    const drafted = await draftEditProposal(userId, cycleId, {
+      expectedRevision: cycle.revision,
+      source: "coach",
+      reason,
+      items,
     });
-    if (!drafted.ok) throw new CoachRepositoryError("conflict");
+    if (!drafted.ok) {
+      if (drafted.reason === "out_of_bounds") throw new EditRefusal(drafted.message);
+      throw new CoachRepositoryError("conflict");
+    }
     return {
       id: drafted.proposalId,
       request: {
@@ -1222,6 +1335,14 @@ async function recordedProposalView(
   const recorded = await findPlanChangeRequestById(userId, proposalId);
   if (!recorded) return null;
   if (!clientCanShow(recorded.kind, capabilities)) return null;
+  // A direct day edit is withheld from a client that cannot show one.
+  if (
+    recorded.kind === "edit" &&
+    !capabilities.has("coach_day_edits") &&
+    recorded.draftId !== null &&
+    (await draftCarriesCoachEdits(userId, recorded.draftId))
+  )
+    return null;
   // A reset that names its start day is withheld from a client that cannot
   // show the day, as a kind it cannot display is.
   if (
@@ -1252,10 +1373,17 @@ async function recordedProposalView(
 
 // --- text -------------------------------------------------------------------
 
-function assistantText(reply: CoachReply, proposalRecorded: boolean): string {
+function assistantText(
+  reply: CoachReply,
+  proposalRecorded: boolean,
+  refusalNote: string | null,
+): string {
   const parts = [reply.reply];
   if (proposalRecorded && reply.proposalReason) parts.push(reply.proposalReason);
   if (reply.unsupportedRequest) parts.push(reply.unsupportedRequest);
+  // The server's own words for why an edit was not drafted, so the boundary is
+  // said rather than a change quietly not appearing.
+  if (refusalNote) parts.push(refusalNote.slice(0, MAX_COACH_NOTE_LENGTH));
   return parts.join("\n\n");
 }
 

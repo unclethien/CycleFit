@@ -1,3 +1,4 @@
+import { COACH_EDIT_LIMITS } from "@/domain/planning/coach-edit-bounds";
 import { COACH_OUTPUT_TOKEN_CAP } from "@/lib/coach/contracts";
 import { COACH_BYTES_PER_TOKEN, serializedBytes } from "@/lib/coach/input-budget";
 import { splitCoachDays } from "@/lib/coach/plan-window";
@@ -32,7 +33,11 @@ import type {
  *
  * Version twelve adds extending the plan by whole weeks, one or two, from the
  * counts the offer lists with the day the plan would then end on; its legend
- * line is written only when the offer is present. A plan can now run 28 days,
+ * line is written only when the offer is present. It also lets the coach edit
+ * days directly (add an exercise, remove one, set sets, reps and weight), to a
+ * client that can show those edits: each row says what it takes and the weight
+ * range it may be set to, the legend states the limits once, and rule 5 now
+ * allows writing those numbers through that one action and no other. A plan can now run 28 days,
  * so the plan block shows the first fourteen days it holds in full and names
  * every later day on one line, which carries no ids and is never offered
  * anything.
@@ -111,8 +116,8 @@ function systemMessage(preferences: CoachPreferences): string {
     "2. No logs means no logs. The history block is the complete record this app has. Never state, imply or estimate a completed workout, a lift, a strength level or progress that is not in it. If there is nothing, say there is nothing yet.",
     "3. The plan block is the user's actual current plan: today and the days left in it; earlier days are in the history block, as what was logged. The next two weeks are in full; a day further out is one line in later, with its date, name and exercise count only. Explain what is there; do not describe exercises, days or targets that are not in it.",
     "4. You may propose exactly one action per reply, and only from the offered actions, by their exact ids and only when marked available. You cannot change a plan yourself; a proposal is reviewed and approved by the user in the app before anything happens. Never say a change has been made.",
-    "5. Never choose numbers. Target changes exist only as offered options the app computed from the log; you may pick an option id, never write a weight, rep or set count as a change. If the user names an exact target they want, tell them the app will show it for confirmation and set no proposal for it.",
-    "6. Anything the user asks for that no offered action covers — changing weekly frequency, moving a day outside this plan's dates, repeating a change every week, editing a workout already started or more than a week away, adding equipment — goes in unsupportedRequest with one sentence on what is possible instead (often: reset and plan again). Do not pretend to do it. Exchanging two exact dates inside this plan IS offered when the swap action is listed below, including a pair with one date in each plan week; that is a one-time swap of those two dates and never a recurring change. Rearranging the days still ahead IS offered when the reschedule action is listed, as a one-time change, never a recurring one.",
+    "5. Target changes are offered options the app computed from the log; pick an option id. The one exception is edit_days, when the offered actions list it: you write sets, reps and weight there, inside the limits its legend states, and the app checks every number. Otherwise never write a weight, rep or set count as a change. If the user names an exact target and no edit_days is offered, tell them the app will show it for confirmation and set no proposal for it.",
+    "6. Anything the user asks for that no offered action covers — changing weekly frequency, moving a day outside this plan's dates, repeating a change every week, editing a workout already started or more than a week away (other than what a listed edit_days offers for the days it names), adding equipment — goes in unsupportedRequest with one sentence on what is possible instead (often: reset and plan again). Do not pretend to do it. Exchanging two exact dates inside this plan IS offered when the swap action is listed below, including a pair with one date in each plan week; that is a one-time swap of those two dates and never a recurring change. Rearranging the days still ahead IS offered when the reschedule action is listed, as a one-time change, never a recurring one.",
     '7. A statement about preferences ("I want to train four days") is information, not a setting. Do not treat it as saved.',
     "8. You have no reviewed training knowledge base and no citations. Give general, widely agreed guidance in plain words and say when something is general rather than specific to this user's data. Never cite a source.",
     "9. Write plain text. No markdown, no links, no HTML.",
@@ -297,6 +302,10 @@ type OfferRow = {
   s?: string;
   /** Key into `text`: the server's reason this row has no numeric option. */
   w?: string;
+  /** What a direct edit may do to the row: t reps and weight, s sets, x removal. */
+  e?: string;
+  /** The weight range a direct edit may set, in the user's unit. */
+  l?: [number, number];
 };
 
 type TargetMode = Extract<CoachActionOffer, { kind: "target_option" }>["mode"];
@@ -350,6 +359,8 @@ type OfferedActions = {
   resetStartWith?: string[];
   /** The whole weeks an extension may add, each with the day the plan then ends on. */
   extend?: { weeks: number; endsOn: string }[];
+  /** The day offsets an exercise may be added to, when direct edits are offered. */
+  add?: number[];
   rows: OfferRow[];
   swap?: SwapOffer;
   reschedule?: RescheduleOffer;
@@ -472,6 +483,7 @@ function offeredActions(
   let resetStarts: string[] | undefined;
   let resetStartWith: string[] | undefined;
   let extend: { weeks: number; endsOn: string }[] | undefined;
+  let add: number[] | undefined;
 
   /*
    * Keyed by everything the row states, not by the id alone: two entries that
@@ -537,6 +549,14 @@ function offeredActions(
         (row.t ??= []).push([offer.optionId, offer.mode, text.keyFor(offer.summary)]);
         break;
       }
+      case "day_edits":
+        for (const entry of offer.rows) {
+          const row = rowFor(entry);
+          row.e = `${entry.targets ? "t" : ""}${entry.sets ? "s" : ""}${entry.remove ? "x" : ""}`;
+          if (entry.load) row.l = [entry.load.min, entry.load.max];
+        }
+        if (offer.addDays.length > 0) add = offer.addDays;
+        break;
       case "swap_days":
         swap = {
           available: offer.available,
@@ -578,6 +598,7 @@ function offeredActions(
     ...(resetStarts === undefined ? {} : { resetStarts }),
     ...(resetStartWith === undefined ? {} : { resetStartWith }),
     ...(extend === undefined ? {} : { extend }),
+    ...(add === undefined ? {} : { add }),
     rows: [...rows.values()],
     ...(swap === undefined ? {} : { swap }),
     ...(reschedule === undefined
@@ -609,6 +630,7 @@ function offerLegend(
   controlKinds: ReadonlySet<string>,
   hasResetStarts: boolean,
   hasResetStartWith: boolean,
+  editUnit: string | null,
 ): string[] {
   return [
     "Offered actions, as one object. Propose only these, by their exact ids, and only when available:",
@@ -639,6 +661,11 @@ function offerLegend(
           "extend_plan adds whole weeks to the end of this plan, each a copy of the plan's own week before it, up to 28 days in all; days already trained stay as they are. extend lists the weeks you may propose with the day the plan then ends on: put one of those weeks in the proposal, and say that end date. When the user asks for a week more, propose 1; for two, 2; if they name another count or a number of days, say only whole weeks from extend are possible and propose nothing. When it is unavailable, explain why. For a plan that cannot grow or no longer fits the profile, suggest a fresh plan.",
         ]
       : []),
+    ...(editUnit === null
+      ? []
+      : [
+          `edit_days changes days still ahead directly. Propose kind edit_days with items, at most 8, each one of: {mode coach_targets, plannedExerciseId, sets, repMin, repMax, targetLoad} with null for whatever stays; {mode add_exercise, dayOffset, exerciseId, sets, repMin, repMax, targetLoad}; {mode remove_exercise, plannedExerciseId}. A row's e says what it takes: t reps and weight, s sets, x removal; l is the [low, high] weight in ${editUnit} it may be set to, and a row without l has no weight to set. Leave targetLoad null on add_exercise. add lists the day offsets an exercise may be added to, and an added exerciseId may be any candidate in pools. Limits, checked by the app: ${String(COACH_EDIT_LIMITS.sets.min)}-${String(COACH_EDIT_LIMITS.sets.max)} sets and ${String(COACH_EDIT_LIMITS.reps.min)}-${String(COACH_EDIT_LIMITS.reps.max)} reps per exercise, at most ${String(COACH_EDIT_LIMITS.setsPerDay)} sets a day and ${String(COACH_EDIT_LIMITS.setsPerMusclePerWeek)} per muscle a week, a day keeps one exercise, a timed exercise has no reps. Never choose a weight outside l. A request beyond the limits is dropped, so say what is possible instead. The user approves before anything changes.`,
+        ]),
     `rows: one per planned exercise — p is its plannedExerciseId, d its day offset, n a key into the exercise-names block, t its target options, s its substitute pool${hasLimits ? ", w why it has no target option" : ""}.`,
     "t: [optionId, mode, text key for what it sets]. Propose one with kind apply_target_option and that optionId. Mode keep leaves the targets as they are; prescribed applies the app's computed next targets. The third field is a key in text, holding the app's own description of that option — read it as this option's description, not a number for you to alter or restate as your own.",
     "s: the key in pools of the exercises that row may be replaced by; pools maps that key to [exerciseId, name key] entries. Propose one with kind substitute_exercise naming that row's own p and that exerciseId. Rows offered an identical list share one pool entry to save space, and sharing means nothing more: a candidate is offered only to a row whose s names its pool, and to no other row. An exerciseId from another pool, or an exercise named anywhere else in this prompt, is not offered here.",
@@ -691,6 +718,7 @@ function offerSection(input: CoachReplyInput): string[] {
   if (
     actions.controls.length === 0 &&
     actions.rows.length === 0 &&
+    actions.add === undefined &&
     actions.swap === undefined &&
     actions.reschedule === undefined
   )
@@ -704,6 +732,9 @@ function offerSection(input: CoachReplyInput): string[] {
       new Set(actions.controls.map(([kind]) => kind)),
       actions.resetStarts !== undefined,
       actions.resetStartWith !== undefined,
+      input.offers.some((offer) => offer.kind === "day_edits")
+        ? input.context.unit
+        : null,
     ),
     compact(actions),
     "",

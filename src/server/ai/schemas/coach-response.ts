@@ -6,6 +6,7 @@ import {
   SCHEDULE_WISH_MAX_LENGTH,
   scheduleWishSchema,
 } from "@/lib/cycles/plan-controls";
+import { coachEditItemSchema, type CoachEditItem } from "@/lib/cycles/edit-proposal";
 import { MAX_DAY_NAME_LENGTH, STORED_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
 
 import { strictJsonSchemaOf, type JsonSchemaNode } from "./strict-json-schema";
@@ -101,6 +102,41 @@ const modelWishSchema = z
   .preprocess(fitModelWish, scheduleWishSchema.nullable())
   .optional();
 
+/** The most direct edits one proposal can carry; the reply says the rest in words. */
+export const MAX_COACH_DAY_EDIT_ITEMS = 8;
+
+/**
+ * One direct day edit as the model writes it: every field required and nullable,
+ * a null meaning "leave it". The wide bounds are the plan's own; whether a number
+ * is inside what the coach may set is the server's question, answered against the
+ * live plan, so a request one set too long is dropped with the reply kept rather
+ * than failing the turn.
+ */
+const modelDayEditItemSchema = z.discriminatedUnion("mode", [
+  z.strictObject({
+    mode: z.literal("coach_targets"),
+    plannedExerciseId: z.uuid(),
+    sets: z.int().nullable(),
+    repMin: z.int().nullable(),
+    repMax: z.int().nullable(),
+    targetLoad: z.number().nullable(),
+  }),
+  z.strictObject({
+    mode: z.literal("add_exercise"),
+    /** Days after the plan's first day, one of the day-edit offer's `add` days. */
+    dayOffset: z.int(),
+    exerciseId: z.uuid(),
+    sets: z.int(),
+    repMin: z.int().nullable(),
+    repMax: z.int().nullable(),
+    targetLoad: z.number().nullable(),
+  }),
+  z.strictObject({
+    mode: z.literal("remove_exercise"),
+    plannedExerciseId: z.uuid(),
+  }),
+]);
+
 export const coachProposalSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("rest_today") }),
   z.strictObject({
@@ -174,6 +210,11 @@ export const coachProposalSchema = z.discriminatedUnion("kind", [
     firstDate: z.iso.date(),
     secondDate: z.iso.date(),
   }),
+  z.strictObject({
+    kind: z.literal("edit_days"),
+    /** Add, remove or retarget exercises on days the day-edit offer lists. */
+    items: z.array(modelDayEditItemSchema).min(1).max(MAX_COACH_DAY_EDIT_ITEMS),
+  }),
   z
     .strictObject({
       kind: z.literal("reschedule_days"),
@@ -238,6 +279,26 @@ export const coachResponseSchema = z.strictObject({
    */
   unsupportedRequest: z.string().trim().max(MAX_COACH_NOTE_LENGTH).nullable(),
 });
+
+/**
+ * The model's day edits as the plan's own edit items: nulls become absent
+ * fields, and an item that is not a well-formed edit (a target edit that names
+ * nothing, a day beyond any plan) refuses the whole list rather than repairing it.
+ */
+export function coachEditItemsOf(
+  items: readonly z.infer<typeof modelDayEditItemSchema>[],
+): CoachEditItem[] | null {
+  const parsed: CoachEditItem[] = [];
+  for (const item of items) {
+    const present = Object.fromEntries(
+      Object.entries(item).filter(([, value]) => value !== null),
+    );
+    const result = coachEditItemSchema.safeParse(present);
+    if (!result.success) return null;
+    parsed.push(result.data);
+  }
+  return parsed;
+}
 
 export type CoachResponse = z.infer<typeof coachResponseSchema>;
 export type CoachProposal = z.infer<typeof coachProposalSchema>;

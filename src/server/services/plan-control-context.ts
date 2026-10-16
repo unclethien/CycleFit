@@ -11,6 +11,8 @@ import {
   workoutDays,
   workoutSessions,
 } from "@/server/db/schema";
+import { readPercentOfMax } from "@/domain/progression/from-cyclefit";
+import { cyclePlanSchema } from "@/lib/cycles/plan-input";
 import { hashPayload } from "@/server/workouts/payload-hash";
 import { localDate, resolveTimeZone } from "@/server/time/zone";
 import { countsAsTrained } from "@/domain/workouts/trained-session";
@@ -215,4 +217,58 @@ export function hasTrainedSession(context: PlanControlContext): boolean {
 /** Whether a workout on the plan is open right now, which no plan control may replace under it. */
 export function hasActiveSession(context: PlanControlContext): boolean {
   return context.sessions.some((session) => session.status === "active");
+}
+
+/** The plan as the stored schema reads it, from rows the context already holds. */
+export function storedPlanOf(context: PlanControlContext) {
+  const byPosition = <T extends { position: number; id: string }>(a: T, b: T) =>
+    a.position - b.position || a.id.localeCompare(b.id);
+  const numeric = (value: string | null) => (value === null ? null : Number(value));
+
+  return cyclePlanSchema.safeParse({
+    startsOn: context.cycle.startsOn,
+    goal: context.cycle.goal,
+    days: context.days.map((day) => ({
+      dayOffset: day.dayOffset,
+      name: day.name,
+      isRest: day.isRest,
+      estimatedMinutes: day.estimatedMinutes,
+      notes: day.notes ?? undefined,
+      groups: context.groups
+        .filter((group) => group.workoutDayId === day.id)
+        .sort(byPosition)
+        .map((group) => ({
+          id: group.id,
+          kind: group.kind,
+          label: group.label,
+          rounds: group.rounds,
+          restSecondsAfter: group.restSecondsAfter,
+        })),
+      exercises: context.planned
+        .filter((row) => row.workoutDayId === day.id)
+        .sort(byPosition)
+        .map((row) => ({
+          id: row.id,
+          exerciseId: row.exerciseId,
+          groupId: row.groupId,
+          sets: row.sets,
+          plannedSets: row.plannedSets,
+          repMin: row.repMin,
+          repMax: row.repMax,
+          targetLoadKg: numeric(row.targetLoadKg),
+          targetLoadSource: row.targetLoadSource,
+          targetAssistedLoadKg: numeric(row.targetAssistedLoadKg),
+          targetRir: row.targetRir,
+          targetRpe: numeric(row.targetRpe),
+          targetDurationSeconds: row.targetDurationSeconds,
+          targetDistanceM: numeric(row.targetDistanceM),
+          restSeconds: row.restSeconds,
+          progressionStrategy: row.progressionStrategy,
+          trainingMaxKg: numeric(row.trainingMaxKg),
+          percentOfMax: readPercentOfMax(row.progressionConfig) ?? null,
+          sourceType: row.sourceType,
+          note: row.note ?? undefined,
+        })),
+    })),
+  });
 }

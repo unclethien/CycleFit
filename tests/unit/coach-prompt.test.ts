@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { COACH_EDIT_LIMITS } from "@/domain/planning/coach-edit-bounds";
 import {
   editPermissionsFor,
   type EditPermissionInput,
@@ -13,6 +14,7 @@ import { COACH_INPUT_BYTE_BUDGET, fitHistoryToBudget } from "@/lib/coach/input-b
 import type {
   CoachActionOffer,
   CoachContextDay,
+  CoachDayEditRow,
   CoachEditLimit,
   CoachHistoryEntry,
   CoachReplyInput,
@@ -54,6 +56,13 @@ function userMessage(input: Parameters<typeof buildCoachMessages>[0]): string {
   if (typeof message.content !== "string") {
     throw new Error("the coach prompt's user message is not text");
   }
+  return message.content;
+}
+
+function systemText(input: Parameters<typeof buildCoachMessages>[0]): string {
+  const message = buildCoachMessages(input).find((entry) => entry.role === "system");
+  if (!message || typeof message.content !== "string")
+    throw new Error("the coach prompt has no system text");
   return message.content;
 }
 
@@ -719,6 +728,8 @@ function denseOffers(
     denseRescheduleOffer(dayCount, weekdays),
   ];
   const limits: CoachEditLimit[] = [];
+  const dayEditRows: CoachDayEditRow[] = [];
+  const addable = new Set<string>();
 
   // Edit offers reach a week ahead in production; a fixture may widen them to
   // the days the coach reads in full, and no further.
@@ -743,8 +754,35 @@ function denseOffers(
         mode: option.mode,
         summary: option.summary,
       });
-    offers.push({ kind: "substitute", ...at, candidates: poolFor(row) });
+    const candidates = poolFor(row);
+    offers.push({ kind: "substitute", ...at, candidates });
+    // Every row at its widest: reps, sets, weight and removal all offered, with a
+    // weight range of the digits a real anchor has.
+    for (const candidate of candidates) addable.add(candidate.exerciseId);
+    dayEditRows.push({
+      ...at,
+      targets: true,
+      sets: true,
+      remove: true,
+      ...(row.hasEvidence
+        ? {
+            load: {
+              min: Number((row.targetLoad * 0.8).toFixed(2)),
+              max: Number((row.targetLoad * 1.2).toFixed(2)),
+            },
+          }
+        : {}),
+    });
   }
+  // The direct edits, offered as the server offers them: every row, every
+  // training day an exercise may be added to, and the substitute pool as the
+  // pool an addition draws from.
+  offers.push({
+    kind: "day_edits",
+    rows: dayEditRows,
+    addDays: denseTrainingDays(rowDays, weekdays),
+    addExerciseIds: [...addable],
+  });
   return { offers, limits };
 }
 
@@ -890,7 +928,10 @@ type ParsedActions = {
     t?: [string, string, string][];
     s?: string;
     w?: string;
+    e?: string;
+    l?: [number, number];
   }[];
+  add?: number[];
   pools?: Record<string, [string, string][]>;
   text?: Record<string, string>;
 };
@@ -998,7 +1039,8 @@ describe("a production-shaped fortnight of offered actions", () => {
         offer.kind === "rewrite_days" ||
         offer.kind === "extend_plan" ||
         offer.kind === "swap_days" ||
-        offer.kind === "reschedule_days"
+        offer.kind === "reschedule_days" ||
+        offer.kind === "day_edits"
       )
         continue;
       const row = actions.rows.find((entry) => entry.p === offer.plannedExerciseId);
@@ -1672,5 +1714,89 @@ describe("the whole-plan controls in the prompt", () => {
     const prompt = withOffers([control("rewrite_days")]);
     expect(prompt).toContain("put that in wish, at most 200 characters");
     expect(prompt).toContain("It is only a request");
+  });
+});
+
+describe("the day-edit offer in the prompt", () => {
+  const withoutDayEdits = (input: CoachReplyInput): CoachReplyInput => ({
+    ...input,
+    offers: input.offers.filter((offer) => offer.kind !== "day_edits"),
+  });
+
+  it("says what each row takes and the weight it may be set to, and where an exercise may go", () => {
+    const input = denseInput({ dayCount: 14 });
+    const actions = offeredActions(userMessage(input));
+    const offer = input.offers.find((entry) => entry.kind === "day_edits");
+
+    expect(offer?.kind).toBe("day_edits");
+    expect(actions.add).toEqual(denseTrainingDays(14));
+    const withEvidence = actions.rows.find((row) => row.l !== undefined);
+    expect(withEvidence?.e).toBe("tsx");
+    expect(withEvidence?.l?.[0]).toBeLessThan(withEvidence?.l?.[1] ?? 0);
+    // Half the rows are waiting on a first set, and have no weight to set.
+    expect(actions.rows.filter((row) => row.l === undefined).length).toBeGreaterThan(0);
+    expect(actions.rows.every((row) => row.e !== undefined)).toBe(true);
+  });
+
+  it("states the limits once, from the constants that enforce them", () => {
+    const system = systemText(denseInput({ dayCount: 14 }));
+    const legend = userMessage(denseInput({ dayCount: 14 }))
+      .split("\n")
+      .find((line) => line.startsWith("edit_days "));
+
+    expect(legend).toBeDefined();
+    expect(legend).toContain(
+      `${String(COACH_EDIT_LIMITS.sets.min)}-${String(COACH_EDIT_LIMITS.sets.max)} sets`,
+    );
+    expect(legend).toContain(
+      `${String(COACH_EDIT_LIMITS.reps.min)}-${String(COACH_EDIT_LIMITS.reps.max)} reps`,
+    );
+    expect(legend).toContain(`${String(COACH_EDIT_LIMITS.setsPerDay)} sets a day`);
+    expect(legend).toContain(
+      `${String(COACH_EDIT_LIMITS.setsPerMusclePerWeek)} per muscle a week`,
+    );
+    expect(legend).toContain("weight in kg");
+    // The rules allow writing numbers through this action and no other.
+    expect(system).toContain("The one exception is edit_days");
+    // An added exercise has no weight range, so the legend says to leave it.
+    expect(legend).toContain("Leave targetLoad null on add_exercise");
+  });
+
+  it("writes nothing about direct edits when none are offered", () => {
+    const input = withoutDayEdits(denseInput({ dayCount: 14 }));
+    const prompt = userMessage(input);
+    const actions = offeredActions(prompt);
+
+    expect(prompt).not.toContain("edit_days changes days");
+    // Without the offer, a far-out edit is still an unsupported request.
+    expect(systemText(input)).toContain("more than a week away");
+    expect(actions.add).toBeUndefined();
+    expect(
+      actions.rows.every((row) => row.e === undefined && row.l === undefined),
+    ).toBe(true);
+  });
+
+  it("costs a fraction of the budget on the plans that fill it most", () => {
+    const nineteen = {
+      dayCount: LONGEST_DENSE_CYCLE,
+      poolFor: variedPool,
+      loadFor: variedLoad,
+    };
+    const fourWeeks = {
+      dayCount: 28,
+      rowDays: 14,
+      poolFor: variedPool,
+      loadFor: variedLoad,
+    };
+
+    for (const options of [nineteen, fourWeeks]) {
+      const input = denseInput({ ...options, history: fullConversation() });
+      const without = withoutDayEdits(input);
+      expect(coachInputBytes(input)).toBeLessThanOrEqual(COACH_INPUT_BYTE_BUDGET);
+      // Every row at its widest, on every day the plan offers, is still small.
+      expect(coachInputBytes(input) - coachInputBytes(without)).toBeLessThan(
+        COACH_INPUT_BYTE_BUDGET * 0.12,
+      );
+    }
   });
 });

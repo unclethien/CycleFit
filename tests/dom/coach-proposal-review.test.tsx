@@ -1475,3 +1475,131 @@ describe("CoachProposalReview for a rewrite", () => {
     ).toBe(true);
   });
 });
+
+describe("CoachProposalReview, the coach's direct edits", () => {
+  const SECOND = "01936b3c-0000-7000-8000-0000000000e2";
+  const THIRD = "01936b3c-0000-7000-8000-0000000000e3";
+  const empty = {
+    exerciseId: EXERCISE,
+    sets: null,
+    repMin: null,
+    repMax: null,
+    targetLoad: null,
+    targetDurationSeconds: null,
+  };
+
+  function directEdits(): KnownCoachProposal {
+    return {
+      ...base,
+      kind: "edit",
+      reason: "You asked for more pulling.",
+      preview: {
+        kind: "edit",
+        cycleId: CYCLE,
+        expectedRevision: 3,
+        contextHash: HASH,
+        unit: "kg",
+        changes: [
+          {
+            plannedExerciseId: PLANNED,
+            dayOffset: 1,
+            date: "2026-09-08",
+            exerciseName: "Face Pull",
+            mode: "add_exercise",
+            before: empty,
+            after: { ...bundle(null), sets: 3, repMin: 12, repMax: 12 },
+            why: null,
+          },
+          {
+            plannedExerciseId: SECOND,
+            dayOffset: 3,
+            date: "2026-09-10",
+            exerciseName: "Shrug",
+            mode: "remove_exercise",
+            before: bundle(40),
+            after: bundle(40),
+            why: null,
+          },
+          {
+            plannedExerciseId: THIRD,
+            dayOffset: 2,
+            date: "2026-09-09",
+            exerciseName: "Bench Press",
+            mode: "coach_targets",
+            before: { ...bundle(80), sets: 3, repMin: 8, repMax: 8 },
+            after: { ...bundle(82.5), sets: 4, repMin: 6, repMax: 6 },
+            why: null,
+          },
+        ],
+        warnings: [],
+      },
+    } as KnownCoachProposal;
+  }
+
+  it("says each edit on one line: what is added, removed and set, and on which day", () => {
+    renderReview(directEdits());
+
+    const lines = screen
+      .getAllByTestId("plan-edit-line")
+      .map((line) => line.textContent);
+    expect(lines).toEqual([
+      "Add Face Pull 3×12 on Tue",
+      "Remove Shrug from Thu",
+      "Bench Press: 4×6 at 82.5 kg (was 3×8 at 80 kg)",
+    ]);
+    const diff = screen.getByTestId("coach-proposal-diff").textContent ?? "";
+    expect(diff).toContain("Added exercise");
+    expect(diff).toContain("Removed exercise");
+    expect(diff).toContain("Coach’s edit");
+  });
+
+  it("says the coach wrote them and the app checked them, and offers Apply changes", () => {
+    renderReview(directEdits());
+
+    expect(screen.getByTestId("coach-proposal-edit-note").textContent).toContain(
+      "checked each one against its limits",
+    );
+    expect(screen.getByTestId("coach-proposal-approve").textContent).toBe(
+      "Apply changes",
+    );
+  });
+
+  it("falls back to the day number when the preview carries no date", () => {
+    const proposal = directEdits();
+    const preview = proposal.preview as { changes: { date?: string }[] };
+    delete preview.changes[0]!.date;
+    renderReview(proposal);
+
+    expect(screen.getAllByTestId("plan-edit-line")[0]?.textContent).toBe(
+      "Add Face Pull 3×12 on day 2",
+    );
+  });
+
+  it("approves exactly the request the server recorded", async () => {
+    const user = renderReview(directEdits());
+
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("coach-proposal-settled").textContent).toContain(
+        "Applied",
+      );
+    });
+    expect(calls.find((call) => call.path === "/apply")?.body).toEqual({
+      requestId: REQUEST,
+      expectedRevision: 3,
+      contextHash: HASH,
+      acknowledgeAvailabilityException: false,
+    });
+  });
+
+  it("keeps the computed-option wording and button for an edit the coach only picked", () => {
+    renderReview(editProposal());
+
+    expect(screen.queryByTestId("coach-proposal-edit-note")).toBeNull();
+    expect(screen.queryByTestId("plan-edit-line")).toBeNull();
+    expect(screen.getByTestId("coach-proposal-approve").textContent).toBe(
+      "Apply this change",
+    );
+  });
+});

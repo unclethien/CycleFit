@@ -91,7 +91,7 @@ describe("coachResponseJsonSchema.proposal", () => {
     // Nullability is the last alternative, not a wrapper around the other
     // variants: `z.discriminatedUnion(...).nullable()` is what produced the
     // nested `oneOf` the provider refused.
-    expect(alternatives).toHaveLength(10);
+    expect(alternatives).toHaveLength(11);
 
     const kinds = alternatives
       .filter((alternative) => alternative["type"] === "object")
@@ -109,8 +109,38 @@ describe("coachResponseJsonSchema.proposal", () => {
       "apply_target_option",
       "substitute_exercise",
       "swap_days",
+      "edit_days",
       "reschedule_days",
     ]);
     expect(alternatives.at(-1)).toEqual({ type: "null" });
+  });
+
+  it("writes the day edits as one flat, strict list of three shapes", () => {
+    const properties = coachResponseJsonSchema["properties"] as JsonSchemaNode;
+    const proposal = properties["proposal"] as JsonSchemaNode;
+    const variant = (proposal["anyOf"] as JsonSchemaNode[]).find(
+      (alternative) =>
+        (
+          ((alternative["properties"] ?? {}) as JsonSchemaNode)["kind"] as
+            JsonSchemaNode | undefined
+        )?.["const"] === "edit_days",
+    ) as JsonSchemaNode;
+    const items = ((variant["properties"] as JsonSchemaNode)["items"] ??
+      {}) as JsonSchemaNode;
+    const shapes = (items["items"] as JsonSchemaNode)["anyOf"] as JsonSchemaNode[];
+
+    expect(items["maxItems"]).toBe(8);
+    expect(
+      shapes.map(
+        (shape) =>
+          (((shape["properties"] as JsonSchemaNode)["mode"] ?? {}) as JsonSchemaNode)[
+            "const"
+          ],
+      ),
+    ).toEqual(["coach_targets", "add_exercise", "remove_exercise"]);
+    for (const shape of shapes) {
+      expect(shape["additionalProperties"]).toBe(false);
+      expect(shape["required"]).toEqual(Object.keys(shape["properties"] as object));
+    }
   });
 });

@@ -337,7 +337,13 @@ whole edit as a `plan_drafts` envelope plus a pending request, re-checks every
 item under the cycle's lock at approval, and spends each evidence key once, so
 the same completed workouts cannot raise the same exercise twice. A person's own
 confirmed values travel as a separate item mode and are never attributed to the
-coach. Drafting endpoint:
+coach. The coach's own direct edits (`coach_targets`, `add_exercise`,
+`remove_exercise`) are further item modes that exist only in a coach-sourced
+envelope: the drafting route and a user-sourced envelope refuse them. They are
+judged by [`coach-edit-bounds.ts`](../src/domain/planning/coach-edit-bounds.ts)
+at drafting and again under the lock, and approval inserts or deletes
+`planned_exercises` rows (renumbering the day's positions) or updates their
+targets. Drafting endpoint:
 [/api/cycles/[cycleId]/changes/edit](../src/app/api/cycles/[cycleId]/changes/edit/route.ts).
 Rewriting the days ahead is the `rewrite` kind (the kind check, widened by
 [migration 0027](../drizzle/0027_rewrite-plan-change-kind.sql), admits `reset`,
@@ -397,7 +403,8 @@ progression_config jsonb (read by the engine: `incrementKg`, `incrementLb`,
 target_load_source text nullable (`seeded_same_day`, `seeded_any_day`, `user`
 or `coach`: where a target load came from when it was not the engine's own
 prescription; null for every row the engine prescribes for. The seeded values
-are written by `seedStartingLoads`, `user` by the coach's `user_explicit` edit and
+are written by `seedStartingLoads`, `coach` by an approved `coach_targets` or
+`add_exercise` weight, `user` by the coach's `user_explicit` edit and
 a generated plan's source is derived from the draft's `startingLoads` only while
 the row still carries the seeded load), training_max_kg
 numeric(6,2) nullable (the reference a percentage-based

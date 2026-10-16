@@ -32,6 +32,7 @@ import {
   type KnownCoachProposal,
 } from "@/lib/coach/coach-client";
 import {
+  hasCoachPlanEdit,
   hasUnknownPlanEditMode,
   approvePlanChange,
   cancelPlanChange,
@@ -463,7 +464,12 @@ function KnownProposalReview({
             />
           ) : null}
 
-          {preview.kind === "edit" ? (
+          {preview.kind === "edit" && hasCoachPlanEdit(preview) ? (
+            <p className="nx-merge-text" data-testid="coach-proposal-edit-note">
+              {coachName} wrote these changes. The app checked each one against its
+              limits and your logged weights, and nothing changes until you apply them.
+            </p>
+          ) : preview.kind === "edit" ? (
             <p className="nx-merge-text">
               Every value here was computed by the app from your own logged sets or
               typed by you. {coachName} could only pick from what the app offered.
@@ -583,7 +589,11 @@ function KnownProposalReview({
                 onClick={() => void approve()}
                 data-testid="coach-proposal-approve"
               >
-                {busy ? "Applying…" : APPROVE_LABELS[proposal.kind]}
+                {busy
+                  ? "Applying…"
+                  : preview.kind === "edit" && hasCoachPlanEdit(preview)
+                    ? "Apply changes"
+                    : APPROVE_LABELS[proposal.kind]}
               </Button>
             )}
             <Button

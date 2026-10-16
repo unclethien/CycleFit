@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  coachEditItemSchema,
   editDraftRequestSchema,
   editProposalSchema,
   explicitTargetsSchema,
@@ -187,5 +188,79 @@ describe("editDraftRequestSchema", () => {
         source: "coach",
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("the coach's direct edits", () => {
+  const targets = { mode: "coach_targets", plannedExerciseId: PLANNED_A, sets: 4 };
+  const add = {
+    mode: "add_exercise",
+    dayOffset: 3,
+    exerciseId: REPLACEMENT,
+    sets: 3,
+    repMin: 10,
+    repMax: 12,
+  };
+  const remove = { mode: "remove_exercise", plannedExerciseId: PLANNED_B };
+
+  it("are accepted from a coach envelope", () => {
+    expect(
+      editProposalSchema.safeParse(
+        envelope({ source: "coach", items: [targets, add, remove] }),
+      ).success,
+    ).toBe(true);
+  });
+
+  it("are refused from a person's envelope, wherever they sit in it", () => {
+    for (const item of [targets, add, remove])
+      expect(
+        editProposalSchema.safeParse(envelope({ source: "user", items: [item] }))
+          .success,
+      ).toBe(false);
+    expect(
+      editProposalSchema.safeParse(
+        envelope({ source: "user", items: [permissionItem, remove] }),
+      ).success,
+    ).toBe(false);
+  });
+
+  it("are not part of what a person's request is read with", () => {
+    for (const item of [targets, add, remove])
+      expect(
+        editDraftRequestSchema.safeParse({
+          expectedRevision: 2,
+          requestId: "0198f000-0000-7000-8000-0000000000aa",
+          items: [item],
+        }).success,
+      ).toBe(false);
+  });
+
+  it("name a row once, though a day may take several additions", () => {
+    expect(
+      editProposalSchema.safeParse(
+        envelope({ source: "coach", items: [targets, { ...targets, sets: 5 }] }),
+      ).success,
+    ).toBe(false);
+    expect(
+      editProposalSchema.safeParse(
+        envelope({ source: "coach", items: [add, { ...add, dayOffset: 4 }, add] }),
+      ).success,
+    ).toBe(true);
+  });
+
+  it("refuse a target edit that names nothing, and any field the mode does not carry", () => {
+    expect(
+      coachEditItemSchema.safeParse({
+        mode: "coach_targets",
+        plannedExerciseId: PLANNED_A,
+      }).success,
+    ).toBe(false);
+    expect(coachEditItemSchema.safeParse({ ...remove, sets: 3 }).success).toBe(false);
+    expect(coachEditItemSchema.safeParse({ ...add, confirmed: true }).success).toBe(
+      false,
+    );
+    expect(coachEditItemSchema.safeParse({ ...add, dayOffset: 28 }).success).toBe(
+      false,
+    );
   });
 });

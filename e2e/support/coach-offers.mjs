@@ -118,3 +118,64 @@ function offeredActions(prompt) {
   }
   return offers;
 }
+
+/**
+ * An exercise a day-edit offer lets the coach add, and the day it may go on.
+ *
+ * The first day in `add` that has a candidate, and for it the first candidate
+ * the day does not already hold: a candidate named by a row on that day is
+ * skipped, and so is any pool that belongs to a row the offer does not let the
+ * coach change sets and reps on (a timed, grouped or written-sets row), because
+ * what substitutes for a row like that may not take reps. The name is what the
+ * candidate's key resolves to in the exercise-names block. Throws when the
+ * prompt offers no addition, so a client that never claimed the capability
+ * fails on the stub instead of waiting for a card.
+ */
+export function offeredAddition(prompt) {
+  const actions = offeredActions(prompt);
+  const days = Array.isArray(actions.add) ? actions.add : [];
+  if (days.length === 0 || days.some((day) => typeof day !== "number"))
+    throw new Error("coach offers: the prompt offered no day to add an exercise to");
+
+  const names = untrustedBlock(prompt, "exercise-names");
+  if (names === null || typeof names !== "object")
+    throw new Error("coach offers: the prompt has no exercise-names block");
+  const rows = Array.isArray(actions.rows) ? actions.rows : [];
+  const pools = actions.pools ?? {};
+
+  for (const dayOffset of days) {
+    const held = new Set(
+      rows.filter((row) => row.d === dayOffset).map((row) => names[row.n]),
+    );
+    for (const row of rows) {
+      if (typeof row.e !== "string" || !row.e.includes("s") || !row.e.includes("t"))
+        continue;
+      const pool = pools[row.s];
+      if (!Array.isArray(pool)) continue;
+      for (const candidate of pool) {
+        const name = Array.isArray(candidate) ? names[candidate[1]] : undefined;
+        if (
+          typeof candidate[0] === "string" &&
+          typeof name === "string" &&
+          !held.has(name)
+        )
+          return { dayOffset, exerciseId: candidate[0], name };
+      }
+    }
+  }
+  throw new Error("coach offers: the prompt offered no exercise to add");
+}
+
+/** The JSON inside one fenced `user-data` block of the prompt, or null. */
+function untrustedBlock(prompt, label) {
+  const open = `<user-data label="${label}">`;
+  const start = prompt.indexOf(open);
+  if (start === -1) return null;
+  const end = prompt.indexOf("</user-data>", start);
+  if (end === -1) return null;
+  try {
+    return JSON.parse(prompt.slice(start + open.length, end));
+  } catch {
+    return null;
+  }
+}

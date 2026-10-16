@@ -7,7 +7,6 @@ import {
   previewExtend,
   type ExtendWeeks,
 } from "@/domain/planning/extend-cycle";
-import { readPercentOfMax } from "@/domain/progression/from-cyclefit";
 import { dayCountOf } from "@/lib/cycles/cycle-length";
 import {
   cyclePlanSchema,
@@ -29,7 +28,10 @@ import {
   recheckWithinLock,
   type RecordedPlanChange,
 } from "@/server/services/plan-change-approval";
-import type { PlanControlContext } from "@/server/services/plan-control-context";
+import {
+  storedPlanOf,
+  type PlanControlContext,
+} from "@/server/services/plan-control-context";
 import { loadPlanningContext } from "@/server/services/planning-context";
 import {
   seedStartingLoads,
@@ -86,60 +88,6 @@ type Extension = {
   gates: Awaited<ReturnType<typeof withPlannedInspirationCandidates>>;
   unitSystem: UnitSystem;
 };
-
-/** The plan as the stored schema reads it, from rows the context already holds. */
-function storedPlanOf(context: PlanControlContext) {
-  const byPosition = <T extends { position: number; id: string }>(a: T, b: T) =>
-    a.position - b.position || a.id.localeCompare(b.id);
-  const numeric = (value: string | null) => (value === null ? null : Number(value));
-
-  return cyclePlanSchema.safeParse({
-    startsOn: context.cycle.startsOn,
-    goal: context.cycle.goal,
-    days: context.days.map((day) => ({
-      dayOffset: day.dayOffset,
-      name: day.name,
-      isRest: day.isRest,
-      estimatedMinutes: day.estimatedMinutes,
-      notes: day.notes ?? undefined,
-      groups: context.groups
-        .filter((group) => group.workoutDayId === day.id)
-        .sort(byPosition)
-        .map((group) => ({
-          id: group.id,
-          kind: group.kind,
-          label: group.label,
-          rounds: group.rounds,
-          restSecondsAfter: group.restSecondsAfter,
-        })),
-      exercises: context.planned
-        .filter((row) => row.workoutDayId === day.id)
-        .sort(byPosition)
-        .map((row) => ({
-          id: row.id,
-          exerciseId: row.exerciseId,
-          groupId: row.groupId,
-          sets: row.sets,
-          plannedSets: row.plannedSets,
-          repMin: row.repMin,
-          repMax: row.repMax,
-          targetLoadKg: numeric(row.targetLoadKg),
-          targetLoadSource: row.targetLoadSource,
-          targetAssistedLoadKg: numeric(row.targetAssistedLoadKg),
-          targetRir: row.targetRir,
-          targetRpe: numeric(row.targetRpe),
-          targetDurationSeconds: row.targetDurationSeconds,
-          targetDistanceM: numeric(row.targetDistanceM),
-          restSeconds: row.restSeconds,
-          progressionStrategy: row.progressionStrategy,
-          trainingMaxKg: numeric(row.trainingMaxKg),
-          percentOfMax: readPercentOfMax(row.progressionConfig) ?? null,
-          sourceType: row.sourceType,
-          note: row.note ?? undefined,
-        })),
-    })),
-  });
-}
 
 /**
  * The extension for `weeks`, from state read in the caller's transaction, or why

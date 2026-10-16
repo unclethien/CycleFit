@@ -14,6 +14,7 @@ const STATUS: Record<EditFailure, "not_found" | "bad_request" | "conflict"> = {
   not_found: "not_found",
   invalid_edit: "bad_request",
   not_editable: "bad_request",
+  out_of_bounds: "bad_request",
   not_active: "conflict",
   stale_revision: "conflict",
   context_changed: "conflict",

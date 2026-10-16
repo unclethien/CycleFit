@@ -1081,6 +1081,87 @@ test.describe("asking the coach in a browser", () => {
     }
   });
 
+  test("Kai adds an exercise on approval", async ({ page }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "One more lift");
+      await onboard(page);
+      await page.getByTestId("activate-cycle").click();
+      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+
+      const shape = () =>
+        withPool(async (pool) => {
+          const cycle = await pool.query<{ id: string }>(
+            "select id from training_cycles where status = 'active'",
+          );
+          const cycleId = cycle.rows[0]!.id;
+          const rows = await pool.query<{ exercise_id: string }>(
+            `select pe.exercise_id
+               from planned_exercises pe
+               join workout_days wd on wd.id = pe.workout_day_id
+              where wd.cycle_id = $1`,
+            [cycleId],
+          );
+          return {
+            cycleId,
+            exerciseIds: rows.rows.map((row) => row.exercise_id).sort(),
+            count: rows.rows.length,
+          };
+        });
+      // Room under every limit: a generated plan can already sit near the
+      // weekly sets a muscle may hold, which would refuse any addition.
+      await withPool(async (pool) => {
+        await pool.query(
+          `update planned_exercises pe set sets = 2
+             from workout_days wd, training_cycles tc
+            where wd.id = pe.workout_day_id and tc.id = wd.cycle_id
+              and tc.status = 'active' and pe.planned_sets is null and pe.sets > 2`,
+        );
+      });
+      const before = await shape();
+      const activated = (await planState(before.cycleId)).revision;
+
+      await useScenario({
+        kind: "propose_add_exercise",
+        sets: 3,
+        repMin: 10,
+        repMax: 12,
+        reply: "I can add one more exercise to a day coming up.",
+      });
+      await askFromPlan(page, "Add one more exercise to an upcoming day");
+
+      await expect(page.getByTestId("coach-proposal")).toBeVisible({ timeout: 60_000 });
+      // The coach was offered the direct edits, and the limits were stated to it.
+      expect(await lastPrompt()).toContain("edit_days changes days still ahead");
+      // The card says what would be added, in the app's words, and offers the
+      // button for edits the coach wrote.
+      await expect(page.getByTestId("plan-edit-line")).toContainText("Add ");
+      await expect(page.getByTestId("plan-edit-line")).toContainText("3×10–12");
+      await expect(page.getByTestId("coach-proposal-approve")).toHaveText(
+        "Apply changes",
+      );
+      // Intent only: no row exists yet and the revision has not moved.
+      expect(await shape()).toEqual(before);
+      expect(await planState(before.cycleId)).toEqual({
+        revision: activated,
+        requests: [{ status: "pending", kind: "edit" }],
+      });
+
+      await page.getByTestId("coach-proposal-approve").click();
+
+      await expect(page.getByText("Plan updated")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("coach-proposal-review")).toHaveCount(0);
+      const after = await shape();
+      expect(after.count).toBe(before.count + 1);
+      const applied = await planState(before.cycleId);
+      expect(applied.revision).toBe(activated + 1);
+      expect(applied.requests).toEqual([{ status: "applied", kind: "edit" }]);
+    } finally {
+      await useScenario({ kind: "not_json" });
+      await authenticator.dispose();
+    }
+  });
+
   test("says so when the model is down, and the plan still works without it", async ({
     page,
   }) => {

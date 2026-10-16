@@ -31,6 +31,9 @@ const MODE_LABELS: Record<KnownPlanEditMode, string> = {
   permission: "App’s computed option",
   user_explicit: "Your confirmed values",
   substitute: "Exercise swap",
+  coach_targets: "Coach’s edit",
+  add_exercise: "Added exercise",
+  remove_exercise: "Removed exercise",
 };
 
 const MODE_TITLES: Record<KnownPlanEditMode, string> = {
@@ -38,6 +41,10 @@ const MODE_TITLES: Record<KnownPlanEditMode, string> = {
     "Computed by the app from your logged sets. The coach could only pick it.",
   user_explicit: "The exact values you typed and confirmed, not a suggestion.",
   substitute: "A different exercise in the same slot, from the app’s candidates.",
+  coach_targets:
+    "Values the coach wrote, held by the app to its limits and to your logged weights.",
+  add_exercise: "An exercise the coach added from the app’s candidates.",
+  remove_exercise: "An exercise the coach took off the day.",
 };
 
 const UNKNOWN_MODE_TITLE =
@@ -329,8 +336,16 @@ export function EditPreviewDetails({
                 </span>
               )}
             </div>
-            <div className="nx-change-sub">Day {change.dayOffset + 1}</div>
-            <ChangeRows change={change} unit={preview.unit} />
+            {isCoachLineMode(change.mode) ? (
+              <p className="nx-change-line" data-testid="plan-edit-line">
+                {editLine(change, preview.unit)}
+              </p>
+            ) : (
+              <>
+                <div className="nx-change-sub">Day {change.dayOffset + 1}</div>
+                <ChangeRows change={change} unit={preview.unit} />
+              </>
+            )}
             {change.why && change.why.length > 0 ? (
               <p className="nx-change-why" data-testid="plan-edit-why">
                 {change.why.map(String).join(" · ")}
@@ -348,6 +363,47 @@ export function EditPreviewDetails({
       ) : null}
     </div>
   );
+}
+
+const COACH_LINE_MODES = ["coach_targets", "add_exercise", "remove_exercise"];
+const isCoachLineMode = (mode: string): boolean => COACH_LINE_MODES.includes(mode);
+
+/** The weekday a change falls on, from the date the server wrote ("Tue"), else its day number. */
+function dayLabel(change: PlanEditChange): string {
+  if (change.date === undefined) return `day ${String(change.dayOffset + 1)}`;
+  return new Date(`${change.date}T00:00:00Z`).toLocaleDateString("en-US", {
+    weekday: "short",
+    timeZone: "UTC",
+  });
+}
+
+/** "3×12 at 80 kg": what a bundle prescribes, in one phrase. */
+function bundleText(
+  bundle: PlanEditChange["before"],
+  unit: EditPreview["unit"],
+): string {
+  const amount =
+    bundle.targetDurationSeconds !== null
+      ? duration(bundle.targetDurationSeconds)
+      : reps(bundle);
+  const shape =
+    bundle.sets === null
+      ? amount
+      : amount === NONE
+        ? `${String(bundle.sets)} sets`
+        : `${String(bundle.sets)}×${amount}`;
+  return bundle.targetLoad === null
+    ? shape
+    : `${shape} at ${load(bundle.targetLoad, unit)}`;
+}
+
+/** One line per coach edit, as the user would say it. */
+function editLine(change: PlanEditChange, unit: EditPreview["unit"]): string {
+  if (change.mode === "add_exercise")
+    return `Add ${change.exerciseName} ${bundleText(change.after, unit)} on ${dayLabel(change)}`;
+  if (change.mode === "remove_exercise")
+    return `Remove ${change.exerciseName} from ${dayLabel(change)}`;
+  return `${change.exerciseName}: ${bundleText(change.after, unit)} (was ${bundleText(change.before, unit)})`;
 }
 
 /** The before/after rows, listing only what actually changes. */

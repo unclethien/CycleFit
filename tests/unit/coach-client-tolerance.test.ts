@@ -227,6 +227,7 @@ describe("coach capabilities", () => {
       "end_plan",
       "rewrite_days",
       "extend_plan",
+      "coach_day_edits",
     ]);
     for (const claimed of COACH_CLIENT_CAPABILITIES) {
       expect(COACH_CAPABILITIES).toContain(claimed);

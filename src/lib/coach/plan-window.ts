@@ -56,6 +56,22 @@ export function splitCoachDays<T extends { date: string }>(
 }
 
 /**
+ * The dates the coach's direct edits reach, counted from the plan's first
+ * editable day: a target edit through the offer window, adding or removing an
+ * exercise through the days the coach reads in full.
+ */
+export function coachEditWindow(
+  cycle: { startsOn: string },
+  today: string,
+): { targetsThrough: string; structureThrough: string } {
+  const from = today > cycle.startsOn ? today : cycle.startsOn;
+  return {
+    targetsThrough: addDays(from, EDIT_OFFER_WINDOW_DAYS - 1),
+    structureThrough: addDays(from, COACH_FULL_DAY_WINDOW_DAYS - 1),
+  };
+}
+
+/**
  * The edit offers and limits whose day falls in today's window.
  *
  * Offers that are not about one day's targets (rest, reset, swap) pass through.

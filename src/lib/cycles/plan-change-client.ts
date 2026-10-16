@@ -181,11 +181,28 @@ export const KNOWN_PLAN_EDIT_MODES = [
   "permission",
   "user_explicit",
   "substitute",
+  "coach_targets",
+  "add_exercise",
+  "remove_exercise",
 ] as const;
 export type KnownPlanEditMode = (typeof KNOWN_PLAN_EDIT_MODES)[number];
 
 export function isKnownPlanEditMode(mode: string): mode is KnownPlanEditMode {
   return (KNOWN_PLAN_EDIT_MODES as readonly string[]).includes(mode);
+}
+
+/** The modes the coach alone writes: direct edits the app checked against its limits. */
+const COACH_PLAN_EDIT_MODES: readonly string[] = [
+  "coach_targets",
+  "add_exercise",
+  "remove_exercise",
+];
+
+/** True when any change is one of the coach's direct edits. */
+export function hasCoachPlanEdit(preview: {
+  changes: readonly { mode: string }[];
+}): boolean {
+  return preview.changes.some((change) => COACH_PLAN_EDIT_MODES.includes(change.mode));
 }
 
 /** True when any change names a mode this build cannot label or vouch for. */
@@ -198,6 +215,8 @@ export function hasUnknownPlanEditMode(preview: {
 export const planEditChangeSchema = z.object({
   plannedExerciseId: z.uuid(),
   dayOffset: z.int().nonnegative(),
+  /** The day's calendar date; absent from a preview a server wrote before it said. */
+  date: z.iso.date().optional(),
   exerciseName: z.string(),
   /**
    * Where the values came from. `permission` is a bundle the app computed from

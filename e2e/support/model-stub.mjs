@@ -64,7 +64,10 @@
  * proposes ending the plan, which the server offers whenever the plan is active
  * and no workout is running. `propose_extend` proposes adding the scenario's
  * `weeks` (one by default) to the end of the plan, a count the extend offer lists
- * whenever the plan has room for it.
+ * whenever the plan has room for it. `propose_add_exercise` proposes adding the
+ * first exercise the day-edit offer lists to the first day it lists, with the
+ * scenario's `sets` (three by default) and `repMin`/`repMax` (10 and 12), as an
+ * add_exercise item; it needs a client that claims the day-edit capability.
  *
  * `media_analysis` answers the vision role instead of the planner, and is
  * routed by the schema the request asked for rather than by guessing from the
@@ -83,7 +86,11 @@
 
 import { createServer } from "node:http";
 
-import { offeredRescheduleDates, offeredTargetOptionId } from "./coach-offers.mjs";
+import {
+  offeredAddition,
+  offeredRescheduleDates,
+  offeredTargetOptionId,
+} from "./coach-offers.mjs";
 
 const PORT = Number(process.env.MODEL_STUB_PORT ?? 3199);
 
@@ -692,6 +699,33 @@ function answerFor(prompt, schemaName) {
           }),
         ),
       };
+    case "propose_add_exercise": {
+      // Throws when the prompt offers no day or exercise to add.
+      const { dayOffset, exerciseId } = offeredAddition(prompt);
+      return {
+        status: 200,
+        body: completion(
+          reply({
+            reply: scenario.reply,
+            proposal: {
+              kind: "edit_days",
+              items: [
+                {
+                  mode: "add_exercise",
+                  dayOffset,
+                  exerciseId,
+                  sets: scenario.sets ?? 3,
+                  repMin: scenario.repMin ?? 10,
+                  repMax: scenario.repMax ?? 12,
+                  targetLoad: null,
+                },
+              ],
+            },
+            proposalReason: "You asked for one more exercise on that day.",
+          }),
+        ),
+      };
+    }
     case "propose_rest":
       return {
         status: 200,
