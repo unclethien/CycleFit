@@ -24,8 +24,10 @@ export {
  * fourteen, a Tuesday start thirteen, and a Wednesday to Sunday start runs
  * 19 down to 15 days. The length is decided once, when the cycle is written;
  * everything that reads a cycle afterwards takes it from the cycle's own dates,
- * and accepts the 11 to 19 days that cycles written under the earlier
- * nearest-Sunday rule and this one can have (`STORED_CYCLE_MIN_DAYS`).
+ * and accepts any stored length (`STORED_CYCLE_MIN_DAYS` to
+ * `STORED_CYCLE_MAX_DAYS`): 11 to 17 days written under the earlier
+ * nearest-Sunday rule, and room up to the longest a cycle may become once it
+ * is extended in whole weeks.
  *
  * Plan weeks are counted back from the end: the last seven days are a week, the
  * seven before them another, and whatever is left at the front is a short

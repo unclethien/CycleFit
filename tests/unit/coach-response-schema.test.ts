@@ -230,6 +230,21 @@ describe("coachResponseSchema", () => {
       }
     });
 
+    it("accepts a rotation of every date of a twenty-eight-day cycle and no more", () => {
+      const rotation = (count: number) => {
+        const dates = Array.from({ length: count }, (_, index) =>
+          new Date(Date.UTC(2026, 8, 1 + index)).toISOString().slice(0, 10),
+        );
+        return dates.map((date, index) => place(date, dates[(index + 1) % count]!));
+      };
+      expect(coachResponseSchema.safeParse(reschedule(rotation(28))).success).toBe(
+        true,
+      );
+      expect(coachResponseSchema.safeParse(reschedule(rotation(29))).success).toBe(
+        false,
+      );
+    });
+
     it("refuses a list in which nothing changes date", () => {
       const parsed = coachResponseSchema.safeParse(
         reschedule([

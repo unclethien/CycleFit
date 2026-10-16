@@ -107,10 +107,24 @@ export const coachMessageSchema = z.object({
 });
 export type CoachMessage = z.infer<typeof coachMessageSchema>;
 
-export const coachProposalSchema = z.object({
+/** The proposal kinds this build can review. */
+export const KNOWN_COACH_PROPOSAL_KINDS = [
+  "skip",
+  "reset",
+  "edit",
+  "swap",
+  "reschedule",
+] as const;
+export type KnownCoachProposalKind = (typeof KNOWN_COACH_PROPOSAL_KINDS)[number];
+
+function isKnownKind(kind: string): kind is KnownCoachProposalKind {
+  return (KNOWN_COACH_PROPOSAL_KINDS as readonly string[]).includes(kind);
+}
+
+const knownCoachProposalSchema = z.object({
   proposalId: z.uuid(),
   requestId: z.uuid(),
-  kind: z.enum(["skip", "reset", "edit", "swap", "reschedule"]),
+  kind: z.enum(KNOWN_COACH_PROPOSAL_KINDS),
   cycleId: z.uuid(),
   expectedRevision: z.int().min(0),
   contextHash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -132,7 +146,37 @@ export const coachProposalSchema = z.object({
     ])
     .nullable(),
 });
-export type CoachProposal = z.infer<typeof coachProposalSchema>;
+export type KnownCoachProposal = z.infer<typeof knownCoachProposalSchema>;
+
+/**
+ * A proposal of a kind a newer server recorded and this build cannot review.
+ * It parses so the reply is not lost, and it renders as "update the app" with
+ * nothing to approve. It stays pending on the server, approvable from a build
+ * that knows it.
+ */
+const unknownCoachProposalSchema = z.object({
+  proposalId: z.uuid(),
+  requestId: z.uuid(),
+  kind: z.string().refine((kind) => !isKnownKind(kind)),
+});
+export type UnknownCoachProposal = z.infer<typeof unknownCoachProposalSchema>;
+
+/**
+ * Tried in order, so a known kind with a malformed body still fails the parse
+ * (it falls through to the second branch, which refuses a known kind) rather
+ * than being shown as something this build cannot read.
+ */
+export const coachProposalSchema = z.union([
+  knownCoachProposalSchema,
+  unknownCoachProposalSchema,
+]);
+export type CoachProposal = KnownCoachProposal | UnknownCoachProposal;
+
+export function isKnownCoachProposal(
+  proposal: CoachProposal,
+): proposal is KnownCoachProposal {
+  return isKnownKind(proposal.kind);
+}
 
 const threadResponseSchema = z.object({ thread: coachThreadSchema });
 const threadsResponseSchema = z.object({ threads: z.array(coachThreadSchema) });

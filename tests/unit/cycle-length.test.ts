@@ -61,9 +61,18 @@ describe("firstCycleDayCount", () => {
 
 describe("stored cycle bounds", () => {
   it("accept the 11 and 12 day cycles written under the earlier rule", () => {
-    expect([STORED_CYCLE_MIN_DAYS, STORED_CYCLE_MAX_DAYS]).toEqual([11, 19]);
+    expect([STORED_CYCLE_MIN_DAYS, STORED_CYCLE_MAX_DAYS]).toEqual([11, 28]);
     expect(STORED_CYCLE_MIN_DAYS).toBeLessThan(FIRST_CYCLE_MIN_DAYS);
-    expect(STORED_CYCLE_MAX_DAYS).toBe(FIRST_CYCLE_MAX_DAYS);
+  });
+
+  it("are wider than a new first cycle's range, which generation still uses", () => {
+    expect(STORED_CYCLE_MAX_DAYS).toBeGreaterThan(FIRST_CYCLE_MAX_DAYS);
+    expect(FIRST_CYCLE_MAX_DAYS).toBe(19);
+    for (const day of WEEK) {
+      expect(cycleDayCount(day.startsOn, { first: true })).toBeLessThanOrEqual(
+        FIRST_CYCLE_MAX_DAYS,
+      );
+    }
   });
 });
 
@@ -148,6 +157,24 @@ describe("planWeeks", () => {
         [0, 4],
         [5, 11],
         [12, 18],
+      ],
+    ],
+    [
+      24,
+      [
+        [0, 2],
+        [3, 9],
+        [10, 16],
+        [17, 23],
+      ],
+    ],
+    [
+      28,
+      [
+        [0, 6],
+        [7, 13],
+        [14, 20],
+        [21, 27],
       ],
     ],
   ])("counts %i days back from the end", (dayCount, blocks) => {

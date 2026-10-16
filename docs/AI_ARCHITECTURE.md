@@ -188,6 +188,18 @@ moves, nothing lost or doubled) and records a `reschedule` request; approval
 re-runs the same check under the lock. Exercises are never touched, only the
 offset each moved day sits at.
 
+A build claims only the capabilities it can display, and the server offers,
+records and replays nothing a build did not claim. `COACH_CAPABILITIES` is every
+capability the server can gate; `COACH_CLIENT_CAPABILITIES` is what the shipped
+client sends. One table, `KIND_CAPABILITY` in `coach-conversation.ts`, pairs each
+kind with its capability, and one function, `clientCanShow`, is asked both when
+the offers are built and when a recorded request is replayed, so a client that
+did not claim a capability (including one that sends none) is neither offered
+the kind nor shown it later. A client also
+parses a proposal kind or edit mode it has never heard of instead of failing the
+reply: an unknown kind renders "Update the app to see this suggestion" with
+nothing to approve.
+
 The client half is `src/lib/coach/coach-client.ts` and `src/features/coach/`.
 It parses every response rather than casting it, and it has its own fetch
 instead of `fetchJson` for one reason: the endpoints answer a failure with a

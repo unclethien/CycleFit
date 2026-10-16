@@ -248,7 +248,7 @@ describe("same-week rest-day rotation", () => {
     { today: "not-a-date" },
     // Shorter than any stored cycle, and longer than any.
     { days: input().days.slice(0, 10) },
-    { days: daysWithWorkouts([0, 1, 3], 20) },
+    { days: daysWithWorkouts([0, 1, 3], 29) },
     {
       days: [...input().days, { id: "extra", dayOffset: 15, name: null, isRest: true }],
     },
@@ -362,6 +362,25 @@ describe("rest-day rotation on a first cycle's length", () => {
       ok: true,
       preview: { weekStartOffset: 12, restDayId: "day-17" },
     });
+  });
+
+  it("rotates inside a twenty-eight-day cycle and refuses one day longer", () => {
+    const workouts = [0, 2, 3, 12, 14, 24, 26];
+    expect(
+      previewRestDayRotation({
+        ...firstCycle(START, 28, workouts),
+        today: dateAt(24),
+      }),
+    ).toMatchObject({
+      ok: true,
+      preview: { weekStartOffset: 21, restDayId: "day-25" },
+    });
+    expect(
+      previewRestDayRotation({
+        ...firstCycle(START, 29, workouts),
+        today: dateAt(24),
+      }),
+    ).toEqual({ ok: false, reason: "invalid_schedule" });
   });
 
   it.each([

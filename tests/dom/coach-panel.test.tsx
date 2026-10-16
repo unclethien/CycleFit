@@ -513,6 +513,29 @@ describe("expanding the coach to the whole screen and back", () => {
     ).toHaveLength(1);
   });
 
+  it("shows an update-the-app card for an unknown kind without flagging a review waiting", async () => {
+    const { user } = renderHost({
+      network: {
+        onSend: () =>
+          json({
+            replayed: false,
+            message: replyMessage("I can end that plan for you."),
+            proposal: { proposalId: PROPOSAL, requestId: REQUEST, kind: "end" },
+          }),
+        messages: () => [replyMessage("I can end that plan for you.")],
+      },
+    });
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+    await user.type(input(), "End my plan");
+    await user.click(sendButton());
+
+    expect(await screen.findByTestId("coach-proposal-unsupported")).toBeTruthy();
+    expect(screen.queryByTestId("coach-proposal-approve")).toBeNull();
+    // Nothing here can be approved, so the minimized bubble has nothing to announce.
+    expect(getCoachPanel().pendingProposal).toBe(false);
+  });
+
   it("does not start a second reply when the view changes mid-answer", async () => {
     let answer: (() => void) | null = null;
     const pendingSend = new Promise<Response>((resolve) => {

@@ -43,9 +43,29 @@ export const coachSendSchema = z.strictObject({
  * is still validated against the server's own offers and re-derived under the
  * cycle's lock at approval.
  */
-export const COACH_CLIENT_CAPABILITIES = ["swap_days", "reschedule_days"] as const;
+export const COACH_CAPABILITIES = [
+  "swap_days",
+  "reschedule_days",
+  "reset_starts_on",
+  "end_plan",
+  "delete_plan",
+  "rewrite_days",
+  "extend_plan",
+  "coach_day_edits",
+] as const;
 
-export type CoachClientCapability = (typeof COACH_CLIENT_CAPABILITIES)[number];
+export type CoachClientCapability = (typeof COACH_CAPABILITIES)[number];
+
+/**
+ * What THIS build claims on every send: only the behaviours its UI can render
+ * and its schemas can parse. Narrower than `COACH_CAPABILITIES`, which is
+ * everything the server knows how to gate; a capability joins this list in the
+ * change that teaches the client to display it, never before.
+ */
+export const COACH_CLIENT_CAPABILITIES = [
+  "swap_days",
+  "reschedule_days",
+] as const satisfies readonly CoachClientCapability[];
 
 /**
  * What a client claims, read leniently: any strings, keeping the ones this
@@ -56,7 +76,7 @@ export type CoachClientCapability = (typeof COACH_CLIENT_CAPABILITIES)[number];
 export const coachClientCapabilitiesSchema = z
   .array(z.string())
   .transform((claimed): CoachClientCapability[] =>
-    COACH_CLIENT_CAPABILITIES.filter((known) => claimed.includes(known)),
+    COACH_CAPABILITIES.filter((known) => claimed.includes(known)),
   );
 
 export const coachCompletionSchema = z.strictObject({

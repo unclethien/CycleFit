@@ -78,8 +78,7 @@ function sortedDays(days: readonly SwapDay[]): SwapDay[] {
 
 /**
  * The rows have to be a complete, distinct schedule from offset 0 to the
- * cycle's last to index by offset: fourteen days, or a first cycle's eleven to
- * nineteen.
+ * cycle's last to index by offset, at any stored length (11 to 28 days).
  */
 function isCompleteSchedule(days: readonly SwapDay[]): boolean {
   return (

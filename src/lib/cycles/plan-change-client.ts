@@ -135,6 +135,25 @@ const targetBundleSchema = z.object({
   targetDurationSeconds: z.number().nullable(),
 });
 
+/** The edit modes this build can describe; the server may send others. */
+export const KNOWN_PLAN_EDIT_MODES = [
+  "permission",
+  "user_explicit",
+  "substitute",
+] as const;
+export type KnownPlanEditMode = (typeof KNOWN_PLAN_EDIT_MODES)[number];
+
+export function isKnownPlanEditMode(mode: string): mode is KnownPlanEditMode {
+  return (KNOWN_PLAN_EDIT_MODES as readonly string[]).includes(mode);
+}
+
+/** True when any change names a mode this build cannot label or vouch for. */
+export function hasUnknownPlanEditMode(preview: {
+  changes: readonly { mode: string }[];
+}): boolean {
+  return preview.changes.some((change) => !isKnownPlanEditMode(change.mode));
+}
+
 export const planEditChangeSchema = z.object({
   plannedExerciseId: z.uuid(),
   dayOffset: z.int().nonnegative(),
@@ -144,8 +163,12 @@ export const planEditChangeSchema = z.object({
    * the log, `user_explicit` is what the owner typed and confirmed, and
    * `substitute` swaps the exercise in the slot. The screen must say which:
    * they carry different authority and the user is the one deciding.
+   *
+   * Any string parses: a newer server names modes this build has never heard
+   * of, and rejecting the preview would fail the whole reply. `isKnownPlanEditMode`
+   * says which ones this build can label.
    */
-  mode: z.enum(["permission", "user_explicit", "substitute"]),
+  mode: z.string(),
   before: targetBundleSchema,
   after: targetBundleSchema,
   /** The progression engine's own account of a computed bundle. */
