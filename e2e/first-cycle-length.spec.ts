@@ -16,9 +16,9 @@ import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
 /**
- * A first cycle runs to the nearest Sunday, so the second one starts on a
- * Monday: a Monday start is fourteen days, a Wednesday twelve and a Friday
- * seventeen.
+ * A first cycle runs to the first Sunday at least 13 days out, so the second
+ * one starts on a Monday: a Monday start is fourteen days, a Wednesday nineteen
+ * and a Friday seventeen.
  *
  * Each journey picks a future start on purpose. Onboarding starts today by
  * default, so the rest of the suite sees whatever length the day it runs on
@@ -71,7 +71,7 @@ async function nextWeekday(page: Page, weekday: number): Promise<string> {
 
 for (const { weekday, name, days } of [
   { weekday: 1, name: "Monday", days: 14 },
-  { weekday: 3, name: "Wednesday", days: 12 },
+  { weekday: 3, name: "Wednesday", days: 19 },
   { weekday: 5, name: "Friday", days: 17 },
 ]) {
   test(`a first cycle starting on a ${name} runs ${String(days)} days, to a Sunday`, async ({

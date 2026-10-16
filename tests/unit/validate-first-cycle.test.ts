@@ -558,7 +558,7 @@ describe("validateFirstCycle", () => {
   });
 });
 
-describe("a first cycle that ends on the nearest Sunday", () => {
+describe("a first cycle that ends on a Sunday", () => {
   const MON_WED: PlannerProfile = {
     ...PROFILE,
     availableDays: [1, 3],
@@ -583,9 +583,13 @@ describe("a first cycle that ends on the nearest Sunday", () => {
   }
 
   it.each([
-    ["a Wednesday", "2026-09-09", 12],
-    ["a Thursday", "2026-09-10", 11],
+    ["a Tuesday", "2026-09-08", 13],
+    ["a Wednesday", "2026-09-09", 19],
+    ["a Thursday", "2026-09-10", 18],
     ["a Friday", "2026-09-11", 17],
+    // Cycles written under the earlier nearest-Sunday rule.
+    ["an earlier-rule Wednesday", "2026-09-09", 12],
+    ["an earlier-rule Thursday", "2026-09-10", 11],
   ])("passes %s start whose lead-in week holds fewer workouts", (_day, startsOn, n) => {
     const result = validateFirstCycle(
       draft(weekdayDays(startsOn, n, [1, 3])),

@@ -10,7 +10,7 @@ import {
   type ExerciseGroupKind,
   type TrainingCycleStatus,
 } from "@/lib/cycles/plan-input";
-import { cycleDayCount } from "@/lib/cycles/cycle-length";
+import { cycleDayCount, dayCountOf } from "@/lib/cycles/cycle-length";
 import { planDiffSchema, type PlanDiff } from "@/lib/cycles/plan-diff";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { findPatternSlugs } from "@/server/repositories/movement-patterns";
@@ -133,9 +133,10 @@ export type EditableCycle = {
   /** The cycle this one follows, when it was planned from that cycle's review. */
   previousCycleId: string | null;
   /**
-   * Whether this cycle is sized as a first cycle — through the nearest Sunday
-   * rather than fourteen days (`isFirstCycle`). The editor sizes a start-date
-   * change by it; the server checks the same rule on every write.
+   * Whether this cycle is sized as a first cycle — through the first Sunday at
+   * least thirteen days out rather than fourteen days (`isFirstCycle`). The
+   * editor sizes a start-date change by it; the server checks the same rule on
+   * every write.
    */
   firstCycle: boolean;
   /**
@@ -382,8 +383,8 @@ export class WrongCycleLengthError extends Error {
 }
 
 /**
- * Whether a cycle is a first cycle, and so ends on the nearest Sunday instead
- * of after fourteen days (`@/lib/cycles/cycle-length`).
+ * Whether a cycle is a first cycle, and so ends on the first Sunday at least
+ * thirteen days out instead of after fourteen days (`@/lib/cycles/cycle-length`).
  *
  * A first cycle follows nothing — no `previous_cycle_id` — for a user who has
  * never finished one. That covers the onboarding draft, a hand-built first
@@ -413,17 +414,38 @@ export async function isFirstCycle(
 
 /**
  * The one write-side check on a cycle's length: fourteen days, or a first
- * cycle's days through its nearest Sunday. Every writer comes through here —
- * the builder, both generators and the next-cycle planner — so a stale client
- * cannot store a length the rule does not give.
+ * cycle's days through the first Sunday at least thirteen days out. Every
+ * writer comes through here — the builder, both generators and the next-cycle
+ * planner — so a stale client cannot store a length the rule does not give.
+ *
+ * `stored` is the draft being rewritten, when there is one. A draft written
+ * before this rule shipped (a Wednesday's twelve days or a Thursday's eleven
+ * from onboarding, or a hand-built draft of either length) keeps its own length
+ * while its start date is unchanged, so saving an edit to it is not refused for
+ * a length it was given legitimately. Moving the start date asks for the
+ * current rule. It says nothing about a live cycle: only drafts are rewritten.
+ *
+ * `sizedAsFirst` is the generator's word that the plan was sized as a first
+ * cycle whatever the user's history — the reset of a live cycle plans through
+ * the first Sunday out even for a user who has finished one.
  */
 async function assertCycleLength(
   runner: TransactionRunner,
   userId: string,
   plan: CyclePlan,
   previousCycleId: string | null,
+  stored: { startsOn: string; endsOn: string } | null = null,
+  sizedAsFirst = false,
 ): Promise<void> {
-  const first = await isFirstCycle(runner, userId, { previousCycleId });
+  if (
+    stored !== null &&
+    plan.startsOn === stored.startsOn &&
+    plan.days.length === dayCountOf(stored.startsOn, stored.endsOn)
+  ) {
+    return;
+  }
+  const first =
+    sizedAsFirst || (await isFirstCycle(runner, userId, { previousCycleId }));
   const expected = cycleDayCount(plan.startsOn, { first });
   if (plan.days.length !== expected)
     throw new WrongCycleLengthError(expected, plan.days.length);
@@ -441,6 +463,12 @@ export type CycleOrigin = {
   planDraftId: string | null;
   /** The cycle this one follows, when it was planned from that cycle's review. */
   previousCycleId?: string | null;
+  /**
+   * The plan is sized as a first cycle even though the user has finished one.
+   * Only the generator's replacement path sets this; the length check then
+   * expects the first-cycle rule instead of looking the history up.
+   */
+  sizedAsFirstCycle?: boolean;
 };
 
 const MANUAL: CycleOrigin = { source: "manual", planDraftId: null };
@@ -467,7 +495,14 @@ export async function createCycle(
   const cycleId = uuidv7();
 
   const write = async (tx: TransactionRunner): Promise<void> => {
-    await assertCycleLength(tx, userId, plan, origin.previousCycleId ?? null);
+    await assertCycleLength(
+      tx,
+      userId,
+      plan,
+      origin.previousCycleId ?? null,
+      null,
+      origin.sizedAsFirstCycle === true,
+    );
     await assertExercisesExist(tx, plan);
 
     await tx.insert(trainingCycles).values({
@@ -514,6 +549,8 @@ export async function replaceCyclePlan(
       .select({
         status: trainingCycles.status,
         previousCycleId: trainingCycles.previousCycleId,
+        startsOn: trainingCycles.startsOn,
+        endsOn: trainingCycles.endsOn,
       })
       .from(trainingCycles)
       .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)))
@@ -551,7 +588,7 @@ export async function replaceCyclePlan(
     if (!merged.success) throw new IncompatiblePrescriptionError();
     plan = merged.data;
 
-    await assertCycleLength(tx, userId, plan, cycle.previousCycleId);
+    await assertCycleLength(tx, userId, plan, cycle.previousCycleId, cycle);
     await assertExercisesExist(tx, plan);
 
     await captureCycleRevision(tx, userId, cycleId);

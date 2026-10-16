@@ -1,6 +1,6 @@
 import {
-  FIRST_CYCLE_MAX_DAYS,
-  FIRST_CYCLE_MIN_DAYS,
+  STORED_CYCLE_MAX_DAYS,
+  STORED_CYCLE_MIN_DAYS,
   planWeekOf,
 } from "@/lib/cycles/cycle-length";
 
@@ -61,13 +61,13 @@ export function previewRestDayRotation(input: {
   const start = calendarTime(input.startsOn);
   const today = calendarTime(input.today);
   const days = [...input.days].sort((a, b) => a.dayOffset - b.dayOffset);
-  // Fourteen days, or a first cycle's eleven to seventeen: the schedule is
+  // Fourteen days, or a first cycle's eleven to nineteen: the schedule is
   // whole when it holds every offset from 0 to its last exactly once.
   if (
     !Number.isFinite(start) ||
     !Number.isFinite(today) ||
-    days.length < FIRST_CYCLE_MIN_DAYS ||
-    days.length > FIRST_CYCLE_MAX_DAYS ||
+    days.length < STORED_CYCLE_MIN_DAYS ||
+    days.length > STORED_CYCLE_MAX_DAYS ||
     days.some((day, index) => day.dayOffset !== index || !day.id) ||
     new Set(days.map((day) => day.id)).size !== days.length ||
     input.availableWeekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)

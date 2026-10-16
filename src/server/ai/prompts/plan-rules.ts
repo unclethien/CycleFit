@@ -82,7 +82,7 @@ const WEEKDAY_NAMES = [
  *
  * `repeats` is how rule 1 says what the week becomes: the next-cycle prompt's
  * fortnight by default, and the first-cycle prompt's own words for a cycle
- * that runs to the nearest Sunday.
+ * that runs to the first Sunday at least 13 days out.
  */
 export function scheduleAndTargetRules(
   profile: PlannerProfile,

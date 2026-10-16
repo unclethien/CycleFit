@@ -279,8 +279,9 @@ external_id text, unique(source_id, entity_type, external_id).
 
 **training_cycles** — id, user_id FK, status enum(`draft`,`active`,`completed`,
 `archived`), starts_on date, ends_on date (the last date the cycle's days
-cover: starts_on + 13 for a fortnight, a Sunday 10 to 16 days on for a first
-cycle — PRODUCT_SPEC §12; written from the days, never recomputed), goal text,
+cover: starts_on + 13 for a fortnight, a Sunday 12 to 18 days on for a first
+cycle — PRODUCT_SPEC §12; cycles stored under the earlier nearest-Sunday rule
+can end as soon as 10 or 11 days on; written from the days, never recomputed), goal text,
 previous_cycle_id FK nullable, source enum(`manual`,`deterministic`,`ai`),
 plan_draft_id FK plan_drafts nullable (plan_drafts ships in the same phase —
 the AI first cycle moved ai_runs/plan_drafts into M2), approved_at

@@ -45,11 +45,11 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * the budget, and the user message states that band in minutes, because
  * 90-minute sessions were coming back as an hour of work.
  *
- * Version seven stops calling the cycle a fortnight. A first cycle ends on the
- * nearest Sunday, so it runs eleven to seventeen days; the model still writes
- * one week and the app repeats it by weekday across the cycle's dates. The
- * user message names the length and the last date, and the summary is asked
- * to say the week repeats, not that it repeats once.
+ * Version seven stops calling the cycle a fortnight. A first cycle ends on a
+ * Sunday, so its length varies (it has run eleven to nineteen days); the model
+ * still writes one week and the app repeats it by weekday across the cycle's
+ * dates. The user message names the length and the last date, and the summary
+ * is asked to say the week repeats, not that it repeats once.
  *
  * Version six fixes the candidate table header to name every column the rows
  * actually carry (laterality was missing), states the schema's own length

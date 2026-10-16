@@ -141,7 +141,7 @@ test.describe("onboarding and planning", () => {
       // No model behind this deployment, so there is nothing else to ask.
       await expect(page.getByTestId("regenerate-cycle")).toHaveCount(0);
 
-      // --- through the nearest Sunday, with sessions only on offered days --
+      // --- through the first Sunday 13 days out, with sessions only on offered days --
       const startsOn = await page.getByTestId("starts-on-input").inputValue();
       const dayCount = await editorDayCount(page);
       expect(dayCount).toBe(expectedFirstCycleDays(startsOn));
@@ -314,7 +314,7 @@ test.describe("onboarding and planning", () => {
 
       await page.getByTestId("new-cycle-link").click();
       await expect(page.getByTestId("cycle-form")).toBeVisible();
-      // A manual first plan runs to the nearest Sunday too.
+      // A manual first plan runs to the same Sunday.
       const manualDayCount = await editorDayCount(page);
       expect(manualDayCount).toBe(
         expectedFirstCycleDays(await page.getByTestId("starts-on-input").inputValue()),

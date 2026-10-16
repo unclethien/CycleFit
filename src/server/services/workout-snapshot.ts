@@ -98,7 +98,7 @@ export type SnapshotTodayPlan = {
   cycleId: string;
   planRevision: number;
   cycleStartsOn: string;
-  /** Days the cycle runs, from its own dates: fourteen, or 11-17 for a first cycle. */
+  /** Days the cycle runs, from its own dates: fourteen, or 11-19 for a first cycle. */
   cycleDayCount: number;
   /** The user's local date, which is what decides "today" (§2). */
   date: string;
@@ -358,7 +358,7 @@ async function buildTodayPlan(
   // Before it starts or after it ends there is no "today" in this cycle. The
   // offset is not clamped: clamping would show the last day's workout every day
   // for as long as nobody built the next cycle. The end is the cycle's own —
-  // a first cycle runs eleven to seventeen days (DATA_MODEL.md).
+  // a first cycle runs eleven to nineteen days (DATA_MODEL.md).
   if (dayOffset < 0 || dayOffset >= dayCountOf(cycle.startsOn, cycle.endsOn))
     return null;
 

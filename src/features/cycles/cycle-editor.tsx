@@ -223,8 +223,8 @@ export function CycleEditor({
 }: {
   cycle?: EditableCycle;
   /**
-   * Whether a new plan is sized as a first cycle, through the nearest Sunday.
-   * A saved cycle carries its own answer; only `/plan/new` passes this.
+   * Whether a new plan is sized as a first cycle, through the first Sunday at
+   * least 13 days out. A saved cycle carries its own answer; only `/plan/new` passes this.
    */
   firstCycle?: boolean;
   /** Whether asking a model again is on the table; see the banner. */
@@ -341,10 +341,11 @@ export function CycleEditor({
   const [laidFrom, setLaidFrom] = useState(() => form.getValues("startsOn"));
 
   /**
-   * A first-cycle draft runs to the nearest Sunday, so a new start date can
-   * change its length. When it does, the days are laid again by weekday from
-   * the plan's last full week, so Monday's workout stays on a Monday. When the
-   * length stays the same the days keep their places, as they always have.
+   * A first-cycle draft runs to the first Sunday at least 13 days out, so a new
+   * start date can change its length. When it does, the days are laid again by
+   * weekday from the plan's last full week, so Monday's workout stays on a
+   * Monday. When the length stays the same the days keep their places, as they
+   * always have.
    */
   function startDateChanged(next: string) {
     if (!isLocalDate(next)) return;

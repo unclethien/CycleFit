@@ -94,7 +94,7 @@ export type ReviewCycleStructure = {
   /** The unit every load in this structure and in every bundle is expressed in. */
   unit: Unit;
   /**
-   * Every day of the cycle, in `dayIndex` order: fourteen, or 11-17 for a first
+   * Every day of the cycle, in `dayIndex` order: fourteen, or 11-19 for a first
    * cycle. The next cycle reads fourteen of them through `reviewWindow`.
    */
   days: readonly ReviewCycleDay[];

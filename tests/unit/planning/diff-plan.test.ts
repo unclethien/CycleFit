@@ -277,6 +277,17 @@ describe("diffPlans", () => {
     );
   });
 
+  it("holds a day offset on the last date of a nineteen-day cycle and no further", () => {
+    const day = (dayOffset: number) => ({
+      schemaVersion: 1,
+      summary: { added: 0, removed: 0, changed: 0, kept: 0, moved: 0 },
+      days: [{ dayOffset, kind: "kept", changes: [] }],
+    });
+
+    expect(planDiffSchema.safeParse(day(18)).success).toBe(true);
+    expect(planDiffSchema.safeParse(day(19)).success).toBe(false);
+  });
+
   it("leaves the source out where the payload names one the diff cannot hold", () => {
     // A source the contract does not name would only stop the whole diff
     // parsing, and a comparison is worth more than a label.

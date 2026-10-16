@@ -2625,7 +2625,7 @@
     color: var(--nx-muted);
   }
   /* The cycle strip at the width of the box: one square a day, sized to fit
-     a first cycle's seventeen days at 375px and held at 36px beyond that. */
+     a first cycle's nineteen days at 375px and held at 36px beyond that. */
   .nx-brief-strip {
     padding: 12px 12px 4px;
   }

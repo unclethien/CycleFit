@@ -179,7 +179,7 @@ describe("POST /api/cycles/generate", () => {
       .from(trainingCycles)
       .where(eq(trainingCycles.id, body.cycleId));
     expect(cycle?.startsOn).toBe(startsOn);
-    // A first cycle runs through the nearest Sunday, both ends included.
+    // A first cycle runs through a Sunday at least 13 days out, both ends included.
     expect(cycle?.endsOn).toBe(daysFromToday(6 + firstCycleDayCount(startsOn)));
   });
 

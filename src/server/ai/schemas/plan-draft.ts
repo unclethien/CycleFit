@@ -10,8 +10,8 @@ import {
 } from "@/domain/planning/mirror-week";
 import {
   CYCLE_DAY_COUNT,
-  FIRST_CYCLE_MAX_DAYS,
-  FIRST_CYCLE_MIN_DAYS,
+  STORED_CYCLE_MAX_DAYS,
+  STORED_CYCLE_MIN_DAYS,
   MAX_DAY_NAME_LENGTH,
   MAX_EXERCISES_PER_DAY,
   MAX_GROUPS_PER_DAY,
@@ -247,8 +247,8 @@ export type PlanWeekPayload = z.infer<typeof planWeekSchema>;
 /**
  * The payload as `plan_drafts.payload` holds it, load included.
  *
- * Fourteen days, or a first cycle's eleven to seventeen: the first cycle ends
- * on the nearest Sunday (`@/lib/cycles/cycle-length`). Whether this draft's
+ * Fourteen days, or a first cycle's eleven to nineteen: a first cycle ends
+ * on a Sunday (`@/lib/cycles/cycle-length`). Whether this draft's
  * count is the right one for its start date is the gates' question; the shape
  * only holds every offset from 0 to the last exactly once.
  */
@@ -256,9 +256,9 @@ export const storedPlanDraftSchema = draftSchemaOf(
   draftDaySchemaOf(
     storedPlanDraftExerciseSchema,
     draftGroupSchema,
-    FIRST_CYCLE_MAX_DAYS,
+    STORED_CYCLE_MAX_DAYS,
   ),
-  { min: FIRST_CYCLE_MIN_DAYS, max: FIRST_CYCLE_MAX_DAYS },
+  { min: STORED_CYCLE_MIN_DAYS, max: STORED_CYCLE_MAX_DAYS },
 )
   .extend({
     /**

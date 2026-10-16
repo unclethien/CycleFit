@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, gte } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
@@ -837,7 +837,7 @@ describe("the deterministic plan endpoint", () => {
 
 describe("the fortnight after a first cycle of another length", () => {
   /*
-   * A first cycle runs to the Sunday nearest its fourteenth day, so the one
+   * A first cycle runs to the first Sunday at least 13 days out, so the one
    * after it starts on a Monday. The clock is pinned (dates only, so the
    * database driver's timers still run) to dates before the real today, which
    * keeps every row the database stamps itself later than what it describes.
@@ -853,8 +853,13 @@ describe("the fortnight after a first cycle of another length", () => {
     vi.useRealTimers();
   });
 
-  /** Replaces the suite's cycle with a first cycle generated on `startsOn`. */
-  async function firstCycleFrom(startsOn: string): Promise<void> {
+  /**
+   * Replaces the suite's cycle with a first cycle generated on `startsOn`.
+   * `cutToDays` stores it shorter than the rule gives, the way a first cycle
+   * written under the earlier nearest-Sunday rule is: the plan keeps its real
+   * rows and its end date moves in.
+   */
+  async function firstCycleFrom(startsOn: string, cutToDays?: number): Promise<void> {
     await resetWorkouts();
     await equip(
       EQUIPMENT_ITEMS[0].slug,
@@ -870,6 +875,20 @@ describe("the fortnight after a first cycle of another length", () => {
     vi.setSystemTime(new Date(`${startsOn}T12:00:00.000Z`));
     const generated = await generateFirstCycle(userId);
     if (!generated.ok) throw new Error(`generation refused: ${generated.reason}`);
+    if (cutToDays !== undefined) {
+      await db
+        .delete(workoutDays)
+        .where(
+          and(
+            eq(workoutDays.cycleId, generated.cycleId),
+            gte(workoutDays.dayOffset, cutToDays),
+          ),
+        );
+      await db
+        .update(trainingCycles)
+        .set({ endsOn: addDays(startsOn, cutToDays - 1) })
+        .where(eq(trainingCycles.id, generated.cycleId));
+    }
     const activated = await activateCycle(userId, generated.cycleId);
     if (!activated.ok) throw new Error(`activation refused: ${activated.reason}`);
 
@@ -881,7 +900,9 @@ describe("the fortnight after a first cycle of another length", () => {
   }
 
   it.each([
-    { weekday: "Wednesday", startsOn: "2026-08-26", length: 12 },
+    { weekday: "Tuesday", startsOn: "2026-08-25", length: 13 },
+    { weekday: "Wednesday", startsOn: "2026-08-19", length: 19 },
+    { weekday: "Thursday", startsOn: "2026-08-20", length: 18 },
     { weekday: "Friday", startsOn: "2026-08-21", length: 17 },
   ])(
     "plans fourteen days from the Monday after a $weekday start's $length-day cycle",
@@ -927,4 +948,25 @@ describe("the fortnight after a first cycle of another length", () => {
       expect(activated.ok ? "ok" : activated.reason).toBe("ok");
     },
   );
+
+  it("plans fourteen days from the Monday after a stored 11-day Thursday first cycle", async () => {
+    // Thursday 2026-08-27 through Sunday 2026-09-06: what the earlier rule gave.
+    await firstCycleFrom("2026-08-27", 11);
+    expect(await daysOf(previousCycleId)).toHaveLength(11);
+    expect(previousEndsOn).toBe("2026-09-06");
+
+    await trainAndReview();
+    const created = await createDeterministicNextCycle(userId, previousCycleId);
+    if (!created.ok)
+      throw new Error(`planning refused: ${created.reason} ${created.message ?? ""}`);
+
+    const next = await cycleRow(created.cycleId);
+    expect(next.startsOn).toBe(REVIEW_DAY);
+    expect(weekdayOf(next.startsOn)).toBe(1);
+    expect(next.endsOn).toBe(addDays(REVIEW_DAY, 13));
+    expect(await daysOf(created.cycleId)).toHaveLength(14);
+
+    const activated = await activateCycle(userId, created.cycleId);
+    expect(activated.ok ? "ok" : activated.reason).toBe("ok");
+  });
 });

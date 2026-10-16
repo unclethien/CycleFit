@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { cyclePlanSchema } from "@/lib/cycles/plan-input";
+import { cyclePlanSchema, MAX_CYCLE_PLAN_BODY_BYTES } from "@/lib/cycles/plan-input";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
@@ -29,7 +29,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 
-  const body = await parseJsonBody(request, cyclePlanSchema);
+  const body = await parseJsonBody(request, cyclePlanSchema, MAX_CYCLE_PLAN_BODY_BYTES);
   if (!body.ok) return body.response;
 
   try {

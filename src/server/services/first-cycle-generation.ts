@@ -38,10 +38,11 @@ import { localDate, resolveTimeZone } from "@/server/time/zone";
  * The ladder is the whole design: ask the model, and take the deterministic
  * template whenever the model is off, unreachable, slow, incoherent or wrong.
  * Every rung ends in the same place — a draft of the cycle's real length that
- * passed the gates: through the nearest Sunday for a first cycle
- * (`@/lib/cycles/cycle-length`), fourteen days otherwise. If the template cannot fill the requested frequency, the user
- * gets an actionable schedule adjustment message. The app otherwise keeps
- * working with no key, no network and no provider.
+ * passed the gates: through the first Sunday at least thirteen days out for a
+ * first cycle (`@/lib/cycles/cycle-length`), fourteen days otherwise. If the
+ * template cannot fill the requested frequency, the user gets an actionable
+ * schedule adjustment message. The app otherwise keeps working with no key, no
+ * network and no provider.
  *
  * Nothing here trusts the model with anything but wording and selection. The
  * candidate pool decides what may be named, the gates decide what may be
@@ -134,8 +135,12 @@ export async function generateFirstCycle(
 
   const startsOn = options.startsOn ?? today;
   // Generated plans follow nothing, so this is a first cycle unless the user
-  // has finished one — a reset after a completed cycle plans fourteen days.
-  const first = await isFirstCycle(db, userId, { previousCycleId: null });
+  // has finished one. A replacement is sized as a first cycle regardless: Kai's
+  // reset follows the same through-the-first-Sunday rule for everyone, and the
+  // write below is told so its length check agrees.
+  const replacement = options.replacement === true;
+  const first =
+    replacement || (await isFirstCycle(db, userId, { previousCycleId: null }));
   const dayCount = cycleDayCount(startsOn, { first });
 
   let chosen: Accepted;
@@ -175,6 +180,7 @@ export async function generateFirstCycle(
   const cycleId = await createCycle(userId, chosen.plan, {
     source: chosen.source,
     planDraftId,
+    sizedAsFirstCycle: replacement,
   });
 
   return {

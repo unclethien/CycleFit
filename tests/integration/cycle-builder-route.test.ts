@@ -380,7 +380,7 @@ describe("POST /api/cycles", () => {
 });
 
 describe("a cycle's length at the write boundary", () => {
-  /** A Wednesday: a first cycle from here is twelve days, to Sunday the 20th. */
+  /** A Wednesday: a first cycle from here is nineteen days, to Sunday the 27th. */
   const WEDNESDAY = "2026-09-09";
 
   async function finishACycle(): Promise<void> {
@@ -394,22 +394,63 @@ describe("a cycle's length at the write boundary", () => {
     });
   }
 
-  it("stores a hand-built first plan through the nearest Sunday", async () => {
-    const cycleId = await createPlan(emptyCyclePlan(WEDNESDAY, 12) as CyclePlanInput);
+  /** A draft written when a first cycle ended on the nearest Sunday: twelve days. */
+  async function legacyDraft(): Promise<string> {
+    const cycleId = uuidv7();
+    await db.insert(trainingCycles).values({
+      id: cycleId,
+      userId: signedInUser.id,
+      status: "draft",
+      startsOn: WEDNESDAY,
+      endsOn: "2026-09-20",
+      source: "manual",
+    });
+    await db.insert(workoutDays).values(
+      Array.from({ length: 12 }, (_unused, dayOffset) => ({
+        id: uuidv7(),
+        cycleId,
+        dayOffset,
+        isRest: true,
+      })),
+    );
+    return cycleId;
+  }
+
+  it("stores a hand-built first plan through the first Sunday 13 days out", async () => {
+    const cycleId = await createPlan(emptyCyclePlan(WEDNESDAY, 19) as CyclePlanInput);
 
     const [cycle] = await db
       .select({ startsOn: trainingCycles.startsOn, endsOn: trainingCycles.endsOn })
       .from(trainingCycles)
       .where(eq(trainingCycles.id, cycleId));
-    expect(cycle).toEqual({ startsOn: WEDNESDAY, endsOn: "2026-09-20" });
+    expect(cycle).toEqual({ startsOn: WEDNESDAY, endsOn: "2026-09-27" });
 
     const body = await (
       await readCycleRoute(json("/", "GET"), context(cycleId))
     ).json();
     expect(body.cycle.firstCycle).toBe(true);
-    expect(body.cycle.days).toHaveLength(12);
+    expect(body.cycle.days).toHaveLength(19);
 
     expect((await activateRoute(json("/", "POST"), context(cycleId))).status).toBe(200);
+
+    // The offline snapshot carries the nineteen-day length and still parses.
+    const snapshot = workoutSnapshotSchema.parse(
+      await getWorkoutSnapshot(signedInUser.id, new Date("2026-09-27T15:00:00Z")),
+    );
+    expect(snapshot.todayPlan?.cycleDayCount).toBe(19);
+    expect(snapshot.todayPlan?.dayOffset).toBe(18);
+  });
+
+  it("stores an eighteen-day first plan that starts on a Thursday", async () => {
+    const cycleId = await createPlan(
+      emptyCyclePlan("2026-09-10", 18) as CyclePlanInput,
+    );
+
+    const [cycle] = await db
+      .select({ endsOn: trainingCycles.endsOn })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, cycleId));
+    expect(cycle?.endsOn).toBe("2026-09-27");
   });
 
   it("refuses a first plan of fourteen days that starts mid-week", async () => {
@@ -420,16 +461,28 @@ describe("a cycle's length at the write boundary", () => {
     expect(response.status).toBe(400);
     expect((await response.json()).error.details).toEqual({
       reason: "wrong_cycle_length",
-      expectedDays: 12,
+      expectedDays: 19,
     });
     expect(await db.select().from(trainingCycles)).toHaveLength(0);
+  });
+
+  it("refuses a new first plan of the earlier twelve days", async () => {
+    const response = await createCycleRoute(
+      json("/api/cycles", "POST", emptyCyclePlan(WEDNESDAY, 12)),
+    );
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.details).toEqual({
+      reason: "wrong_cycle_length",
+      expectedDays: 19,
+    });
   });
 
   it("refuses a later plan that is not fourteen days", async () => {
     await finishACycle();
 
     const response = await createCycleRoute(
-      json("/api/cycles", "POST", emptyCyclePlan(WEDNESDAY, 12)),
+      json("/api/cycles", "POST", emptyCyclePlan(WEDNESDAY, 19)),
     );
     expect(response.status).toBe(400);
     expect((await response.json()).error.details).toEqual({
@@ -451,10 +504,10 @@ describe("a cycle's length at the write boundary", () => {
     const moved = emptyCyclePlan(WEDNESDAY);
     const response = await updateCycleRoute(json("/", "PUT", moved), context(cycleId));
     expect(response.status).toBe(400);
-    expect((await response.json()).error.details).toMatchObject({ expectedDays: 12 });
+    expect((await response.json()).error.details).toMatchObject({ expectedDays: 19 });
 
     const resized = await updateCycleRoute(
-      json("/", "PUT", emptyCyclePlan(WEDNESDAY, 12)),
+      json("/", "PUT", emptyCyclePlan(WEDNESDAY, 19)),
       context(cycleId),
     );
     expect(resized.status).toBe(200);
@@ -462,7 +515,30 @@ describe("a cycle's length at the write boundary", () => {
       .select({ endsOn: trainingCycles.endsOn })
       .from(trainingCycles)
       .where(eq(trainingCycles.id, cycleId));
+    expect(cycle?.endsOn).toBe("2026-09-27");
+  });
+
+  it("keeps saving a draft written under the earlier rule while its start is unchanged", async () => {
+    const cycleId = await legacyDraft();
+
+    const same = await updateCycleRoute(
+      json("/", "PUT", emptyCyclePlan(WEDNESDAY, 12)),
+      context(cycleId),
+    );
+    expect(same.status).toBe(200);
+    const [cycle] = await db
+      .select({ endsOn: trainingCycles.endsOn })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, cycleId));
     expect(cycle?.endsOn).toBe("2026-09-20");
+
+    // Moving the start asks for the current rule: Thursday is eighteen days.
+    const moved = await updateCycleRoute(
+      json("/", "PUT", emptyCyclePlan("2026-09-10", 12)),
+      context(cycleId),
+    );
+    expect(moved.status).toBe(400);
+    expect((await moved.json()).error.details).toMatchObject({ expectedDays: 18 });
   });
 });
 

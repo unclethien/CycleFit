@@ -203,7 +203,7 @@ describe("previewWorkoutDaySwap", () => {
   });
 
   it("refuses a schedule that is not a whole cycle of distinct days", () => {
-    for (const length of [10, 18]) {
+    for (const length of [10, 20]) {
       expect(
         previewWorkoutDaySwap(input({ days: daysWithWorkouts(WORKOUTS, length) })),
       ).toEqual({ ok: false, reason: "invalid_schedule" });
@@ -369,6 +369,34 @@ describe("swaps on a first cycle's length", () => {
       ).toEqual({ ok: false, reason: "outside_cycle" });
     },
   );
+
+  it("exchanges the last date of a nineteen-day cycle and refuses the day after", () => {
+    // Wednesday: the longest first cycle, a five-day lead-in and two full weeks.
+    const startsOn = "2026-09-09";
+    const days = daysWithWorkouts([0, 2, 4], 19);
+    const within = previewWorkoutDaySwap(
+      input({
+        startsOn,
+        today: startsOn,
+        days,
+        dates: [dateAt(0, startsOn), dateAt(18, startsOn)],
+      }),
+    );
+    expect(within).toMatchObject({ ok: true });
+    expect(
+      previewWorkoutDaySwap(
+        input({
+          startsOn,
+          today: startsOn,
+          days,
+          dates: [dateAt(0, startsOn), dateAt(19, startsOn)],
+        }),
+      ),
+    ).toEqual({ ok: false, reason: "outside_cycle" });
+    expect(
+      swapDayOptions({ startsOn, today: startsOn, days, trainedDayIds: [] }),
+    ).toHaveLength(19);
+  });
 
   it("offers every date of a seventeen-day cycle", () => {
     const options = swapDayOptions({

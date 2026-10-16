@@ -28,14 +28,23 @@ import {
 export const CYCLE_DAY_COUNT = 14;
 
 /**
- * The bounds of a first cycle, which ends on the nearest Sunday rather than on
- * its fourteenth day (`@/lib/cycles/cycle-length`): a Thursday start is four
- * days plus a week, a Friday start three days plus two. Every other cycle is
- * `CYCLE_DAY_COUNT`; the schema accepts the range and the write path checks
- * which length a given cycle must have.
+ * The lengths a new first cycle can have. It ends on the first Sunday at least
+ * `FIRST_CYCLE_MIN_DAYS` days from its start (`@/lib/cycles/cycle-length`): a
+ * Tuesday start is thirteen days, a Wednesday start nineteen. Every other new
+ * cycle is `CYCLE_DAY_COUNT`.
  */
-export const FIRST_CYCLE_MIN_DAYS = CYCLE_DAY_COUNT - 3;
-export const FIRST_CYCLE_MAX_DAYS = CYCLE_DAY_COUNT + 3;
+export const FIRST_CYCLE_MIN_DAYS = CYCLE_DAY_COUNT - 1;
+export const FIRST_CYCLE_MAX_DAYS = CYCLE_DAY_COUNT + 5;
+
+/**
+ * The lengths a stored cycle may have, which every schema and reader accepts.
+ * Wider than a new first cycle's range at the low end: cycles written when the
+ * first cycle ended on the nearest Sunday run 11 to 17 days, and they still
+ * load, swap, skip, rewrite and review. The write path checks which length a
+ * new cycle must have.
+ */
+export const STORED_CYCLE_MIN_DAYS = CYCLE_DAY_COUNT - 3;
+export const STORED_CYCLE_MAX_DAYS = FIRST_CYCLE_MAX_DAYS;
 
 /**
  * The planned week the cycle is two of.
@@ -81,6 +90,17 @@ export const TRAINING_CYCLE_SOURCES = ["manual", "deterministic", "ai"] as const
 
 export type ExerciseGroupKind = (typeof EXERCISE_GROUP_KINDS)[number];
 export type TrainingCycleStatus = (typeof TRAINING_CYCLE_STATUSES)[number];
+
+/**
+ * The body cap of the routes that save a whole plan, above the 64 KiB default.
+ *
+ * A plan is sent whole, and the longest first cycle is nineteen days. Written
+ * the way a trainer writes one — every day trained, seven exercises of four
+ * individually written sets, a superset and notes of a sentence or two — that
+ * body measures about 130 kB, twice the default. 256 KiB leaves it room to
+ * grow by half again before a save is refused.
+ */
+export const MAX_CYCLE_PLAN_BODY_BYTES = 256 * 1024;
 
 export const MAX_DAY_NAME_LENGTH = 80;
 export const MAX_NOTE_LENGTH = 500;
@@ -260,7 +280,7 @@ const workoutDay = z
     dayOffset: z
       .int()
       .min(0)
-      .max(FIRST_CYCLE_MAX_DAYS - 1),
+      .max(STORED_CYCLE_MAX_DAYS - 1),
     name: z.string().trim().max(MAX_DAY_NAME_LENGTH).nullable().default(null),
     isRest: z.boolean().default(false),
     estimatedMinutes: estimatedMinutesSchema,
@@ -293,7 +313,7 @@ export const cyclePlanSchema = z
   .object({
     startsOn: localDate,
     goal: z.string().trim().max(MAX_NOTE_LENGTH).nullable().default(null),
-    days: z.array(workoutDay).min(FIRST_CYCLE_MIN_DAYS).max(FIRST_CYCLE_MAX_DAYS),
+    days: z.array(workoutDay).min(STORED_CYCLE_MIN_DAYS).max(STORED_CYCLE_MAX_DAYS),
   })
   .refine(
     (plan) =>

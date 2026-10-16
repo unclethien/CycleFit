@@ -76,7 +76,7 @@ export type ReviewPlannedExerciseInput = {
 
 export type ReviewDayInput = {
   id: string;
-  /** 0-13 within the cycle, after any rest-day rotation. */
+  /** 0-18 within the cycle (a first cycle runs up to 19 days), after any rotation. */
   dayOffset: number;
   isRest: boolean;
   estimatedMinutes: number | null;
