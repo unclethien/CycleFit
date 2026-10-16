@@ -677,6 +677,65 @@ test.describe("asking the coach in a browser", () => {
     }
   });
 
+  test("rearranges the remaining days on approval, and moves nothing before it", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Rearranging");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      const activated = (await planState(cycleId)).revision;
+      const order = () =>
+        withPool(async (pool) =>
+          (
+            await pool.query<{ is_rest: boolean }>(
+              "select is_rest from workout_days where cycle_id = $1 and day_offset < 3 order by day_offset",
+              [cycleId],
+            )
+          ).rows.map((row) => row.is_rest),
+        );
+      // Today is a workout, the day after it is rest, and the day after that trains.
+      expect(await order()).toEqual([false, true, false]);
+      await useScenario({
+        kind: "propose_reschedule",
+        reply: "Here is the week with the rest day first.",
+      });
+
+      await askFromPlan(page, "Put the rest day first and shift the rest");
+
+      const proposal = page.getByTestId("coach-proposal");
+      await expect(proposal).toBeVisible({ timeout: 60_000 });
+      // The model was told what it may propose, from the server's own offer.
+      expect(await lastPrompt()).toContain("Propose reschedule_days with assignments");
+
+      // Recorded as intent: the review lists the moves, and nothing has moved.
+      await expect(page.getByTestId("coach-proposal-reschedule")).toContainText("→");
+      await expect(page.getByTestId("coach-proposal-approve")).toHaveText(
+        "Approve new schedule",
+      );
+      const reviewed = await planState(cycleId);
+      expect(reviewed.revision).toBe(activated);
+      expect(reviewed.requests).toEqual([{ status: "pending", kind: "reschedule" }]);
+      expect(await order()).toEqual([false, true, false]);
+
+      await page.getByTestId("coach-proposal-approve").click();
+
+      await expect(page.getByText("Schedule updated.")).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(page.getByTestId("coach-proposal-review")).toHaveCount(0);
+
+      // The rest day now leads, the two workouts follow, and the revision moved once.
+      expect(await order()).toEqual([true, false, false]);
+      const applied = await planState(cycleId);
+      expect(applied.revision).toBe(activated + 1);
+      expect(applied.requests).toEqual([{ status: "applied", kind: "reschedule" }]);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
   test("says so when the model is down, and the plan still works without it", async ({
     page,
   }) => {

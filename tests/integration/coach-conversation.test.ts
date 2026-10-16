@@ -34,6 +34,7 @@ import {
 } from "@/server/ai/gateway";
 import { COACH_OFF_TOPIC_REPLY } from "@/lib/coach/contracts";
 import { FakeGateway, type FakeGatewayFault } from "@/server/ai/gateway/fake-gateway";
+import type { CoachProposal } from "@/server/ai/gateway/types";
 import { buildCoachMessages } from "@/server/ai/prompts/coach-v1";
 import { apiError } from "@/server/http/request";
 import { resetRateLimits } from "@/server/http/rate-limit";
@@ -119,6 +120,34 @@ function captureInput(): { seen: () => CoachReplyInput } {
     },
   };
 }
+
+/**
+ * The fake model, but answering with the proposal this test names.
+ *
+ * The fake coach only knows the proposals its message patterns can ask for; a
+ * reschedule is a list of dates a message cannot spell, and the cases worth
+ * testing are the ones a model gets wrong — a partial list, a past date, a day
+ * that was trained — which the fake would never produce on its own. Everything
+ * else about the turn is the real path.
+ */
+function answerWithProposal(
+  proposal: CoachProposal,
+  reason = "Putting the days in the order you asked.",
+): void {
+  const fake = new FakeGateway({ runs: aiRunWriter });
+  setAiGatewayForTests({
+    ...fake,
+    coachReply: async (input, options) => {
+      const result = await fake.coachReply(input, options);
+      return result.outcome === "ok"
+        ? { ...result, data: { ...result.data, proposal, proposalReason: reason } }
+        : result;
+    },
+  } as AiGateway);
+}
+
+/** Both proposal kinds a current build can display. */
+const CURRENT_BUILD = ["swap_days", "reschedule_days"];
 
 function post(url: string, body: unknown) {
   return new Request(`http://localhost${url}`, {
@@ -1252,6 +1281,282 @@ describe("proposals", () => {
           .from(planChangeRequests)
           .where(eq(planChangeRequests.userId, ownerId)),
       ).toHaveLength(0);
+    });
+  });
+
+  describe("a reschedule of the days still ahead", () => {
+    const dateAt = (offset: number) => addDays(START, offset);
+    const place = (to: number, from: number) => ({
+      date: dateAt(to),
+      from: dateAt(from),
+    });
+    /** Day 3 onto today, today's workout to the rest day after it, and that rest day to day 3. */
+    const ROTATION = [place(1, 3), place(2, 1), place(3, 2)];
+
+    async function dayRows() {
+      return db
+        .select({ id: workoutDays.id, dayOffset: workoutDays.dayOffset })
+        .from(workoutDays)
+        .where(eq(workoutDays.cycleId, cycleId))
+        .orderBy(workoutDays.dayOffset);
+    }
+    async function requests() {
+      return db
+        .select()
+        .from(planChangeRequests)
+        .where(eq(planChangeRequests.userId, ownerId));
+    }
+
+    it("offers the dates from today on to a build that can display one", async () => {
+      const capture = captureInput();
+      const threadId = await openThread();
+      await send(threadId, "What is my plan?", uuidv7(), CURRENT_BUILD);
+
+      expect(capture.seen().offers.map((offer) => offer.kind)).toEqual([
+        "rest_today",
+        "reset_plan",
+        "swap_days",
+        "reschedule_days",
+      ]);
+      const offer = capture
+        .seen()
+        .offers.find((entry) => entry.kind === "reschedule_days");
+      if (offer?.kind !== "reschedule_days") throw new Error("no reschedule offer");
+      expect(offer.available).toBe(true);
+      // Today is day 1: day 0 is behind it and is not on the list.
+      expect(offer.eligibleDates.map((entry) => entry.date)).toEqual(
+        Array.from({ length: 13 }, (_unused, index) => dateAt(index + 1)),
+      );
+      expect(offer.trainedDates).toEqual([]);
+    });
+
+    it("keeps a trained day off the list, and says which future days are trained", async () => {
+      const rows = await dayRows();
+      for (const offset of [0, 8])
+        await seedSessionWithSets({
+          userId: ownerId,
+          cycleId,
+          workoutDayId: rows[offset]!.id,
+          exerciseId,
+          status: "completed",
+          completedSets: 1,
+        });
+      const capture = captureInput();
+      const threadId = await openThread();
+      await send(threadId, "What is my plan?", uuidv7(), CURRENT_BUILD);
+
+      const offer = capture
+        .seen()
+        .offers.find((entry) => entry.kind === "reschedule_days");
+      if (offer?.kind !== "reschedule_days") throw new Error("no reschedule offer");
+      expect(offer.eligibleDates.map((entry) => entry.date)).not.toContain(dateAt(8));
+      // Day 0 is trained too, but it is behind today and not part of this offer.
+      expect(offer.trainedDates).toEqual([dateAt(8)]);
+    });
+
+    it("is never offered to a build that can show a swap but not this", async () => {
+      const capture = captureInput();
+      const threadId = await openThread();
+      await send(threadId, "What is my plan?", uuidv7(), ["swap_days"]);
+
+      expect(capture.seen().offers.map((offer) => offer.kind)).toEqual([
+        "rest_today",
+        "reset_plan",
+        "swap_days",
+      ]);
+      const prompt = buildCoachMessages(capture.seen())
+        .map((message) => message.content)
+        .join("\n");
+      // Rule 6 names the action conditionally; the proposal kind appears only
+      // with the offer.
+      expect(prompt).not.toContain("reschedule_days");
+    });
+
+    it("records the arrangement as intent, previewed against the live plan, and applies it on approval", async () => {
+      answerWithProposal({ kind: "reschedule_days", assignments: ROTATION });
+      const before = await dayRows();
+      const threadId = await openThread();
+      const { response, json } = await send(
+        threadId,
+        "Start with day 3 and shift the rest",
+        uuidv7(),
+        CURRENT_BUILD,
+      );
+
+      expect(response.status).toBe(200);
+      const proposal = json["proposal"] as Record<string, unknown>;
+      expect(proposal).toMatchObject({ kind: "reschedule", cycleId });
+      expect(
+        (
+          proposal["preview"] as { moves: { workoutDayId: string; toDate: string }[] }
+        ).moves.map((move) => [move.workoutDayId, move.toDate]),
+      ).toEqual([
+        [before[3]!.id, dateAt(1)],
+        [before[1]!.id, dateAt(2)],
+        [before[2]!.id, dateAt(3)],
+      ]);
+
+      const [recorded] = await db
+        .select()
+        .from(planChangeRequests)
+        .where(eq(planChangeRequests.id, proposal["proposalId"] as string));
+      expect(recorded).toMatchObject({
+        userId: ownerId,
+        kind: "reschedule",
+        status: "pending",
+      });
+      // The arrangement travels with the intent, so approval applies what was proposed.
+      expect(recorded!.payload).toMatchObject({
+        kind: "reschedule",
+        assignments: ROTATION,
+      });
+      // Intent only: nothing has moved.
+      expect(await dayRows()).toEqual(before);
+
+      const applied = await applyPlanChange(
+        ownerId,
+        cycleId,
+        {
+          requestId: recorded!.requestId,
+          expectedRevision: recorded!.baseRevision,
+          contextHash: recorded!.contextHash,
+          acknowledgeAvailabilityException: true,
+        },
+        NOW,
+      );
+      expect(applied.ok).toBe(true);
+      const after = await dayRows();
+      expect(after[1]!.id).toBe(before[3]!.id);
+      expect(after[2]!.id).toBe(before[1]!.id);
+      expect(after[3]!.id).toBe(before[2]!.id);
+      expect(
+        after.filter((day) => ![1, 2, 3].includes(day.dayOffset)).map((day) => day.id),
+      ).toEqual(
+        before.filter((day) => ![1, 2, 3].includes(day.dayOffset)).map((day) => day.id),
+      );
+    });
+
+    it("keeps the reply and records nothing when the list loses a day", async () => {
+      // Day 3 to today, but nothing says where today's workout goes.
+      answerWithProposal({
+        kind: "reschedule_days",
+        assignments: [place(1, 3), place(3, 2)],
+      });
+      const threadId = await openThread();
+      const { response, json } = await send(
+        threadId,
+        "Start with day 3",
+        uuidv7(),
+        CURRENT_BUILD,
+      );
+
+      expect(response.status).toBe(200);
+      expect(json["proposal"]).toBeNull();
+      expect(await requests()).toHaveLength(0);
+    });
+
+    it("keeps the reply and drops the proposal when the model names a date behind today", async () => {
+      answerWithProposal({
+        kind: "reschedule_days",
+        assignments: [place(0, 1), place(1, 0)],
+      });
+      const threadId = await openThread();
+      const { response, json } = await send(
+        threadId,
+        "Move today to yesterday",
+        uuidv7(),
+        CURRENT_BUILD,
+      );
+
+      // The swap offer listed yesterday, so this is a refusal, not a forgery.
+      expect(response.status).toBe(200);
+      expect(json["proposal"]).toBeNull();
+      expect(await requests()).toHaveLength(0);
+    });
+
+    it("fails the turn when the model names a date it was never shown", async () => {
+      answerWithProposal({
+        kind: "reschedule_days",
+        assignments: [
+          { date: dateAt(400), from: dateAt(1) },
+          { date: dateAt(1), from: dateAt(400) },
+        ],
+      });
+      const threadId = await openThread();
+      const { response, json } = await send(
+        threadId,
+        "Move today far away",
+        uuidv7(),
+        CURRENT_BUILD,
+      );
+
+      expect(response.status).toBe(503);
+      expect(json).toMatchObject({ error: { details: { reason: "failed" } } });
+      expect(await requests()).toHaveLength(0);
+    });
+
+    it("keeps the reply and drops the proposal when the model names a day that was trained", async () => {
+      const rows = await dayRows();
+      await seedSessionWithSets({
+        userId: ownerId,
+        cycleId,
+        workoutDayId: rows[8]!.id,
+        exerciseId,
+        status: "completed",
+        completedSets: 1,
+      });
+      answerWithProposal({
+        kind: "reschedule_days",
+        assignments: [place(8, 10), place(10, 8)],
+      });
+      const threadId = await openThread();
+      const { response, json } = await send(
+        threadId,
+        "Swap the two week-two workouts",
+        uuidv7(),
+        CURRENT_BUILD,
+      );
+
+      expect(response.status).toBe(200);
+      expect(json["proposal"]).toBeNull();
+      expect(await requests()).toHaveLength(0);
+    });
+
+    it("fails the turn when a build that never offered it receives one anyway", async () => {
+      answerWithProposal({ kind: "reschedule_days", assignments: ROTATION });
+      const threadId = await openThread();
+      const { response } = await send(threadId, "Start with day 3", uuidv7(), [
+        "swap_days",
+      ]);
+
+      expect(response.status).toBe(503);
+      expect(await requests()).toHaveLength(0);
+    });
+
+    it("withholds a reschedule another client recorded when it replays the turn", async () => {
+      answerWithProposal({ kind: "reschedule_days", assignments: ROTATION });
+      const threadId = await openThread();
+      const original = await send(
+        threadId,
+        "Start with day 3",
+        uuidv7(),
+        CURRENT_BUILD,
+      );
+      const proposalId = (original.json["proposal"] as { proposalId: string })
+        .proposalId;
+
+      const replay = await send(threadId, "Start with day 3", original.requestId, [
+        "swap_days",
+      ]);
+
+      expect(replay.json["replayed"]).toBe(true);
+      expect(replay.json["proposal"]).toBeNull();
+      // Withheld, not withdrawn: still pending and approvable from the client that can show it.
+      const [recorded] = await db
+        .select()
+        .from(planChangeRequests)
+        .where(eq(planChangeRequests.id, proposalId));
+      expect(recorded).toMatchObject({ kind: "reschedule", status: "pending" });
     });
   });
 

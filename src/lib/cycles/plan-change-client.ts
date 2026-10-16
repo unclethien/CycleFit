@@ -58,32 +58,43 @@ export const restDayPreviewSchema = z.object({
 export type RestDayPreview = z.infer<typeof restDayPreviewSchema>;
 
 /**
- * Exchanging two exact dates.
+ * One day's move in a swap or a reschedule.
  *
  * `landsInPast` is carried per move rather than derived here from `today`: the
  * server decided it in the owner's own zone, and a screen that recomputed it
  * from the device clock could show a different answer than the one approved.
  */
+const dayMoveSchema = z.object({
+  workoutDayId: z.uuid(),
+  name: z.string().nullable(),
+  isRest: z.boolean(),
+  fromOffset: z.int().min(0),
+  toOffset: z.int().min(0),
+  fromDate: localDate,
+  toDate: localDate,
+  landsInPast: z.boolean(),
+});
+
+/** Exchanging two exact dates. */
 export const swapPreviewSchema = z.object({
   ...previewBase,
   kind: z.literal("swap"),
   dates: z.tuple([localDate, localDate]),
-  moves: z.array(
-    z.object({
-      workoutDayId: z.uuid(),
-      name: z.string().nullable(),
-      isRest: z.boolean(),
-      fromOffset: z.int().min(0),
-      toOffset: z.int().min(0),
-      fromDate: localDate,
-      toDate: localDate,
-      landsInPast: z.boolean(),
-    }),
-  ),
+  moves: z.array(dayMoveSchema),
   unavailableDates: z.array(localDate),
   requiresAvailabilityConfirmation: z.boolean(),
 });
 export type SwapPreview = z.infer<typeof swapPreviewSchema>;
+
+/** Putting the remaining days into a new arrangement: only the days that change date. */
+export const reschedulePreviewSchema = z.object({
+  ...previewBase,
+  kind: z.literal("reschedule"),
+  moves: z.array(dayMoveSchema),
+  unavailableDates: z.array(localDate),
+  requiresAvailabilityConfirmation: z.boolean(),
+});
+export type ReschedulePreview = z.infer<typeof reschedulePreviewSchema>;
 
 export const resetPreviewSchema = z.object({
   ...previewBase,
@@ -163,6 +174,7 @@ const previewResponseSchema = z.object({
     restDayPreviewSchema,
     resetPreviewSchema,
     swapPreviewSchema,
+    reschedulePreviewSchema,
     rewritePreviewSchema,
   ]),
 });
@@ -171,7 +183,7 @@ const recordResponseSchema = z.object({
   replayed: z.boolean(),
   request: z.object({
     requestId: z.uuid(),
-    kind: z.enum(["reset", "skip", "edit", "swap", "rewrite"]),
+    kind: z.enum(["reset", "skip", "edit", "swap", "reschedule", "rewrite"]),
     status: z.string(),
   }),
 });
@@ -194,6 +206,22 @@ export const swapResultSchema = z.object({
   revision: z.int().min(0),
   today: localDate,
   dates: z.tuple([localDate, localDate]),
+  moves: z.array(
+    z.object({
+      workoutDayId: z.uuid(),
+      fromDate: localDate,
+      toDate: localDate,
+      landsInPast: z.boolean(),
+    }),
+  ),
+  unavailableDates: z.array(localDate),
+});
+export const rescheduleResultSchema = z.object({
+  kind: z.literal("reschedule"),
+  cycleId: z.uuid(),
+  appliedAt: z.iso.datetime({ offset: true }),
+  revision: z.int().min(0),
+  today: localDate,
   moves: z.array(
     z.object({
       workoutDayId: z.uuid(),
@@ -237,6 +265,7 @@ const applyResponseSchema = z.object({
     resetResultSchema,
     editResultSchema,
     swapResultSchema,
+    rescheduleResultSchema,
     rewriteResultSchema,
   ]),
 });

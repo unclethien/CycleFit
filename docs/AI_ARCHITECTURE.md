@@ -143,7 +143,7 @@ off-topic is replaced by a fixed refusal. The plan it reads is today and the
 days left, and its edit offers reach a week ahead
 ([`plan-window.ts`](../src/lib/coach/plan-window.ts)); it never proposes a
 rewrite of the days ahead, which only the plan screen starts. Prompt: `src/server/ai/prompts/coach-v1.ts`
-(`prompt_version` `coach-v8`); the conversation service and the safety
+(`prompt_version` `coach-v9`); the conversation service and the safety
 properties are in `docs/AI_SAFETY.md`, "The coach".
 
 The offered actions are written as one compact object rather than a sentence
@@ -172,6 +172,21 @@ of the offer object while telling the model nothing the two lists do not. So
 the block carries the eligible dates, the dates already trained on,
 and one sentence on what pairing means; the server decides whether a particular
 pair is legal when the proposal arrives, and again under the lock at approval.
+
+The reschedule capability proposes `reschedule_days` with `assignments`, a list
+of `{date, from}` meaning "put the day that now sits on `from` onto `date`". It
+is for arrangements a swap cannot say — "start with Pull", "move legs to
+Monday", "shift the rest" — and the model names every date that changes. The
+response schema checks the shape that needs no plan to judge (the dates that
+receive a day are the dates that give one up, each once, and something moves),
+so a partial list goes back for the one schema repair instead of failing the
+turn. The offer lists the swap's dates from today on, written once beside the
+swap's own list, and a build sends the `reschedule_days` client capability to be
+offered it. The server then checks every date against the offer, previews the
+arrangement against the live plan (nothing before today moves, nothing trained
+moves, nothing lost or doubled) and records a `reschedule` request; approval
+re-runs the same check under the lock. Exercises are never touched, only the
+offset each moved day sits at.
 
 The client half is `src/lib/coach/coach-client.ts` and `src/features/coach/`.
 It parses every response rather than casting it, and it has its own fetch

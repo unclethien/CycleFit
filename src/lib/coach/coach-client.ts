@@ -6,6 +6,7 @@ import {
 } from "@/lib/coach/contracts";
 import {
   editPreviewSchema,
+  reschedulePreviewSchema,
   resetPreviewSchema,
   restDayPreviewSchema,
   swapPreviewSchema,
@@ -109,7 +110,7 @@ export type CoachMessage = z.infer<typeof coachMessageSchema>;
 export const coachProposalSchema = z.object({
   proposalId: z.uuid(),
   requestId: z.uuid(),
-  kind: z.enum(["skip", "reset", "edit", "swap"]),
+  kind: z.enum(["skip", "reset", "edit", "swap", "reschedule"]),
   cycleId: z.uuid(),
   expectedRevision: z.int().min(0),
   contextHash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -125,6 +126,7 @@ export const coachProposalSchema = z.object({
       resetPreviewSchema,
       editPreviewSchema,
       swapPreviewSchema,
+      reschedulePreviewSchema,
     ])
     .nullable(),
 });
