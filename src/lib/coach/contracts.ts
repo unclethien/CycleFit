@@ -43,11 +43,21 @@ export const coachSendSchema = z.strictObject({
  * is still validated against the server's own offers and re-derived under the
  * cycle's lock at approval.
  */
-export const COACH_CLIENT_CAPABILITIES = ["swap_days"] as const;
-
-export const coachClientCapabilitySchema = z.enum(COACH_CLIENT_CAPABILITIES);
+export const COACH_CLIENT_CAPABILITIES = ["swap_days", "reschedule_days"] as const;
 
 export type CoachClientCapability = (typeof COACH_CLIENT_CAPABILITIES)[number];
+
+/**
+ * What a client claims, read leniently: any strings, keeping the ones this
+ * build knows. A newer bundle talking to an older or rolled-back server names
+ * capabilities the server has never heard of, and refusing the whole message
+ * for that would cost the user a reply for a claim that grants nothing anyway.
+ */
+export const coachClientCapabilitiesSchema = z
+  .array(z.string())
+  .transform((claimed): CoachClientCapability[] =>
+    COACH_CLIENT_CAPABILITIES.filter((known) => claimed.includes(known)),
+  );
 
 export const coachCompletionSchema = z.strictObject({
   text: z.string().trim().min(1).max(COACH_RESPONSE_CHARACTER_LIMIT),

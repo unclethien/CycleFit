@@ -9,10 +9,12 @@ import type { CoachActionOffer, CoachEditLimit } from "@/server/ai/gateway/types
 import { buildCoachMessages } from "@/server/ai/prompts/coach-v1";
 import {
   OFFER_LEGEND_START,
+  offeredRescheduleDates,
   offeredTargetOptionId,
 } from "../../e2e/support/coach-offers.mjs";
 import {
   COACH_OPTION_ID,
+  COACH_TODAY,
   COACH_PLANNED_EXERCISE_ID,
   COACH_REPLACEMENT_ID,
   coachReplyInput,
@@ -122,6 +124,65 @@ describe("offeredTargetOptionId", () => {
     ]).replace(`["${COACH_OPTION_ID}",`, "[42,");
 
     expect(() => offeredTargetOptionId(prompt)).toThrow(/malformed target option/);
+  });
+});
+
+describe("offeredRescheduleDates", () => {
+  const dates = (...offsets: number[]) =>
+    offsets.map((offset) => ({
+      date: addDays(COACH_TODAY, offset),
+      name: "Full body A",
+      isRest: false,
+    }));
+  const swap = (eligibleDates: ReturnType<typeof dates>): CoachActionOffer => ({
+    kind: "swap_days",
+    available: true,
+    reason: null,
+    eligibleDates,
+    trainedDates: [],
+  });
+  const reschedule = (
+    eligibleDates: ReturnType<typeof dates>,
+    overrides: Partial<Extract<CoachActionOffer, { kind: "reschedule_days" }>> = {},
+  ): CoachActionOffer => ({
+    kind: "reschedule_days",
+    available: true,
+    reason: null,
+    eligibleDates,
+    trainedDates: [],
+    ...overrides,
+  });
+
+  it("reads the swap's dates from today on when the two are offered together", () => {
+    const prompt = promptFor([swap(dates(-1, 0, 1, 2)), reschedule(dates(0, 1, 2))]);
+
+    expect(offeredRescheduleDates(prompt)).toEqual([
+      COACH_TODAY,
+      addDays(COACH_TODAY, 1),
+      addDays(COACH_TODAY, 2),
+    ]);
+  });
+
+  it("reads the reschedule's own dates when no swap is offered beside it", () => {
+    const prompt = promptFor([
+      reschedule(dates(0, 1, 2), { trainedDates: [addDays(COACH_TODAY, 1)] }),
+    ]);
+
+    expect(offeredRescheduleDates(prompt)).toEqual([
+      COACH_TODAY,
+      addDays(COACH_TODAY, 2),
+    ]);
+  });
+
+  it("throws when there is no reschedule, or it is not available", () => {
+    expect(() => offeredRescheduleDates(promptFor([swap(dates(0, 1))]))).toThrow(
+      /offered no reschedule/,
+    );
+    expect(() =>
+      offeredRescheduleDates(
+        promptFor([reschedule([], { available: false, reason: "Nothing to move." })]),
+      ),
+    ).toThrow(/unavailable/);
   });
 });
 

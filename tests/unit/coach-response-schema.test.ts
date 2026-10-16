@@ -48,6 +48,13 @@ describe("coachResponseSchema", () => {
         replacementExerciseId: REPLACEMENT,
       },
       { kind: "swap_days", firstDate: "2026-09-08", secondDate: "2026-09-15" },
+      {
+        kind: "reschedule_days",
+        assignments: [
+          { date: "2026-09-08", from: "2026-09-09" },
+          { date: "2026-09-09", from: "2026-09-08" },
+        ],
+      },
     ]) {
       const parsed = coachResponseSchema.safeParse(
         response({ proposal, proposalReason: "Because you asked." }),
@@ -89,6 +96,79 @@ describe("coachResponseSchema", () => {
         JSON.stringify(proposal),
       ).toBe(false);
     }
+  });
+
+  describe("reschedule_days", () => {
+    const reschedule = (assignments: { date: string; from: string }[]) =>
+      response({ proposal: { kind: "reschedule_days", assignments } });
+    const place = (date: string, from: string) => ({ date, from });
+
+    it("accepts a rotation of three dates, which no swap can express", () => {
+      expect(
+        coachResponseSchema.safeParse(
+          reschedule([
+            place("2026-09-08", "2026-09-10"),
+            place("2026-09-09", "2026-09-08"),
+            place("2026-09-10", "2026-09-09"),
+          ]),
+        ).success,
+      ).toBe(true);
+    });
+
+    it("sends a list that loses or doubles a day back for repair", () => {
+      for (const assignments of [
+        // The day that was on 09-09 has nowhere to go.
+        [place("2026-09-08", "2026-09-09"), place("2026-09-09", "2026-09-10")],
+        // 09-09 supplies two dates.
+        [place("2026-09-08", "2026-09-09"), place("2026-09-10", "2026-09-09")],
+        // 09-08 receives two days.
+        [place("2026-09-08", "2026-09-09"), place("2026-09-08", "2026-09-08")],
+      ]) {
+        const parsed = coachResponseSchema.safeParse(reschedule(assignments));
+        expect(parsed.success, JSON.stringify(assignments)).toBe(false);
+        if (parsed.success) continue;
+        expect(parsed.error.issues[0]?.message).toContain("no day is lost or doubled");
+      }
+    });
+
+    it("refuses a list in which nothing changes date", () => {
+      const parsed = coachResponseSchema.safeParse(
+        reschedule([
+          place("2026-09-08", "2026-09-08"),
+          place("2026-09-09", "2026-09-09"),
+        ]),
+      );
+      expect(parsed.success).toBe(false);
+    });
+
+    it("refuses fewer than two entries, more than a cycle has days, and extra keys", () => {
+      expect(
+        coachResponseSchema.safeParse(reschedule([place("2026-09-08", "2026-09-08")]))
+          .success,
+      ).toBe(false);
+      expect(coachResponseSchema.safeParse(reschedule([])).success).toBe(false);
+      expect(
+        coachResponseSchema.safeParse(
+          response({
+            proposal: {
+              kind: "reschedule_days",
+              assignments: [
+                { date: "2026-09-08", from: "2026-09-09", name: "Pull" },
+                { date: "2026-09-09", from: "2026-09-08" },
+              ],
+            },
+          }),
+        ).success,
+      ).toBe(false);
+    });
+
+    it("refuses a weekday where a date belongs", () => {
+      expect(
+        coachResponseSchema.safeParse(
+          reschedule([place("Tuesday", "2026-09-09"), place("2026-09-09", "Tuesday")]),
+        ).success,
+      ).toBe(false);
+    });
   });
 
   it("refuses a proposal kind it has never heard of", () => {

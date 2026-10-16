@@ -4,6 +4,7 @@ import type {
   EditPreview,
   PlanEditChange,
   ResetPreview,
+  ReschedulePreview,
   RestDayPreview,
   SwapPreview,
 } from "@/lib/cycles/plan-change-client";
@@ -96,6 +97,37 @@ export function SwapPreviewDetails({
           already passed. You cannot train it on that day — this is a swap, not a shift.
         </p>
       ))}
+    </>
+  );
+}
+
+/**
+ * What a rearrangement of the remaining days would do.
+ *
+ * Every day that changes date gets its own line, in the order the calendar
+ * will read afterwards. Nothing moves into the past, so there is no warning to
+ * give for that; the one thing worth saying outright is that the workouts
+ * themselves are left alone, since a long list of moves can read like a new
+ * plan.
+ */
+export function ReschedulePreviewDetails({
+  preview,
+  testId,
+}: {
+  preview: ReschedulePreview;
+  testId?: string;
+}) {
+  const date = (value: string) => formatMoveDate(value, preview.today);
+  return (
+    <>
+      <ul className="nx-moves" data-testid={testId}>
+        {preview.moves.map((move) => (
+          <li key={move.workoutDayId}>{moveLine(move, date)}</li>
+        ))}
+      </ul>
+      <p className="nx-moves-note">
+        Only the dates change. Every workout keeps its exercises.
+      </p>
     </>
   );
 }

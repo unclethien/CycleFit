@@ -69,7 +69,7 @@
 
 import { createServer } from "node:http";
 
-import { offeredTargetOptionId } from "./coach-offers.mjs";
+import { offeredRescheduleDates, offeredTargetOptionId } from "./coach-offers.mjs";
 
 const PORT = Number(process.env.MODEL_STUB_PORT ?? 3199);
 
@@ -583,6 +583,31 @@ function answerFor(prompt, schemaName) {
           }),
         ),
       };
+    case "propose_reschedule": {
+      // Throws when the prompt offers no reschedule or fewer than three dates.
+      const [first, second, third] = offeredRescheduleDates(prompt);
+      if (third === undefined)
+        throw new Error("fewer than three dates the reschedule may name");
+      // A rotation of three dates: the first gets the second's day, the second
+      // the third's, and the third the first's. No swap can say it.
+      return {
+        status: 200,
+        body: completion(
+          reply({
+            reply: scenario.reply,
+            proposal: {
+              kind: "reschedule_days",
+              assignments: [
+                { date: first, from: second },
+                { date: second, from: third },
+                { date: third, from: first },
+              ],
+            },
+            proposalReason: "You asked for the days in a different order.",
+          }),
+        ),
+      };
+    }
     case "propose_rest":
       return {
         status: 200,

@@ -48,7 +48,7 @@ export const planChangeRequests = pgTable(
     requestId: uuid("request_id").notNull(),
     payloadHash: text("payload_hash").notNull(),
     kind: text("kind", {
-      enum: ["reset", "skip", "edit", "swap", "rewrite"],
+      enum: ["reset", "skip", "edit", "swap", "reschedule", "rewrite"],
     }).notNull(),
     baseRevision: integer("base_revision").notNull(),
     contextHash: text("context_hash").notNull(),
@@ -71,7 +71,7 @@ export const planChangeRequests = pgTable(
     check("plan_change_requests_revision_check", sql`${t.baseRevision} >= 0`),
     check(
       "plan_change_requests_kind_check",
-      sql`${t.kind} in ('reset','skip','edit','swap','rewrite')`,
+      sql`${t.kind} in ('reset','skip','edit','swap','reschedule','rewrite')`,
     ),
     check(
       "plan_change_requests_status_check",

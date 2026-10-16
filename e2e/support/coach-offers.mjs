@@ -51,8 +51,47 @@ export function offeredTargetOptionId(prompt) {
   throw new Error("coach offers: the prompt offered no target option to propose");
 }
 
+/**
+ * The dates a reschedule may name, in calendar order: the dates the prompt
+ * offered from today on that are not blocked.
+ *
+ * A reschedule shares the swap's date list when both are offered, and carries
+ * its own otherwise (`offerSection` in the prompt builder), so this reads
+ * whichever the prompt wrote. Throws when there is no reschedule offer, when it
+ * is not available, or when the prompt states no today to compare against.
+ */
+export function offeredRescheduleDates(prompt) {
+  const actions = offeredActions(prompt);
+  const reschedule = actions.reschedule;
+  if (reschedule === null || typeof reschedule !== "object")
+    throw new Error("coach offers: the prompt offered no reschedule");
+  if (reschedule.available !== true)
+    throw new Error("coach offers: the reschedule was offered as unavailable");
+
+  const today = /^Today is (\d{4}-\d{2}-\d{2})\./m.exec(prompt)?.[1];
+  if (today === undefined)
+    throw new Error("coach offers: the prompt does not say what today is");
+
+  const listed = reschedule.dates ?? actions.swap?.dates;
+  if (!Array.isArray(listed))
+    throw new Error("coach offers: the reschedule has no dates to name");
+  const blocked = new Set([
+    ...(reschedule.blocked ?? []),
+    ...(actions.swap?.blocked ?? []),
+  ]);
+  return listed.filter((date) => date >= today && !blocked.has(date)).sort();
+}
+
 /** The `rows` of the offers object; throws when the object is absent or malformed. */
 function offeredRows(prompt) {
+  const offers = offeredActions(prompt);
+  if (!Array.isArray(offers?.rows))
+    throw new Error("coach offers: the offers object has no rows array");
+  return offers.rows;
+}
+
+/** The offers object the prompt carries; throws when it is absent or not JSON. */
+function offeredActions(prompt) {
   const lines = prompt.split("\n");
   const legend = lines.findIndex((line) => line.startsWith(OFFER_LEGEND_START));
   // Only without a legend is "none" the builder's own line; with one, the same
@@ -77,8 +116,5 @@ function offeredRows(prompt) {
       `coach offers: the offers object is not JSON (${error instanceof Error ? error.message : String(error)})`,
     );
   }
-
-  if (!Array.isArray(offers?.rows))
-    throw new Error("coach offers: the offers object has no rows array");
-  return offers.rows;
+  return offers;
 }
