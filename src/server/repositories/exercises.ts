@@ -1,5 +1,5 @@
 import "server-only";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   and,
   asc,
@@ -8,6 +8,8 @@ import {
   exists,
   ilike,
   inArray,
+  isNull,
+  like,
   or,
   sql,
   type SQL,
@@ -15,7 +17,7 @@ import {
 
 import type { CatalogExercise } from "@/domain/exercises/matching";
 import { db, type TransactionRunner } from "@/server/db/client";
-import { isUniqueViolation, uniqueViolationConstraint } from "@/server/db/errors";
+import { uniqueViolationConstraint } from "@/server/db/errors";
 import {
   equipment,
   exerciseAliases,
@@ -102,6 +104,34 @@ function escapeLike(value: string): string {
  */
 const IS_CUSTOM = sql<boolean>`${exercises.createdBy} is not null`;
 
+/**
+ * The one visibility rule for exercises: a built-in row (no creator) is
+ * everyone's, a hand-made or inbox-approved row is its creator's alone.
+ *
+ * Every read that can surface an exercise to a person goes through this, so a
+ * new query cannot forget the rule by accident. Raw SQL uses `visibleExerciseSql`,
+ * which is the same predicate for a table alias.
+ */
+export function visibleExercisesFor(viewerId: string): SQL {
+  // `or` is only undefined for an empty argument list; both are present.
+  return or(isNull(exercises.createdBy), eq(exercises.createdBy, viewerId)) as SQL;
+}
+
+/** The catalog's aliases plus the ones the viewer's own inspiration links taught. */
+export function visibleAliasesFor(viewerId: string): SQL {
+  // `or` is only undefined for an empty argument list; both are present.
+  return or(
+    isNull(exerciseAliases.ownerId),
+    eq(exerciseAliases.ownerId, viewerId),
+  ) as SQL;
+}
+
+/** `visibleExercisesFor` for hand-written SQL, on the alias the query gave `exercises`. */
+export function visibleExerciseSql(alias: string, viewerId: string): SQL {
+  const column = sql`${sql.identifier(alias)}.created_by`;
+  return sql`(${column} is null or ${column} = ${viewerId}::uuid)`;
+}
+
 const SORT_COLUMNS = {
   name: exercises.name,
   modality: exercises.modality,
@@ -166,7 +196,7 @@ function hasMovementPatternSlug(slugs: string[]): SQL {
  * is normalized the same way rather than the column being lowered at read
  * time — that keeps `exercise_aliases_normalized_alias_idx` usable.
  */
-function matchesQuery(query: string): SQL {
+function matchesQuery(query: string, viewerId: string): SQL {
   const nameMatch = ilike(exercises.name, `%${escapeLike(query)}%`);
 
   // Normalization strips everything that is not alphanumeric, so a query made
@@ -184,6 +214,7 @@ function matchesQuery(query: string): SQL {
       .where(
         and(
           eq(exerciseAliases.exerciseId, exercises.id),
+          visibleAliasesFor(viewerId),
           sql`${exerciseAliases.normalizedAlias} like ${`%${escapeLike(normalized)}%`}`,
         ),
       ),
@@ -194,13 +225,13 @@ function matchesQuery(query: string): SQL {
 }
 
 /** Translates validated params into the WHERE clause both queries share. */
-function buildConditions(params: ExerciseListParams): SQL | undefined {
-  const conditions: SQL[] = [];
+function buildConditions(params: ExerciseListParams, viewerId: string): SQL {
+  const conditions: SQL[] = [visibleExercisesFor(viewerId)];
 
   if (params.active !== "all") {
     conditions.push(eq(exercises.active, params.active));
   }
-  if (params.q) conditions.push(matchesQuery(params.q));
+  if (params.q) conditions.push(matchesQuery(params.q, viewerId));
   if (params.modality.length > 0) {
     conditions.push(inArray(exercises.modality, params.modality));
   }
@@ -227,7 +258,7 @@ function buildConditions(params: ExerciseListParams): SQL | undefined {
     conditions.push(hasMovementPatternSlug(params.movementPattern));
   }
 
-  return conditions.length > 0 ? and(...conditions) : undefined;
+  return and(...conditions) as SQL;
 }
 
 /**
@@ -360,8 +391,9 @@ const EMPTY_RELATIONS: Pick<
  */
 export async function listExercises(
   params: ExerciseListParams,
+  viewerId: string,
 ): Promise<ExerciseListResult> {
-  const where = buildConditions(params);
+  const where = buildConditions(params, viewerId);
   const direction = params.sortDirection === "desc" ? desc : asc;
   const sortColumn = SORT_COLUMNS[params.sortKey];
 
@@ -419,7 +451,10 @@ export async function listExercises(
  * Semantic search ranks in the vector query; SQL has no reason to return rows
  * in that order, so the ranking is reapplied here rather than trusted.
  */
-export async function findExercisesByIds(ids: string[]): Promise<ExerciseListRow[]> {
+export async function findExercisesByIds(
+  ids: string[],
+  viewerId: string,
+): Promise<ExerciseListRow[]> {
   if (ids.length === 0) return [];
 
   const rows = await db
@@ -437,7 +472,7 @@ export async function findExercisesByIds(ids: string[]): Promise<ExerciseListRow
       custom: IS_CUSTOM,
     })
     .from(exercises)
-    .where(inArray(exercises.id, ids));
+    .where(and(inArray(exercises.id, ids), visibleExercisesFor(viewerId)));
 
   const relations = await aggregateRelations(ids);
   const byId = new Map(rows.map((row) => [row.id, row]));
@@ -477,6 +512,7 @@ export type ExerciseNameRow = {
  */
 export async function findExerciseNamesByIds(
   ids: readonly string[],
+  viewerId: string,
   tx: TransactionRunner = db,
 ): Promise<ExerciseNameRow[]> {
   if (ids.length === 0) return [];
@@ -490,7 +526,7 @@ export async function findExerciseNamesByIds(
       active: exercises.active,
     })
     .from(exercises)
-    .where(inArray(exercises.id, [...ids]));
+    .where(and(inArray(exercises.id, [...ids]), visibleExercisesFor(viewerId)));
 }
 
 /**
@@ -507,7 +543,11 @@ export async function findExerciseNamesByIds(
  * Retired exercises are absent. Matching exists to offer the user something to
  * link a candidate to, and an exercise no plan may carry is not an offer.
  */
-export async function findMatchingCatalog(): Promise<CatalogExercise[]> {
+export async function findMatchingCatalog(
+  viewerId: string,
+): Promise<CatalogExercise[]> {
+  const live = and(eq(exercises.active, true), visibleExercisesFor(viewerId));
+
   const [rows, aliasRows, muscleRows, equipmentRows] = await Promise.all([
     db
       .select({
@@ -531,7 +571,7 @@ export async function findMatchingCatalog(): Promise<CatalogExercise[]> {
         movementPatterns,
         eq(movementPatterns.id, exerciseMovementPatterns.movementPatternId),
       )
-      .where(eq(exercises.active, true)),
+      .where(live),
 
     db
       .select({
@@ -539,29 +579,21 @@ export async function findMatchingCatalog(): Promise<CatalogExercise[]> {
         normalizedAlias: exerciseAliases.normalizedAlias,
       })
       .from(exerciseAliases)
-      .innerJoin(
-        exercises,
-        and(eq(exercises.id, exerciseAliases.exerciseId), eq(exercises.active, true)),
-      ),
+      .innerJoin(exercises, and(eq(exercises.id, exerciseAliases.exerciseId), live))
+      .where(visibleAliasesFor(viewerId)),
 
     db
       .select({ exerciseId: exerciseMuscles.exerciseId, slug: muscles.slug })
       .from(exerciseMuscles)
       .innerJoin(muscles, eq(muscles.id, exerciseMuscles.muscleId))
-      .innerJoin(
-        exercises,
-        and(eq(exercises.id, exerciseMuscles.exerciseId), eq(exercises.active, true)),
-      )
+      .innerJoin(exercises, and(eq(exercises.id, exerciseMuscles.exerciseId), live))
       .where(eq(exerciseMuscles.role, "primary")),
 
     db
       .select({ exerciseId: exerciseEquipment.exerciseId, slug: equipment.slug })
       .from(exerciseEquipment)
       .innerJoin(equipment, eq(equipment.id, exerciseEquipment.equipmentId))
-      .innerJoin(
-        exercises,
-        and(eq(exercises.id, exerciseEquipment.exerciseId), eq(exercises.active, true)),
-      )
+      .innerJoin(exercises, and(eq(exercises.id, exerciseEquipment.exerciseId), live))
       .where(eq(exerciseEquipment.role, "primary")),
   ]);
 
@@ -708,6 +740,7 @@ export type ExerciseProgressionFacts = {
  */
 export async function findExerciseProgressionFacts(
   ids: string[],
+  viewerId: string,
   tx: TransactionRunner = db,
 ): Promise<Map<string, ExerciseProgressionFacts>> {
   if (ids.length === 0) return new Map();
@@ -724,7 +757,7 @@ export async function findExerciseProgressionFacts(
       )`,
     })
     .from(exercises)
-    .where(inArray(exercises.id, ids));
+    .where(and(inArray(exercises.id, ids), visibleExercisesFor(viewerId)));
 
   return new Map(
     rows.map((row) => [
@@ -734,7 +767,10 @@ export async function findExerciseProgressionFacts(
   );
 }
 
-export async function findExerciseBySlug(slug: string): Promise<ExerciseDetail | null> {
+export async function findExerciseBySlug(
+  slug: string,
+  viewerId: string,
+): Promise<ExerciseDetail | null> {
   const [base] = await db
     .select({
       id: exercises.id,
@@ -761,8 +797,16 @@ export async function findExerciseBySlug(slug: string): Promise<ExerciseDetail |
       sourceAttribution: exerciseSources.attribution,
     })
     .from(exercises)
-    .leftJoin(exerciseSources, eq(exerciseSources.id, exercises.sourceId))
-    .where(eq(exercises.slug, slug))
+    // An inspiration's title and link are its owner's alone, so the join
+    // yields no source for anyone else rather than a source with its text.
+    .leftJoin(
+      exerciseSources,
+      and(
+        eq(exerciseSources.id, exercises.sourceId),
+        or(isNull(exerciseSources.ownerId), eq(exerciseSources.ownerId, viewerId)),
+      ),
+    )
+    .where(and(eq(exercises.slug, slug), visibleExercisesFor(viewerId)))
     .limit(1);
 
   if (!base) return null;
@@ -823,7 +867,7 @@ export async function findExerciseBySlug(slug: string): Promise<ExerciseDetail |
     db
       .select({ alias: exerciseAliases.alias })
       .from(exerciseAliases)
-      .where(eq(exerciseAliases.exerciseId, base.id))
+      .where(and(eq(exerciseAliases.exerciseId, base.id), visibleAliasesFor(viewerId)))
       .orderBy(asc(exerciseAliases.alias)),
 
     db
@@ -839,7 +883,7 @@ export async function findExerciseBySlug(slug: string): Promise<ExerciseDetail |
       .where(eq(exerciseMedia.exerciseId, base.id))
       .orderBy(asc(exerciseMedia.position)),
 
-    findVariants(base.id),
+    findVariants(base.id, viewerId),
   ]);
 
   return {
@@ -887,7 +931,12 @@ export async function findExerciseBySlug(slug: string): Promise<ExerciseDetail |
  * progression's page should list the exercise it progresses from. `inverse`
  * tells the UI which direction it is reading.
  */
-async function findVariants(exerciseId: string): Promise<ExerciseVariantDetail[]> {
+async function findVariants(
+  exerciseId: string,
+  viewerId: string,
+): Promise<ExerciseVariantDetail[]> {
+  const visible = visibleExercisesFor(viewerId);
+
   const [forward, backward] = await Promise.all([
     db
       .select({
@@ -897,7 +946,7 @@ async function findVariants(exerciseId: string): Promise<ExerciseVariantDetail[]
       })
       .from(exerciseVariants)
       .innerJoin(exercises, eq(exercises.id, exerciseVariants.variantExerciseId))
-      .where(eq(exerciseVariants.baseExerciseId, exerciseId))
+      .where(and(eq(exerciseVariants.baseExerciseId, exerciseId), visible))
       .orderBy(asc(exercises.name)),
 
     db
@@ -908,7 +957,7 @@ async function findVariants(exerciseId: string): Promise<ExerciseVariantDetail[]
       })
       .from(exerciseVariants)
       .innerJoin(exercises, eq(exercises.id, exerciseVariants.baseExerciseId))
-      .where(eq(exerciseVariants.variantExerciseId, exerciseId))
+      .where(and(eq(exerciseVariants.variantExerciseId, exerciseId), visible))
       .orderBy(asc(exercises.name)),
   ]);
 
@@ -923,13 +972,13 @@ export const USER_SOURCE_NAME = "User created";
 export const USER_SOURCE_UNIQUE_INDEX = "exercise_sources_one_user_idx";
 
 /**
- * The slug an exercise created by a person gets.
+ * The name-derived stem of the slug an exercise created by a person gets.
  *
  * The hash fallback exists because a name can slugify to nothing — "!!!" and a
  * name written in a non-Latin script both do — and an empty slug is a URL
  * nothing can be found under. It is derived from the name so the same name
- * always lands on the same slug, which is what lets a duplicate be reported
- * rather than silently suffixed.
+ * always lands on the same stem, which is what lets a duplicate be recognised.
+ * The stored slug is this stem plus a random suffix; see `insertExerciseRow`.
  */
 export function deriveExerciseSlug(name: string): string {
   const derived = slugify(name);
@@ -940,9 +989,16 @@ export function deriveExerciseSlug(name: string): string {
   return `exercise-${suffix}`;
 }
 
+/** Tries before giving up on finding an unused random suffix. */
+const SLUG_SUFFIX_ATTEMPTS = 8;
+
+/** Six characters from a 16-million space: short in a URL, rare enough to retry. */
+function randomSlugSuffix(): string {
+  return randomBytes(3).toString("hex");
+}
+
 export type InsertExerciseRowInput = {
   name: string;
-  slug: string;
   modality: (typeof exercises.$inferInsert)["modality"];
   /** The person who created it; a null here is what the importer reads as its own. */
   createdBy: string;
@@ -960,7 +1016,40 @@ export type InsertExerciseRowInput = {
 };
 
 export type InsertExerciseRowResult =
-  { ok: true; id: string } | { ok: false; reason: "slug_taken" };
+  | { ok: true; id: string; slug: string }
+  /** `slug` belongs to an exercise the creator can see, never to anybody else's. */
+  | { ok: false; reason: "slug_taken"; slug: string };
+
+/**
+ * The visible exercise a new name would duplicate, if there is one.
+ *
+ * Only what the creator can see counts: another person's private exercise with
+ * the same name must neither block this one nor be hinted at by the answer. The
+ * stem is compared against the slug and against the slug the stored name
+ * derives, because an exercise created here carries a random suffix its stem
+ * does not show.
+ */
+async function findVisibleClash(
+  tx: TransactionRunner,
+  stem: string,
+  viewerId: string,
+): Promise<string | null> {
+  const rows = await tx
+    .select({ slug: exercises.slug, name: exercises.name })
+    .from(exercises)
+    .where(
+      and(
+        visibleExercisesFor(viewerId),
+        or(eq(exercises.slug, stem), like(exercises.slug, `${escapeLike(stem)}-%`)),
+      ),
+    )
+    .orderBy(asc(exercises.createdAt), asc(exercises.id));
+
+  const hit = rows.find(
+    (row) => row.slug === stem || deriveExerciseSlug(row.name) === stem,
+  );
+  return hit?.slug ?? null;
+}
 
 /**
  * The write behind every hand-authored exercise: the row, its muscles and its
@@ -970,6 +1059,12 @@ export type InsertExerciseRowResult =
  * outcomes, which differ only in the provenance row they point at. One insert
  * for both, because "an exercise a person created" is one shape and two copies
  * of it would drift on the next column.
+ *
+ * The slug is the name's stem plus a random suffix, always. Slugs are unique
+ * across everyone, and a counter (`-2`) or a bare stem that is sometimes free
+ * and sometimes not would tell the caller that somebody else already owns that
+ * name. The duplicate check looks at the creator's visible set only, and is
+ * serialised per creator and name so two quick submissions cannot both pass it.
  *
  * A muscle slug the taxonomy does not contain aborts the caller's transaction
  * rather than being skipped, and that is deliberate: an exercise with no muscle
@@ -981,28 +1076,49 @@ export async function insertExerciseRow(
   tx: TransactionRunner,
   input: InsertExerciseRowInput,
 ): Promise<InsertExerciseRowResult> {
-  const [existing] = await tx
-    .select({ id: exercises.id })
-    .from(exercises)
-    .where(eq(exercises.slug, input.slug))
-    .limit(1);
+  const stem = deriveExerciseSlug(input.name);
 
-  // Reported rather than silently suffixed to `-2`. The user typed a name that
-  // already exists; renaming it behind their back creates a row they did not
-  // ask for and will not find again under the name they chose.
-  if (existing) return { ok: false, reason: "slug_taken" };
+  // The lock is the FROM item: Drizzle sends no statement at all for a select
+  // without one. Released with the transaction.
+  await tx
+    .select({ acquired: sql<number>`1` })
+    .from(
+      sql`pg_advisory_xact_lock(1129924169, hashtext(${`${input.createdBy}:${stem}`}))`,
+    );
+
+  // Reported rather than silently suffixed. The user typed a name that is
+  // already in their library; creating a second one behind their back is a row
+  // they did not ask for.
+  const clash = await findVisibleClash(tx, stem, input.createdBy);
+  if (clash !== null) return { ok: false, reason: "slug_taken", slug: clash };
 
   const id = uuidv7();
+  let slug: string | null = null;
 
-  await tx.insert(exercises).values({
-    id,
-    name: input.name,
-    slug: input.slug,
-    modality: input.modality,
-    createdBy: input.createdBy,
-    sourceId: input.sourceId,
-    attribution: input.attribution,
-  });
+  for (let attempt = 0; attempt < SLUG_SUFFIX_ATTEMPTS && slug === null; attempt += 1) {
+    const candidate = `${stem}-${randomSlugSuffix()}`;
+
+    // A taken suffix is an empty result, not an error: an error would abort the
+    // caller's transaction, and the slug space is shared with rows nobody here
+    // may read.
+    const inserted = await tx
+      .insert(exercises)
+      .values({
+        id,
+        name: input.name,
+        slug: candidate,
+        modality: input.modality,
+        createdBy: input.createdBy,
+        sourceId: input.sourceId,
+        attribution: input.attribution,
+      })
+      .onConflictDoNothing({ target: exercises.slug })
+      .returning({ id: exercises.id });
+
+    if (inserted.length === 1) slug = candidate;
+  }
+
+  if (slug === null) throw new Error("No unused exercise slug suffix was found.");
 
   const muscleRows = await tx
     .select({ id: muscles.id })
@@ -1058,7 +1174,7 @@ export async function insertExerciseRow(
     });
   }
 
-  return { ok: true, id };
+  return { ok: true, id, slug };
 }
 
 export type CreateCustomExerciseResult =
@@ -1078,12 +1194,9 @@ export type CreateCustomExerciseResult =
  * thing, and a committed exercise with no muscles attached is invisible to
  * every muscle filter in the library — created, then unfindable.
  *
- * The duplicate-name check is BOTH a read and a caught constraint violation.
- * The read alone is a time-of-check/time-of-use race: Postgres runs READ
- * COMMITTED, so two concurrent creates of the same name can both see no row and
- * both insert, and the loser would surface the unique-index error as a 500
- * where the caller expects a 409. The unique index is the actual arbiter; the
- * read only exists so the ordinary case never has to roll a transaction back.
+ * A duplicate name is reported from a read that runs under a per-creator lock
+ * (see `insertExerciseRow`), so concurrent identical creates are answered one
+ * created and one conflict rather than two rows.
  */
 export async function createCustomExercise(input: {
   name: string;
@@ -1092,15 +1205,13 @@ export async function createCustomExercise(input: {
   equipmentSlugs: string[];
   createdBy: string;
 }): Promise<CreateCustomExerciseResult> {
-  const slug = deriveExerciseSlug(input.name);
-
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      return await insertCustomExercise(input, slug);
+      return await insertCustomExercise(input);
     } catch (error) {
       // If another compatible writer won the singleton-source insert, retry
       // the whole transaction so it can reuse that row. The failed transaction
-      // wrote no exercise, and this must not be misreported as a slug conflict.
+      // wrote no exercise, and this must not be misreported as a name conflict.
       if (
         attempt === 0 &&
         uniqueViolationConstraint(error) === USER_SOURCE_UNIQUE_INDEX
@@ -1108,11 +1219,6 @@ export async function createCustomExercise(input: {
         continue;
       }
 
-      // The slug race arrives as SQLSTATE 23505. Drizzle wraps the driver error,
-      // so the shared helper walks the cause chain.
-      if (isUniqueViolation(error)) {
-        return { ok: false, reason: "slug_taken", slug };
-      }
       throw error;
     }
   }
@@ -1121,22 +1227,18 @@ export async function createCustomExercise(input: {
 }
 
 /** The write itself, so the caller above stays a thin conflict boundary. */
-async function insertCustomExercise(
-  input: {
-    name: string;
-    modality: (typeof exercises.$inferInsert)["modality"];
-    muscleSlugs: string[];
-    equipmentSlugs: string[];
-    createdBy: string;
-  },
-  slug: string,
-): Promise<CreateCustomExerciseResult> {
+async function insertCustomExercise(input: {
+  name: string;
+  modality: (typeof exercises.$inferInsert)["modality"];
+  muscleSlugs: string[];
+  equipmentSlugs: string[];
+  createdBy: string;
+}): Promise<CreateCustomExerciseResult> {
   return db.transaction(async (tx) => {
     const sourceId = await ensureUserSource(tx);
 
     const inserted = await insertExerciseRow(tx, {
       name: input.name,
-      slug,
       modality: input.modality,
       createdBy: input.createdBy,
       sourceId,
@@ -1145,8 +1247,8 @@ async function insertCustomExercise(
       equipmentSlugs: input.equipmentSlugs,
     });
 
-    if (!inserted.ok) return { ok: false, reason: "slug_taken", slug } as const;
-    return { ok: true, slug, id: inserted.id } as const;
+    if (!inserted.ok) return inserted;
+    return { ok: true, slug: inserted.slug, id: inserted.id } as const;
   });
 }
 

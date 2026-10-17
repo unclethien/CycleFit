@@ -73,6 +73,7 @@ export async function seedStartingLoads(
 
   const facts = await findExerciseProgressionFacts(
     [...new Set(empty.map(({ row }) => row.exerciseId))],
+    userId,
     tx,
   );
 

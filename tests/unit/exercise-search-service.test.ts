@@ -5,6 +5,9 @@ import {
   type ExerciseListParams,
 } from "@/lib/exercises/list-params";
 
+/** A viewer with no private exercises: only the shared catalog is visible. */
+const VIEWER = "019e0000-0000-7000-8000-00000000c0de";
+
 /**
  * The search service's decision logic, with every repository mocked.
  *
@@ -107,7 +110,7 @@ describe("searchExercises", () => {
       active: "all",
     });
 
-    await searchExercises(requested);
+    await searchExercises(requested, VIEWER);
 
     expect(listExercises).toHaveBeenCalledTimes(1);
     // toEqual, not toMatchObject: an extra or missing key here is exactly the
@@ -121,7 +124,7 @@ describe("searchExercises", () => {
     // One slug requested, none found.
     countKnownSlugs.mockResolvedValue(0);
 
-    const result = await searchExercises(params({ muscle: ["not-a-muscle"] }));
+    const result = await searchExercises(params({ muscle: ["not-a-muscle"] }), VIEWER);
 
     expect(result).toEqual({
       ok: false,
@@ -139,6 +142,7 @@ describe("searchExercises", () => {
 
     const result = await searchExercises(
       params({ equipment: ["barbell", "not-real"] }),
+      VIEWER,
     );
 
     expect(result.ok).toBe(false);
@@ -156,7 +160,7 @@ describe("searchExercises", () => {
       pageSize: 25,
     });
 
-    await searchExercises(params({ modality: ["strength"] }));
+    await searchExercises(params({ modality: ["strength"] }), VIEWER);
 
     expect(countKnownSlugs).not.toHaveBeenCalled();
     expect(listExercises).toHaveBeenCalledTimes(1);
@@ -170,7 +174,11 @@ describe("semanticSearchExercises", () => {
 
     const { semanticSearchExercises, searchByEmbedding } = await loadService();
 
-    const result = await semanticSearchExercises({ query: "core", limit: 10 });
+    const result = await semanticSearchExercises({
+      viewerId: VIEWER,
+      query: "core",
+      limit: 10,
+    });
 
     expect(result).toEqual({
       ok: false,
@@ -194,7 +202,11 @@ describe("semanticSearchExercises", () => {
 
     const { semanticSearchExercises, searchByEmbedding } = await loadService();
 
-    const result = await semanticSearchExercises({ query: "core", limit: 10 });
+    const result = await semanticSearchExercises({
+      viewerId: VIEWER,
+      query: "core",
+      limit: 10,
+    });
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -248,7 +260,11 @@ describe("semanticSearchExercises", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ] as any);
 
-    const result = await semanticSearchExercises({ query: "core", limit: 5 });
+    const result = await semanticSearchExercises({
+      viewerId: VIEWER,
+      query: "core",
+      limit: 5,
+    });
 
     expect(searchByEmbedding).toHaveBeenCalledWith({
       embedding: vector,
@@ -256,6 +272,7 @@ describe("semanticSearchExercises", () => {
       // before a vector can reach this query.
       model: "qwen3-embedding:8b",
       limit: 5,
+      viewerId: VIEWER,
     });
 
     expect(result.ok).toBe(true);

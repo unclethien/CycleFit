@@ -1025,7 +1025,7 @@ export async function applyRewriteWithin(
     return stale("context_changed");
 
   await captureCycleRevision(tx, userId, recorded.cycleId);
-  await replaceDayContents(tx, recorded.cycleId, envelope.data.days);
+  await replaceDayContents(tx, userId, recorded.cycleId, envelope.data.days);
   await advanceCycleRevision(tx, userId, recorded.cycleId);
   await markDecided(tx, userId, recorded.draftId, "approved");
 

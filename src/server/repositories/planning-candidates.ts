@@ -20,6 +20,7 @@ import {
   movementRestrictions,
   userEquipment,
 } from "@/server/db/schema";
+import { visibleExercisesFor } from "@/server/repositories/exercises";
 
 /**
  * The read behind the candidate pool (docs/AI_SAFETY.md gates 3, 4 and 5).
@@ -139,7 +140,7 @@ export async function findPlanningCandidates(
         eq(userEquipment.userId, userId),
       ),
     )
-    .where(eq(exercises.active, true));
+    .where(and(eq(exercises.active, true), visibleExercisesFor(userId)));
 
   const candidates = selectCandidates(rows, {
     experience,
@@ -206,7 +207,13 @@ export async function findPlanningCandidatesByIds(
         eq(userEquipment.userId, userId),
       ),
     )
-    .where(and(eq(exercises.active, true), inArray(exercises.id, [...exerciseIds])));
+    .where(
+      and(
+        eq(exercises.active, true),
+        visibleExercisesFor(userId),
+        inArray(exercises.id, [...exerciseIds]),
+      ),
+    );
 
   // One candidate per exercise: a row joined twice through two owned pieces of
   // equipment is the same exercise, and the gates read the first match.

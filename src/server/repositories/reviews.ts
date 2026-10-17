@@ -423,6 +423,7 @@ export async function findReviewEvidence(
 
   const facts = await findExerciseProgressionFacts(
     [...new Set(planned.map((row) => row.exerciseId))],
+    userId,
     tx,
   );
 

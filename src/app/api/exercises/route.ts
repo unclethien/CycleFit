@@ -34,7 +34,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     });
   }
 
-  const result = await searchExercises(parsed.params);
+  const result = await searchExercises(parsed.params, auth.user.id);
 
   if (!result.ok) {
     return apiError("bad_request", result.message);

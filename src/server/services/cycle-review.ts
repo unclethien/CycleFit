@@ -211,6 +211,7 @@ export async function computeCycleReview(
     // exercise cannot be given.
     const inspiration = await listOfferableApprovals(
       await listApprovedInspirationExercises(userId, tx),
+      userId,
       tx,
     );
 
@@ -412,7 +413,7 @@ async function assembleRefresh(
     return { signals, candidates: new Map() };
   }
 
-  const catalog = await refreshCatalog(input.planning, tx);
+  const catalog = await refreshCatalog(input.userId, input.planning, tx);
   const inspirations = await refreshInspirations(
     input.userId,
     input.inspiration,
@@ -467,11 +468,13 @@ async function assembleRefresh(
  * both hinges.
  */
 async function refreshCatalog(
+  userId: string,
   planning: PlanningContext,
   tx: TransactionRunner,
 ): Promise<RefreshCatalogCandidate[]> {
   const facts = await findExerciseProgressionFacts(
     planning.pool.candidates.map((candidate) => candidate.exerciseId),
+    userId,
     tx,
   );
 

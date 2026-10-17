@@ -12,6 +12,9 @@ import {
   type SeededCatalog,
 } from "../fixtures/exercise-catalog";
 
+/** A viewer with no private exercises: only the shared catalog is visible. */
+const VIEWER = "019e0000-0000-7000-8000-00000000c0de";
+
 /**
  * The exercise detail query behind `/library/[slug]`.
  *
@@ -79,11 +82,11 @@ const baseSpec = CATALOG[BASE_INDEX] as (typeof CATALOG)[number];
 
 describe("findExerciseBySlug", () => {
   it("returns null for a slug that does not exist", async () => {
-    expect(await findExerciseBySlug("no-such-exercise")).toBeNull();
+    expect(await findExerciseBySlug("no-such-exercise", VIEWER)).toBeNull();
   });
 
   it("returns the scalar columns for the requested exercise", async () => {
-    const detail = await findExerciseBySlug(baseSpec.slug);
+    const detail = await findExerciseBySlug(baseSpec.slug, VIEWER);
 
     expect(detail).not.toBeNull();
     expect(detail).toMatchObject({
@@ -106,7 +109,7 @@ describe("findExerciseBySlug", () => {
    * importer happened to write.
    */
   it("orders muscles by role rather than by insertion", async () => {
-    const detail = await findExerciseBySlug(baseSpec.slug);
+    const detail = await findExerciseBySlug(baseSpec.slug, VIEWER);
 
     expect(detail?.muscles).toEqual([
       { name: "Chest", slug: "chest", role: "target", region: "Chest" },
@@ -120,7 +123,7 @@ describe("findExerciseBySlug", () => {
   });
 
   it("returns equipment with its role and quantity", async () => {
-    const detail = await findExerciseBySlug(baseSpec.slug);
+    const detail = await findExerciseBySlug(baseSpec.slug, VIEWER);
 
     expect(detail?.equipment).toEqual([
       { name: "Barbell", slug: "barbell", role: "primary", quantity: 1 },
@@ -128,7 +131,7 @@ describe("findExerciseBySlug", () => {
   });
 
   it("returns movement patterns and planes in rank order", async () => {
-    const detail = await findExerciseBySlug(baseSpec.slug);
+    const detail = await findExerciseBySlug(baseSpec.slug, VIEWER);
 
     expect(detail?.movementPatterns).toEqual([
       { name: "Horizontal Push", slug: "horizontal-push", rank: 1 },
@@ -140,7 +143,7 @@ describe("findExerciseBySlug", () => {
   });
 
   it("returns aliases and media", async () => {
-    const detail = await findExerciseBySlug(baseSpec.slug);
+    const detail = await findExerciseBySlug(baseSpec.slug, VIEWER);
 
     expect(detail?.aliases).toEqual([baseSpec.alias]);
     expect(detail?.media).toEqual([
@@ -161,7 +164,7 @@ describe("findExerciseBySlug", () => {
    * says which way the row is being read.
    */
   it("returns variant links in both directions", async () => {
-    const detail = await findExerciseBySlug(baseSpec.slug);
+    const detail = await findExerciseBySlug(baseSpec.slug, VIEWER);
 
     expect(detail?.variants).toEqual([
       {
@@ -180,7 +183,7 @@ describe("findExerciseBySlug", () => {
   });
 
   it("carries provenance from the source registry", async () => {
-    const detail = await findExerciseBySlug(baseSpec.slug);
+    const detail = await findExerciseBySlug(baseSpec.slug, VIEWER);
 
     expect(detail?.source).toEqual({
       name: SOURCE_NAME,
@@ -194,6 +197,7 @@ describe("findExerciseBySlug", () => {
   it("scopes every relation to the requested exercise", async () => {
     const other = await findExerciseBySlug(
       (CATALOG[VARIANT_INDEX] as (typeof CATALOG)[number]).slug,
+      VIEWER,
     );
 
     // The base row's planes and media must not leak into a sibling.
@@ -206,6 +210,7 @@ describe("findExerciseBySlug", () => {
     const inactive = CATALOG.find((spec) => !spec.active);
     const detail = await findExerciseBySlug(
       (inactive as (typeof CATALOG)[number]).slug,
+      VIEWER,
     );
 
     expect(detail?.active).toBe(false);

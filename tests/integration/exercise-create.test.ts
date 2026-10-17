@@ -94,7 +94,7 @@ describe("createCustomExercise", () => {
     expect(created.ok).toBe(true);
     if (!created.ok) return;
 
-    const detail = await findExerciseBySlug(created.slug);
+    const detail = await findExerciseBySlug(created.slug, userId);
     expect(detail?.source?.name).toBe(USER_SOURCE_NAME);
 
     const [source] = await db
@@ -253,7 +253,7 @@ describe("createCustomExercise", () => {
     expect(created.ok).toBe(true);
     if (!created.ok) return;
 
-    const detail = await findExerciseBySlug(created.slug);
+    const detail = await findExerciseBySlug(created.slug, userId);
 
     expect(detail?.muscles.map((muscle) => muscle.slug).sort()).toEqual(
       [MUSCLE.slug, OTHER_MUSCLE.slug].sort(),
@@ -325,7 +325,7 @@ describe("createCustomExercise", () => {
     const rows = await db
       .select({ id: exercises.id })
       .from(exercises)
-      .where(eq(exercises.slug, "simultaneous-sled-drag"));
+      .where(eq(exercises.name, "Simultaneous Sled Drag"));
     expect(rows).toHaveLength(1);
   });
 

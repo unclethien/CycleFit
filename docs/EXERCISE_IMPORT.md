@@ -333,7 +333,8 @@ one run and across re-imports):
    `exercise_aliases.normalized_alias`).
 2. `exercises.slug` exact match.
 3. `exercise_aliases.normalized_alias` exact match against any existing
-   exercise's aliases.
+   exercise's catalog aliases (`owner_id` null; a user's own inspiration
+   aliases are not match keys for the dataset).
 4. No match → create new `exercises` row.
 
 A hit on steps 2 or 3 is only a match if the importer **owns** the exercise it

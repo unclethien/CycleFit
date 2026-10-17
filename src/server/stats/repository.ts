@@ -27,6 +27,7 @@ import {
   setLogs,
   workoutSessions,
 } from "@/server/db/schema";
+import { visibleExercisesFor } from "@/server/repositories/exercises";
 
 /**
  * The aggregates behind `/stats`.
@@ -235,7 +236,7 @@ export async function readLoggedExercises(userId: string): Promise<LoggedExercis
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
     .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
     .innerJoin(exercises, eq(exercises.id, exerciseLogs.exerciseId))
-    .where(workingSetOf(userId))
+    .where(and(workingSetOf(userId), visibleExercisesFor(userId)))
     .groupBy(exercises.id, exercises.name, exercises.slug, exercises.modality)
     .orderBy(sql`max(${workoutSessions.startedAt}) desc`);
 

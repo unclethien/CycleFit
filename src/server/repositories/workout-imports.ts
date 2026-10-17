@@ -13,6 +13,7 @@ import {
   workoutImportRecords,
   workoutSessions,
 } from "@/server/db/schema";
+import { visibleExercisesFor } from "@/server/repositories/exercises";
 import {
   lockOwnerRecords,
   rebuildVacatedRecords,
@@ -673,7 +674,12 @@ export async function writeImportedSession(
             laterality: exercises.laterality,
           })
           .from(exercises)
-          .where(inArray(exercises.id, [...new Set(exerciseIds)]));
+          .where(
+            and(
+              inArray(exercises.id, [...new Set(exerciseIds)]),
+              visibleExercisesFor(input.userId),
+            ),
+          );
 
   const snapshots = new Map(snapshotRows.map((row) => [row.id, row] as const));
 

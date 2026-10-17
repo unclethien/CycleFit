@@ -1,7 +1,7 @@
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 import type * as schema from "../../db/schema/index.ts";
@@ -98,7 +98,9 @@ export async function readCatalog(db: MediaDatabase): Promise<CatalogExercise[]>
 
     db
       .select({ exerciseId: exerciseAliases.exerciseId, alias: exerciseAliases.alias })
-      .from(exerciseAliases),
+      .from(exerciseAliases)
+      // Catalog aliases only; a user's own names stay out of media matching.
+      .where(isNull(exerciseAliases.ownerId)),
 
     db
       .select({ exerciseId: exerciseEquipment.exerciseId, name: equipment.name })

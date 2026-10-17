@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
 import { equipment, exercises, movementPatterns, muscles } from "@/server/db/schema";
+import { visibleExercisesFor } from "@/server/repositories/exercises";
 
 /**
  * Controlled taxonomies and scalar facets behind the library's filter bar.
@@ -93,11 +94,19 @@ export async function listMovementPatterns(): Promise<TaxonomyOption[]> {
  */
 async function listScalarFacet(
   column: typeof exercises.category | typeof exercises.bodyRegion,
+  viewerId: string,
 ): Promise<string[]> {
   const rows = await db
     .selectDistinct({ value: column })
     .from(exercises)
-    .where(and(eq(exercises.active, true), isNotNull(column), ne(column, "")))
+    .where(
+      and(
+        eq(exercises.active, true),
+        visibleExercisesFor(viewerId),
+        isNotNull(column),
+        ne(column, ""),
+      ),
+    )
     .orderBy(asc(column));
 
   return rows
@@ -105,12 +114,12 @@ async function listScalarFacet(
     .filter((value): value is string => value !== null);
 }
 
-export function listCategories(): Promise<string[]> {
-  return listScalarFacet(exercises.category);
+export function listCategories(viewerId: string): Promise<string[]> {
+  return listScalarFacet(exercises.category, viewerId);
 }
 
-export function listBodyRegions(): Promise<string[]> {
-  return listScalarFacet(exercises.bodyRegion);
+export function listBodyRegions(viewerId: string): Promise<string[]> {
+  return listScalarFacet(exercises.bodyRegion, viewerId);
 }
 
 /**
@@ -119,14 +128,16 @@ export function listBodyRegions(): Promise<string[]> {
  * Issued concurrently: these five queries are independent, and the library
  * screen cannot render its filters until all of them land.
  */
-export async function listExerciseTaxonomy(): Promise<ExerciseTaxonomy> {
+export async function listExerciseTaxonomy(
+  viewerId: string,
+): Promise<ExerciseTaxonomy> {
   const [muscleOptions, equipmentOptions, patternOptions, categories, bodyRegions] =
     await Promise.all([
       listMuscles(),
       listEquipment(),
       listMovementPatterns(),
-      listCategories(),
-      listBodyRegions(),
+      listCategories(viewerId),
+      listBodyRegions(viewerId),
     ]);
 
   return {

@@ -30,10 +30,10 @@ export default async function LibraryPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requirePageUser();
+  const user = await requirePageUser();
 
   const [taxonomy, resolved] = await Promise.all([
-    listExerciseTaxonomy(),
+    listExerciseTaxonomy(user.id),
     searchParams,
   ]);
 

@@ -211,6 +211,20 @@
       "when": 1792119114406,
       "tag": "0029_widen-plan-change-kinds-and-load-source",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1792265318093,
+      "tag": "0030_private-exercise-sources",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1792268034423,
+      "tag": "0031_alias-owner",
+      "breakpoints": true
     }
   ]
 }

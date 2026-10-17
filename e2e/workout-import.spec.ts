@@ -438,7 +438,11 @@ test.describe("finding an import again", () => {
       await page.getByTestId("exercise-name-input").fill("Redirect Probe");
       await page.getByTestId("pick-muscle-chest").click();
       await page.getByTestId("create-exercise").click();
-      await expect(page).toHaveURL(/\/library\/redirect-probe$/, { timeout: 20_000 });
+      // A custom exercise's slug carries a random ending, so a taken name can't
+      // reveal another user's private exercise.
+      await expect(page).toHaveURL(/\/library\/redirect-probe-[0-9a-f]{6}$/, {
+        timeout: 20_000,
+      });
       expect(new URL(page.url()).hostname).not.toBe("evil.example");
 
       // --- the import screen ignores what it does not read ------------------

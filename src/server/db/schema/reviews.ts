@@ -79,7 +79,7 @@ export const personalRecords = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     exerciseId: uuid("exercise_id")
       .notNull()
-      .references(() => exercises.id, { onDelete: "restrict" }),
+      .references(() => exercises.id, { onDelete: "no action" }),
     category: personalRecordCategory("category").notNull(),
     value: numeric("value", { precision: 8, scale: 2 }).notNull(),
     /** The qualifier a category needs — the load a most-reps record was set at. */
@@ -114,7 +114,7 @@ export const estimated1rms = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     exerciseId: uuid("exercise_id")
       .notNull()
-      .references(() => exercises.id, { onDelete: "restrict" }),
+      .references(() => exercises.id, { onDelete: "no action" }),
     setLogId: uuid("set_log_id")
       .notNull()
       .references(() => setLogs.id, { onDelete: "cascade" }),

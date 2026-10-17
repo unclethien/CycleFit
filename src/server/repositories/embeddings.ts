@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
 import { EMBEDDING_DIMENSIONS } from "@/server/db/schema/exercises";
+import { visibleExerciseSql } from "@/server/repositories/exercises";
 
 /**
  * Vector nearest-neighbour lookup over `exercise_embeddings`.
@@ -57,6 +58,8 @@ export type SearchByEmbeddingOptions = {
    */
   model: string;
   limit: number;
+  /** Whose library is being searched: built-in rows and this person's own. */
+  viewerId: string;
   /** Retired exercises stay out of search results unless explicitly wanted. */
   includeInactive?: boolean;
 };
@@ -65,6 +68,7 @@ export async function searchByEmbedding({
   embedding,
   model,
   limit,
+  viewerId,
   includeInactive = false,
 }: SearchByEmbeddingOptions): Promise<EmbeddingMatch[]> {
   const vector = toVectorLiteral(embedding);
@@ -76,6 +80,7 @@ export async function searchByEmbedding({
     from exercise_embeddings ee
     join exercises e on e.id = ee.exercise_id
     where ee.embedding_model = ${model}
+      and ${visibleExerciseSql("e", viewerId)}
       ${includeInactive ? sql`` : sql`and e.active = true`}
     order by ee.embedding <=> ${vector}::vector
     limit ${limit}

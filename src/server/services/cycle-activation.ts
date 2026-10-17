@@ -23,6 +23,7 @@ import {
   userProfiles,
   workoutDays,
 } from "@/server/db/schema";
+import { visibleExercisesFor } from "@/server/repositories/exercises";
 import { markDecided } from "@/server/repositories/plan-drafts";
 import {
   captureCycleRevision,
@@ -208,7 +209,7 @@ export async function activateDraftCycle(
             laterality: exercises.laterality,
           })
           .from(exercises)
-          .where(inArray(exercises.id, exerciseIds))
+          .where(and(inArray(exercises.id, exerciseIds), visibleExercisesFor(userId)))
           .for("share")
           .orderBy(asc(exercises.id));
   const canonicalById = new Map(canonical.map((row) => [row.id, row]));

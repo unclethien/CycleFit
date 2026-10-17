@@ -62,7 +62,8 @@ export async function PUT(
   // The id comes from a URL, so its existence is a question rather than an
   // assumption: a preference row for an exercise nobody can see would be
   // written once and never read, and the foreign key would refuse it anyway.
-  const [exercise] = await findExerciseNamesByIds([exerciseId]);
+  // Another person's private exercise answers exactly as a missing one does.
+  const [exercise] = await findExerciseNamesByIds([exerciseId], auth.user.id);
   if (!exercise) return apiError("not_found", "There is no such exercise.");
 
   const stored = (await readOne(auth.user.id, exerciseId)) ?? {

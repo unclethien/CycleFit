@@ -42,6 +42,7 @@ export type StructuredSearchResult =
  */
 export async function searchExercises(
   params: ExerciseListParams,
+  viewerId: string,
 ): Promise<StructuredSearchResult> {
   const checks = [
     { table: "muscles", label: "muscle", slugs: params.muscle },
@@ -69,7 +70,7 @@ export async function searchExercises(
     }
   }
 
-  return { ok: true, result: await listExercises(params) };
+  return { ok: true, result: await listExercises(params, viewerId) };
 }
 
 export type SemanticMatch = ExerciseListRow & { score: number };
@@ -123,6 +124,8 @@ function embeddingConfig(): EmbeddingConfig {
 export async function semanticSearchExercises(options: {
   query: string;
   limit: number;
+  /** Whose library is searched; another person's private exercises never match. */
+  viewerId: string;
   signal?: AbortSignal;
 }): Promise<SemanticSearchResult> {
   if (!env.ENABLE_EMBEDDINGS) {
@@ -189,9 +192,13 @@ export async function semanticSearchExercises(options: {
     embedding,
     model: config.model,
     limit: options.limit,
+    viewerId: options.viewerId,
   });
 
-  const rows = await findExercisesByIds(matches.map((match) => match.exerciseId));
+  const rows = await findExercisesByIds(
+    matches.map((match) => match.exerciseId),
+    options.viewerId,
+  );
   const scoreById = new Map(matches.map((match) => [match.exerciseId, match.score]));
 
   return {

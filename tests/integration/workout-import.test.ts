@@ -580,7 +580,7 @@ describe("answering a waiting name", () => {
     const [created] = await db
       .select({ id: exercises.id, createdBy: exercises.createdBy })
       .from(exercises)
-      .where(eq(exercises.slug, "cable-woodchopper-pro"));
+      .where(eq(exercises.name, "Cable Woodchopper Pro"));
 
     expect(created?.createdBy).toBe(userId);
 
@@ -609,7 +609,7 @@ describe("answering a waiting name", () => {
     const created = await db
       .select({ id: exercises.id })
       .from(exercises)
-      .where(eq(exercises.slug, "cable-woodchopper-pro"));
+      .where(eq(exercises.name, "Cable Woodchopper Pro"));
     expect(created).toEqual([]);
   });
 

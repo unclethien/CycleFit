@@ -14,6 +14,7 @@ import {
 import { cycleDayCount, dayCountOf } from "@/lib/cycles/cycle-length";
 import { planDiffSchema, type PlanDiff } from "@/lib/cycles/plan-diff";
 import { db, type TransactionRunner } from "@/server/db/client";
+import { visibleExercisesFor } from "@/server/repositories/exercises";
 import { findPatternSlugs } from "@/server/repositories/movement-patterns";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
@@ -555,7 +556,7 @@ export async function createCycle(
       null,
       origin.sizedAsFirstCycle === true,
     );
-    await assertExercisesExist(tx, plan);
+    await assertExercisesExist(tx, userId, plan);
 
     await tx.insert(trainingCycles).values({
       id: cycleId,
@@ -569,7 +570,7 @@ export async function createCycle(
       previousCycleId: origin.previousCycleId ?? null,
     });
 
-    await writePlanTree(tx, cycleId, plan);
+    await writePlanTree(tx, userId, cycleId, plan);
     await captureCycleRevision(tx, userId, cycleId);
   };
 
@@ -641,7 +642,7 @@ export async function replaceCyclePlan(
     plan = merged.data;
 
     await assertCycleLength(tx, userId, plan, cycle.previousCycleId, cycle);
-    await assertExercisesExist(tx, plan);
+    await assertExercisesExist(tx, userId, plan);
 
     await captureCycleRevision(tx, userId, cycleId);
     // Ownership is repeated in the statement rather than left to the read
@@ -659,7 +660,7 @@ export async function replaceCyclePlan(
 
     await tx.delete(workoutDays).where(eq(workoutDays.cycleId, cycleId));
 
-    await writePlanTree(tx, cycleId, plan);
+    await writePlanTree(tx, userId, cycleId, plan);
 
     await advanceCycleRevision(tx, userId, cycleId);
     return true;
@@ -708,14 +709,18 @@ export async function deleteDraftCycleWithin(
 }
 
 /**
- * Every exercise the plan names must exist and still be active.
+ * Every exercise the plan names must exist, still be active, and be one this
+ * user may see.
  *
  * Checked before the insert rather than relying on the FK, because the FK
- * cannot see `active` — a retired exercise would insert cleanly and then be
- * unplannable, and the user would find out when the day would not open.
+ * cannot see `active` or whose an exercise is — a retired exercise would insert
+ * cleanly and then be unplannable, and another person's private exercise would
+ * be saved into this plan. Both are reported as unknown, so a plan cannot be
+ * used to learn whether somebody else's exercise exists.
  */
 async function assertExercisesExist(
   tx: TransactionRunner,
+  userId: string,
   plan: Pick<CyclePlan, "days">,
 ): Promise<void> {
   const ids = [
@@ -727,7 +732,38 @@ async function assertExercisesExist(
   const found = await tx
     .select({ id: exercises.id })
     .from(exercises)
-    .where(and(inArray(exercises.id, ids), eq(exercises.active, true)));
+    .where(
+      and(
+        inArray(exercises.id, ids),
+        eq(exercises.active, true),
+        visibleExercisesFor(userId),
+      ),
+    );
+
+  const known = new Set(found.map((row) => row.id));
+  const missing = ids.filter((id) => !known.has(id));
+
+  if (missing.length > 0) throw new UnknownExerciseError(missing);
+}
+
+/**
+ * A rewrite may keep a retired exercise a day already carries, so this checks
+ * only that every named exercise is one the user may see.
+ */
+async function assertExercisesVisible(
+  tx: TransactionRunner,
+  userId: string,
+  days: CyclePlan["days"],
+): Promise<void> {
+  const ids = [
+    ...new Set(days.flatMap((day) => day.exercises.map((e) => e.exerciseId))),
+  ];
+  if (ids.length === 0) return;
+
+  const found = await tx
+    .select({ id: exercises.id })
+    .from(exercises)
+    .where(and(inArray(exercises.id, ids), visibleExercisesFor(userId)));
 
   const known = new Set(found.map((row) => row.id));
   const missing = ids.filter((id) => !known.has(id));
@@ -744,6 +780,7 @@ async function assertExercisesExist(
  */
 async function estimateDays(
   tx: TransactionRunner,
+  userId: string,
   days: CyclePlan["days"],
 ): Promise<Map<number, number | null>> {
   const canonicalIds = [
@@ -755,7 +792,7 @@ async function estimateDays(
     ? await tx
         .select({ id: exercises.id, laterality: exercises.laterality })
         .from(exercises)
-        .where(inArray(exercises.id, canonicalIds))
+        .where(and(inArray(exercises.id, canonicalIds), visibleExercisesFor(userId)))
     : [];
   const laterality = new Map(
     canonical.map((exercise) => [exercise.id, exercise.laterality]),
@@ -788,19 +825,21 @@ async function estimateDays(
  */
 async function writePlanTree(
   tx: TransactionRunner,
+  userId: string,
   cycleId: string,
   plan: CyclePlan,
 ): Promise<void> {
-  await insertDays(tx, cycleId, plan.days);
+  await insertDays(tx, userId, cycleId, plan.days);
 }
 
 /** The day rows of `days`, then their groups and planned exercises. */
 async function insertDays(
   tx: TransactionRunner,
+  userId: string,
   cycleId: string,
   days: CyclePlan["days"],
 ): Promise<void> {
-  const estimates = await estimateDays(tx, days);
+  const estimates = await estimateDays(tx, userId, days);
   const dayIdByOffset = new Map<number, string>();
 
   const dayRows = days.map((day) => {
@@ -838,8 +877,8 @@ export async function appendCycleDays(
   days: CyclePlan["days"],
   endsOn: string,
 ): Promise<void> {
-  await assertExercisesExist(tx, { days });
-  await insertDays(tx, cycleId, days);
+  await assertExercisesExist(tx, userId, { days });
+  await insertDays(tx, userId, cycleId, days);
   await tx
     .update(trainingCycles)
     .set({ endsOn })
@@ -861,10 +900,12 @@ export async function appendCycleDays(
  */
 export async function replaceDayContents(
   tx: TransactionRunner,
+  userId: string,
   cycleId: string,
   days: CyclePlan["days"],
 ): Promise<void> {
-  const estimates = await estimateDays(tx, days);
+  await assertExercisesVisible(tx, userId, days);
+  const estimates = await estimateDays(tx, userId, days);
   const stored = await tx
     .select({ id: workoutDays.id, dayOffset: workoutDays.dayOffset })
     .from(workoutDays)

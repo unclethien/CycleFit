@@ -616,7 +616,7 @@ export async function startWorkoutImport(
   // holding a transaction open across them would keep it open for the length of
   // a full-catalog scan.
   const [catalog, mappings] = await Promise.all([
-    findMatchingCatalog(),
+    findMatchingCatalog(userId),
     findNameMappings(userId),
   ]);
 
@@ -882,7 +882,7 @@ async function describePendingNames(
   if (rowsByName.size === 0) return [];
 
   const [catalog, mappings] = await Promise.all([
-    findMatchingCatalog(),
+    findMatchingCatalog(userId),
     findNameMappings(userId),
   ]);
 
@@ -900,7 +900,7 @@ async function describePendingNames(
   });
 
   const names = new Map(
-    (await findExerciseNamesByIds([...new Set(suggested)])).map((row) => [
+    (await findExerciseNamesByIds([...new Set(suggested)], userId)).map((row) => [
       row.id,
       row.name,
     ]),
@@ -959,7 +959,7 @@ export async function resolveMapping(
   let exerciseId: string;
 
   if ("exerciseId" in decision) {
-    const [exercise] = await findExerciseNamesByIds([decision.exerciseId]);
+    const [exercise] = await findExerciseNamesByIds([decision.exerciseId], userId);
     if (exercise === undefined) return { ok: false, reason: "unknown_exercise" };
     exerciseId = exercise.id;
   } else {
@@ -986,7 +986,7 @@ export async function resolveMapping(
     exerciseId = created.id;
   }
 
-  const catalog = await findMatchingCatalog();
+  const catalog = await findMatchingCatalog(userId);
 
   const state = await db.transaction(async (tx) => {
     const run = await lockOwnedRun(tx, userId, runId);

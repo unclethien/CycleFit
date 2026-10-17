@@ -62,6 +62,7 @@ export async function GET(request: Request): Promise<NextResponse> {
   const result = await semanticSearchExercises({
     query: parsed.data.q,
     limit: parsed.data.limit,
+    viewerId: auth.user.id,
     // Propagates a client disconnect through to the embedding fetch, so an
     // abandoned search does not keep occupying the endpoint's queue.
     signal: request.signal,

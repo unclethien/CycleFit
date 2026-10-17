@@ -82,7 +82,7 @@ export default async function ImportHistoryPage({
     const exerciseId = readImportExerciseId(resolved.created);
 
     if (run !== null && context !== null && exerciseId !== null) {
-      const [exercise] = await findExerciseNamesByIds([exerciseId]);
+      const [exercise] = await findExerciseNamesByIds([exerciseId], user.id);
       // A retired exercise is not one to answer a name with, however it got
       // into the address.
       if (exercise?.active === true) {

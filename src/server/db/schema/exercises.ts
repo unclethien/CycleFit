@@ -117,12 +117,19 @@ export const exerciseSources = pgTable(
     license: text("license"),
     attribution: text("attribution"),
     kind: exerciseSourceKind("kind").notNull(),
+    /**
+     * Whose this source is. Null for a dataset, the importer or the shared
+     * `user` row; set for an inspiration source, whose title and link are the
+     * creator's alone. Deleting the user deletes their sources.
+     */
+    ownerId: uuid("owner_id").references(() => users.id, { onDelete: "cascade" }),
     createdAt: createdAt(),
   },
   (table) => [
     uniqueIndex("exercise_sources_one_user_idx")
       .on(table.kind)
       .where(sql`kind = 'user'`),
+    index("exercise_sources_owner_id_idx").on(table.ownerId),
   ],
 );
 
@@ -180,9 +187,17 @@ export const exercises = pgTable(
     forceType: text("force_type"),
     mechanics: exerciseMechanics("mechanics"),
     active: boolean("active").notNull().default(true),
-    /** Null = imported/canonical; set = someone created this by hand. */
+    /**
+     * Null = imported/canonical and visible to everyone; set = someone created
+     * this by hand and only they can see it. Deleting the user deletes the row
+     * rather than turning it into a built-in one. The history tables that point
+     * at an exercise are NO ACTION and, in the migration that introduced this,
+     * DEFERRABLE INITIALLY DEFERRED (the schema builder cannot say so): the
+     * check runs at commit, so a user's own plans and logs may go with their own
+     * exercise in one delete, while another user's history still blocks it.
+     */
     createdBy: uuid("created_by").references(() => users.id, {
-      onDelete: "set null",
+      onDelete: "cascade",
     }),
     sourceId: uuid("source_id").references(() => exerciseSources.id, {
       onDelete: "set null",
@@ -289,13 +304,20 @@ export const exerciseAliases = pgTable(
     alias: text("alias").notNull(),
     normalizedAlias: text("normalized_alias").notNull(),
     source: text("source"),
+    /**
+     * Null for the catalog's own aliases, which every user reads. Set to the
+     * user whose inspiration link taught it: what someone called a clip is
+     * theirs, and only their library search and matching read it.
+     */
+    ownerId: uuid("owner_id").references(() => users.id, { onDelete: "cascade" }),
     createdAt: createdAt(),
   },
   (table) => [
-    unique("exercise_aliases_exercise_id_normalized_alias_key").on(
-      table.exerciseId,
-      table.normalizedAlias,
-    ),
+    // Nulls not distinct, so the catalog keeps one row per alias while two
+    // users may each own the same words on the same exercise.
+    unique("exercise_aliases_exercise_id_normalized_alias_owner_key")
+      .on(table.exerciseId, table.normalizedAlias, table.ownerId)
+      .nullsNotDistinct(),
     index("exercise_aliases_normalized_alias_idx").on(table.normalizedAlias),
   ],
 );

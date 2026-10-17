@@ -27,6 +27,10 @@ import {
   getPreviousPerformance,
   type PreviousPerformance,
 } from "@/server/services/previous-performance";
+import {
+  visibleExercisesFor,
+  visibleExerciseSql,
+} from "@/server/repositories/exercises";
 import { findPatternSlugs } from "@/server/repositories/movement-patterns";
 import { findProfileSnapshotSettings } from "@/server/repositories/profile";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
@@ -268,7 +272,7 @@ async function buildWorkoutSnapshot(
     referenced.add(log.exerciseId);
   }
 
-  const anchors = await findExerciseNames([...referenced], tx);
+  const anchors = await findExerciseNames([...referenced], userId, tx);
 
   return {
     activeSession,
@@ -434,7 +438,14 @@ async function buildTodayPlan(
     }),
     name: day.name,
     isRest: day.isRest,
-    estimatedMinutes: await liveEstimatedMinutes(day, planned, groups, slugs, tx),
+    estimatedMinutes: await liveEstimatedMinutes(
+      userId,
+      day,
+      planned,
+      groups,
+      slugs,
+      tx,
+    ),
     notes: day.notes,
     groups,
     // The load's source has done its work in the prescription; the snapshot, and
@@ -458,6 +469,7 @@ async function buildTodayPlan(
  * day or a day with nothing planned keeps what is stored.
  */
 async function liveEstimatedMinutes(
+  userId: string,
   day: { estimatedMinutes: number | null },
   planned: PlannedExerciseRow[],
   groups: ExerciseGroupRow[],
@@ -472,7 +484,10 @@ async function liveEstimatedMinutes(
         .select({ id: exercises.id, laterality: exercises.laterality })
         .from(exercises)
         .where(
-          inArray(exercises.id, [...new Set(planned.map((row) => row.exerciseId))]),
+          and(
+            inArray(exercises.id, [...new Set(planned.map((row) => row.exerciseId))]),
+            visibleExercisesFor(userId),
+          ),
         )
     ).map((row) => [row.id, row.laterality]),
   );
@@ -618,6 +633,7 @@ function demoVideos(exerciseId: SQL): SQL<{ url: string; position: number }[]> {
 
 async function findExerciseNames(
   ids: string[],
+  userId: string,
   tx: SnapshotReader,
 ): Promise<SnapshotExerciseName[]> {
   if (ids.length === 0) return [];
@@ -637,7 +653,7 @@ async function findExerciseNames(
       demoVideos: demoVideos(sql`exercises.id`),
     })
     .from(exercises)
-    .where(inArray(exercises.id, ids))
+    .where(and(inArray(exercises.id, ids), visibleExercisesFor(userId)))
     .orderBy(exercises.name);
 
   return rows.map((row) => ({ ...row, substitutionFor: [] }));
@@ -745,10 +761,11 @@ async function findSubstitutionCandidates(
           limit 1
         ) as pattern_id
       from exercises e
-      where e.id in ${sql`(${sql.join(
-        anchorIds.map((id) => sql`${id}::uuid`),
-        sql`, `,
-      )})`}
+      where ${visibleExerciseSql("e", userId)}
+        and e.id in ${sql`(${sql.join(
+          anchorIds.map((id) => sql`${id}::uuid`),
+          sql`, `,
+        )})`}
     ),
     owned as (
       select ue.equipment_id
@@ -774,6 +791,7 @@ async function findSubstitutionCandidates(
       from anchor a
       join exercises c
         on c.active
+       and ${visibleExerciseSql("c", userId)}
        and c.id <> a.id
        and c.modality = a.modality
        and c.laterality is not distinct from a.laterality
@@ -877,7 +895,10 @@ async function findSubstitutionCandidates(
         order by em.position, em.id
         limit 1
       ) as media_image_path,
-      (select x.slug from exercises x where x.id = ranked.id) as slug,
+      (
+        select x.slug from exercises x
+        where x.id = ranked.id and ${visibleExerciseSql("x", userId)}
+      ) as slug,
       ${demoVideos(sql`ranked.id`)} as demo_videos
     from ranked
     where rn <= ${SUBSTITUTION_CANDIDATES_PER_EXERCISE}

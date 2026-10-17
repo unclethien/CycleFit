@@ -35,7 +35,7 @@ export default async function NewExercisePage({
   const user = await requirePageUser();
 
   const [taxonomy, resolved] = await Promise.all([
-    listExerciseTaxonomy(),
+    listExerciseTaxonomy(user.id),
     searchParams,
   ]);
 

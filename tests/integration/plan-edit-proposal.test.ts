@@ -414,13 +414,15 @@ describe("edit offers", () => {
     expect(prescribed?.bundle.targetLoad).toBeGreaterThan(60);
     expect(prescribed?.unit).toBe("kg");
 
-    // Substitution is by pattern and equipment across the catalog; a different
-    // pattern never qualifies.
+    // Substitution is by pattern and equipment across what the user can see: a
+    // different pattern never qualifies, and another user's private exercise is
+    // not on offer even when its pattern and equipment fit.
     const substitutes = computed.substitutesByPlanned.get(plannedFuture) ?? [];
     expect(new Set(substitutes.map((c) => c.exerciseId))).toEqual(
-      new Set([altSquatId, otherOwnersExerciseId]),
+      new Set([altSquatId]),
     );
     expect(substitutes.map((c) => c.exerciseId)).not.toContain(lungeId);
+    expect(substitutes.map((c) => c.exerciseId)).not.toContain(otherOwnersExerciseId);
   });
 
   it("anchors a day's next bundle on the sessions of the day with the same name", async () => {
