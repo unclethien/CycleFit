@@ -496,7 +496,11 @@ serialises those two.
 The cost is that one person's record writes run one at a time: a finish waits
 for the whole of an upload, answer or discard of the same person that is
 already writing. `MAX_IMPORT_ROWS` does not keep that wait short; it lasts as
-long as the other transaction. Measured on a development machine:
+long as the other transaction, up to the pool's `DB_STATEMENT_TIMEOUT_MS`
+(30 s by default). A lock wait counts as statement time, so a finish still
+queued at that ceiling is cancelled with `57014` and fails; the sync engine
+keeps the operation queued and retries it, and the retry is idempotent.
+Measured on a development machine:
 
 - a discard of a 6,500-set run, by a person with 98,700 sets in all, takes
   about half a second. It took 44 s before the import records were indexed

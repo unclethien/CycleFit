@@ -115,9 +115,26 @@ async function upload(text: string): Promise<string> {
   return outcome.runId;
 }
 
+/**
+ * A verification read over every imported row. These scan far more than any
+ * request does, and under a full parallel suite one took longer than the
+ * pool's statement ceiling, so each runs with its own ceiling for its own
+ * transaction. The import under test keeps the configured one.
+ */
 async function count(query: string, params: unknown[]): Promise<number> {
-  const result = await pool.query<{ n: number }>(query, params);
-  return result.rows[0]?.n ?? -1;
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query("set local statement_timeout = 300000");
+    const result = await client.query<{ n: number }>(query, params);
+    await client.query("commit");
+    return result.rows[0]?.n ?? -1;
+  } catch (error) {
+    await client.query("rollback");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 describe("a set deleted from an imported workout", () => {
