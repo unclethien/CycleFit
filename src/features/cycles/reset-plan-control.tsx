@@ -27,12 +27,14 @@ import {
   planControlAvailability,
   planReplacement,
   previewReset,
+  readReplacement,
   recordPlanChange,
   type ReplacementDraft,
   type ResetPreview,
 } from "@/lib/cycles/plan-change-client";
 import { newOperationId } from "@/lib/offline/uuid";
 import { isStaleAccountError } from "@/lib/query/account-fetch";
+import { HttpError } from "@/lib/query/client";
 import { cycleKeys, workoutKeys } from "@/lib/query/keys";
 
 /**
@@ -127,6 +129,11 @@ export function ResetPlanControl({
         expectedRevision: preview.expectedRevision,
         contextHash: preview.contextHash,
       });
+      // Planning again replaces the draft on screen. It goes now, Approve with
+      // it: a request the connection cuts still finishes on the server and binds
+      // a different draft, and the old summary must not be left to approve.
+      const replacing = regenerate ? replacement?.cycleId : undefined;
+      if (regenerate) setReplacement(null);
       setDrafting("drafting");
       planning.current = new AbortController();
       let drafted = false;
@@ -134,7 +141,7 @@ export function ResetPlanControl({
         setReplacement(
           await planReplacement(
             cycleId,
-            { requestId, regenerate },
+            { requestId, regenerate, ...(replacing ? { replacing } : {}) },
             planning.current.signal,
             pace,
           ),
@@ -155,6 +162,16 @@ export function ResetPlanControl({
         expectedRevision: preview.expectedRevision,
         contextHash: preview.contextHash,
         acknowledgeAvailabilityException: false,
+        // The server refuses if a different replacement is bound by now.
+        replacementCycleId: replacement.cycleId,
+      }).catch(async (caught: unknown) => {
+        // A refusal may mean the server holds another replacement than the one
+        // shown. Show that one, so the next tap approves what is on screen.
+        if (caught instanceof HttpError && caught.status === 409) {
+          const bound = await readReplacement(cycleId, requestId).catch(() => null);
+          if (bound && bound.cycleId !== replacement.cycleId) setReplacement(bound);
+        }
+        throw caught;
       });
       if (applied.result.kind !== "reset")
         throw new Error("The server applied a different change.");

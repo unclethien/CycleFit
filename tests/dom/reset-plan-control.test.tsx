@@ -54,6 +54,7 @@ vi.mock("@/features/offline/sync-engine-provider", () => ({
 
 const CYCLE_ID = "01936b3c-0000-7000-8000-0000000000c2";
 const REPLACEMENT_ID = "01936b3c-0000-7000-8000-0000000000c3";
+const NEW_REPLACEMENT_ID = "01936b3c-0000-7000-8000-0000000000c4";
 const HASH = "b".repeat(64);
 
 const RESET_PREVIEW = {
@@ -242,6 +243,8 @@ describe("ResetPlanControl", () => {
       expectedRevision: 1,
       contextHash: HASH,
       acknowledgeAvailabilityException: false,
+      // The approval names the draft on screen, so no other can be activated.
+      replacementCycleId: REPLACEMENT_ID,
     });
   });
 
@@ -422,12 +425,91 @@ describe("ResetPlanControl", () => {
     expect(screen.queryByTestId("drafting-progress")).toBeNull();
   });
 
-  it("never reads back after a plan-again request is cut", async () => {
+  it("takes the old draft away on plan again and, through a cut request, waits for a different one", async () => {
+    let posts = 0;
+    let reads = 0;
+    let release: (response: Response) => void = () => {};
+    stubNetwork({
+      "/replacement": () => {
+        if (sent.at(-1)!.method === "POST") {
+          posts += 1;
+          return posts === 1
+            ? json({
+                replacement: {
+                  ok: true,
+                  cycleId: REPLACEMENT_ID,
+                  existing: false,
+                  summary: "The first draft.",
+                },
+              })
+            : json({}, 524);
+        }
+        reads += 1;
+        // The server keeps the old draft bound until the new one lands.
+        if (reads === 1)
+          return json({
+            replacement: {
+              ok: true,
+              cycleId: REPLACEMENT_ID,
+              existing: true,
+              summary: "The first draft.",
+            },
+          });
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    const user = userEvent.setup();
+    renderControl(true, { attempts: 5, intervalMs: 1 });
+
+    await user.click(screen.getByTestId("reset-plan-begin"));
+    await user.click(await screen.findByTestId("reset-plan-draft"));
+    await user.click(await screen.findByTestId("reset-plan-redraft"));
+
+    // The old draft and its Approve are gone while the new one is planned, and
+    // the old one read back is not taken for the answer.
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.queryByTestId("reset-plan-approve")).toBeNull();
+    expect(screen.getByTestId("drafting-progress-bar")).not.toBeNull();
+    expect(screen.queryByTestId("reset-plan-error")?.textContent ?? "").toBe("");
+
+    release(
+      json({
+        replacement: {
+          ok: true,
+          cycleId: NEW_REPLACEMENT_ID,
+          existing: false,
+          summary: "The second draft.",
+        },
+      }),
+    );
+    await screen.findByTestId("reset-plan-approve");
+    expect(screen.getByTestId("reset-plan-summary").textContent).toBe(
+      "The second draft.",
+    );
+    expect(screen.getByTestId("reset-plan-review").getAttribute("href")).toBe(
+      `/plan/${NEW_REPLACEMENT_ID}`,
+    );
+    // Planned once more, not twice, and the server is told only what it reads.
+    expect(posts).toBe(2);
+    const replans = sent.filter(
+      (call) => call.method === "POST" && call.url.endsWith("/changes/replacement"),
+    );
+    expect(replans[1]!.body).toEqual({
+      requestId: sent[1]!.body.requestId,
+      regenerate: true,
+    });
+  });
+
+  it("leaves no draft to approve when a cut plan-again never lands", async () => {
     let posts = 0;
     stubNetwork({
       "/replacement": () => {
         if (sent.at(-1)!.method === "GET")
-          throw new Error("a regenerate must not read");
+          return json({
+            replacement: { ok: true, cycleId: REPLACEMENT_ID, existing: true },
+          });
         posts += 1;
         return posts === 1
           ? json({
@@ -446,7 +528,102 @@ describe("ResetPlanControl", () => {
     await waitFor(() =>
       expect(screen.getByTestId("reset-plan-error").textContent).not.toBe(""),
     );
-    expect(sent.filter((call) => call.method === "GET")).toHaveLength(0);
+    expect(sent.filter((call) => call.method === "GET")).toHaveLength(3);
+    expect(screen.queryByTestId("reset-plan-approve")).toBeNull();
+    expect(screen.getByTestId("reset-plan-confirm")).not.toBeNull();
+  });
+
+  it("shows the replacement the server holds when approval is refused for a different one", async () => {
+    stubNetwork({
+      "/apply": () =>
+        json(
+          {
+            error: {
+              code: "conflict",
+              message:
+                "The replacement changed since you reviewed it. Review the new one before approving.",
+              details: { reason: "replacement_changed" },
+            },
+          },
+          409,
+        ),
+      "/replacement": () =>
+        sent.at(-1)!.method === "POST"
+          ? json({
+              replacement: {
+                ok: true,
+                cycleId: REPLACEMENT_ID,
+                existing: false,
+                summary: "The first draft.",
+              },
+            })
+          : json({
+              replacement: {
+                ok: true,
+                cycleId: NEW_REPLACEMENT_ID,
+                existing: false,
+                summary: "The second draft.",
+              },
+            }),
+    });
+    const user = userEvent.setup();
+    renderControl(true);
+
+    await user.click(screen.getByTestId("reset-plan-begin"));
+    await user.click(await screen.findByTestId("reset-plan-draft"));
+    await user.click(await screen.findByTestId("reset-plan-approve-button"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("reset-plan-summary").textContent).toBe(
+        "The second draft.",
+      ),
+    );
+    expect(screen.getByTestId("reset-plan-error").textContent).toContain(
+      "Review the new one",
+    );
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("keeps the draft on screen when approval is refused for another reason", async () => {
+    const draft = {
+      replacement: {
+        ok: true,
+        cycleId: REPLACEMENT_ID,
+        existing: false,
+        summary: "The first draft.",
+      },
+    };
+    stubNetwork({
+      "/apply": () =>
+        json(
+          {
+            error: {
+              code: "conflict",
+              message:
+                "Your plan or preferences changed since you reviewed it. Preview again.",
+              details: { reason: "context_changed" },
+            },
+          },
+          409,
+        ),
+      "/replacement": () => json(draft),
+    });
+    const user = userEvent.setup();
+    renderControl(true);
+
+    await user.click(screen.getByTestId("reset-plan-begin"));
+    await user.click(await screen.findByTestId("reset-plan-draft"));
+    await user.click(await screen.findByTestId("reset-plan-approve-button"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("reset-plan-error").textContent).toContain(
+        "Preview again",
+      ),
+    );
+    expect(screen.getByTestId("reset-plan-summary").textContent).toBe(
+      "The first draft.",
+    );
+    expect(router.push).not.toHaveBeenCalled();
   });
 
   it("stops reading for the draft when the control leaves the screen, and says nothing", async () => {

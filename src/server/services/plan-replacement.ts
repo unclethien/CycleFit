@@ -53,7 +53,8 @@ export type ReplacementFailure =
   | "not_onboarded"
   | "unsupported_schedule"
   | "no_replacement"
-  | "replacement_invalid";
+  | "replacement_invalid"
+  | "replacement_changed";
 
 export type ReplacementGeneration =
   | {
@@ -254,7 +255,7 @@ export async function approveReplacementWithin(
   tx: TransactionRunner,
   userId: string,
   recorded: RecordedPlanChange,
-  _approval: PlanChangeApproval,
+  approval: PlanChangeApproval,
   now: Date,
 ): Promise<
   | { ok: true; result: PlanReplacementResult }
@@ -276,6 +277,13 @@ export async function approveReplacementWithin(
     )
     .for("update");
   if (!replacement) return { ok: false, reason: "no_replacement" };
+  // The bound draft is not the one the user reviewed: refuse before any write,
+  // leaving the request pending so the new draft can be reviewed and approved.
+  if (
+    approval.replacementCycleId !== undefined &&
+    approval.replacementCycleId !== replacement.id
+  )
+    return { ok: false, reason: "replacement_changed" };
 
   // The archived snapshot is appended after the status change so recovery,
   // which reads only revisions that were active, keeps the last live schedule.

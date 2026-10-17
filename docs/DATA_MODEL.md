@@ -314,7 +314,7 @@ Applying a change is three further steps, each idempotent by client request id:
 `plan_change_requests`, for a reset [plan the replacement](../src/app/api/cycles/[cycleId]/changes/replacement/route.ts)
 as a draft cycle bound to that request (a `GET` on the same route reads that draft back by request id, for a
 client whose planning request the tunnel cut), then
-[approve](../src/app/api/cycles/[cycleId]/changes/apply/route.ts). The recorded
+[approve](../src/app/api/cycles/[cycleId]/changes/apply/route.ts). A reset approval may name the `replacementCycleId` the user reviewed; when a different draft is bound by then (planning again replaces it), approval refuses with `replacement_changed` before any write and the request stays pending. The recorded
 `kind` decides what approval runs; the [shared resolver](../src/server/services/plan-change-approval.ts)
 refuses a mismatched fingerprint or revision and replays an applied row. A reset's
 payload may carry `startsOn` (an ISO date, today to six days ahead in the user's

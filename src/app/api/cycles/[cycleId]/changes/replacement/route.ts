@@ -28,6 +28,8 @@ const MESSAGES = {
   not_onboarded: "Finish onboarding before planning a replacement.",
   unsupported_schedule: "Adjust your training schedule before planning a replacement.",
   no_replacement: "Plan a replacement before approving the reset.",
+  replacement_changed:
+    "The replacement changed since you reviewed it. Review the new one before approving.",
   replacement_invalid:
     "The replacement no longer passes its checks. Plan it again before approving.",
 } as const;
