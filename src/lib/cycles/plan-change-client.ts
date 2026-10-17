@@ -505,13 +505,15 @@ const waitingReplacementSchema = z.object({
 export const DRAFT_POLL_PACE: PollPace = { attempts: 36, intervalMs: 5_000 };
 
 /**
- * Reads for the draft until one is bound or the attempts run out. A read that
- * fails counts as an attempt: it is the connection that just dropped the
- * request, and the next one may get through. An answer the server gave on
- * purpose — the request was closed, say — ends the wait.
+ * Reads for the draft until one that answers the request is bound or the
+ * attempts run out. A read that fails counts as an attempt: it is the
+ * connection that just dropped the request, and the next one may get through.
+ * An answer the server gave on purpose — the request was closed, say — ends the
+ * wait.
  */
 async function awaitBoundDraft<T>(
   read: (signal?: AbortSignal) => Promise<T | null>,
+  answers: (draft: T) => boolean,
   pace: PollPace,
   signal?: AbortSignal,
 ): Promise<T | null> {
@@ -522,7 +524,7 @@ async function awaitBoundDraft<T>(
     assertAccountCurrent(account);
     try {
       const draft = await read(signal);
-      if (draft !== null) return draft;
+      if (draft !== null && answers(draft)) return draft;
     } catch (error) {
       if (isStaleAccountError(error)) throw error;
       if (!mayHaveLandedAnyway(error)) return null;
@@ -537,22 +539,23 @@ async function awaitBoundDraft<T>(
  * Planning with the model is one long request, and a tunnel answers 524 before
  * the server has finished. The server keeps going and binds the draft, so a
  * failure of that shape is read back for a while before it is reported, rather
- * than asking again and starting a second plan. A regenerate never reads back:
- * it leaves the draft it replaces bound until the new one lands, so a read could
- * hand that one back as if it were the answer.
+ * than asking again and starting a second plan. `answers` says which bound
+ * draft is the answer, or is null when none can be told apart: a regenerate
+ * leaves the draft it replaces bound until the new one lands, so a read would
+ * hand that one back as if it were the answer unless the caller names it.
  */
 async function planOrAwaitBound<T>(
   send: () => Promise<T>,
   read: (signal?: AbortSignal) => Promise<T | null>,
-  regenerate: boolean,
+  answers: ((draft: T) => boolean) | null,
   pace: PollPace,
   signal?: AbortSignal,
 ): Promise<T> {
   try {
     return await send();
   } catch (error) {
-    if (regenerate || !mayHaveLandedAnyway(error)) throw error;
-    const written = await awaitBoundDraft(read, pace, signal);
+    if (answers === null || !mayHaveLandedAnyway(error)) throw error;
+    const written = await awaitBoundDraft(read, answers, pace, signal);
     if (written === null) throw error;
     return written;
   }
@@ -575,20 +578,29 @@ export async function readReplacement(
   ).replacement;
 }
 
-/** Writes the replacement cycle as a draft for the recorded reset; nothing goes live. */
+/**
+ * Writes the replacement cycle as a draft for the recorded reset; nothing goes
+ * live. A regenerate that names the draft it is `replacing` (the one on screen)
+ * survives a cut request too: it waits for a different draft to be bound.
+ */
 export async function planReplacement(
   cycleId: string,
-  input: { requestId: string; regenerate: boolean },
+  input: { requestId: string; regenerate: boolean; replacing?: string },
   signal?: AbortSignal,
   pace: PollPace = DRAFT_POLL_PACE,
 ): Promise<ReplacementDraft> {
+  const { replacing, ...body } = input;
   return planOrAwaitBound(
     async () =>
       replacementResponseSchema.parse(
-        await post(changes(cycleId, "/replacement"), input, signal),
+        await post(changes(cycleId, "/replacement"), body, signal),
       ).replacement,
     (readSignal) => readReplacement(cycleId, input.requestId, readSignal),
-    input.regenerate,
+    !input.regenerate
+      ? () => true
+      : replacing === undefined
+        ? null
+        : (draft) => draft.cycleId !== replacing,
     pace,
     signal,
   );
@@ -621,7 +633,7 @@ export async function planRewrite(
         await post(changes(cycleId, "/rewrite"), input, signal),
       ).rewrite,
     (readSignal) => readRewrite(cycleId, input.requestId, readSignal),
-    input.regenerate,
+    input.regenerate ? null : () => true,
     pace,
     signal,
   );

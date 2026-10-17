@@ -180,6 +180,8 @@ const MESSAGES = {
   no_replacement: "Plan a replacement before approving the reset.",
   replacement_invalid:
     "The replacement no longer passes its checks. Plan it again before approving.",
+  replacement_changed:
+    "The replacement changed since you reviewed it. Review the new one before approving.",
   invalid_edit: "That edit names something the plan does not offer.",
   not_editable: "Only future workouts that have not been started can be edited.",
   out_of_bounds:

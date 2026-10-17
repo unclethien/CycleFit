@@ -319,6 +319,10 @@ function KnownProposalReview({
         expectedRevision: proposal.expectedRevision,
         contextHash: proposal.contextHash,
         acknowledgeAvailabilityException: acknowledged,
+        // A reset approves the replacement on this card and no other.
+        ...(proposal.kind === "reset" && replacement
+          ? { replacementCycleId: replacement.cycleId }
+          : {}),
       });
       if (applied.result.kind !== proposal.kind)
         throw new Error("The server applied a different change.");

@@ -574,7 +574,9 @@ later using real data, not guesses.
     do the same for their draft after a cut request: they read it back by
     request id (`GET /changes/replacement` and `GET /changes/rewrite`,
     `DRAFT_POLL_PACE` in `src/lib/cycles/plan-change-client.ts`, 36 reads
-    5 s apart) and show it when it appears.
+    5 s apart) and show it when it appears. Planning a reset again reads back
+    too, but only accepts a draft other than the one it replaces, which the
+    server keeps bound until the new one lands.
 - Embedding endpoints use `AI_EMBEDDING_TIMEOUT_MS` independently for primary
   and fallback calls (default 30 seconds). A primary request failure (transport,
   non-2xx response, or endpoint-local timeout) may try the optional fallback.

@@ -628,6 +628,32 @@ describe("approving the reset", () => {
     expect((await storedRequest(requestId)).status).toBe("pending");
   });
 
+  it("refuses a replacement other than the one reviewed and keeps the request open for the new one", async () => {
+    const { requestId, approval } = await recordedReset();
+    const reviewed = await generatedReplacement(requestId);
+    // Planned again while the screen still showed the first draft.
+    const bound = await generatedReplacement(requestId, true);
+
+    expect(
+      await applyPlanChange(userId, cycleId, {
+        ...approval,
+        replacementCycleId: reviewed,
+      }),
+    ).toMatchObject({ ok: false, reason: "replacement_changed" });
+    expect((await cycleRow())?.status).toBe("active");
+    expect((await cycleRow(bound))?.status).toBe("draft");
+    expect((await storedRequest(requestId)).status).toBe("pending");
+
+    const applied = await applyPlanChange(userId, cycleId, {
+      ...approval,
+      replacementCycleId: bound,
+    });
+    expect(applied).toMatchObject({
+      ok: true,
+      result: { kind: "reset", replacementCycleId: bound },
+    });
+  });
+
   it("refuses when a workout was started after the intent was recorded", async () => {
     const { requestId, approval } = await recordedReset();
     const replacementId = await generatedReplacement(requestId);
@@ -904,11 +930,26 @@ describe("routes", () => {
     const { replacement } = await planned.json();
     expect(replacement).toMatchObject({ ok: true, existing: false });
 
+    const elsewhere = await routes.apply(
+      httpRequest("/apply", {
+        requestId,
+        expectedRevision: baseRevision,
+        contextHash: preview.preview.contextHash,
+        replacementCycleId: uuidv7(),
+      }),
+      httpContext(),
+    );
+    expect(elsewhere.status).toBe(409);
+    expect(await elsewhere.json()).toMatchObject({
+      error: { code: "conflict", details: { reason: "replacement_changed" } },
+    });
+
     const applied = await routes.apply(
       httpRequest("/apply", {
         requestId,
         expectedRevision: baseRevision,
         contextHash: preview.preview.contextHash,
+        replacementCycleId: replacement.cycleId,
       }),
       httpContext(),
     );

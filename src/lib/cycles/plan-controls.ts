@@ -336,6 +336,14 @@ export const planChangeApprovalSchema = z.strictObject({
   expectedRevision: z.int().nonnegative(),
   contextHash: z.string().regex(/^[a-f0-9]{64}$/),
   acknowledgeAvailabilityException: z.boolean().default(false),
+  /**
+   * The replacement draft the user reviewed, for a reset. A replacement can be
+   * swapped for another while the screen shows the first (a "Plan again" whose
+   * connection was cut finishes on the server), so approval names the one on
+   * screen and the server refuses if a different one is bound. Optional so a
+   * client still running an older build keeps working.
+   */
+  replacementCycleId: z.uuid().optional(),
 });
 
 export type PlanChangeApproval = z.infer<typeof planChangeApprovalSchema>;

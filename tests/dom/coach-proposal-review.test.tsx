@@ -648,6 +648,10 @@ describe("CoachProposalReview", () => {
     await waitFor(() => {
       expect(router.push).toHaveBeenCalledWith(`/plan/${NEW_CYCLE}`);
     });
+    // The approval names the replacement on the card, so no other is activated.
+    expect(calls.find((call) => call.path === "/apply")?.body).toMatchObject({
+      replacementCycleId: NEW_CYCLE,
+    });
   });
 
   it("shows the drafting bar while the replacement is planned, and keeps the buttons off", async () => {
