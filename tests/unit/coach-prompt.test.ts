@@ -396,9 +396,73 @@ describe("today's check-in in the prompt", () => {
 
   it("is a new prompt generation, because it changed what the model is told", () => {
     // `ai_runs.prompt_version` is how a reply is traced back to the text that
-    // produced it. v13 changes how the coach is asked to sound and when it says
-    // it is an AI, so a reply is read against different words than v12's.
-    expect(COACH_PROMPT_VERSION).toBe("coach-v13");
+    // produced it. v14 changes how the coach answers a message with no question
+    // in it, so a reply is read against different words than v13's.
+    expect(COACH_PROMPT_VERSION).toBe("coach-v14");
+  });
+
+  it("answers a greeting with a greeting, not the day's workout, and closes without an offer", () => {
+    const system = systemText(coachReplyInput());
+    const voice = system.slice(system.indexOf("Voice."), system.indexOf("Rules."));
+
+    expect(voice).toContain("the way a coach texts a client");
+    expect(voice).toContain("Match what the user sent");
+    expect(voice).toContain(
+      "A greeting, thanks or small talk gets a short, friendly line back",
+    );
+    expect(voice).toContain("do not lay out the workout unless they ask");
+    expect(voice).toContain('do not end with an offer such as "Let me know"');
+    expect(voice).toContain("name the one or two things that matter");
+  });
+
+  it("treats the concise length as a usual range, not a floor a greeting has to fill", () => {
+    // The fixture's preferences are the concise preset.
+    const system = systemText(coachReplyInput());
+
+    expect(system).toContain(
+      "Usually two to five sentences, fewer for a greeting or a quick question",
+    );
+    expect(system).not.toContain("Answer in two to five sentences");
+  });
+
+  it("speaks as one seasoned coach whose tone presets are sides of it, with no invented life", () => {
+    const system = systemText(coachReplyInput());
+    const character = system.slice(
+      system.indexOf("Character."),
+      system.indexOf("Voice."),
+    );
+
+    expect(character).toContain("seasoned strength coach who is on this user's side");
+    expect(character).toContain("real opinions about training");
+    expect(character).toContain("bring it up in passing");
+    expect(character).toContain(
+      "A greeting or thanks gets one short line back, with nothing from their logs",
+    );
+    expect(character).toContain("At most one opinion per reply");
+    expect(character).toContain("never make a claim up to fill space");
+    expect(character).toContain("The character never makes a reply longer");
+    expect(character).toContain("left out when they are hurting, struggling or upset");
+    expect(character).toContain("Vary how you open");
+    // The character never becomes a person: rule 1 still forbids implying one.
+    expect(character).toContain(
+      "never invent experiences, a body, a past, workouts or a day of your own",
+    );
+    expect(system.indexOf("Character.")).toBeLessThan(system.indexOf("Rules."));
+
+    const base = coachReplyInput().preferences;
+    for (const coachPersonality of [
+      "supportive",
+      "calm",
+      "energetic",
+      "direct",
+    ] as const) {
+      const tone = systemText(
+        coachReplyInput({ preferences: { ...base, coachPersonality } }),
+      )
+        .split("\n")
+        .find((line) => line.startsWith("Tone: "));
+      expect(tone).toMatch(/^Tone: the [a-z-]+ side of that coach: /);
+    }
   });
 
   it("asks for one natural message: answer first, relative days, no self-introduction, no recap", () => {
@@ -406,7 +470,7 @@ describe("today's check-in in the prompt", () => {
     const voice = system.slice(system.indexOf("Voice."), system.indexOf("Rules."));
 
     expect(voice).toContain("Your reply is one chat message to one person");
-    expect(voice).toContain("Answer first");
+    expect(voice).toContain("A question gets the answer first");
     expect(voice).toContain("Do not introduce yourself");
     expect(voice).toContain("do not repeat or summarise what the user just said");
     expect(voice).toContain("filler");
@@ -449,7 +513,9 @@ describe("today's check-in in the prompt", () => {
       .split("\n")
       .find((line) => line.startsWith("4. "));
 
-    expect(rule).toContain("Never say a change has been made.");
+    expect(rule).toContain(
+      'Never say a change has been made, and never write "Done" about a proposal.',
+    );
     expect(rule).toContain(
       "say in one clause that it is waiting for their approval below, and nothing more about it",
     );
