@@ -17,8 +17,8 @@ declare global {
   var __cyclefitPool: Pool | undefined;
 }
 
-function createPool(): Pool {
-  return new Pool({
+export function createPool(): Pool {
+  const created = new Pool({
     connectionString: env.DATABASE_URL,
     // One container, one modest workload — this is well above what a
     // single-user gym app needs and well below Postgres' default limit.
@@ -27,7 +27,20 @@ function createPool(): Pool {
     // Fail fast rather than hanging a request when Postgres is down; the
     // caller turns this into a 503 instead of a stuck spinner.
     connectionTimeoutMillis: 5_000,
+    // Sent as session settings on every connection the pool opens.
+    statement_timeout: env.DB_STATEMENT_TIMEOUT_MS,
+    idle_in_transaction_session_timeout: env.DB_IDLE_IN_TRANSACTION_TIMEOUT_MS,
   });
+  // An idle client that loses its backend (Postgres restarted, the VM's network
+  // blinked) makes the pool emit "error". With no listener that event is an
+  // uncaught exception and takes the whole server down; with one, the pool has
+  // already dropped the dead client and the next query opens a fresh one.
+  created.on("error", (error: Error & { code?: string }) => {
+    console.warn(
+      `Postgres dropped an idle connection (${error.code ?? "no code"}); the pool will reconnect.`,
+    );
+  });
+  return created;
 }
 
 export const pool: Pool =

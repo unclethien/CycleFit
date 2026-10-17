@@ -110,6 +110,27 @@ const envSchema = z
     ),
 
     /**
+     * Server-side ceilings on every pooled connection, so a hung statement or a
+     * transaction abandoned mid-way cannot hold a connection and its row locks
+     * forever. A lock wait counts as statement time, so a request queued behind
+     * another user's long write fails with an error instead of hanging. No AI
+     * call runs inside a transaction, so the idle-in-transaction ceiling never
+     * cuts a model wait.
+     */
+    DB_STATEMENT_TIMEOUT_MS: z.coerce
+      .number()
+      .int("DB_STATEMENT_TIMEOUT_MS must be a whole number")
+      .min(1_000, "DB_STATEMENT_TIMEOUT_MS must be at least 1000")
+      .max(600_000, "DB_STATEMENT_TIMEOUT_MS cannot exceed 600000")
+      .default(30_000),
+    DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: z.coerce
+      .number()
+      .int("DB_IDLE_IN_TRANSACTION_TIMEOUT_MS must be a whole number")
+      .min(1_000, "DB_IDLE_IN_TRANSACTION_TIMEOUT_MS must be at least 1000")
+      .max(600_000, "DB_IDLE_IN_TRANSACTION_TIMEOUT_MS cannot exceed 600000")
+      .default(60_000),
+
+    /**
      * AI boundary (AI_ARCHITECTURE.md). When ENABLE_AI is false there is no
      * gateway at all and the OmniRouter settings are never read, so they stay
      * optional — a CI run or an AI-less deploy must not need a real endpoint.
