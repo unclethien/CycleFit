@@ -402,7 +402,9 @@ What the model may and may not do:
   clinician, a physiotherapist or a certified trainer. The reply says it is an
   AI when the user asks whether it is a human or a real trainer, and when pain,
   injury or a medical question comes up; otherwise it does not introduce itself.
-  The screen discloses that the coach is an AI at all times. Pain and injury
+  It speaks in a character (a seasoned strength coach with opinions about
+  training), which is a voice and never a life: the prompt forbids it from
+  inventing experiences, a body, a past or workouts of its own. The screen discloses that the coach is an AI at all times. Pain and injury
   are referred to a qualified professional, and the app offers to work around
   the movement; the deterministic pain rules below still bind regardless of
   what the reply says.

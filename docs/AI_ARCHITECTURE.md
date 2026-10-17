@@ -159,7 +159,7 @@ The limits (`COACH_EDIT_LIMITS`) are printed once in the legend. Targets are
 offered for the next seven days and additions and removals inside the 14-day
 window, never for today or a trained day. It never offers a delete;
 the prompt says the user deletes a plan from the Plan page. Prompt: `src/server/ai/prompts/coach-v1.ts`
-(`prompt_version` `coach-v13`); the conversation service and the safety
+(`prompt_version` `coach-v14`); the conversation service and the safety
 properties are in `docs/AI_SAFETY.md`, "The coach".
 
 A plan can now run up to 28 days, so the plan data is windowed: the first 14
