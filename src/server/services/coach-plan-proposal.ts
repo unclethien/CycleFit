@@ -381,7 +381,7 @@ async function loadEditInputs(
       planned.map((row) => row.id),
       tx,
     ),
-    findExerciseProgressionFacts(factIds, tx),
+    findExerciseProgressionFacts(factIds, userId, tx),
     loadRowSessions(tx, userId, context, [...planned, ...addedRows], now),
     findPlanningCandidates(userId, experience, tx),
     exerciseIds.length

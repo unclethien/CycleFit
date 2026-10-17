@@ -136,7 +136,7 @@ export async function getPrescriptions(
       : groupHistory(
           await findExerciseHistory(userId, maximumIds, HISTORY_SESSIONS, tx),
         );
-  const facts = await findExerciseProgressionFacts(exerciseIds, tx);
+  const facts = await findExerciseProgressionFacts(exerciseIds, userId, tx);
   const configs = await findPlannedExerciseProgressionConfigs(
     planned.map((row) => row.id),
     tx,
@@ -165,7 +165,7 @@ export async function getPrescriptions(
     ),
   ];
   const exerciseNames = new Map(
-    (await findExerciseNamesByIds(namedExerciseIds, tx)).map((row) => [
+    (await findExerciseNamesByIds(namedExerciseIds, userId, tx)).map((row) => [
       row.id,
       row.name,
     ]),

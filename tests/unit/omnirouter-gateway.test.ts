@@ -4,7 +4,9 @@ import type { PlanCandidate, PlanGenerationInput } from "@/domain/planning/contr
 import { PLAN_DRAFT_SCHEMA_VERSION } from "@/domain/planning/contract";
 import {
   COACH_TRANSPORT_POLICY,
+  MEDIA_ANALYSIS_DEADLINE_MS,
   MEDIA_OUTPUT_TOKEN_CAP,
+  MEDIA_TRANSPORT_POLICY,
   NotImplementedError,
   OmniRouterGateway,
   PLANNER_TRANSPORT_POLICY,
@@ -1105,6 +1107,38 @@ describe("OmniRouterGateway.analyzeExerciseMedia", () => {
     expect(result.outcome).toBe("failed_validation");
     expect(finished[0]?.input.status).toBe("failed_validation");
     expect(finished[0]?.input.validationErrorCount).toBeGreaterThan(0);
+  });
+
+  it("stops the exchange well inside the ten minutes an analysis holds its entry", async () => {
+    const recorded = recorder();
+    const answer = stubFetch([
+      completion("I can see someone exercising in these frames."),
+      completion(validAnalysis("Goblet Squat")),
+    ]);
+    let elapsed = 0;
+    let requests = 0;
+    const gateway = new OmniRouterGateway({
+      config: CONFIG,
+      runs: recorded.runs,
+      fetch: (url, init) => {
+        requests += 1;
+        elapsed += MEDIA_ANALYSIS_DEADLINE_MS;
+        return answer(url, init);
+      },
+      now: () => elapsed,
+      sleep: () => Promise.resolve(),
+    });
+
+    const result = await gateway.analyzeExerciseMedia(MEDIA_INPUT);
+
+    // An entry left `processing` is handed to the next drain after ten minutes.
+    // A retry or a repair begun past the deadline could still be writing its
+    // candidates when that happens, so the whole exchange must end well before.
+    expect(MEDIA_TRANSPORT_POLICY.totalDeadlineMs).toBe(MEDIA_ANALYSIS_DEADLINE_MS);
+    expect(MEDIA_ANALYSIS_DEADLINE_MS).toBeLessThanOrEqual(5 * 60_000);
+    expect(result.outcome).toBe("failed_validation");
+    expect(result.repaired).toBe(false);
+    expect(requests).toBe(1);
   });
 });
 

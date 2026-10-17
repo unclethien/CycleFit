@@ -271,7 +271,7 @@ export const plannedExercises = pgTable(
     }),
     exerciseId: uuid("exercise_id")
       .notNull()
-      .references(() => exercises.id, { onDelete: "restrict" }),
+      .references(() => exercises.id, { onDelete: "no action" }),
     position: integer("position").notNull(),
     /** Place within a group — the 2 of A2. */
     groupPosition: integer("group_position"),
@@ -396,7 +396,7 @@ export const exerciseLogs = pgTable(
     /** What was actually performed, which a substitution changes. */
     exerciseId: uuid("exercise_id")
       .notNull()
-      .references(() => exercises.id, { onDelete: "restrict" }),
+      .references(() => exercises.id, { onDelete: "no action" }),
     position: integer("position").notNull(),
     targetSnapshot: jsonb("target_snapshot").$type<ExerciseTargetSnapshot>(),
     substituted: boolean("substituted").notNull().default(false),

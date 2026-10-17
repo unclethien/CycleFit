@@ -20,6 +20,7 @@ const STATUS: Record<string, ApiErrorCode> = {
   unknown_taxonomy: "bad_request",
   slug_taken: "conflict",
   already_decided: "conflict",
+  processing: "conflict",
   too_many_candidates: "conflict",
   not_found: "not_found",
   too_large: "payload_too_large",
@@ -34,6 +35,7 @@ const MESSAGES: Record<string, string> = {
   not_found: "That inbox entry does not exist.",
   slug_taken: "An exercise with that name already exists in your library.",
   already_decided: "That candidate has already been decided.",
+  processing: "That clip is being analysed right now. Try again in a minute.",
   too_many_candidates: "That entry already has as many candidates as it can hold.",
   unknown_taxonomy: "One of those muscles or pieces of equipment does not exist.",
 };

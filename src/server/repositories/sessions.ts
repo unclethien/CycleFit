@@ -48,6 +48,7 @@ import {
 } from "@/server/db/schema/cycle-revisions";
 import { refreshSessionRecords } from "@/server/services/records";
 import { completedSetCount } from "@/server/repositories/trained-sessions";
+import { visibleExercisesFor } from "@/server/repositories/exercises";
 import { upsertPerformed } from "@/server/repositories/user-exercise-preferences";
 import {
   expectedPlannedSetRows,
@@ -315,9 +316,15 @@ type LockedCanonicalExercise = {
   laterality: ExerciseRow["laterality"];
 };
 
-/** Locks canonical reference rows in one stable order after the session lock. */
+/**
+ * Locks canonical reference rows in one stable order after the session lock.
+ *
+ * Only exercises the user may see come back, so another person's private
+ * exercise reads as missing here exactly as a deleted one does.
+ */
 async function lockCanonicalExercises(
   tx: TransactionRunner,
+  userId: string,
   exerciseIds: string[],
 ): Promise<Map<string, LockedCanonicalExercise>> {
   const ids = [...new Set(exerciseIds)].sort();
@@ -333,7 +340,7 @@ async function lockCanonicalExercises(
       laterality: exercises.laterality,
     })
     .from(exercises)
-    .where(inArray(exercises.id, ids))
+    .where(and(inArray(exercises.id, ids), visibleExercisesFor(userId)))
     .for("share")
     .orderBy(asc(exercises.id));
 
@@ -345,6 +352,7 @@ type HistoricalPlannedRow = typeof plannedExercises.$inferSelect &
 
 async function resolveHistoricalPlannedRows(
   tx: TransactionRunner,
+  userId: string,
   snapshot: CycleRevisionSnapshot,
   dayId: string,
 ): Promise<Applied<HistoricalPlannedRow[]>> {
@@ -369,6 +377,7 @@ async function resolveHistoricalPlannedRows(
           .for("share");
   const canonical = await lockCanonicalExercises(
     tx,
+    userId,
     planned.map((row) => row.exerciseId),
   );
   const rows: HistoricalPlannedRow[] = [];
@@ -576,7 +585,7 @@ async function validateStartSession(
               laterality: exercises.laterality,
             })
             .from(exercises)
-            .where(inArray(exercises.id, exerciseIds))
+            .where(and(inArray(exercises.id, exerciseIds), visibleExercisesFor(userId)))
             .for("share");
 
     if (canonical.length !== exerciseIds.length) {
@@ -677,7 +686,7 @@ async function validateStartSession(
     return conflict("This workout was already completed on its original schedule.");
 
   const historicalRows = historical
-    ? await resolveHistoricalPlannedRows(tx, historical, day.id)
+    ? await resolveHistoricalPlannedRows(tx, userId, historical, day.id)
     : undefined;
   if (historicalRows && !historicalRows.ok) return historicalRows;
   const planned = historicalRows?.ok
@@ -706,7 +715,13 @@ async function validateStartSession(
           laterality: exercises.laterality,
         })
         .from(plannedExercises)
-        .innerJoin(exercises, eq(exercises.id, plannedExercises.exerciseId))
+        .innerJoin(
+          exercises,
+          and(
+            eq(exercises.id, plannedExercises.exerciseId),
+            visibleExercisesFor(userId),
+          ),
+        )
         .where(eq(plannedExercises.workoutDayId, payload.workoutDayId))
         .for("share")
         .orderBy(asc(plannedExercises.position), asc(plannedExercises.id));
@@ -1083,6 +1098,7 @@ async function materializeSession(
 
   const canonical = await lockCanonicalExercises(
     tx,
+    userId,
     payload.exerciseLogs.map((log) => log.exerciseId),
   );
   const [day] =
@@ -1212,9 +1228,9 @@ export async function completeSet(
   context = await findOwnedSetContext(tx, operation.entityId, userId);
   if (!context) return notFound("That set does not exist.");
 
-  const canonical = (await lockCanonicalExercises(tx, [context.exerciseId])).get(
-    context.exerciseId,
-  );
+  const canonical = (
+    await lockCanonicalExercises(tx, userId, [context.exerciseId])
+  ).get(context.exerciseId);
   if (!canonical) return notFound("That exercise does not exist.");
   if (operation.payload.side !== undefined && operation.payload.side !== context.side) {
     return conflict("A set row cannot change sides.");
@@ -1270,9 +1286,9 @@ export async function editSet(
   context = await findOwnedSetContext(tx, operation.entityId, userId);
   if (!context) return notFound("That set does not exist.");
 
-  const canonical = (await lockCanonicalExercises(tx, [context.exerciseId])).get(
-    context.exerciseId,
-  );
+  const canonical = (
+    await lockCanonicalExercises(tx, userId, [context.exerciseId])
+  ).get(context.exerciseId);
   if (!canonical) return notFound("That exercise does not exist.");
   if (payload.side !== undefined && payload.side !== context.side) {
     return conflict("A set row cannot change sides.");
@@ -1330,9 +1346,9 @@ export async function addSet(
   context = await findOwnedExerciseLogContext(tx, payload.exerciseLogId, userId);
   if (!context) return notFound("That exercise log does not exist.");
 
-  const canonical = (await lockCanonicalExercises(tx, [context.exerciseId])).get(
-    context.exerciseId,
-  );
+  const canonical = (
+    await lockCanonicalExercises(tx, userId, [context.exerciseId])
+  ).get(context.exerciseId);
   if (!canonical) return notFound("That exercise does not exist.");
 
   const invalid = validateSetPayload(
@@ -1402,7 +1418,7 @@ export async function substituteExercise(
   context = await findOwnedExerciseLogContext(tx, operation.entityId, userId);
   if (!context) return notFound("That exercise log does not exist.");
 
-  const canonical = await lockCanonicalExercises(tx, [
+  const canonical = await lockCanonicalExercises(tx, userId, [
     context.exerciseId,
     payload.exerciseId,
   ]);

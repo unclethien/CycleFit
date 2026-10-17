@@ -16,6 +16,9 @@ import {
   type SeededCatalog,
 } from "../fixtures/exercise-catalog";
 
+/** A viewer with no private exercises: only the shared catalog is visible. */
+const VIEWER = "019e0000-0000-7000-8000-00000000c0de";
+
 /**
  * Semantic search against real pgvector.
  *
@@ -56,6 +59,7 @@ afterAll(async () => {
 describe("searchByEmbedding", () => {
   it("ranks the exact match first with a similarity of 1", async () => {
     const matches = await searchByEmbedding({
+      viewerId: VIEWER,
       embedding: fixtureVector(3),
       model: MODEL_A,
       limit: 5,
@@ -69,6 +73,7 @@ describe("searchByEmbedding", () => {
 
   it("honours the limit", async () => {
     const matches = await searchByEmbedding({
+      viewerId: VIEWER,
       embedding: fixtureVector(0),
       model: MODEL_A,
       limit: 3,
@@ -84,6 +89,7 @@ describe("searchByEmbedding", () => {
    */
   it("never returns rows embedded by a different model", async () => {
     const matches = await searchByEmbedding({
+      viewerId: VIEWER,
       embedding: fixtureVector(11),
       model: MODEL_A,
       limit: 20,
@@ -101,6 +107,7 @@ describe("searchByEmbedding", () => {
 
   it("scopes to the requested model even when that means fewer rows", async () => {
     const modelB = await searchByEmbedding({
+      viewerId: VIEWER,
       embedding: fixtureVector(11),
       model: MODEL_B,
       limit: 20,
@@ -113,6 +120,7 @@ describe("searchByEmbedding", () => {
 
   it("excludes inactive exercises by default", async () => {
     const matches = await searchByEmbedding({
+      viewerId: VIEWER,
       embedding: fixtureVector(INACTIVE_INDEX),
       model: MODEL_A,
       limit: 20,
@@ -125,6 +133,7 @@ describe("searchByEmbedding", () => {
 
   it("includes inactive exercises when explicitly asked", async () => {
     const matches = await searchByEmbedding({
+      viewerId: VIEWER,
       embedding: fixtureVector(INACTIVE_INDEX),
       model: MODEL_A,
       limit: 20,
@@ -141,7 +150,12 @@ describe("searchByEmbedding", () => {
    */
   it("rejects a query vector of the wrong width before reaching Postgres", async () => {
     await expect(
-      searchByEmbedding({ embedding: [0.1, 0.2], model: MODEL_A, limit: 5 }),
+      searchByEmbedding({
+        viewerId: VIEWER,
+        embedding: [0.1, 0.2],
+        model: MODEL_A,
+        limit: 5,
+      }),
     ).rejects.toBeInstanceOf(EmbeddingDimensionError);
   });
 
@@ -150,7 +164,12 @@ describe("searchByEmbedding", () => {
     broken[0] = Number.NaN;
 
     await expect(
-      searchByEmbedding({ embedding: broken, model: MODEL_A, limit: 5 }),
+      searchByEmbedding({
+        viewerId: VIEWER,
+        embedding: broken,
+        model: MODEL_A,
+        limit: 5,
+      }),
     ).rejects.toBeInstanceOf(EmbeddingDimensionError);
   });
 });
@@ -163,7 +182,7 @@ describe("findExercisesByIds", () => {
       seeded.idByIndex[4] as string,
     ];
 
-    const rows = await findExercisesByIds(ordered);
+    const rows = await findExercisesByIds(ordered, VIEWER);
 
     expect(rows.map((row) => row.id)).toEqual(ordered);
     expect(rows.map((row) => row.slug)).toEqual([
@@ -174,24 +193,24 @@ describe("findExercisesByIds", () => {
   });
 
   it("carries the aggregated taxonomy names", async () => {
-    const rows = await findExercisesByIds([seeded.idByIndex[0] as string]);
+    const rows = await findExercisesByIds([seeded.idByIndex[0] as string], VIEWER);
 
     expect(rows[0]?.targetMuscles).toEqual(["Chest"]);
     expect(rows[0]?.equipment).toEqual(["Barbell"]);
   });
 
   it("silently drops an id that no longer exists rather than returning a hole", async () => {
-    const rows = await findExercisesByIds([
-      seeded.idByIndex[2] as string,
-      "00000000-0000-7000-8000-000000000000",
-    ]);
+    const rows = await findExercisesByIds(
+      [seeded.idByIndex[2] as string, "00000000-0000-7000-8000-000000000000"],
+      VIEWER,
+    );
 
     expect(rows).toHaveLength(1);
     expect(rows[0]?.id).toBe(seeded.idByIndex[2]);
   });
 
   it("returns nothing for an empty id list without querying", async () => {
-    expect(await findExercisesByIds([])).toEqual([]);
+    expect(await findExercisesByIds([], VIEWER)).toEqual([]);
   });
 });
 
@@ -204,6 +223,7 @@ describe("semanticSearchExercises capability check", () => {
    */
   it("reports the capability as disabled under the default configuration", async () => {
     const result = await semanticSearchExercises({
+      viewerId: VIEWER,
       query: "core exercise that needs no equipment",
       limit: 5,
     });

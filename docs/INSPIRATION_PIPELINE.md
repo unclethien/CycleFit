@@ -190,6 +190,15 @@ of waiting entries while it is open and re-reads the list every three seconds;
 that is the whole worker. A second tab cannot claim the same row, and a drain
 that changes nothing is not retried.
 
+The model call has its own total deadline (240 seconds, retries and the repair
+included), well inside the ten-minute reclaim, so a slow analysis has ended
+before another drain may take its entry. Attaching a file to an entry that is
+`processing` is refused (`409`, reason `processing`), checked again under the
+entry's row lock. Only the step that turns the file into frames can land an
+entry in `failed`; a model or write failure after it leaves the entry in
+`needs_review` (`analysis_failed`), and a failure while scoring candidates keeps
+them, unscored.
+
 Per claimed entry:
 
 ```
@@ -286,12 +295,12 @@ screen can say _why_ an exercise is being offered.
 Four outcomes, each a direct user-triggered write in one transaction, each
 ending with `rollUpInspirationStatus`:
 
-| Outcome        | `exercise_candidates.status` | Effect                                                                                                                                                         |
-| -------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Link existing  | `linked`                     | `resolved_exercise_id` set; an `exercise_aliases` row (`source: "inspiration"`) added when the proposed name is not already that exercise's name or alias.     |
-| Create variant | `created_variant`            | A new `exercises` row plus an `exercise_variants` relationship to the base the user chose.                                                                     |
-| Create new     | `created_new`                | A new `exercises` row whose `source_id` is an `exercise_sources` row of kind `inspiration` for this entry (attribution "Approved from the inspiration inbox"). |
-| Reject         | `rejected`                   | No exercise row. The candidate is kept as the record of the decision.                                                                                          |
+| Outcome        | `exercise_candidates.status` | Effect                                                                                                                                                                                                                                  |
+| -------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Link existing  | `linked`                     | `resolved_exercise_id` set; an `exercise_aliases` row (`source: "inspiration"`, `owner_id` = the linking user) added when the proposed name is not already that exercise's name or alias; only that user's search and matching read it. |
+| Create variant | `created_variant`            | A new `exercises` row plus an `exercise_variants` relationship to the base the user chose.                                                                                                                                              |
+| Create new     | `created_new`                | A new `exercises` row whose `source_id` is an `exercise_sources` row of kind `inspiration` for this entry (attribution "Approved from the inspiration inbox").                                                                          |
+| Reject         | `rejected`                   | No exercise row. The candidate is kept as the record of the decision.                                                                                                                                                                   |
 
 Both creates require a `movement_patterns` slug alongside the modality, muscles
 and equipment: `findPlanningCandidates` joins an exercise's rank-1 pattern, so
@@ -302,7 +311,19 @@ the pattern the ladder resolved and refuses to submit until one is chosen.
 Both creates reuse the insert behind `createCustomExercise`, so an approved
 exercise is the same kind of row as a hand-authored one — `created_by` is the
 user, and the library shows it as custom with the inbox named as its source. A
-slug collision is refused with `slug_taken` rather than resolved by guessing.
+name the user can already see (their own exercises and the built-in catalog) is
+refused with `slug_taken` rather than resolved by guessing; another user's
+private exercise never counts, and its slug is never returned. The slug itself
+always carries a short random suffix, so it is unique across users without
+revealing whether a name is taken.
+
+The `exercise_sources` row is private to the user (`owner_id`): two users who
+approve clips from the same link each get their own row. Linking a candidate to,
+or basing a variant on, an exercise the user cannot see answers `not_found`.
+
+A decision is written once: the candidate row is locked, then its status update
+is guarded on `pending_review`, so two simultaneous decisions cannot both create
+an exercise.
 
 Deleting an entry removes its rows and its media file. Exercises already
 approved from it stay in the library; `resolved_exercise_id` is

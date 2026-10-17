@@ -13,6 +13,9 @@ import {
   seedCatalog,
 } from "../fixtures/exercise-catalog";
 
+/** A viewer with no private exercises: only the shared catalog is visible. */
+const VIEWER = "019e0000-0000-7000-8000-00000000c0de";
+
 /**
  * `countKnownSlugs` and the service that calls it, against a real database.
  *
@@ -75,7 +78,7 @@ describe("searchExercises with a real taxonomy pre-check", () => {
   it("returns the filtered page for a single muscle slug", async () => {
     const params = exerciseListParamsSchema.parse({ muscle: [MUSCLE.slug] });
 
-    const result = await searchExercises(params);
+    const result = await searchExercises(params, VIEWER);
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -91,6 +94,7 @@ describe("searchExercises with a real taxonomy pre-check", () => {
   it("returns the filtered page for equipment and movement pattern too", async () => {
     const byEquipment = await searchExercises(
       exerciseListParamsSchema.parse({ equipment: [KIT.slug] }),
+      VIEWER,
     );
     expect(byEquipment.ok).toBe(true);
     if (byEquipment.ok) {
@@ -101,6 +105,7 @@ describe("searchExercises with a real taxonomy pre-check", () => {
 
     const byPattern = await searchExercises(
       exerciseListParamsSchema.parse({ movementPattern: [PATTERN.slug] }),
+      VIEWER,
     );
     expect(byPattern.ok).toBe(true);
     if (byPattern.ok) {
@@ -113,6 +118,7 @@ describe("searchExercises with a real taxonomy pre-check", () => {
   it("still rejects a slug that does not exist", async () => {
     const result = await searchExercises(
       exerciseListParamsSchema.parse({ muscle: ["not-a-muscle"] }),
+      VIEWER,
     );
 
     expect(result.ok).toBe(false);

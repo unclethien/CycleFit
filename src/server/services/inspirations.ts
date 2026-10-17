@@ -59,10 +59,10 @@ import { resolveMediaDirectory } from "@/server/media/serve";
 import { removeInspirationMedia, writeInspirationMedia } from "@/server/media/store";
 import { notifyLater } from "@/server/push/notify";
 import {
-  deriveExerciseSlug,
   findExerciseNamesByIds,
   findMatchingCatalog,
   insertExerciseRow,
+  visibleExercisesFor,
   type ExerciseNameRow,
 } from "@/server/repositories/exercises";
 import {
@@ -77,6 +77,8 @@ import {
   insertCandidates,
   insertSegments,
   listInspirations,
+  lockCandidateStatus,
+  lockInspirationStatus,
   rollUpInspirationStatus,
   setInspirationStatus,
   updateCandidateMatching,
@@ -85,7 +87,11 @@ import {
   type InspirationRecord,
   type InspirationWithCandidates,
 } from "@/server/repositories/inspirations";
-import { listExerciseTaxonomy } from "@/server/repositories/taxonomy";
+import {
+  listEquipment,
+  listMovementPatterns,
+  listMuscles,
+} from "@/server/repositories/taxonomy";
 import { upsertInterest } from "@/server/repositories/user-exercise-preferences";
 import { semanticSearchExercises } from "@/server/services/exercise-search";
 
@@ -225,7 +231,8 @@ export async function submitInspirationUrl(
   return { ok: true, inspiration: await listItemOf(userId, id) };
 }
 
-export type UploadRefusal = "unsupported_type" | "too_large" | "not_found";
+export type UploadRefusal =
+  "unsupported_type" | "too_large" | "not_found" | "processing";
 
 export type UploadOutcome =
   { ok: true; inspiration: InspirationListItem } | { ok: false; reason: UploadRefusal };
@@ -281,30 +288,55 @@ export async function uploadInspirationMedia(
     const existing = await findInspiration(userId, inspirationId);
     if (!existing) return { ok: false, reason: "not_found" };
 
-    // The person attaching the file is the one who knows what is in it, so the
-    // title they typed wins over the one a resolver guessed from a URL.
-    await updateInspirationDetails(db, inspirationId, {
-      title: input.title,
-      notes: input.notes,
-    });
+    // An analysis is reading this entry's file and about to write its
+    // candidates. Replacing the file now would have it describe one clip and
+    // store the result against another.
+    if (existing.status === "processing") return { ok: false, reason: "processing" };
   }
 
-  await storeMedia({
+  const staged = await stageMedia({
     inspirationId,
     bytes: input.bytes,
     mime,
-    source: "upload",
     deps: resolved,
   });
+  const entryId = inspirationId;
 
-  await clearNeedsUpload(db, inspirationId);
-  await setInspirationStatus(db, inspirationId, "pending");
+  // Re-checked under the entry's lock: the claim skips a locked row, so a drain
+  // cannot take the entry between this check and the writes that follow it.
+  const refusal = await db.transaction(
+    async (tx): Promise<"not_found" | "processing" | null> => {
+      const status = await lockInspirationStatus(tx, userId, entryId);
+      if (status === null) return "not_found";
+      if (status === "processing") return "processing";
 
-  return { ok: true, inspiration: await listItemOf(userId, inspirationId) };
+      // The person attaching the file is the one who knows what is in it, so the
+      // title they typed wins over the one a resolver guessed from a URL.
+      await updateInspirationDetails(tx, entryId, {
+        title: input.title,
+        notes: input.notes,
+      });
+      await attachStaged(tx, entryId, staged, "upload");
+      await clearNeedsUpload(tx, entryId);
+      await setInspirationStatus(tx, entryId, "pending");
+      return null;
+    },
+  );
+  if (refusal !== null) return { ok: false, reason: refusal };
+
+  return { ok: true, inspiration: await listItemOf(userId, entryId) };
 }
 
+type StagedMedia = {
+  mime: InspirationMimeType;
+  kind: "video" | "image";
+  storagePath: string;
+  sizeBytes: number;
+  probed: ProbedMetadata | null;
+};
+
 /**
- * Writes the file and its row, with whatever metadata could be read.
+ * Writes the file and reads what could be read of it.
  *
  * The probe is best-effort on purpose. A duration that could not be read costs
  * the analysis a spread of frame timestamps and nothing else, whereas refusing
@@ -312,13 +344,12 @@ export async function uploadInspirationMedia(
  * probes again, where an unreadable clip becomes a failure the user is told
  * about.
  */
-async function storeMedia(input: {
+async function stageMedia(input: {
   inspirationId: string;
   bytes: Uint8Array;
   mime: InspirationMimeType;
-  source: "upload" | "url_resolved";
   deps: ResolvedDeps;
-}): Promise<void> {
+}): Promise<StagedMedia> {
   const stored = await writeInspirationMedia({
     root: input.deps.mediaRoot,
     inspirationId: input.inspirationId,
@@ -335,17 +366,44 @@ async function storeMedia(input: {
         )
       : null;
 
-  await attachMedia(db, {
-    inspirationId: input.inspirationId,
+  return {
+    mime: input.mime,
     kind,
     storagePath: stored.storagePath,
-    mime: input.mime,
     sizeBytes: stored.sizeBytes,
-    durationSeconds: probed?.durationSeconds ?? null,
-    width: probed?.width ?? null,
-    height: probed?.height ?? null,
-    source: input.source,
+    probed,
+  };
+}
+
+async function attachStaged(
+  tx: TransactionRunner,
+  inspirationId: string,
+  staged: StagedMedia,
+  source: "upload" | "url_resolved",
+): Promise<void> {
+  await attachMedia(tx, {
+    inspirationId,
+    kind: staged.kind,
+    storagePath: staged.storagePath,
+    mime: staged.mime,
+    sizeBytes: staged.sizeBytes,
+    durationSeconds: staged.probed?.durationSeconds ?? null,
+    width: staged.probed?.width ?? null,
+    height: staged.probed?.height ?? null,
+    source,
   });
+}
+
+/** A resolver's file for an entry that was just created: no analysis can hold it. */
+async function storeMedia(input: {
+  inspirationId: string;
+  bytes: Uint8Array;
+  mime: InspirationMimeType;
+  source: "url_resolved";
+  deps: ResolvedDeps;
+}): Promise<void> {
+  const staged = await stageMedia(input);
+  await attachStaged(db, input.inspirationId, staged, input.source);
 }
 
 type ProbedMetadata = {
@@ -393,7 +451,7 @@ export async function drainInspirations(
 ): Promise<DrainOutcome> {
   const resolved = resolveDeps(deps);
   const limit = options.limit ?? 2;
-  const snapshot = matchingSnapshot();
+  const snapshot = matchingSnapshot(userId);
   const processed: string[] = [];
 
   for (let taken = 0; taken < limit; taken += 1) {
@@ -410,55 +468,77 @@ export async function drainInspirations(
 /**
  * One claimed entry, from frames to candidates.
  *
- * Any unexpected throw lands the entry in `failed` rather than leaving it
- * `processing`: a row nobody will claim again for ten minutes and that says
- * nothing about why is the one state the screen cannot explain.
+ * Only the stage that turns the file into frames may land the entry in
+ * `failed`: that is the one failure the person fixes by attaching something
+ * else. Past it the media is known to be fine, so a model or a write that goes
+ * wrong leaves the entry in `needs_review`, where the person can still name what
+ * they filmed. Either way the entry never stays `processing`: a row nobody will
+ * claim again for ten minutes and that says nothing about why is the one state
+ * the screen cannot explain.
  */
 export async function processInspiration(
   userId: string,
   claimed: InspirationRecord,
   deps: InspirationServiceDeps = {},
-  snapshot: MatchingSnapshot = matchingSnapshot(),
+  snapshot: MatchingSnapshot = matchingSnapshot(userId),
 ): Promise<void> {
   const resolved = resolveDeps(deps);
 
-  try {
-    await analyseClaimed(userId, claimed, resolved, snapshot);
-    notifyLater(
-      userId,
-      "inspiration_analyzed",
-      {
-        title: "Your clip is ready to review",
-        body: "Candidate exercises are waiting in your inbox.",
-        url: `/inspiration/${claimed.id}`,
-        tag: `inspiration:${claimed.id}`,
-      },
-      `inspiration:${claimed.id}`,
-    );
-  } catch (error) {
-    if (error instanceof FfmpegUnavailableError) {
-      await setInspirationStatus(db, claimed.id, "failed", {
-        failureReason: "ffmpeg_unavailable",
-      });
-      return;
-    }
+  const prepared = await prepareFrames(userId, claimed, resolved);
+  if (prepared === null) return;
 
-    // Everything else is "the file could not be turned into frames": a probe
-    // that failed, a file that is gone, a truncated download. The user's next
-    // step is the same in all of them — attach something else — and the reason
-    // says so in one word.
-    await setInspirationStatus(db, claimed.id, "failed", {
-      failureReason: "media_unreadable",
+  try {
+    await analysePrepared(userId, prepared, resolved);
+  } catch (error) {
+    console.warn(`Analysis of inspiration ${claimed.id} did not complete.`, error);
+    await setInspirationStatus(db, claimed.id, "needs_review", {
+      failureReason: "analysis_failed",
     });
+    return;
   }
+
+  // Scoring is a convenience on top of candidates that are already saved: if it
+  // fails the person decides without the suggestions, and the entry is still
+  // ready for review.
+  try {
+    await matchCandidates(userId, claimed.id, snapshot);
+  } catch (error) {
+    console.warn(`Matching of inspiration ${claimed.id} did not complete.`, error);
+  }
+
+  notifyLater(
+    userId,
+    "inspiration_analyzed",
+    {
+      title: "Your clip is ready to review",
+      body: "Candidate exercises are waiting in your inbox.",
+      url: `/inspiration/${claimed.id}`,
+      tag: `inspiration:${claimed.id}`,
+    },
+    `inspiration:${claimed.id}`,
+  );
 }
 
-async function analyseClaimed(
+type PreparedAnalysis = {
+  entry: InspirationWithCandidates;
+  media: NonNullable<InspirationWithCandidates["media"]>;
+  durationSeconds: number | null;
+  frames: Awaited<ReturnType<typeof extractFrames>>;
+};
+
+/**
+ * The file, turned into frames. Null means the entry was already settled as
+ * `failed`.
+ *
+ * A probe that failed, a file that is gone, a truncated download all mean "the
+ * file could not be turned into frames". The user's next step is the same in
+ * every one — attach something else — and the reason says so in one word.
+ */
+async function prepareFrames(
   userId: string,
   claimed: InspirationRecord,
   deps: ResolvedDeps,
-  snapshot: MatchingSnapshot,
-): Promise<void> {
+): Promise<PreparedAnalysis | null> {
   const entry = await findInspiration(userId, claimed.id);
   const media = entry?.media ?? null;
 
@@ -468,25 +548,45 @@ async function analyseClaimed(
     await setInspirationStatus(db, claimed.id, "failed", {
       failureReason: "media_unreadable",
     });
-    return;
+    return null;
   }
 
-  const path = absolutePathOf(deps.mediaRoot, media.storagePath);
-  if (path === null) throw new Error("Stored media path is not inside the volume.");
+  try {
+    const path = absolutePathOf(deps.mediaRoot, media.storagePath);
+    if (path === null) throw new Error("Stored media path is not inside the volume.");
 
-  const durationSeconds =
-    media.kind === "video" && media.durationSeconds === null
-      ? ((await probeQuietly(path, deps.run))?.durationSeconds ?? null)
-      : media.durationSeconds;
+    const durationSeconds =
+      media.kind === "video" && media.durationSeconds === null
+        ? ((await probeQuietly(path, deps.run))?.durationSeconds ?? null)
+        : media.durationSeconds;
 
-  const frames = await withTempDir((tmpDir) =>
-    extractFrames({
-      path,
-      durationSeconds,
-      tmpDir,
-      ...(deps.run ? { run: deps.run } : {}),
-    }),
-  );
+    const frames = await withTempDir((tmpDir) =>
+      extractFrames({
+        path,
+        durationSeconds,
+        tmpDir,
+        ...(deps.run ? { run: deps.run } : {}),
+      }),
+    );
+
+    return { entry, media, durationSeconds, frames };
+  } catch (error) {
+    await setInspirationStatus(db, claimed.id, "failed", {
+      failureReason:
+        error instanceof FfmpegUnavailableError
+          ? "ffmpeg_unavailable"
+          : "media_unreadable",
+    });
+    return null;
+  }
+}
+
+async function analysePrepared(
+  userId: string,
+  prepared: PreparedAnalysis,
+  deps: ResolvedDeps,
+): Promise<void> {
+  const { entry, media, durationSeconds, frames } = prepared;
 
   if (deps.gateway === null) {
     // No model on this deployment: the entry is ready for the person to name
@@ -566,8 +666,6 @@ async function analyseClaimed(
 
     await setInspirationStatus(tx, entry.id, "needs_review");
   });
-
-  await matchCandidates(userId, entry.id, snapshot);
 }
 
 async function withTempDir<T>(work: (tmpDir: string) => Promise<T>): Promise<T> {
@@ -591,23 +689,21 @@ export type MatchingSnapshot = {
   taxonomy: () => Promise<MatchingTaxonomy>;
 };
 
-export function matchingSnapshot(): MatchingSnapshot {
+export function matchingSnapshot(viewerId: string): MatchingSnapshot {
   let catalog: Promise<CatalogExercise[]> | null = null;
   let taxonomy: Promise<MatchingTaxonomy> | null = null;
 
   return {
-    catalog: () => (catalog ??= findMatchingCatalog()),
+    catalog: () => (catalog ??= findMatchingCatalog(viewerId)),
     taxonomy: () =>
-      (taxonomy ??= listExerciseTaxonomy().then((read) => ({
-        muscles: read.muscles.map((muscle) => ({
-          slug: muscle.slug,
-          name: muscle.name,
-        })),
-        equipment: read.equipment.map((item) => ({
-          slug: item.slug,
-          name: item.name,
-        })),
-        movementPatterns: read.movementPatterns.map((pattern) => ({
+      (taxonomy ??= Promise.all([
+        listMuscles(),
+        listEquipment(),
+        listMovementPatterns(),
+      ]).then(([muscles, equipment, movementPatterns]) => ({
+        muscles: muscles.map((muscle) => ({ slug: muscle.slug, name: muscle.name })),
+        equipment: equipment.map((item) => ({ slug: item.slug, name: item.name })),
+        movementPatterns: movementPatterns.map((pattern) => ({
           slug: pattern.slug,
           name: pattern.name,
         })),
@@ -625,7 +721,7 @@ export function matchingSnapshot(): MatchingSnapshot {
 export async function matchCandidates(
   userId: string,
   inspirationId: string,
-  snapshot: MatchingSnapshot = matchingSnapshot(),
+  snapshot: MatchingSnapshot = matchingSnapshot(userId),
 ): Promise<void> {
   const entry = await findInspiration(userId, inspirationId);
   if (!entry) return;
@@ -658,7 +754,7 @@ export async function matchCandidates(
     // cheap rungs left the candidate unresolved — which is also the only time
     // the ladder would have reached it.
     if (!matchResults.confident) {
-      const vector = await vectorMatches(candidate.proposedName);
+      const vector = await vectorMatches(userId, candidate.proposedName);
       if (vector !== null) {
         matchResults = matchCandidate(normalized, catalog, { vector });
       }
@@ -676,10 +772,13 @@ export async function matchCandidates(
  * failed" as values, and all three mean the same thing here — the rung is
  * skipped and the rest of the ladder is unaffected.
  */
-async function vectorMatches(query: string): Promise<VectorMatch[] | null> {
+async function vectorMatches(
+  userId: string,
+  query: string,
+): Promise<VectorMatch[] | null> {
   if (!env.ENABLE_EMBEDDINGS) return null;
 
-  const found = await semanticSearchExercises({ query, limit: 5 });
+  const found = await semanticSearchExercises({ query, limit: 5, viewerId: userId });
   if (!found.ok) return null;
 
   return found.rows.map((row) => ({ exerciseId: row.id, score: row.score }));
@@ -817,98 +916,25 @@ export async function decideCandidate(
   const decidedAt = resolved.now();
   const inspirationId = candidate.inspiration.id;
 
-  const written = await db.transaction<DecisionWrite>(async (tx) => {
-    switch (decision.outcome) {
-      case "reject": {
-        await writeCandidateDecision(tx, candidateId, {
-          status: "rejected",
-          decidedAt,
-        });
-        return { ok: true, exerciseId: null };
-      }
+  // The check above read the candidate outside any lock. The status is read
+  // again under the candidate's row lock, and the write that settles it is
+  // guarded on it still being pending, so two decisions racing each other cannot
+  // both create their exercise: the loser is rolled back whole.
+  let written: DecisionWrite;
+  try {
+    written = await db.transaction<DecisionWrite>(async (tx) => {
+      const status = await lockCandidateStatus(tx, candidateId);
+      if (status === null) return { ok: false, reason: "not_found" };
+      if (status !== "pending_review") return { ok: false, reason: "already_decided" };
 
-      case "link": {
-        const [target] = await tx
-          .select({ id: exercisesTable.id, name: exercisesTable.name })
-          .from(exercisesTable)
-          .where(
-            and(
-              eq(exercisesTable.id, decision.exerciseId),
-              eq(exercisesTable.active, true),
-            ),
-          )
-          .limit(1);
-
-        if (!target) return { ok: false, reason: "not_found" };
-
-        await recordAlias(tx, target.id, target.name, candidate.proposedName);
-        await writeCandidateDecision(tx, candidateId, {
-          status: "linked",
-          resolvedExerciseId: target.id,
-          decidedAt,
-        });
-
-        return { ok: true, exerciseId: target.id };
-      }
-
-      case "create_variant":
-      case "create_new": {
-        if (decision.outcome === "create_variant") {
-          const [base] = await tx
-            .select({ id: exercisesTable.id })
-            .from(exercisesTable)
-            .where(eq(exercisesTable.id, decision.baseExerciseId))
-            .limit(1);
-
-          if (!base) return { ok: false, reason: "not_found" };
-        }
-
-        const known = await taxonomyExists(tx, {
-          movementPatternSlug: decision.movementPatternSlug,
-          muscleSlugs: decision.muscleSlugs,
-          equipmentSlugs: decision.equipmentSlugs,
-        });
-        if (!known) return { ok: false, reason: "unknown_taxonomy" };
-
-        const sourceId = await ensureInspirationSource(tx, candidate.inspiration);
-        const created = await insertExerciseRow(tx, {
-          name: candidate.proposedName,
-          slug: deriveExerciseSlug(candidate.proposedName),
-          modality: decision.modality,
-          // The user owns it, exactly as they own a hand-created exercise: the
-          // importer's conflict guard reads a null `created_by` as its own and
-          // would overwrite the row on the next workbook run.
-          createdBy: userId,
-          sourceId,
-          attribution: INSPIRATION_ATTRIBUTION,
-          // What makes the new exercise plannable rather than library-only.
-          movementPatternSlug: decision.movementPatternSlug,
-          muscleSlugs: [...decision.muscleSlugs],
-          equipmentSlugs: [...decision.equipmentSlugs],
-        });
-
-        if (!created.ok) return { ok: false, reason: "slug_taken" };
-
-        if (decision.outcome === "create_variant") {
-          await tx.insert(exerciseVariants).values({
-            id: uuidv7(),
-            baseExerciseId: decision.baseExerciseId,
-            variantExerciseId: created.id,
-            relationship: decision.relationship,
-          });
-        }
-
-        await writeCandidateDecision(tx, candidateId, {
-          status:
-            decision.outcome === "create_variant" ? "created_variant" : "created_new",
-          resolvedExerciseId: created.id,
-          decidedAt,
-        });
-
-        return { ok: true, exerciseId: created.id };
-      }
+      return writeDecision(tx, { userId, candidateId, candidate, decision, decidedAt });
+    });
+  } catch (error) {
+    if (error instanceof CandidateAlreadyDecidedError) {
+      return { ok: false, reason: "already_decided" };
     }
-  });
+    throw error;
+  }
 
   if (!written.ok) return written;
 
@@ -938,6 +964,134 @@ export async function decideCandidate(
   return { ok: true, inspiration: detail, exerciseId: written.exerciseId };
 }
 
+class CandidateAlreadyDecidedError extends Error {
+  constructor() {
+    super("The candidate was decided by another request.");
+    this.name = "CandidateAlreadyDecidedError";
+  }
+}
+
+/**
+ * Settles the candidate, or aborts the whole decision when somebody else
+ * already did. Throwing is what rolls back the exercise written just before.
+ */
+async function settleCandidate(
+  tx: TransactionRunner,
+  candidateId: string,
+  settlement: Parameters<typeof writeCandidateDecision>[2],
+): Promise<void> {
+  const settled = await writeCandidateDecision(tx, candidateId, settlement);
+  if (!settled) throw new CandidateAlreadyDecidedError();
+}
+
+async function writeDecision(
+  tx: TransactionRunner,
+  input: {
+    userId: string;
+    candidateId: string;
+    candidate: NonNullable<Awaited<ReturnType<typeof findCandidate>>>;
+    decision: CandidateDecision;
+    decidedAt: Date;
+  },
+): Promise<DecisionWrite> {
+  const { userId, candidateId, candidate, decision, decidedAt } = input;
+
+  switch (decision.outcome) {
+    case "reject": {
+      await settleCandidate(tx, candidateId, { status: "rejected", decidedAt });
+      return { ok: true, exerciseId: null };
+    }
+
+    case "link": {
+      // Another user's private exercise answers exactly like one that does not
+      // exist: linking to it would otherwise confirm it is there.
+      const [target] = await tx
+        .select({ id: exercisesTable.id, name: exercisesTable.name })
+        .from(exercisesTable)
+        .where(
+          and(
+            eq(exercisesTable.id, decision.exerciseId),
+            eq(exercisesTable.active, true),
+            visibleExercisesFor(userId),
+          ),
+        )
+        .limit(1);
+
+      if (!target) return { ok: false, reason: "not_found" };
+
+      await recordAlias(tx, userId, target.id, target.name, candidate.proposedName);
+      await settleCandidate(tx, candidateId, {
+        status: "linked",
+        resolvedExerciseId: target.id,
+        decidedAt,
+      });
+
+      return { ok: true, exerciseId: target.id };
+    }
+
+    case "create_variant":
+    case "create_new": {
+      if (decision.outcome === "create_variant") {
+        const [base] = await tx
+          .select({ id: exercisesTable.id })
+          .from(exercisesTable)
+          .where(
+            and(
+              eq(exercisesTable.id, decision.baseExerciseId),
+              visibleExercisesFor(userId),
+            ),
+          )
+          .limit(1);
+
+        if (!base) return { ok: false, reason: "not_found" };
+      }
+
+      const known = await taxonomyExists(tx, {
+        movementPatternSlug: decision.movementPatternSlug,
+        muscleSlugs: decision.muscleSlugs,
+        equipmentSlugs: decision.equipmentSlugs,
+      });
+      if (!known) return { ok: false, reason: "unknown_taxonomy" };
+
+      const sourceId = await ensureInspirationSource(tx, userId, candidate.inspiration);
+      const created = await insertExerciseRow(tx, {
+        name: candidate.proposedName,
+        modality: decision.modality,
+        // The user owns it, exactly as they own a hand-created exercise: the
+        // importer's conflict guard reads a null `created_by` as its own and
+        // would overwrite the row on the next workbook run.
+        createdBy: userId,
+        sourceId,
+        attribution: INSPIRATION_ATTRIBUTION,
+        // What makes the new exercise plannable rather than library-only.
+        movementPatternSlug: decision.movementPatternSlug,
+        muscleSlugs: [...decision.muscleSlugs],
+        equipmentSlugs: [...decision.equipmentSlugs],
+      });
+
+      if (!created.ok) return { ok: false, reason: "slug_taken" };
+
+      if (decision.outcome === "create_variant") {
+        await tx.insert(exerciseVariants).values({
+          id: uuidv7(),
+          baseExerciseId: decision.baseExerciseId,
+          variantExerciseId: created.id,
+          relationship: decision.relationship,
+        });
+      }
+
+      await settleCandidate(tx, candidateId, {
+        status:
+          decision.outcome === "create_variant" ? "created_variant" : "created_new",
+        resolvedExerciseId: created.id,
+        decidedAt,
+      });
+
+      return { ok: true, exerciseId: created.id };
+    }
+  }
+}
+
 /**
  * The provenance row for one inspiration, created once.
  *
@@ -948,16 +1102,20 @@ export async function decideCandidate(
  */
 async function ensureInspirationSource(
   tx: TransactionRunner,
+  userId: string,
   inspiration: { id: string; title: string | null; sourceUrl: string | null },
 ): Promise<string> {
   const name = sourceNameFor(inspiration);
 
+  // Matched within the owner's own sources only: the same URL saved by two
+  // people is two sources, so neither can see, reuse or learn of the other's.
   const [existing] = await tx
     .select({ id: exerciseSources.id })
     .from(exerciseSources)
     .where(
       and(
         eq(exerciseSources.kind, "inspiration"),
+        eq(exerciseSources.ownerId, userId),
         inspiration.sourceUrl === null
           ? eq(exerciseSources.name, name)
           : eq(exerciseSources.url, inspiration.sourceUrl),
@@ -974,6 +1132,7 @@ async function ensureInspirationSource(
     url: inspiration.sourceUrl,
     kind: "inspiration",
     attribution: INSPIRATION_ATTRIBUTION,
+    ownerId: userId,
   });
 
   return id;
@@ -1004,10 +1163,12 @@ function sourceNameFor(inspiration: {
  * Only when the name is genuinely new: the point of the row is that a future
  * clip using the same words matches at the alias rung, and an alias equal to
  * the exercise's own name teaches the ladder nothing. A collision is tolerated
- * because the same words may already be one of its aliases.
+ * because the same words may already be one of its aliases. The alias is the
+ * user's own: their search and matching read it, nobody else's does.
  */
 async function recordAlias(
   tx: TransactionRunner,
+  userId: string,
   exerciseId: string,
   exerciseName: string,
   proposedName: string,
@@ -1023,6 +1184,7 @@ async function recordAlias(
       alias: proposedName,
       normalizedAlias: normalized,
       source: "inspiration",
+      ownerId: userId,
     })
     .onConflictDoNothing();
 }
@@ -1120,7 +1282,7 @@ export async function getInspirationDetail(
   const entry = await findInspiration(userId, id);
   if (!entry) return null;
 
-  const names = await exerciseNamesFor(entry);
+  const names = await exerciseNamesFor(entry, userId);
 
   return inspirationDetailSchema.parse({
     ...listFields(entry),
@@ -1222,6 +1384,7 @@ function listFields(entry: {
  */
 async function exerciseNamesFor(
   entry: InspirationWithCandidates,
+  viewerId: string,
 ): Promise<Map<string, ExerciseNameRow>> {
   const ids = new Set<string>();
 
@@ -1232,7 +1395,7 @@ async function exerciseNamesFor(
     }
   }
 
-  const rows = await findExerciseNamesByIds([...ids]);
+  const rows = await findExerciseNamesByIds([...ids], viewerId);
 
   return new Map(rows.map((row) => [row.id, row]));
 }
@@ -1285,12 +1448,14 @@ function candidateView(
  */
 export async function listOfferableApprovals(
   approvals: readonly InspirationApproval[],
+  viewerId: string,
   tx: TransactionRunner = db,
 ): Promise<InspirationApproval[]> {
   if (approvals.length === 0) return [];
 
   const rows = await findExerciseNamesByIds(
     approvals.map((approval) => approval.exerciseId),
+    viewerId,
     tx,
   );
   const repBased = new Set(

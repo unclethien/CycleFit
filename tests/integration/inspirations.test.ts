@@ -28,6 +28,10 @@ import type { RunCommand } from "@/server/media/processing/ffmpeg";
 import { createTestOnlyPublicHttp } from "@/server/media/public-http";
 import type { LookupFn, PublicHttp } from "@/server/media/resolvers/types";
 import { aiRunWriter } from "@/server/repositories/ai-runs";
+import {
+  claimNextPending,
+  decideCandidate as recordCandidateDecision,
+} from "@/server/repositories/inspirations";
 import { findPlanningCandidatesByIds } from "@/server/repositories/planning-candidates";
 import {
   decideCandidate,
@@ -36,10 +40,12 @@ import {
   getInspirationDetail,
   getInspirationList,
   nameCandidate,
+  processInspiration,
   submitInspirationUrl,
   uploadInspirationMedia,
   type CandidateDecision,
   type InspirationServiceDeps,
+  type MatchingSnapshot,
 } from "@/server/services/inspirations";
 import {
   CATALOG,
@@ -518,7 +524,7 @@ describe("deciding what a candidate is", () => {
     const row = await createdExercise(decided.exerciseId);
     expect(row).toMatchObject({
       name: "Wobbly Bench Squeeze",
-      slug: "wobbly-bench-squeeze",
+      slug: expect.stringMatching(/^wobbly-bench-squeeze-[a-z0-9]{6}$/),
       modality: "bodyweight",
       // The user owns it: the importer reads a null `created_by` as its own row
       // and would overwrite it on the next workbook run.
@@ -726,6 +732,62 @@ describe("deciding what a candidate is", () => {
     ).toEqual({ ok: false, reason: "not_found" });
     expect(await getInspirationDetail(otherUserId, inspirationId)).toBeNull();
   });
+
+  it("lets only one of two simultaneous decisions create the exercise", async () => {
+    const inspirationId = await uploadPhoto(null);
+    await drainInspirations(userId, {}, deps({ gateway: null }));
+    const named = await nameCandidate(userId, inspirationId, {
+      name: "Twin Tap Press",
+    });
+    if (!named.ok) throw new Error(`naming refused: ${named.reason}`);
+    const candidate = await onlyCandidate(inspirationId);
+
+    const create: CandidateDecision = {
+      outcome: "create_new",
+      modality: "bodyweight",
+      movementPatternSlug: "squat",
+      muscleSlugs: ["quadriceps"],
+      equipmentSlugs: ["bodyweight"],
+    };
+
+    const outcomes = await Promise.all([
+      decideCandidate(userId, candidate.id, create, deps()),
+      decideCandidate(userId, candidate.id, create, deps()),
+    ]);
+
+    expect(outcomes.filter((outcome) => outcome.ok)).toHaveLength(1);
+    expect(outcomes.find((outcome) => !outcome.ok)).toEqual({
+      ok: false,
+      reason: "already_decided",
+    });
+
+    const made = await db
+      .select({ id: exercises.id })
+      .from(exercises)
+      .where(eq(exercises.name, "Twin Tap Press"));
+    expect(made).toHaveLength(1);
+  });
+
+  it("writes a decision once: the settling update only matches a pending candidate", async () => {
+    const inspirationId = await uploadPhoto(null);
+    await drainInspirations(userId, {}, deps({ gateway: null }));
+    const named = await nameCandidate(userId, inspirationId, { name: "Once Only Row" });
+    if (!named.ok) throw new Error(`naming refused: ${named.reason}`);
+    const candidate = await onlyCandidate(inspirationId);
+
+    const first = await recordCandidateDecision(db, candidate.id, {
+      status: "rejected",
+      decidedAt: new Date("2026-10-17T10:00:00Z"),
+    });
+    const second = await recordCandidateDecision(db, candidate.id, {
+      status: "linked",
+      resolvedExerciseId: seeded().id,
+      decidedAt: new Date("2026-10-17T11:00:00Z"),
+    });
+
+    expect([first, second]).toEqual([true, false]);
+    expect((await onlyCandidate(inspirationId)).status).toBe("rejected");
+  });
 });
 
 describe("an analysis that did not work out", () => {
@@ -767,6 +829,37 @@ describe("an analysis that did not work out", () => {
     expect(entry.candidates).toEqual([]);
     // A valid answer, and an accounted-for call.
     expect(await runsOf()).toEqual([{ task: "media_analysis", status: "succeeded" }]);
+  });
+
+  it("keeps the entry reviewable when the model call throws", async () => {
+    const inspirationId = await uploadPhoto(seeded().name);
+    const throwing = new FakeGateway({ runs: aiRunWriter });
+    throwing.analyzeExerciseMedia = () => Promise.reject(new Error("gateway down"));
+
+    await drainInspirations(userId, {}, deps({ gateway: throwing }));
+
+    // The frames were fine, so the person is not told to attach another file.
+    const entry = await detailOf(inspirationId);
+    expect(entry.status).toBe("needs_review");
+    expect(entry.failureReason).toBe("analysis_failed");
+  });
+
+  it("keeps saved candidates when scoring them fails afterwards", async () => {
+    const inspirationId = await uploadPhoto(seeded().name);
+    const claimed = await claimNextPending(userId, new Date());
+    if (claimed === null) throw new Error("nothing to claim");
+
+    const brokenCatalog: MatchingSnapshot = {
+      catalog: () => Promise.reject(new Error("catalog unavailable")),
+      taxonomy: () =>
+        Promise.resolve({ muscles: [], equipment: [], movementPatterns: [] }),
+    };
+    await processInspiration(userId, claimed, deps(), brokenCatalog);
+
+    const entry = await detailOf(inspirationId);
+    expect(entry.status).toBe("needs_review");
+    expect(entry.failureReason).toBeNull();
+    expect(entry.candidates).toHaveLength(1);
   });
 
   it("names a missing ffmpeg rather than a corrupt file", async () => {
@@ -813,6 +906,103 @@ describe("an analysis that did not work out", () => {
     ).toEqual({ ok: false, reason: "unsupported_type" });
 
     expect(await db.select().from(inspirations)).toEqual([]);
+  });
+});
+
+describe("attaching a file to an entry", () => {
+  it("is refused while the entry is being analysed", async () => {
+    const inspirationId = await uploadPhoto(seeded().name);
+    const before = (await detailOf(inspirationId)).media;
+    await db
+      .update(inspirations)
+      .set({ status: "processing" })
+      .where(eq(inspirations.id, inspirationId));
+
+    const outcome = await uploadInspirationMedia(
+      userId,
+      {
+        inspirationId,
+        bytes: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 9, 9, 9, 9]),
+        mime: "image/png",
+        title: "Replacement",
+        notes: null,
+      },
+      deps(),
+    );
+
+    expect(outcome).toEqual({ ok: false, reason: "processing" });
+    const after = await detailOf(inspirationId);
+    expect(after.status).toBe("processing");
+    expect(after.media?.url).toBe(before?.url);
+  });
+
+  it("is refused when the analysis claims the entry while the file is still being stored", async () => {
+    const inspirationId = await uploadPhoto(seeded().name);
+
+    let claimed!: () => void;
+    const started = new Promise<void>((resolve) => {
+      claimed = resolve;
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    // A drain that has claimed the row but not yet committed: the upload's first
+    // look at the status still reads `pending`, and only the row lock it waits
+    // on can tell it otherwise.
+    const claim = db.transaction(async (tx) => {
+      await tx
+        .update(inspirations)
+        .set({ status: "processing" })
+        .where(eq(inspirations.id, inspirationId));
+      claimed();
+      await held;
+    });
+    await started;
+
+    const upload = uploadInspirationMedia(
+      userId,
+      {
+        inspirationId,
+        bytes: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 7, 7, 7, 7]),
+        mime: "image/png",
+        title: "Late replacement",
+        notes: null,
+      },
+      deps(),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    release();
+    await claim;
+
+    expect(await upload).toEqual({ ok: false, reason: "processing" });
+    const [row] = await db
+      .select({ title: inspirations.title, status: inspirations.status })
+      .from(inspirations)
+      .where(eq(inspirations.id, inspirationId));
+    expect(row?.status).toBe("processing");
+    expect(row?.title).not.toBe("Late replacement");
+  });
+
+  it("still replaces the file of an entry that is waiting for review", async () => {
+    const inspirationId = await uploadPhoto(null);
+    await drainInspirations(userId, {}, deps({ gateway: null }));
+
+    const outcome = await uploadInspirationMedia(
+      userId,
+      {
+        inspirationId,
+        bytes: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 5, 5, 5, 5]),
+        mime: "image/png",
+        title: "Better clip",
+        notes: null,
+      },
+      deps(),
+    );
+
+    expect(outcome).toMatchObject({ ok: true });
+    expect((await detailOf(inspirationId)).status).toBe("pending");
   });
 });
 

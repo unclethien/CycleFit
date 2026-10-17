@@ -33,7 +33,7 @@ export default async function InspirationDetailPage({
 
   const [entry, taxonomy] = await Promise.all([
     findInspiration(user.id, id),
-    listExerciseTaxonomy(),
+    listExerciseTaxonomy(user.id),
   ]);
 
   if (entry === null) notFound();

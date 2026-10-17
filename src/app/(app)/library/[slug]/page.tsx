@@ -19,8 +19,9 @@ export async function generateMetadata({
 }: {
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
+  const user = await requirePageUser();
   const { slug } = await params;
-  const exercise = await findExerciseBySlug(slug);
+  const exercise = await findExerciseBySlug(slug, user.id);
 
   return { title: exercise?.name ?? "Exercise" };
 }
@@ -33,7 +34,7 @@ export default async function ExerciseDetailPage({
   const user = await requirePageUser();
 
   const { slug } = await params;
-  const exercise = await findExerciseBySlug(slug);
+  const exercise = await findExerciseBySlug(slug, user.id);
 
   // The repository returns null rather than throwing precisely so this can be
   // a 404 — a mistyped or retired link is not a server error.

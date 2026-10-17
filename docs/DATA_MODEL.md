@@ -142,7 +142,8 @@ note, laterality enum(`bilateral`,`unilateral`,`contralateral`,`ipsilateral`,
 `none`), category text, difficulty enum(`beginner`,`intermediate`,`advanced`,
 `expert`), body_region text, posture text, load_type text, force_type text,
 mechanics enum(`compound`,`isolation`) nullable, active bool default true,
-created_by FK users nullable (null = imported/canonical), source_id FK
+created_by FK users nullable (null = imported/canonical and shared; set =
+private to that user, `ON DELETE CASCADE`), source_id FK
 exercise_sources nullable, external_source_id text, source_version text,
 attribution text, license text, created_at, updated_at.
 Note: unilateral is `laterality`, not a modality; `assisted` expressed via
@@ -174,16 +175,32 @@ rank int (1-3, workbook has 3 pattern columns), PK(exercise_id, movement_pattern
 `transverse`), rank int, PK(exercise_id, plane).
 
 **exercise_aliases** — id, exercise_id FK, alias text, normalized_alias text
-(lowercased, index), source text. Unique(exercise_id, normalized_alias).
+(lowercased, index), source text, owner_id FK users (nullable, cascade).
+Unique(exercise_id, normalized_alias, owner_id) with nulls not distinct. A null
+owner is a catalog alias every user reads; an inspiration link writes the alias
+with the linking user as owner, and only that user's search, matching and
+exercise page read it (migration 0031).
 
 **exercise_variants** — id, base_exercise_id FK, variant_exercise_id FK,
 relationship enum(`variation`,`progression`,`regression`,`equipment_swap`),
 unique(base_exercise_id, variant_exercise_id).
 
 **exercise_sources** — id, name, url, version, license, attribution, kind
-enum(`dataset`,`inspiration`,`user`,`importer`), created_at. A partial unique
-index permits at most one global `kind='user'` provenance row; individual
-authors remain on `exercises.created_by`.
+enum(`dataset`,`inspiration`,`user`,`importer`), owner_id FK users nullable
+(`ON DELETE CASCADE`), created_at. A partial unique index permits at most one
+global `kind='user'` provenance row; individual authors remain on
+`exercises.created_by`. An `inspiration` source is owned by the user whose clip
+produced it, so its title and link are theirs alone.
+
+**Exercise visibility.** The built-in catalog (`created_by IS NULL`) is shared;
+a row with `created_by` set is visible only to that user, in every read that
+lists, searches, validates, plans with, starts or matches against exercises. One
+predicate expresses it (`visibleExercisesFor` / `visibleExerciseSql` in
+`src/server/repositories/exercises.ts`), and another user's private exercise
+answers exactly like one that does not exist. Reads over a user's own plan or
+log rows join the exercise by id and need no filter. History foreign keys to
+`exercises` are `NO ACTION DEFERRABLE INITIALLY DEFERRED`, so deleting a user
+removes their exercises together with their own history in one statement.
 
 **exercise_media** — id, exercise_id FK, kind enum(`thumbnail`,`image`,`gif`,
 `video`,`external_demo_url`), storage_path text nullable (local media),

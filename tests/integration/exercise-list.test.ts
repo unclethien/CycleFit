@@ -16,6 +16,9 @@ import {
   seedCatalog,
 } from "../fixtures/exercise-catalog";
 
+/** A viewer with no private exercises: only the shared catalog is visible. */
+const VIEWER = "019e0000-0000-7000-8000-00000000c0de";
+
 /**
  * The library list query against a real Postgres.
  *
@@ -46,7 +49,7 @@ function params(overrides: Partial<ExerciseListParams> = {}): ExerciseListParams
 
 describe("listExercises pagination", () => {
   it("bounds the page with a real LIMIT", async () => {
-    const result = await listExercises(params({ pageSize: 10 }));
+    const result = await listExercises(params({ pageSize: 10 }), VIEWER);
 
     expect(result.rows).toHaveLength(10);
     // The whole catalog is visible to the count but never to the page. If the
@@ -62,7 +65,7 @@ describe("listExercises pagination", () => {
     const total = expectedActiveCount();
 
     for (let pageIndex = 0; pageIndex * pageSize < total; pageIndex += 1) {
-      const page = await listExercises(params({ pageIndex, pageSize }));
+      const page = await listExercises(params({ pageIndex, pageSize }), VIEWER);
       seen.push(...page.rows.map((row) => row.slug));
     }
 
@@ -73,7 +76,10 @@ describe("listExercises pagination", () => {
   });
 
   it("reports the true total for a page past the end", async () => {
-    const result = await listExercises(params({ pageIndex: 500, pageSize: 25 }));
+    const result = await listExercises(
+      params({ pageIndex: 500, pageSize: 25 }),
+      VIEWER,
+    );
 
     expect(result.rows).toHaveLength(0);
     // `count(*) over()` would report 0 here, because a window function that
@@ -83,7 +89,7 @@ describe("listExercises pagination", () => {
   });
 
   it("echoes the requested page coordinates", async () => {
-    const result = await listExercises(params({ pageIndex: 2, pageSize: 5 }));
+    const result = await listExercises(params({ pageIndex: 2, pageSize: 5 }), VIEWER);
 
     expect(result.pageIndex).toBe(2);
     expect(result.pageSize).toBe(5);
@@ -94,9 +100,11 @@ describe("listExercises sorting", () => {
   it("sorts by name in both directions", async () => {
     const ascending = await listExercises(
       params({ sortKey: "name", sortDirection: "asc", pageSize: 60 }),
+      VIEWER,
     );
     const descending = await listExercises(
       params({ sortKey: "name", sortDirection: "desc", pageSize: 60 }),
+      VIEWER,
     );
 
     const names = ascending.rows.map((row) => row.name);
@@ -112,6 +120,7 @@ describe("listExercises sorting", () => {
   it("sorts difficulty by enum order, not alphabetically", async () => {
     const result = await listExercises(
       params({ sortKey: "difficulty", sortDirection: "asc", pageSize: 60 }),
+      VIEWER,
     );
 
     const first = result.rows[0]?.difficulty;
@@ -135,6 +144,7 @@ describe("listExercises sorting", () => {
     for (let pageIndex = 0; pageIndex * pageSize < total; pageIndex += 1) {
       const page = await listExercises(
         params({ sortKey: "difficulty", pageIndex, pageSize }),
+        VIEWER,
       );
       seen.push(...page.rows.map((row) => row.slug));
     }
@@ -145,28 +155,34 @@ describe("listExercises sorting", () => {
 
 describe("listExercises filtering", () => {
   it("defaults to active exercises only", async () => {
-    const result = await listExercises(params());
+    const result = await listExercises(params(), VIEWER);
 
     expect(result.totalCount).toBe(expectedActiveCount());
     expect(result.totalCount).toBeLessThan(CATALOG_SIZE);
   });
 
   it("includes inactive rows when asked for all", async () => {
-    const result = await listExercises(params({ active: "all", pageSize: 100 }));
+    const result = await listExercises(
+      params({ active: "all", pageSize: 100 }),
+      VIEWER,
+    );
 
     expect(result.totalCount).toBe(CATALOG_SIZE);
     expect(result.rows.some((row) => !row.active)).toBe(true);
   });
 
   it("returns only inactive rows when asked for them", async () => {
-    const result = await listExercises(params({ active: false, pageSize: 100 }));
+    const result = await listExercises(
+      params({ active: false, pageSize: 100 }),
+      VIEWER,
+    );
 
     expect(result.totalCount).toBe(expectedCount((spec) => !spec.active));
     expect(result.rows.every((row) => !row.active)).toBe(true);
   });
 
   it("filters by modality", async () => {
-    const result = await listExercises(params({ modality: ["isometric"] }));
+    const result = await listExercises(params({ modality: ["isometric"] }), VIEWER);
 
     expect(result.totalCount).toBe(
       expectedActiveCount((spec) => spec.modality === "isometric"),
@@ -177,6 +193,7 @@ describe("listExercises filtering", () => {
   it("treats several values within one facet as OR", async () => {
     const result = await listExercises(
       params({ modality: ["isometric", "bodyweight"] }),
+      VIEWER,
     );
 
     expect(result.totalCount).toBe(
@@ -189,6 +206,7 @@ describe("listExercises filtering", () => {
   it("treats separate facets as AND", async () => {
     const result = await listExercises(
       params({ modality: ["strength"], difficulty: ["expert"] }),
+      VIEWER,
     );
 
     const expected = expectedActiveCount(
@@ -224,7 +242,7 @@ describe("listExercises filtering", () => {
     ];
 
     for (const testCase of cases) {
-      const result = await listExercises(testCase.params);
+      const result = await listExercises(testCase.params, VIEWER);
       expect(testCase.expected).toBeGreaterThan(0);
       expect(result.totalCount).toBe(testCase.expected);
     }
@@ -237,8 +255,11 @@ describe("listExercises filtering", () => {
    * that assumption fails here rather than silently halving the results.
    */
   it("filters by muscle slug at either taxonomy level", async () => {
-    const byGroup = await listExercises(params({ muscle: ["quadriceps"] }));
-    const bySpecific = await listExercises(params({ muscle: ["quadriceps-femoris"] }));
+    const byGroup = await listExercises(params({ muscle: ["quadriceps"] }), VIEWER);
+    const bySpecific = await listExercises(
+      params({ muscle: ["quadriceps-femoris"] }),
+      VIEWER,
+    );
 
     const expected = expectedActiveCount((spec) => spec.groupSlug === "quadriceps");
 
@@ -248,7 +269,7 @@ describe("listExercises filtering", () => {
   });
 
   it("filters by equipment slug", async () => {
-    const result = await listExercises(params({ equipment: ["barbell"] }));
+    const result = await listExercises(params({ equipment: ["barbell"] }), VIEWER);
 
     expect(result.totalCount).toBe(
       expectedActiveCount((spec) => spec.equipmentSlug === "barbell"),
@@ -256,7 +277,7 @@ describe("listExercises filtering", () => {
   });
 
   it("filters by movement pattern slug", async () => {
-    const result = await listExercises(params({ movementPattern: ["squat"] }));
+    const result = await listExercises(params({ movementPattern: ["squat"] }), VIEWER);
 
     expect(result.totalCount).toBe(
       expectedActiveCount((spec) => spec.patternSlug === "squat"),
@@ -266,6 +287,7 @@ describe("listExercises filtering", () => {
   it("returns an empty page rather than everything for an unmatched filter", async () => {
     const result = await listExercises(
       params({ muscle: ["chest"], movementPattern: ["squat"], category: ["Balance"] }),
+      VIEWER,
     );
 
     // Whatever the intersection is, the count must equal the JS answer — the
@@ -284,7 +306,7 @@ describe("listExercises filtering", () => {
 
 describe("listExercises free-text query", () => {
   it("matches on the exercise name", async () => {
-    const result = await listExercises(params({ q: "Barbell", pageSize: 100 }));
+    const result = await listExercises(params({ q: "Barbell", pageSize: 100 }), VIEWER);
 
     expect(result.totalCount).toBe(
       expectedActiveCount((spec) => spec.name.includes("Barbell")),
@@ -293,8 +315,8 @@ describe("listExercises free-text query", () => {
   });
 
   it("is case-insensitive on the name", async () => {
-    const lower = await listExercises(params({ q: "barbell" }));
-    const upper = await listExercises(params({ q: "BARBELL" }));
+    const lower = await listExercises(params({ q: "barbell" }), VIEWER);
+    const upper = await listExercises(params({ q: "BARBELL" }), VIEWER);
 
     expect(lower.totalCount).toBe(upper.totalCount);
     expect(lower.totalCount).toBeGreaterThan(0);
@@ -307,7 +329,7 @@ describe("listExercises free-text query", () => {
   it("matches on an alias the name does not contain", async () => {
     const target = CATALOG[3] as (typeof CATALOG)[number];
 
-    const result = await listExercises(params({ q: target.alias }));
+    const result = await listExercises(params({ q: target.alias }), VIEWER);
 
     expect(result.totalCount).toBe(1);
     expect(result.rows[0]?.slug).toBe(target.slug);
@@ -320,8 +342,8 @@ describe("listExercises free-text query", () => {
    * anyone who typed one character.
    */
   it("treats LIKE wildcards as literal characters", async () => {
-    const percent = await listExercises(params({ q: "%" }));
-    const underscore = await listExercises(params({ q: "Barbell_Squat" }));
+    const percent = await listExercises(params({ q: "%" }), VIEWER);
+    const underscore = await listExercises(params({ q: "Barbell_Squat" }), VIEWER);
 
     expect(percent.totalCount).toBe(0);
     expect(underscore.totalCount).toBe(0);
@@ -330,6 +352,7 @@ describe("listExercises free-text query", () => {
   it("combines free text with a structural filter", async () => {
     const result = await listExercises(
       params({ q: "Barbell", modality: ["strength"] }),
+      VIEWER,
     );
 
     expect(result.totalCount).toBe(
@@ -343,7 +366,7 @@ describe("listExercises free-text query", () => {
 describe("listExercises row shape", () => {
   it("carries the aggregated taxonomy names for each row", async () => {
     const target = CATALOG[0] as (typeof CATALOG)[number];
-    const result = await listExercises(params({ q: target.alias }));
+    const result = await listExercises(params({ q: target.alias }), VIEWER);
     const row = result.rows[0];
 
     expect(row?.targetMuscles).toEqual(["Chest"]);
@@ -353,7 +376,7 @@ describe("listExercises row shape", () => {
   });
 
   it("marks imported rows as not custom", async () => {
-    const result = await listExercises(params({ pageSize: 5 }));
+    const result = await listExercises(params({ pageSize: 5 }), VIEWER);
 
     expect(result.rows.every((row) => row.custom === false)).toBe(true);
   });
@@ -361,7 +384,7 @@ describe("listExercises row shape", () => {
 
 describe("listExerciseTaxonomy", () => {
   it("returns the filter-bar options", async () => {
-    const taxonomy = await listExerciseTaxonomy();
+    const taxonomy = await listExerciseTaxonomy(VIEWER);
 
     expect(taxonomy.muscles).toHaveLength(6);
     expect(taxonomy.equipment.map((item) => item.slug)).toEqual([
@@ -380,7 +403,7 @@ describe("listExerciseTaxonomy", () => {
   });
 
   it("exposes both taxonomy levels with their parent links", async () => {
-    const taxonomy = await listExerciseTaxonomy();
+    const taxonomy = await listExerciseTaxonomy(VIEWER);
 
     const group = taxonomy.muscles.find((muscle) => muscle.slug === "quadriceps");
     const specific = taxonomy.muscles.find(

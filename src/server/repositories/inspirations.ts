@@ -38,6 +38,7 @@ import {
   trainingCycles,
   workoutDays,
 } from "@/server/db/schema";
+import { visibleExercisesFor } from "@/server/repositories/exercises";
 
 /**
  * Reads and writes of the inspiration inbox (DATA_MODEL.md "Domain:
@@ -310,6 +311,28 @@ export async function updateInspirationDetails(
   await tx.update(inspirations).set(changes).where(eq(inspirations.id, id));
 }
 
+/**
+ * Lock the user's entry and say whether an analysis holds it.
+ *
+ * `null` is "not this user's". The lock is what keeps a drain from claiming the
+ * entry between the check and the writes that follow: the claim skips a locked
+ * row, so a file arriving now either lands before the claim or is refused.
+ */
+export async function lockInspirationStatus(
+  tx: TransactionRunner,
+  userId: string,
+  id: string,
+): Promise<InspirationStatus | null> {
+  const [row] = await tx
+    .select({ status: inspirations.status })
+    .from(inspirations)
+    .where(and(eq(inspirations.id, id), eq(inspirations.userId, userId)))
+    .for("update")
+    .limit(1);
+
+  return row?.status ?? null;
+}
+
 /** Clear the upload prompt once the bytes have arrived. */
 export async function clearNeedsUpload(
   tx: TransactionRunner,
@@ -484,11 +507,36 @@ export async function updateCandidateMatching(
 }
 
 /**
+ * The candidate's status, read under a row lock.
+ *
+ * A second decision on the same candidate waits here until the first commits and
+ * then sees it decided, instead of racing it into a duplicate library row.
+ */
+export async function lockCandidateStatus(
+  tx: TransactionRunner,
+  candidateId: string,
+): Promise<CandidateStatus | null> {
+  const [row] = await tx
+    .select({ status: exerciseCandidates.status })
+    .from(exerciseCandidates)
+    .where(eq(exerciseCandidates.id, candidateId))
+    .for("update")
+    .limit(1);
+
+  return row?.status ?? null;
+}
+
+/**
  * Record the person's decision about one candidate.
  *
  * `resolved_exercise_id` is set here and nowhere else: it is the field that
  * says a candidate became a real exercise, and only a human click may write it
  * (docs/INSPIRATION_PIPELINE.md — the ladder never auto-resolves).
+ *
+ * The statement is guarded on the candidate still waiting, and answers whether
+ * it changed a row. A decision read earlier as pending may have been taken by a
+ * second tab since, and an unguarded write would overwrite that decision and
+ * orphan the exercise it created; a caller that gets `false` aborts its commit.
  */
 export async function decideCandidate(
   tx: TransactionRunner,
@@ -498,15 +546,23 @@ export async function decideCandidate(
     resolvedExerciseId?: string | null;
     decidedAt: Date;
   },
-): Promise<void> {
-  await tx
+): Promise<boolean> {
+  const changed = await tx
     .update(exerciseCandidates)
     .set({
       status: decision.status,
       resolvedExerciseId: decision.resolvedExerciseId ?? null,
       decidedAt: decision.decidedAt,
     })
-    .where(eq(exerciseCandidates.id, candidateId));
+    .where(
+      and(
+        eq(exerciseCandidates.id, candidateId),
+        eq(exerciseCandidates.status, "pending_review"),
+      ),
+    )
+    .returning({ id: exerciseCandidates.id });
+
+  return changed.length === 1;
 }
 
 /**
@@ -904,6 +960,9 @@ export async function listApprovedInspirationExercises(
         isNotNull(exerciseCandidates.decidedAt),
         // A retired exercise is not offered; the planner would refuse it anyway.
         eq(exercises.active, true),
+        // Only what this user can see: an approval that points at somebody
+        // else's private exercise is not something a plan of theirs may carry.
+        visibleExercisesFor(userId),
         /**
          * The newest approval per exercise, expressed as "no later approval of
          * this exercise exists". The id breaks a tie, so two decisions written

@@ -164,6 +164,25 @@ export const COACH_TRANSPORT_POLICY: Omit<TransportPolicy, "signal"> = {
 };
 
 /**
+ * A clip's whole analysis: four minutes, however many requests it takes.
+ *
+ * The inbox claims an entry for `PROCESSING_RECLAIM_MINUTES` (ten) before
+ * another drain may take it back, and with no deadline of its own an analysis
+ * could run three 150-second requests and a repair — past the lease, so a
+ * second drain would claim the entry while the first was still writing to it.
+ * Four minutes leaves the lease more than half its length for frame extraction
+ * and the writes after the answer.
+ */
+export const MEDIA_ANALYSIS_DEADLINE_MS = 240_000;
+
+/** Later requests get what is left of the deadline; a repair starts only while time remains. */
+export const MEDIA_TRANSPORT_POLICY: Omit<TransportPolicy, "signal"> = {
+  totalDeadlineMs: MEDIA_ANALYSIS_DEADLINE_MS,
+  retryTransport: true,
+  repair: true,
+};
+
+/**
  * A method this gateway will implement in a later slice.
  *
  * Named rather than a bare `Error` so the remaining stubs cannot be mistaken
@@ -338,6 +357,7 @@ export class OmniRouterGateway implements AiGateway {
         fetch: this.deps.fetch ?? ((url, init) => fetch(url, init)),
         ...(this.deps.now ? { now: this.deps.now } : {}),
         ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
+        policy: MEDIA_TRANSPORT_POLICY,
       },
     );
 

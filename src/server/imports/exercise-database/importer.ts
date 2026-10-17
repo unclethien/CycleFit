@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { uuidv7 } from "uuidv7";
 
@@ -166,7 +166,10 @@ async function loadExistingIndex(
       exerciseId: schema.exerciseAliases.exerciseId,
       normalizedAlias: schema.exerciseAliases.normalizedAlias,
     })
-    .from(schema.exerciseAliases);
+    .from(schema.exerciseAliases)
+    // The catalog's aliases only: a user's own name for a clip is not a match
+    // key for the shared dataset.
+    .where(isNull(schema.exerciseAliases.ownerId));
 
   for (const row of aliasRows) {
     // First alias wins; an alias pointing at two exercises is a data problem
