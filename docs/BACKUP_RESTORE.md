@@ -8,6 +8,10 @@
 >
 > - `backup.sh` verifies each dump with `pg_restore --list` before reporting
 >   success, so a corrupt dump fails loudly instead of looking fine.
+> - `backup.sh` runs under `umask 077`, so every dump and media archive it
+>   writes is readable by the account that ran it and nobody else, and each run
+>   also tightens older `cyclefit-*.dump` / `media-*.tar.gz` files in the same
+>   directory to `0600`. See "Backup file permissions".
 > - `restore.sh` is confirmation-gated against a non-empty database. For
 >   scripted disaster recovery and restore drills, set `CYCLEFIT_RESTORE_YES=1`
 >   to skip the prompt.
@@ -51,6 +55,25 @@ docker compose exec -T postgres pg_dump \
 
 `-T` (no pseudo-tty) is required when piping `docker compose exec` output to a
 file — without it the dump can get corrupted with terminal control bytes.
+
+### Backup file permissions
+
+A dump holds every user's data; the media archive holds their uploads. Neither
+should be readable by other accounts on the host.
+
+`scripts/backup.sh` sets `umask 077` and, after a successful run, runs
+`chmod 600` on every `cyclefit-*.dump` and `media-*.tar.gz` in the backup
+directory, so dumps written before this behaviour existed are fixed by the next
+backup without a separate step. A file the running account does not own cannot
+be changed by it; the script then prints a warning (the new backup is still
+complete) and the owner must run `chmod 600` on it once. The restore scripts
+read the files as the same account, so nothing else needs access. Keep the
+backup directory itself owned by the account that runs the script
+(TRUENAS_DEPLOYMENT.md "Dataset layout"), and do not widen it to the Postgres
+container's UID: nothing in the scripts writes to it from inside a container.
+
+If you copy backups off the host, preserve the mode (`rsync -a`, not `cp`
+through a world-readable share).
 
 ## Media backup
 

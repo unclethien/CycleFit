@@ -105,6 +105,21 @@ const envSchema = z
       .max(10, "TRUSTED_PROXY_HOPS above 10 is a configuration mistake")
       .default(1),
 
+    /**
+     * Optional shared secret for the empty-instance window. Unset (the default)
+     * leaves first-user registration open, as it always was. Set, whoever
+     * registers while the instance has no users must present it, typed into the
+     * invite field, so a freshly published origin cannot be claimed by whoever
+     * reaches it first. It plays no part once any user exists. The 200 ceiling
+     * is the invite field's own.
+     */
+    SETUP_TOKEN: z
+      .string()
+      .trim()
+      .min(16, "SETUP_TOKEN must be at least 16 characters")
+      .max(200, "SETUP_TOKEN cannot exceed 200 characters")
+      .optional(),
+
     DATABASE_URL: nonEmpty("DATABASE_URL").pipe(
       z.string().regex(/^postgres(ql)?:\/\//, "DATABASE_URL must be a postgres:// URL"),
     ),

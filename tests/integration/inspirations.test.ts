@@ -83,6 +83,11 @@ const missingFfmpeg: RunCommand = () => {
   return Promise.reject(error);
 };
 
+/** A runner that fails the test if a subprocess is started at all. */
+const neverRun: RunCommand = () => {
+  throw new Error("no subprocess may start for a refused upload");
+};
+
 const neverRequested: PublicHttp = () => {
   throw new Error("the resolver must not fetch this link");
 };
@@ -414,6 +419,24 @@ describe("a link the person pasted", () => {
       .from(inspirationMedia)
       .where(eq(inspirationMedia.inspirationId, submitted.inspiration.id));
     expect(media).toEqual({ source: "url_resolved", mime: "video/mp4" });
+  });
+
+  it("refuses a link whose bytes are not the media type it declared", async () => {
+    const link = await servesMedia(
+      new TextEncoder().encode("<!doctype html><title>not a video</title>"),
+      "video/mp4",
+    );
+
+    expect(
+      await submitInspirationUrl(
+        userId,
+        link,
+        deps({ http: loopback, lookup: () => Promise.resolve(V4) }),
+      ),
+    ).toEqual({ ok: false, reason: "unsupported_type" });
+
+    expect(await db.select().from(inspirations)).toEqual([]);
+    expect(await db.select().from(inspirationMedia)).toEqual([]);
   });
 
   it("refuses a host inside the network without storing anything", async () => {
@@ -906,6 +929,59 @@ describe("an analysis that did not work out", () => {
     ).toEqual({ ok: false, reason: "unsupported_type" });
 
     expect(await db.select().from(inspirations)).toEqual([]);
+  });
+});
+
+describe("an upload whose bytes disagree with its declared type", () => {
+  const TEXT = new TextEncoder().encode("#!/bin/sh\necho this is not a clip\n");
+
+  it.each(["video/mp4", "image/png", "video/webm"])(
+    "refuses a text file declared as %s before anything is written",
+    async (mime) => {
+      expect(
+        await uploadInspirationMedia(
+          userId,
+          { inspirationId: null, bytes: TEXT, mime, title: "Sneaky", notes: null },
+          deps({ run: neverRun }),
+        ),
+      ).toEqual({ ok: false, reason: "unsupported_type" });
+
+      expect(await db.select().from(inspirations)).toEqual([]);
+      expect(await db.select().from(inspirationMedia)).toEqual([]);
+    },
+  );
+
+  it("refuses a real image declared as a video, without probing it", async () => {
+    expect(
+      await uploadInspirationMedia(
+        userId,
+        {
+          inspirationId: null,
+          bytes: IMAGE_BYTES,
+          mime: "video/mp4",
+          title: null,
+          notes: null,
+        },
+        deps({ run: neverRun }),
+      ),
+    ).toEqual({ ok: false, reason: "unsupported_type" });
+
+    expect(await db.select().from(inspirations)).toEqual([]);
+  });
+
+  it("does not replace the file of an existing entry", async () => {
+    const inspirationId = await uploadPhoto(seeded().name);
+    const before = (await detailOf(inspirationId)).media;
+
+    expect(
+      await uploadInspirationMedia(
+        userId,
+        { inspirationId, bytes: TEXT, mime: "image/png", title: null, notes: null },
+        deps({ run: neverRun }),
+      ),
+    ).toEqual({ ok: false, reason: "unsupported_type" });
+
+    expect((await detailOf(inspirationId)).media).toEqual(before);
   });
 });
 

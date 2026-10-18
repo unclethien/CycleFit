@@ -58,9 +58,26 @@ services:
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-America/Chicago}
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
       MEDIA_STORAGE_PATH: ${MEDIA_STORAGE_PATH:-/app/data/media}
     ports:
-      - "${CYCLEFIT_PORT:-3000}:3000"
+      # The interface defaults to every one, so an existing tunnel or proxy that
+      # reaches this host over the LAN keeps working. Narrow it with
+      # CYCLEFIT_BIND_ADDRESS (TRUENAS_DEPLOYMENT.md "Binding the app port").
+      - "${CYCLEFIT_BIND_ADDRESS:-0.0.0.0}:${CYCLEFIT_PORT:-3000}:3000"
+    # The app runs as an unprivileged user, listens above 1024 and writes only
+    # to the media volume and /tmp, so it needs no capability and no writable
+    # image layer. A bug in a media parser or a dependency then has nothing to
+    # escalate with and nowhere to persist. A new write path needs its own
+    # tmpfs entry here (TRUENAS_DEPLOYMENT.md "Container hardening").
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      # ffmpeg's per-analysis frame directory (mkdtemp under the OS temp dir).
+      - /tmp:size=64m,mode=1777
     volumes:
       # Set CYCLEFIT_MEDIA_PATH in .env to bind a TrueNAS dataset instead of
       # the Docker-managed volume (TRUENAS_DEPLOYMENT.md "Named volumes vs
@@ -85,6 +102,11 @@ services:
     # take the data directory with it.
     image: pgvector/pgvector:0.8.6-pg17
     restart: unless-stopped
+    # Only no-new-privileges: the image's entrypoint starts as root to prepare
+    # the data directory and then drops to the postgres user, which needs the
+    # capabilities `cap_drop: ALL` would take away.
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}

@@ -56,6 +56,7 @@ import {
   type PublicHttp,
 } from "@/server/media/resolvers";
 import { resolveMediaDirectory } from "@/server/media/serve";
+import { bytesMatchMime } from "@/server/media/sniff";
 import { removeInspirationMedia, writeInspirationMedia } from "@/server/media/store";
 import { notifyLater } from "@/server/push/notify";
 import {
@@ -210,6 +211,15 @@ export async function submitInspirationUrl(
 
   if (resolution.kind === "refused") return { ok: false, reason: resolution.reason };
 
+  // A server's Content-Type is as free as an uploader's: what it sent has to
+  // look like what it said before it is stored, let alone probed.
+  if (
+    resolution.kind === "media" &&
+    !bytesMatchMime(resolution.bytes, resolution.mime)
+  ) {
+    return { ok: false, reason: "unsupported_type" };
+  }
+
   const id = await createInspiration(db, {
     userId,
     sourceUrl: url,
@@ -272,6 +282,11 @@ export async function uploadInspirationMedia(
   if (!isInspirationMime(input.mime)) return { ok: false, reason: "unsupported_type" };
   if (input.bytes.byteLength > uploadCapFor(input.mime)) {
     return { ok: false, reason: "too_large" };
+  }
+  // The declared type is the client's word; the bytes have to agree with it
+  // before anything is written or handed to ffprobe.
+  if (!bytesMatchMime(input.bytes, input.mime)) {
+    return { ok: false, reason: "unsupported_type" };
   }
 
   const mime = input.mime;

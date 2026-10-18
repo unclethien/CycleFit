@@ -35,5 +35,12 @@ docs
 npm-debug.log*
 .pnpm-debug.log*
 
-# Runtime data directories, if a local run created them.
+# Runtime data a host run created: database dumps, media archives and uploaded
+# files. `COPY . .` in the build stage would otherwise bake a user's data into
+# an image layer. Anchored at the context root, so source folders that happen
+# to be named `data` deeper in the tree are untouched.
+backups
 data
+**/*.dump
+**/*.dump.gz
+**/media-*.tar.gz

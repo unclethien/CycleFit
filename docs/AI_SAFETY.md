@@ -693,7 +693,11 @@ server itself will fetch. Both are checked before anything is stored.
   ahead of their input, and every nested open inherits it, so neither a URL in
   place of the path nor a playlist or concat list inside the file can make
   them open anything but a local file. Frames go to a temporary directory that
-  is removed whether the analysis succeeded or threw.
+  is removed whether the analysis succeeded or threw. The child's environment
+  is `PATH` alone, so a decoder flaw cannot read `AUTH_SECRET`, `DATABASE_URL`
+  or the gateway key, and it is ended with `SIGKILL` at its deadline. The
+  declared type of an upload or a fetched file must also match the file's
+  leading bytes before the file is stored or probed (INSPIRATION_PIPELINE.md).
 
 ## Privacy
 

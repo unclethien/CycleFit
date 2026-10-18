@@ -55,9 +55,10 @@ export type InspirationResolver = (typeof INSPIRATION_RESOLVERS)[number];
 /**
  * The only media types accepted, mapped to the extension stored on disk.
  *
- * A whitelist keyed by mime rather than a sniffing step: the extension the
- * media route later serves a file under is derived from this map, so a type
- * that is not here has nowhere to be written and nothing to be served as.
+ * A whitelist keyed by mime: the extension the media route later serves a file
+ * under is derived from this map, so a type that is not here has nowhere to be
+ * written and nothing to be served as. The declared type is then checked
+ * against the file's leading bytes (`src/server/media/sniff.ts`).
  */
 export const INSPIRATION_MIME_TYPES = {
   "video/mp4": "mp4",

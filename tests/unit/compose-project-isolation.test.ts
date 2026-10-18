@@ -65,7 +65,7 @@ describe("compose project isolation", () => {
     // Production Postgres is reachable only over the compose network
     // (TRUENAS_DEPLOYMENT.md); the dev one is published on 5433 so host-side
     // tooling can reach it without colliding with a system Postgres on 5432.
-    expect(dev).toContain('"5433:5432"');
+    expect(dev).toContain('"127.0.0.1:5433:5432"');
     expect(prod).not.toContain("5432:5432");
   });
 });

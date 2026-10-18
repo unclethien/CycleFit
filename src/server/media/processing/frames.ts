@@ -177,9 +177,14 @@ export function ffmpegFrameArgs({
 }: FfmpegFrameArgsInput): string[] {
   return [
     "-hide_banner",
+    "-nostdin",
     "-loglevel",
     "error",
     "-y",
+    // One decode thread: a single frame does not need the host's cores, and an
+    // upload's cost should not scale with the machine it lands on.
+    "-threads",
+    "1",
     ...LOCAL_FILES_ONLY,
     "-ss",
     String(Math.max(0, atSeconds)),

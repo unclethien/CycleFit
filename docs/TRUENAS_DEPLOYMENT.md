@@ -167,7 +167,9 @@ All values are placeholders. Never commit a real `.env`.
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
 | `APP_URL`                                                                      | Public origin the app is served at; also the passkey/session origin.                                                                                                                                                                                                                             | `https://cyclefit.example.com`                         |
 | `CYCLEFIT_PORT`                                                                | Host port mapped to `web`'s container port.                                                                                                                                                                                                                                                      | `3000`                                                 |
+| `CYCLEFIT_BIND_ADDRESS`                                                        | Host interface that port is published on (compose-only). Unset keeps every interface. See "Binding the app port".                                                                                                                                                                                | `0.0.0.0` (default)                                    |
 | `AUTH_SECRET`                                                                  | Session/cookie signing secret.                                                                                                                                                                                                                                                                   | `CHANGE_ME` (32-byte base64)                           |
+| `SETUP_TOKEN`                                                                  | Optional. While the instance has no users, registering the first (administrator) account requires this value, typed into the invite-code field. Unset leaves that registration open. 16-200 characters. Has no effect once any user exists. See "Closing the first-user window".                 | unset                                                  |
 | `WORKOUT_PREPARATION_PREVIOUS_KEY`                                             | Rotation overlap for time-budget preparation proofs only. Holds the outgoing `AUTH_SECRET` so a shorter workout already queued on a phone still verifies when it syncs. Unset in normal operation; set only during a rotation and removed after the drain window — see "Rotating `AUTH_SECRET`". | unset                                                  |
 | `PASSKEY_RP_ID`                                                                | WebAuthn Relying Party ID — must be the bare domain, no scheme/port.                                                                                                                                                                                                                             | `cyclefit.example.com`                                 |
 | `PASSKEY_RP_NAME`                                                              | Human-readable name shown in the OS passkey prompt.                                                                                                                                                                                                                                              | `CycleFit`                                             |
@@ -220,7 +222,10 @@ Two services, matching ARCHITECTURE.md's Deployment section:
 - **`web`** — multi-stage Dockerfile, Next.js `output: "standalone"` build,
   runs as non-root, exposes `/api/health`, `restart: unless-stopped`. No
   privileged mode, no Docker socket mount, no hardcoded container IPs (use
-  compose service DNS names — `postgres`, not an IP literal).
+  compose service DNS names — `postgres`, not an IP literal). Hardened with
+  `no-new-privileges`, every Linux capability dropped, and a read-only root
+  filesystem; the only writable paths are the media volume and a `/tmp`
+  tmpfs (see "Container hardening").
   - **Standalone-output gotcha**: `output: "standalone"` does not copy
     `public/` or `.next/static/` into `.next/standalone/` automatically — the
     Dockerfile build stage must explicitly `cp -r public .next/standalone/`
@@ -232,9 +237,64 @@ Two services, matching ARCHITECTURE.md's Deployment section:
   variant (e.g. `-bookworm`) current on Docker Hub before first build — tag
   suffixes shift over time. Internal-only — do **not** publish its port to the
   host; only `web` reaches it over the compose network. Healthcheck via
-  `pg_isready`.
+  `pg_isready`. Runs with `no-new-privileges` (not `cap_drop`: its entrypoint
+  needs a few capabilities to prepare the data directory before it drops root).
 - Both services: `restart: unless-stopped`, healthchecks gate `web`'s
   dependency on `postgres`, no hardcoded IPs anywhere in the compose file.
+
+### Binding the app port
+
+By default compose publishes `web` on every interface of the host
+(`CYCLEFIT_BIND_ADDRESS` unset means `0.0.0.0`), because a Cloudflare Tunnel or
+proxy running on another machine reaches the app at `http://<vm-ip>:3000`. That
+default is deliberate: narrowing it silently would cut off an existing tunnel.
+
+The cost is that anything else on the network can also reach the app directly,
+skipping the tunnel. Such a caller supplies its own `X-Forwarded-For`, and
+with `TRUSTED_PROXY_HOPS=1` the rate limiter then keys on whatever address it
+claims. If you can, narrow the bind in `.env`:
+
+| Where `cloudflared` / the proxy runs | `CYCLEFIT_BIND_ADDRESS`                      |
+| ------------------------------------ | -------------------------------------------- |
+| On the same host as `web`            | `127.0.0.1` (origin `http://127.0.0.1:3000`) |
+| On another machine                   | this host's LAN address, not `0.0.0.0`       |
+| Not decided / several consumers      | leave unset (every interface)                |
+
+Changing it recreates `web` on the next `docker compose up -d`; point the tunnel
+or proxy at the matching origin first or at the same moment. A firewall that
+only admits the tunnel host to port 3000 gives the same protection without
+touching compose.
+
+### Container hardening
+
+`docker-compose.yml` runs `web` with `security_opt: no-new-privileges`,
+`cap_drop: ALL` and `read_only: true`. The app is an unprivileged user (UID 1001) listening on port 3000 and writes only to two places, both declared as
+writable: the media volume (`/app/data/media`) and a `/tmp` tmpfs (ffmpeg's frame
+scratch space). Nothing in the image can be modified at runtime.
+
+If a future change needs another writable path, add a `tmpfs:` entry for it
+rather than removing `read_only`. The symptom is an `EROFS` or "read-only file
+system" error in `docker compose logs web`.
+
+The media volume's own ownership is unchanged: it stays owned by UID 1001 as
+described under "Dataset layout".
+
+### Closing the first-user window
+
+While the instance has no users, `/register` makes whoever arrives first the
+administrator. On a local install that is what you want; on a freshly published
+origin it is a race you could lose. Set `SETUP_TOKEN` in `.env` (for example
+`openssl rand -hex 24`) before `docker compose up -d` and that first
+registration must present it, typed into the **invite code** field. Until then
+the register screen reads as invite-only and `/api/auth/registration-mode`
+reports `bootstrap: false`, so an empty instance is indistinguishable from a
+populated one.
+
+The token only guards the empty-instance window. Once a user exists it is
+inert — it is not an invite and signing in does not involve it — so adding or
+removing it on a running instance changes nothing for existing accounts. Leaving
+it unset keeps the original behaviour (first registration open), which is the
+documented default.
 
 ## Reverse proxy (you provide this — this doc does not deploy one)
 

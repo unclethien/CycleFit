@@ -123,6 +123,31 @@ describe("env validation", () => {
     await expect(import("@/server/env")).rejects.toThrow(/COACH_INPUT_TOKEN_BUDGET/);
   });
 
+  it("leaves the setup token unset unless an operator sets one", async () => {
+    setEnv({ ...VALID_ENV, SETUP_TOKEN: "" });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.SETUP_TOKEN).toBeUndefined();
+  });
+
+  it("accepts a setup token of sensible length", async () => {
+    setEnv({ ...VALID_ENV, SETUP_TOKEN: "s".repeat(48) });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.SETUP_TOKEN).toBe("s".repeat(48));
+  });
+
+  it.each([
+    ["too short to resist guessing", "short"],
+    ["longer than the invite field can carry", "x".repeat(201)],
+  ])("rejects a setup token that is %s", async (_label, token) => {
+    setEnv({ ...VALID_ENV, SETUP_TOKEN: token });
+
+    await expect(import("@/server/env")).rejects.toThrow(/SETUP_TOKEN/);
+  });
+
   it("requires the AI settings when ENABLE_AI is true", async () => {
     setEnv({ ...VALID_ENV, ENABLE_AI: "true" });
 

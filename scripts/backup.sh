@@ -14,6 +14,11 @@
 # a silent partial backup that looks like a good one.
 set -euo pipefail
 
+# A dump is every user's data, and the media archive is their uploads. Files
+# this script creates (including the shell-redirected ones below) are readable
+# by the operator alone, whatever the login shell's default umask is.
+umask 077
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
 
@@ -59,6 +64,16 @@ else
   # out through the container, which can see the volume.
   echo "Backing up media from the web container → ${media_out}"
   docker compose exec -T web tar -C /app/data/media -czf - . > "${media_out}"
+fi
+
+# Dumps and archives written before the umask above were created with the
+# shell's default (typically world-readable). Tighten them in place. Best
+# effort by design: the backup above is already complete and verified, so a file
+# this account does not own must warn rather than fail the run.
+if ! find "${backup_dir}" -maxdepth 1 -type f \
+  \( -name 'cyclefit-*.dump' -o -name 'media-*.tar.gz' \) \
+  -exec chmod 600 {} +; then
+  echo "WARNING: could not restrict permissions on some older backups in ${backup_dir}." >&2
 fi
 
 echo

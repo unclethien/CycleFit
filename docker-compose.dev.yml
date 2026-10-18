@@ -2,7 +2,9 @@
 #
 # `pnpm dev` runs Next on the host; this file provides just the Postgres it
 # talks to. Unlike docker-compose.yml this one PUBLISHES the database port, on
-# 5433 so it cannot collide with a system Postgres on 5432.
+# 5433 so it cannot collide with a system Postgres on 5432, and on the loopback
+# interface only: its credentials are fixed and public, so nothing else on the
+# network may reach it.
 #
 #   docker compose -f docker-compose.dev.yml up -d
 #   DATABASE_URL=postgres://cyclefit:cyclefit@localhost:5433/cyclefit pnpm db:migrate
@@ -27,7 +29,7 @@ services:
       POSTGRES_PASSWORD: cyclefit
       POSTGRES_DB: cyclefit
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - cyclefit_dev_pgdata:/var/lib/postgresql/data
     healthcheck:
