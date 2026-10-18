@@ -1,4 +1,3 @@
-import { relations } from "drizzle-orm";
 import {
   boolean,
   index,
@@ -202,48 +201,3 @@ export const allowedActions = pgTable(
   },
   (table) => [index("allowed_actions_cycle_review_id_idx").on(table.cycleReviewId)],
 );
-
-export const personalRecordsRelations = relations(personalRecords, ({ one }) => ({
-  user: one(users, { fields: [personalRecords.userId], references: [users.id] }),
-  exercise: one(exercises, {
-    fields: [personalRecords.exerciseId],
-    references: [exercises.id],
-  }),
-  setLog: one(setLogs, {
-    fields: [personalRecords.setLogId],
-    references: [setLogs.id],
-  }),
-}));
-
-export const estimated1rmsRelations = relations(estimated1rms, ({ one }) => ({
-  user: one(users, { fields: [estimated1rms.userId], references: [users.id] }),
-  exercise: one(exercises, {
-    fields: [estimated1rms.exerciseId],
-    references: [exercises.id],
-  }),
-  setLog: one(setLogs, { fields: [estimated1rms.setLogId], references: [setLogs.id] }),
-}));
-
-export const cycleReviewsRelations = relations(cycleReviews, ({ one, many }) => ({
-  cycle: one(trainingCycles, {
-    fields: [cycleReviews.cycleId],
-    references: [trainingCycles.id],
-  }),
-  user: one(users, { fields: [cycleReviews.userId], references: [users.id] }),
-  actions: many(allowedActions),
-}));
-
-export const allowedActionsRelations = relations(allowedActions, ({ one }) => ({
-  cycleReview: one(cycleReviews, {
-    fields: [allowedActions.cycleReviewId],
-    references: [cycleReviews.id],
-  }),
-  exercise: one(exercises, {
-    fields: [allowedActions.exerciseId],
-    references: [exercises.id],
-  }),
-  workoutDay: one(workoutDays, {
-    fields: [allowedActions.workoutDayId],
-    references: [workoutDays.id],
-  }),
-}));

@@ -1,4 +1,4 @@
-import { relations, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   boolean,
@@ -404,69 +404,6 @@ export const userExercisePreferences = pgTable(
   ],
 );
 
-export const exercisesRelations = relations(exercises, ({ many, one }) => ({
-  muscles: many(exerciseMuscles),
-  equipment: many(exerciseEquipment),
-  movementPatterns: many(exerciseMovementPatterns),
-  planes: many(exercisePlanes),
-  aliases: many(exerciseAliases),
-  media: many(exerciseMedia),
-  source: one(exerciseSources, {
-    fields: [exercises.sourceId],
-    references: [exerciseSources.id],
-  }),
-}));
-
-export const exerciseMusclesRelations = relations(exerciseMuscles, ({ one }) => ({
-  exercise: one(exercises, {
-    fields: [exerciseMuscles.exerciseId],
-    references: [exercises.id],
-  }),
-  muscle: one(muscles, {
-    fields: [exerciseMuscles.muscleId],
-    references: [muscles.id],
-  }),
-}));
-
-export const exerciseEquipmentRelations = relations(exerciseEquipment, ({ one }) => ({
-  exercise: one(exercises, {
-    fields: [exerciseEquipment.exerciseId],
-    references: [exercises.id],
-  }),
-  equipment: one(equipment, {
-    fields: [exerciseEquipment.equipmentId],
-    references: [equipment.id],
-  }),
-}));
-
-export const exerciseMovementPatternsRelations = relations(
-  exerciseMovementPatterns,
-  ({ one }) => ({
-    exercise: one(exercises, {
-      fields: [exerciseMovementPatterns.exerciseId],
-      references: [exercises.id],
-    }),
-    movementPattern: one(movementPatterns, {
-      fields: [exerciseMovementPatterns.movementPatternId],
-      references: [movementPatterns.id],
-    }),
-  }),
-);
-
-export const exerciseMediaRelations = relations(exerciseMedia, ({ one }) => ({
-  exercise: one(exercises, {
-    fields: [exerciseMedia.exerciseId],
-    references: [exercises.id],
-  }),
-}));
-
-export const exerciseAliasesRelations = relations(exerciseAliases, ({ one }) => ({
-  exercise: one(exercises, {
-    fields: [exerciseAliases.exerciseId],
-    references: [exercises.id],
-  }),
-}));
-
 /**
  * Vector width of the configured embedding model, probed live before this
  * column existed (docs/DATA_MODEL.md: "N is set from a live probe of the actual
@@ -516,10 +453,3 @@ export const exerciseEmbeddings = pgTable(
     index("exercise_embeddings_model_idx").on(table.embeddingModel),
   ],
 );
-
-export const exerciseEmbeddingsRelations = relations(exerciseEmbeddings, ({ one }) => ({
-  exercise: one(exercises, {
-    fields: [exerciseEmbeddings.exerciseId],
-    references: [exercises.id],
-  }),
-}));

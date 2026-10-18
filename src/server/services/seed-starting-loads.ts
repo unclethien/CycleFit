@@ -14,7 +14,7 @@ import type { CyclePlan } from "@/lib/cycles/plan-input";
 import { entryUnitFor, toKilograms, type UnitSystem } from "@/lib/workouts/load-units";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { findExerciseProgressionFacts } from "@/server/repositories/exercises";
-import { findRowHistory } from "@/server/repositories/sessions";
+import { findRowHistory } from "@/server/repositories/session-reads";
 import { HISTORY_SESSIONS } from "@/server/services/workout-prescriptions";
 
 /**

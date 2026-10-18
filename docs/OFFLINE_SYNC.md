@@ -471,7 +471,7 @@ The device's answer is never taken on trust. The server verifies the signature,
 checks the statement against the plan rows it still holds, and re-runs the same
 selection through the same input its own rules use
 ([selector](../src/domain/workouts/time-budget-variant.ts),
-[admission](../src/server/repositories/sessions.ts)). Disagreement is a conflict:
+[admission](../src/server/repositories/session-start-validation.ts)). Disagreement is a conflict:
 the operation stays queued with the user's intent intact, and is never silently
 accepted or stripped back to an ordinary start. The device runs the identical
 check against the payload it is about to queue, so drift surfaces before the
@@ -734,20 +734,26 @@ that op, and everything queued behind it in its group, on every future drain
 forever. The engine coalesces drains behind one in-memory guard, so at the
 moment a drain begins nothing _this runtime_ sent is still in flight.
 
-That reclaim is deliberately table-wide, so it also resets a row that a second
-runtime — a browser tab open beside the installed app — has a request genuinely
-open for. Both then send it. Accepted rather than worked around, because the
-alternatives are worse: an owner stamp is precisely what a killed app never gets
-to clear, and a staleness timeout means guessing how long a request may
-legitimately take, where guessing short strands the work this mechanism exists
-to rescue. The duplicate is harmless by construction — the second delivery meets
-its own ledger row and is answered from the stored result rather than applied
-again (§7) — and `tests/integration/offline-drain.test.ts` proves that against
-real Postgres.
+That reclaim is scoped by owner. A row marked `sending` carries the runtime
+that is sending it and when it began, and each runtime holds a Web Lock named
+for its owner for as long as its document lives
+([`sender-liveness.ts`](../src/lib/offline/sender-liveness.ts)). A drain leaves
+alone a row a second runtime — a browser tab open beside the installed app — has
+a request genuinely open for, because that runtime's lock is still held. It takes
+back its own rows, rows whose owner holds no lock (a killed app or a closed tab
+releases it the moment it goes, which no stamp in the database could do), rows
+with no owner (written before owners existed) and rows open longer than
+`STALE_SEND_MS`, which no live request outlasts; a stamp from the future of this
+clock counts as stale. Where the browser has no Web Locks API nothing can be
+proven alive, so every other runtime's row is taken back, as it was before
+owners existed. If a request is reclaimed anyway the worst case is a second
+delivery, which is harmless by construction — it meets its own ledger row and is
+answered from the stored result rather than applied again (§7) — and
+`tests/integration/offline-drain.test.ts` proves that against real Postgres.
 
-A `sending` row encountered _after_ that reclaim was therefore claimed by
-another runtime during this very drain, and halts its group rather than being
-skipped, because skipping is what breaks order.
+A `sending` row encountered _after_ that reclaim is therefore one another
+runtime has open, and halts its group rather than being skipped, because
+skipping is what breaks order.
 
 **408 and 429 are retryable, not permanent.** §6 maps every 4xx to permanent
 failure, which is right for what the appliers actually return: a 404 or a 409
@@ -1045,20 +1051,26 @@ that op, and everything queued behind it in its group, on every future drain
 forever. The engine coalesces drains behind one in-memory guard, so at the
 moment a drain begins nothing _this runtime_ sent is still in flight.
 
-That reclaim is deliberately table-wide, so it also resets a row that a second
-runtime — a browser tab open beside the installed app — has a request genuinely
-open for. Both then send it. Accepted rather than worked around, because the
-alternatives are worse: an owner stamp is precisely what a killed app never gets
-to clear, and a staleness timeout means guessing how long a request may
-legitimately take, where guessing short strands the work this mechanism exists
-to rescue. The duplicate is harmless by construction — the second delivery meets
-its own ledger row and is answered from the stored result rather than applied
-again (§7) — and `tests/integration/offline-drain.test.ts` proves that against
-real Postgres.
+That reclaim is scoped by owner. A row marked `sending` carries the runtime
+that is sending it and when it began, and each runtime holds a Web Lock named
+for its owner for as long as its document lives
+([`sender-liveness.ts`](../src/lib/offline/sender-liveness.ts)). A drain leaves
+alone a row a second runtime — a browser tab open beside the installed app — has
+a request genuinely open for, because that runtime's lock is still held. It takes
+back its own rows, rows whose owner holds no lock (a killed app or a closed tab
+releases it the moment it goes, which no stamp in the database could do), rows
+with no owner (written before owners existed) and rows open longer than
+`STALE_SEND_MS`, which no live request outlasts; a stamp from the future of this
+clock counts as stale. Where the browser has no Web Locks API nothing can be
+proven alive, so every other runtime's row is taken back, as it was before
+owners existed. If a request is reclaimed anyway the worst case is a second
+delivery, which is harmless by construction — it meets its own ledger row and is
+answered from the stored result rather than applied again (§7) — and
+`tests/integration/offline-drain.test.ts` proves that against real Postgres.
 
-A `sending` row encountered _after_ that reclaim was therefore claimed by
-another runtime during this very drain, and halts its group rather than being
-skipped, because skipping is what breaks order.
+A `sending` row encountered _after_ that reclaim is therefore one another
+runtime has open, and halts its group rather than being skipped, because
+skipping is what breaks order.
 
 **408 and 429 are retryable, not permanent.** §6 maps every 4xx to permanent
 failure, which is right for what the appliers actually return: a 404 or a 409

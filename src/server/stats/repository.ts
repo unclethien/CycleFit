@@ -28,6 +28,7 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import { visibleExercisesFor } from "@/server/repositories/exercises";
+import { parseNumeric } from "@/lib/numeric";
 
 /**
  * The aggregates behind `/stats`.
@@ -324,13 +325,6 @@ export async function readExerciseSets(
   }));
 }
 
-/** A `numeric` column as a number, or null when the column is unset. */
-function numeric(value: string | null): number | null {
-  if (value === null) return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
 /**
  * The external load on one set: what was on the bar, what a belt added, less
  * what a machine took off. Null when the set carried no load column at all,
@@ -345,9 +339,9 @@ function externalLoad(row: {
     return null;
   }
   return (
-    (numeric(row.loadKg) ?? 0) +
-    (numeric(row.addedLoadKg) ?? 0) -
-    (numeric(row.assistedLoadKg) ?? 0)
+    (parseNumeric(row.loadKg) ?? 0) +
+    (parseNumeric(row.addedLoadKg) ?? 0) -
+    (parseNumeric(row.assistedLoadKg) ?? 0)
   );
 }
 
@@ -397,8 +391,8 @@ export async function readRecordTimeline(
   return rows.map((row) => ({
     id: row.id,
     category: row.category,
-    value: numeric(row.value) ?? 0,
-    secondaryValue: numeric(row.secondaryValue),
+    value: parseNumeric(row.value) ?? 0,
+    secondaryValue: parseNumeric(row.secondaryValue),
     unit: RECORD_UNITS[row.category],
     achievedAt: new Date(row.achievedAt).toISOString(),
     exerciseId: row.exerciseId,
@@ -407,7 +401,7 @@ export async function readRecordTimeline(
       loadKg: externalLoad(row),
       reps: row.reps,
       durationSeconds: row.durationSeconds,
-      distanceM: numeric(row.distanceM),
+      distanceM: parseNumeric(row.distanceM),
     },
   }));
 }
@@ -463,7 +457,7 @@ export async function readExerciseRecordHistory(
 
   return rows.map((row) => ({
     achievedAt: new Date(row.achievedAt).toISOString(),
-    e1rm: numeric(row.e1rm) ?? 0,
+    e1rm: parseNumeric(row.e1rm) ?? 0,
     weightKg: externalLoad(row) ?? 0,
     reps: row.reps,
     formula: row.formula,
@@ -568,7 +562,7 @@ export type BodyweightPoint = { measuredOn: string; weightKg: number };
  * is passed through as text for that reason: it is a calendar day, not an
  * instant, and turning it into one would move it.
  *
- * `weight_kg` is `numeric(5,2)`, which Postgres hands back as text, so it is
+ * `weight_kg` is `parseNumeric(5,2)`, which Postgres hands back as text, so it is
  * cast in SQL the way the volume sums are — one place knows the column's type,
  * instead of every screen parsing its own numbers.
  */

@@ -1,74 +1,42 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
-import { StatusRow } from "@/components/ui/status-row";
 import { useAccount } from "@/features/auth/account-provider";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
-import {
-  openSheet,
-  type SheetHandle,
-  type SheetRender,
-} from "@/features/ui/sheet-store";
 import { PlannedToday, startablePlan } from "@/features/today/workout-card";
-import { BodyweightSheet } from "@/features/workouts/bodyweight-sheet";
-import { CycleStrip } from "@/features/workouts/cycle-strip";
-import { ExerciseCard } from "@/features/workouts/exercise-card";
-import {
-  FailedOperations,
-  openFailedOperations,
-} from "@/features/workouts/failed-operations";
-import { sessionQueueGroup } from "@/features/workouts/start-workout";
+import { FailedOperations } from "@/features/workouts/failed-operations";
 import { StartBriefing } from "@/features/workouts/start-briefing";
-import { AbandonConfirm, FinishSheet } from "@/features/workouts/finish-workout";
-import type { StoppedWork } from "@/features/workouts/set-row";
 import { TimerBar } from "@/features/workouts/timer-bar";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { useWakeLock } from "@/features/workouts/use-wake-lock";
 import { useWalkOrder } from "@/features/workouts/use-walk-order";
-import { WorkoutDaySheet } from "@/features/workouts/workout-day-sheet";
-import type { WorkoutDayUnit } from "@/features/workouts/workout-day-sheet";
+import { useWorkTimer } from "@/features/workouts/use-work-timer";
+import {
+  openAbandonSheet,
+  useBodyweightPrompt,
+  useDaySheet,
+  useFinishSheet,
+} from "@/features/workouts/use-workout-sheets";
+import { WorkoutExerciseList } from "@/features/workouts/workout-exercise-list";
 import { WorkoutFocusControls } from "@/features/workouts/workout-focus-controls";
-import { WorkTimerSheet } from "@/features/workouts/work-timer";
-import {
-  deferredSlotIdsOf,
-  timeBudgetOf,
-} from "@/domain/workouts/session-start-context";
-import { profileToday } from "@/lib/dates/profile-today";
-import { deriveSyncStatus } from "@/lib/offline/sync-status";
-import {
-  hasBodyweightForDate,
-  PROJECTED_OPERATION_KINDS,
-  resolveKnownBodyweightKg,
-} from "@/lib/workouts/active-session";
-import { blocksFor, type WorkoutEntry } from "@/lib/workouts/exercise-groups";
+import { WorkoutHeader } from "@/features/workouts/workout-header";
+import { resolveKnownBodyweightKg } from "@/lib/workouts/active-session";
+import { blocksFor } from "@/lib/workouts/exercise-groups";
 import { entryUnitFor } from "@/lib/workouts/load-units";
-import { setVariantFor } from "@/lib/workouts/modality";
-import { plannedExerciseFor, sessionPlanFor } from "@/lib/workouts/planned-exercise";
-import { unlockRestCue } from "@/lib/workouts/rest-cue";
+import { sessionPlanFor } from "@/lib/workouts/planned-exercise";
 import { restAnchorFor } from "@/lib/workouts/rest-timer";
-import { cycleDayCountOf } from "@/lib/workouts/snapshot";
-import { workoutSyncMessage } from "@/lib/workouts/sync-message";
-import { durationFrom } from "@/lib/workouts/work-timer";
 import {
   applyWalkOrder,
-  blockSetProgress,
   currentEntryLogId,
   focusPositionLabel,
-  moveInWalk,
   resolveFocusIndex,
   type FocusChoice,
 } from "@/lib/workouts/workout-focus";
-import {
-  completedSetCount,
-  elapsedSeconds,
-  formatElapsed,
-  personalRecords,
-  volumeKg,
-} from "@/lib/workouts/workout-summary";
+import { completedSetCount } from "@/lib/workouts/workout-summary";
 
 /**
  * The logger: the workout being performed, read entirely from this device.
@@ -83,6 +51,10 @@ import {
  * Everything comes from the Dexie snapshot and the queue, read together
  * (OFFLINE_SYNC.md §2). Nothing waits on a network, including the unit a load
  * is shown in — that arrives in the snapshot for exactly this reason.
+ *
+ * The header is `workout-header.tsx`, the boxes `workout-exercise-list.tsx`, the
+ * held set's clock `use-work-timer.tsx` and the other sheets
+ * `use-workout-sheets.tsx`; this file holds what ties them to one workout.
  */
 
 export function WorkoutScreen() {
@@ -117,7 +89,7 @@ export function WorkoutScreen() {
 }
 
 function ActiveWorkout() {
-  const { engine, db, state: syncState, queueOwnerId } = useSyncEngine();
+  const { engine, db } = useSyncEngine();
   const { session: active, snapshot, ops, completion, isPending } = useActiveSession();
 
   /**
@@ -143,30 +115,6 @@ function ActiveWorkout() {
   // Held for the whole workout, not only during a rest: §13 asks for Wake Lock
   // "during active workout", and the longest a screen goes untouched is a set.
   const wakeLock = useWakeLock(active !== null && wakeLockWanted);
-
-  /**
-   * The set currently being timed, and the duration the last stop produced.
-   *
-   * Component state, by decision taken before this UI existed: `completedAt`
-   * minus `durationSeconds` already reconstructs the start, so a persisted
-   * field would say a third time what two fields on the wire already say. A
-   * discarded page loses a running timer and the user types the duration into
-   * the cell that is already on the row.
-   *
-   * One timer at a time, for the whole screen, because a person performs one
-   * set at a time. Starting a second replaces the first rather than running
-   * two clocks that disagree about what is happening.
-   *
-   * The stop is kept rather than pushed, because the row owns its own draft —
-   * a cardio set records distance, speed and incline beside the duration, so
-   * the sheet filling in a payload directly would either drop those or fork the
-   * write path the row already owns. The row reads the stop and seeds its
-   * duration cell from it.
-   */
-  const [running, setRunning] = useState<{ setId: string; startedAtMs: number } | null>(
-    null,
-  );
-  const [stopped, setStopped] = useState<StoppedWork | null>(null);
 
   /**
    * The column defaults, for the case where there is no cached snapshot at all
@@ -244,328 +192,46 @@ function ActiveWorkout() {
   const nameFor = (exerciseId: string): string =>
     exercisesById.get(exerciseId)?.name ?? "Unnamed exercise";
 
-  /**
-   * The list sheet, kept on the workout as it stands, the way the finish sheet
-   * is: the store keeps the body it was handed, so the screen re-registers it
-   * whenever what it shows changes. Its buttons call through a ref so a tap
-   * always acts on the current order, never the one the body was drawn from.
-   */
-  const dayUnits: WorkoutDayUnit[] = walk.map((block, index) => {
-    const progress = blockSetProgress(block);
-    const skipped = walkChoice.skipped.includes(block.key);
-
-    return {
-      id: block.entries[0]!.log.id,
-      key: block.key,
-      title: block.entries.map((entry) => nameFor(entry.log.exerciseId)).join(" + "),
-      kind:
-        block.group === null
-          ? null
-          : `${block.group.kind === "circuit" ? "Circuit" : "Superset"}${
-              block.label ? ` ${block.label}` : ""
-            }`,
-      done: progress.total > 0 && progress.done === progress.total,
-      skipped,
-      current: index === focusIndex,
-      canMoveUp: !skipped && index > 0,
-      canMoveDown:
-        !skipped &&
-        index < walk.length - 1 &&
-        !walkChoice.skipped.includes(walkKeys[index + 1]!),
-    };
+  const openList = useDaySheet({
+    walk,
+    blocks,
+    walkChoice,
+    changeWalk,
+    focusIndex,
+    activeId,
+    nameFor,
+    focusUnit,
+    chooseUnit: setChosen,
   });
 
-  const dayActions = useRef({
-    jump: (_key: string): void => {},
-    move: (_key: string, _by: -1 | 1): void => {},
-    skip: (_key: string, _skipped: boolean): void => {},
-  });
-  useEffect(() => {
-    dayActions.current = {
-      jump: (key) => focusUnit(walkKeys.indexOf(key)),
-      move: (key, by) =>
-        changeWalk({
-          order: moveInWalk(
-            applyWalkOrder(blockKeys, walkChoice.order, []),
-            key,
-            by,
-            walkChoice.skipped,
-          ),
-          skipped: walkChoice.skipped,
-        }),
-      skip: (key, skip) => {
-        const order = applyWalkOrder(blockKeys, walkChoice.order, []);
-        const skipped = skip
-          ? [...walkChoice.skipped.filter((id) => id !== key), key]
-          : walkChoice.skipped.filter((id) => id !== key);
-
-        changeWalk({ order, skipped });
-
-        // Setting aside the exercise on screen sends it to the end of the walk;
-        // staying on it would leave the user with no way on but backwards.
-        // Whatever now stands at its place is what comes next.
-        if (skip && walk[focusIndex]?.key === key) {
-          const next = applyWalkOrder(blockKeys, order, skipped)[focusIndex];
-          if (next !== undefined && activeId !== null) {
-            setChosen({ sessionId: activeId, key: next, index: focusIndex });
-          }
-        }
-      },
-    };
+  const { stopped, timingSetId, startWork, stopWork } = useWorkTimer({
+    active,
+    plan,
+    exercisesById,
   });
 
-  const daySheet = useRef<SheetHandle | null>(null);
-  const dayBody = useRef<SheetRender>(() => null);
-  useEffect(() => {
-    dayBody.current = (close) => (
-      <WorkoutDaySheet
-        units={dayUnits}
-        onJump={(key) => {
-          close();
-          dayActions.current.jump(key);
-        }}
-        onMove={(key, by) => dayActions.current.move(key, by)}
-        onSkip={(key, skip) => dayActions.current.skip(key, skip)}
-      />
-    );
+  useBodyweightPrompt({
+    active,
+    snapshot,
+    ops,
+    plan,
+    exercisesById,
+    isPending,
+    bodyweightKg,
+    unitSystem,
+    engine,
+    db,
   });
 
-  const daySummaryKey = JSON.stringify(dayUnits);
-  useEffect(() => {
-    daySheet.current?.update(dayBody.current);
-  }, [daySummaryKey]);
-
-  // A list left open by an unmount would sit over whatever screen came next.
-  useEffect(() => () => daySheet.current?.close(), []);
-
-  function startWork(setId: string): void {
-    setRunning({ setId, startedAtMs: Date.now() });
-  }
-
-  function stopWork(complete = false): void {
-    if (running === null) return;
-    // The tap that records a set is the one that lets the rest cue make sound.
-    if (complete) unlockRestCue();
-
-    const stoppedAtMs = Date.now();
-
-    setStopped({
-      setId: running.setId,
-      stoppedAtMs,
-      durationSeconds: durationFrom({ startedAtMs: running.startedAtMs, stoppedAtMs }),
-      complete,
-    });
-    setRunning(null);
-  }
-
-  /** Drops the timer and leaves the set, and its cell, exactly as they were. */
-  function cancelWork(): void {
-    setRunning(null);
-  }
-
-  /**
-   * The running timer, resolved against the workout it belongs to.
-   *
-   * Derived during render rather than cleared in an effect, on the same
-   * reasoning the rest override's key comparison follows: completing a set that
-   * is being timed must not leave one frame in which the clock is still
-   * counting a set that is already done. A set that has gone entirely —
-   * removed, or absent from a drained projection — ends the timer for the same
-   * reason.
-   */
-  const runningLog =
-    running === null || active === null
-      ? null
-      : (active.exerciseLogs.find((log) =>
-          log.setLogs.some((set) => set.id === running.setId),
-        ) ?? null);
-  const timedSet =
-    running === null || runningLog === null
-      ? null
-      : (runningLog.setLogs.find((set) => set.id === running.setId) ?? null);
-  const work =
-    running === null || runningLog === null || timedSet === null || timedSet.completed
-      ? null
-      : {
-          startedAtMs: running.startedAtMs,
-          // Named so the sheet says what is being performed, not merely that
-          // something is. Falls back rather than hiding the timer: a missing
-          // name is not a reason to stop counting a set someone is holding.
-          exerciseName: exercisesById.get(runningLog.exerciseId)?.name ?? "this set",
-          targetSeconds: runningLog.targetSnapshot
-            ? (runningLog.targetSnapshot.sets.find(
-                (set) =>
-                  set.setNumber === timedSet.setNumber && set.side === timedSet.side,
-              )?.values.durationSeconds ?? null)
-            : (plannedExerciseFor(plan, runningLog)?.targetDurationSeconds ?? null),
-        };
-
-  /**
-   * The work timer is a locked centre sheet for as long as `work` resolves.
-   *
-   * Opened and closed from here rather than by the row, because what ends it is
-   * not only Stop or Cancel: the set being completed, removed or drained away all derive
-   * `work` back to null, and the sheet has to go with it. Stop reads the
-   * CURRENT `stopWork` through a ref, so a sheet opened one render ago cannot
-   * stop a timer that has since been replaced; Cancel does the same.
-   */
-  const stopWorkRef = useRef(stopWork);
-  const cancelWorkRef = useRef(cancelWork);
-  useEffect(() => {
-    stopWorkRef.current = stopWork;
-    cancelWorkRef.current = cancelWork;
+  const openFinish = useFinishSheet({
+    active,
+    plan,
+    nameFor,
+    unit,
+    zone: snapshot?.preferences.timezone ?? null,
+    engine,
+    db,
   });
-  const workSheet = useRef<SheetHandle | null>(null);
-  const workKey = work === null ? null : `${work.startedAtMs}:${work.exerciseName}`;
-
-  useEffect(() => {
-    if (work === null) {
-      workSheet.current?.close();
-      workSheet.current = null;
-      return;
-    }
-    if (workSheet.current !== null) return;
-
-    workSheet.current = openSheet(
-      () => (
-        <WorkTimerSheet
-          startedAtMs={work.startedAtMs}
-          exerciseName={work.exerciseName}
-          targetSeconds={work.targetSeconds}
-          onStop={() => stopWorkRef.current()}
-          onStopAndComplete={() => stopWorkRef.current(true)}
-          onCancel={() => cancelWorkRef.current()}
-        />
-      ),
-      // No heading to be named after: the label it opens with names it.
-      { kind: "center", locked: true, title: `Working — ${work.exerciseName}` },
-    );
-    // `workKey` is the value identity of `work`, which is rebuilt every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workKey]);
-
-  // A sheet left open by an unmount mid-set would sit over Today.
-  useEffect(() => () => workSheet.current?.close(), []);
-
-  /**
-   * The weigh-in, asked once per visit and only when today needs one: the
-   * workout has bodyweight or assisted sets, and neither the queue nor the
-   * snapshot has a measurement for today (`hasBodyweightForDate`). Asked from
-   * here rather than from the first such row so it comes before the first set,
-   * not in the middle of it.
-   */
-  const today = profileToday(snapshot?.preferences.timezone);
-  const needsBodyweight =
-    active !== null &&
-    !hasBodyweightForDate(snapshot, ops, today) &&
-    active.exerciseLogs.some((log) => {
-      const kind = setVariantFor({
-        modality: exercisesById.get(log.exerciseId)?.modality ?? "strength",
-        targetAssistedLoadKg: plannedExerciseFor(plan, log)?.targetAssistedLoadKg,
-      }).kind;
-      return kind === "bodyweight" || kind === "assisted";
-    });
-  const bodyweightAsked = useRef(false);
-
-  useEffect(() => {
-    if (!needsBodyweight || bodyweightAsked.current || isPending) return;
-    bodyweightAsked.current = true;
-
-    openSheet(
-      (close) => (
-        <BodyweightSheet
-          knownKg={bodyweightKg}
-          unit={unitSystem === "metric" ? "kg" : "lb"}
-          date={today}
-          engine={engine}
-          db={db}
-          close={close}
-        />
-      ),
-      { kind: "center" },
-    );
-    // Opened for the values at the moment it is first needed; later changes
-    // are what the sheet itself writes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needsBodyweight, isPending]);
-
-  /**
-   * The finish sheet, kept on the workout as it stands rather than as it stood.
-   *
-   * `openSheet` stores the closure it is handed and `<Sheets />` re-runs it only
-   * when the store itself changes, so the session that closure captured at the
-   * tap is the session the summary keeps. Finish tapped in the same moment as
-   * Complete captures the set as not yet logged — the row is drawn from the queue
-   * read that has not landed yet — and the sheet then goes on reporting
-   * "0 sets logged" over a row the screen has already drawn as done. The same
-   * freeze covers every later change, including the snapshot refresh that follows
-   * a drain.
-   *
-   * Re-registering the body when the numbers change is what makes the sheet
-   * follow the screen. It keeps its own state across the swap — the two answers,
-   * the note, and the clock it stopped when it opened — because neither the
-   * element's type nor its place in the stack changes.
-   *
-   * The records are read off the same session, so the PR tile cannot claim a
-   * record for a set the count beside it does not include. `AbandonConfirm` needs
-   * none of this: it reads the session id and whether anything is logged, and
-   * neither can change while the confirmation is open.
-   */
-  const finishRecords =
-    active === null
-      ? []
-      : personalRecords({
-          session: active,
-          plannedFor: (log) => plannedExerciseFor(plan, log),
-          nameFor: (log) => nameFor(log.exerciseId),
-        });
-
-  const finishSheet = useRef<SheetHandle | null>(null);
-  const finishBody = useRef<SheetRender>(() => null);
-  useEffect(() => {
-    finishBody.current = (close) =>
-      active === null ? null : (
-        <FinishSheet
-          session={active}
-          records={finishRecords}
-          unit={unit}
-          zone={snapshot?.preferences.timezone ?? null}
-          engine={engine}
-          db={db}
-          close={close}
-        />
-      );
-  });
-
-  /**
-   * The value identity of everything the sheet shows.
-   *
-   * Keyed on the numbers rather than on the session, because `projectPendingOps`
-   * mints a fresh session object every render: an effect keyed on that would
-   * write to the sheet store on every pass, whether or not the workout had moved.
-   *
-   * Null once there is no workout left to summarise, which is also what keeps the
-   * sheet whole while it is being submitted: finishing resolves the session away
-   * before the sheet has closed itself, and re-registering a body for no session
-   * would empty the sheet under the tap that was ending it.
-   */
-  const finishSummaryKey =
-    active === null
-      ? null
-      : [
-          active.id,
-          active.startedAt,
-          completedSetCount(active),
-          volumeKg(active),
-          finishRecords
-            .map((record) => `${record.exerciseLogId}:${String(record.loadKg)}`)
-            .join(","),
-        ].join("|");
-
-  useEffect(() => {
-    if (finishSummaryKey === null) return;
-    finishSheet.current?.update(finishBody.current);
-  }, [finishSummaryKey]);
 
   if (isPending) {
     return (
@@ -616,25 +282,8 @@ function ActiveWorkout() {
     );
   }
 
-  /** The row's Stop and the sheet's Stop agree because both read this. */
-  const timingSetId = work === null ? null : (running?.setId ?? null);
-
-  // Read out here because `card` is a declaration, and TypeScript will not carry
-  // the null check above into a function it cannot see the call sites of.
-  const activeSession = active;
-
   /** One unit at a time, which is meaningless with a single unit. */
   const focused = blocks.length > 1;
-
-  /**
-   * The accepted shorter version, if this workout is one.
-   *
-   * Read from the frozen start context rather than inferred from a log count:
-   * "the user asked for a 25-minute version" and "the user stopped early" are
-   * different facts, and only the context can tell them apart.
-   */
-  const timeBudget = timeBudgetOf(active.startContext);
-  const deferredCount = deferredSlotIdsOf(active.startContext).length;
 
   const totalSets = active.exerciseLogs.reduce((n, log) => n + log.setLogs.length, 0);
   const doneSets = completedSetCount(active);
@@ -643,31 +292,6 @@ function ActiveWorkout() {
   ).length;
   const allDone =
     active.exerciseLogs.length > 0 && exercisesDone === active.exerciseLogs.length;
-
-  /**
-   * The day's name, when the workout is the plan's. A freestyle or resumed
-   * session whose day the snapshot no longer carries is simply a workout.
-   */
-  const title =
-    plan !== null &&
-    active.workoutDayId !== null &&
-    plan.workoutDayId === active.workoutDayId
-      ? (plan.name ?? "Workout")
-      : "Workout";
-
-  /**
-   * Where today sits in the cycle, from the snapshot's own plan and only when
-   * this workout is that plan's day. Not from `plan`: a session with a frozen
-   * start context rebuilds its plan at offset zero, which would put every
-   * resumed workout on day one.
-   */
-  const todayPlan = snapshot?.todayPlan ?? null;
-  const cycleDay =
-    todayPlan !== null &&
-    active.workoutDayId !== null &&
-    todayPlan.workoutDayId === active.workoutDayId
-      ? { offset: todayPlan.dayOffset, days: cycleDayCountOf(todayPlan) }
-      : null;
 
   /**
    * The exercise the most recently completed set belongs to, which is where the
@@ -698,190 +322,25 @@ function ActiveWorkout() {
       .map(currentEntryLogId)
       .find((id) => id !== null) ?? null;
 
-  function openAbandon(): void {
-    openSheet(
-      (close) => (
-        <AbandonConfirm
-          session={activeSession}
-          engine={engine}
-          db={db}
-          close={close}
-          discard={doneSets === 0}
-        />
-      ),
-      { kind: "center" },
-    );
-  }
-
-  function openList(): void {
-    daySheet.current = openSheet(dayBody.current);
-  }
-
-  function openFinish(): void {
-    finishSheet.current = openSheet(finishBody.current, { kind: "center" });
-  }
-
-  function card(
-    entry: WorkoutEntry,
-    next: WorkoutEntry | null,
-    joined: boolean,
-    /** Only an ungrouped block is its own row; a group's wrapper carries these. */
-    unitOptions: { hidden?: boolean; advance?: (() => void) | null } = {},
-  ) {
-    /**
-     * The exercise behind the log row, which carries the two columns that
-     * decide what the card renders: `modality` picks the controls and
-     * `laterality` decides whether a set is one row or a pair.
-     *
-     * An exercise the snapshot never named still gets a card. It is a workout
-     * someone is part-way through, and a missing name is not a reason to hide
-     * the sets they have already logged — the strength variant is the fallback
-     * `setVariantFor` would reach anyway.
-     */
-    const exercise = exercisesById.get(entry.log.exerciseId);
-
-    /**
-     * Shown only on the card whose set was just completed, and only while a
-     * partner follows it. A cue standing permanently beside every partner would
-     * be decoration; this one appears at the one moment it is an instruction.
-     */
-    const cue =
-      next === null || entry.log.id !== anchorLogId
-        ? null
-        : `Go to ${next.partnerLabel ?? "the next exercise"} now — ${nameFor(next.log.exerciseId)}`;
-
-    return (
-      <ExerciseCard
-        key={entry.log.id}
-        unitHidden={unitOptions.hidden ?? false}
-        current={entry.log.id === currentLogId}
-        holdsNewestTick={entry.log.id === anchorLogId}
-        log={entry.log}
-        planned={entry.planned}
-        name={exercise?.name ?? "Unnamed exercise"}
-        mediaGifPath={exercise?.mediaGifPath ?? null}
-        mediaImagePath={exercise?.mediaImagePath ?? null}
-        demoVideos={exercise?.demoVideos ?? []}
-        modality={exercise?.modality ?? "strength"}
-        laterality={exercise?.laterality ?? null}
-        partnerLabel={entry.partnerLabel}
-        cue={cue}
-        retired={exercise?.retired ?? false}
-        joinedToPrevious={joined}
-        sessionId={activeSession.id}
-        exerciseNames={snapshot?.exerciseNames ?? []}
-        plan={plan}
-        unitSystem={unitSystem}
-        unit={unit}
-        bodyweightKg={bodyweightKg}
-        timingSetId={timingSetId}
-        stoppedWork={stopped}
-        onStartWork={startWork}
-        onStopWork={() => stopWork()}
-        onNext={unitOptions.advance ?? null}
-      />
-    );
-  }
-
-  const sessionGroup = sessionQueueGroup(active.id);
-  // Every change this workout has made to itself, not only the checked sets: a
-  // correction, an added or removed set, a pain flag and a substitution are as
-  // much on the phone as a set is. Starting and ending are not changes to it.
-  const changeOps = ops.filter(
-    (op) =>
-      op.queueGroup === sessionGroup &&
-      PROJECTED_OPERATION_KINDS.has(op.kind) &&
-      op.status !== "failed",
-  );
-  const failedOps = ops.filter(
-    (op) => op.queueGroup === sessionGroup && op.status === "failed",
-  );
-  const sync = workoutSyncMessage({
-    reachable: syncState.reachable,
-    status: deriveSyncStatus({ ops: changeOps, reachable: syncState.reachable }),
-    queued: changeOps.length,
-    failed: failedOps.length,
-  });
-
-  const reviewFailed = {
-    label: "Review",
-    testId: "failed-operations-review",
-    onSelect: () => {
-      openFailedOperations({
-        failed: failedOps,
-        group: sessionGroup,
-        engine,
-        db,
-        queueOwnerId,
-      });
-    },
-  };
-
   return (
     <main className="nx-page nx-workout">
-      <header className="nx-workhdr" data-testid="workout-header">
-        <div className="nx-workhdr-bar">
-          <button
-            type="button"
-            className="nx-iconbtn"
-            aria-label={doneSets === 0 ? "Discard workout" : "Abandon workout"}
-            data-testid="abandon-workout"
-            onClick={openAbandon}
-          >
-            <Icon name="xmark" />
-          </button>
-          <div className="nx-workhdr-title">
-            <h1 data-testid="workout-title">{title}</h1>
-            {/* A label on a bare span is not read; the words ride beside the figure. */}
-            <span className="nx-count tabular-nums">
-              <span aria-hidden="true">
-                {doneSets} / {totalSets}
-              </span>
-              <span className="sr-only">
-                {doneSets} of {totalSets} sets done
-              </span>
-            </span>
-          </div>
-          <Elapsed startedAt={active.startedAt} />
-          <button
-            type="button"
-            className="nx-iconbtn"
-            data-variant="go"
-            aria-label="Finish workout"
-            data-testid="finish-workout"
-            onClick={openFinish}
-          >
-            <Icon name="check" />
-          </button>
-        </div>
-
-        {/*
-          Why this workout is shorter than the plan, said where the progress
-          is: without it, a session that logs three of five blocks reads as one
-          someone gave up on — including to the person who chose it, an hour and
-          a force-quit later.
-        */}
-        {timeBudget === null ? null : (
-          <p className="nx-workhdr-note" data-testid="workout-time-budget">
-            {`Shortened to ${String(timeBudget.budgetMinutes)} min · ${String(deferredCount)} ${
-              deferredCount === 1 ? "exercise" : "exercises"
-            } deferred`}
-          </p>
-        )}
-
-        {/* Always mounted: a status line that arrives with the region is not announced. */}
-        <div className="nx-workhdr-labels">
-          <StatusRow
-            message={sync?.message}
-            tone={sync?.tone ?? "warn"}
-            testId="workout-sync-label"
-            {...(sync?.tone === "failed" ? { action: reviewFailed } : {})}
-          />
-          {cycleDay === null ? null : (
-            <CycleStrip dayOffset={cycleDay.offset} dayCount={cycleDay.days} />
-          )}
-        </div>
-      </header>
+      <WorkoutHeader
+        session={active}
+        plan={plan}
+        todayPlan={snapshot?.todayPlan ?? null}
+        ops={ops}
+        doneSets={doneSets}
+        totalSets={totalSets}
+        onAbandon={() =>
+          openAbandonSheet({
+            session: active,
+            discard: doneSets === 0,
+            engine,
+            db,
+          })
+        }
+        onFinish={openFinish}
+      />
 
       <TimerBar
         session={active}
@@ -905,72 +364,27 @@ function ActiveWorkout() {
         />
       ) : null}
 
-      <ol className="nx-exlist" data-testid="workout-exercise-list">
-        {blocks.map((block) => {
-          /**
-           * Every unit stays mounted; only its visibility moves. `SetRow`
-           * holds a load and reps the user has typed but not yet completed in
-           * local state, and unmounting a unit to hide it would discard
-           * exactly that.
-           */
-          const unitHidden = focused && block.key !== walk[focusIndex]?.key;
-          /**
-           * The way on from a finished unit: only the unit on screen has one,
-           * and only while a unit follows it in the walk.
-           */
-          const blockProgress = blockSetProgress(block);
-          const advance =
-            focused &&
-            !unitHidden &&
-            focusIndex < walk.length - 1 &&
-            blockProgress.total > 0 &&
-            blockProgress.done === blockProgress.total
-              ? () => focusUnit(focusIndex + 1)
-              : null;
-
-          return block.group === null ? (
-            block.entries.map((entry) =>
-              card(entry, null, false, { hidden: unitHidden, advance }),
-            )
-          ) : (
-            <li
-              key={block.key}
-              className="nx-group"
-              hidden={unitHidden}
-              data-testid={`group-${block.group.id}`}
-            >
-              {/*
-                What the group IS, said once above its partners rather than
-                repeated on each. A superset is one thing the user walks
-                through, and its rounds belong to the whole of it.
-              */}
-              <div className="nx-group-head">
-                <Icon name="link" />
-                <p className="nx-group-what">
-                  <span data-testid={`group-label-${block.group.id}`}>
-                    {block.label}
-                  </span>
-                  {" · "}
-                  {block.group.kind === "circuit" ? "Circuit" : "Superset"}
-                  {block.group.rounds === null
-                    ? null
-                    : ` · ${block.group.rounds} rounds`}
-                  {" · back-to-back, rest after all"}
-                </p>
-              </div>
-
-              <ol className="nx-group-list">
-                {block.entries.map((entry, entryIndex) =>
-                  card(entry, block.entries[entryIndex + 1] ?? null, entryIndex > 0, {
-                    // Once, on the last partner: the unit is finished together.
-                    advance: entryIndex === block.entries.length - 1 ? advance : null,
-                  }),
-                )}
-              </ol>
-            </li>
-          );
-        })}
-      </ol>
+      <WorkoutExerciseList
+        blocks={blocks}
+        walk={walk}
+        focused={focused}
+        focusIndex={focusIndex}
+        onFocusUnit={focusUnit}
+        currentLogId={currentLogId}
+        anchorLogId={anchorLogId}
+        sessionId={active.id}
+        exercisesById={exercisesById}
+        exerciseNames={snapshot?.exerciseNames ?? []}
+        plan={plan}
+        unitSystem={unitSystem}
+        unit={unit}
+        bodyweightKg={bodyweightKg}
+        timingSetId={timingSetId}
+        stoppedWork={stopped}
+        onStartWork={startWork}
+        onStopWork={stopWork}
+        nameFor={nameFor}
+      />
 
       {/*
         Last on the screen, below the exercises, because that is the order the
@@ -1002,25 +416,6 @@ function ActiveWorkout() {
         ) : null}
       </div>
     </main>
-  );
-}
-
-/**
- * The header's running clock, its own component so the one-second tick
- * redraws a few characters and not the workout.
- */
-function Elapsed({ startedAt }: { startedAt: string }) {
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  return (
-    <span className="nx-workhdr-clock tabular-nums" data-testid="workout-elapsed">
-      {formatElapsed(elapsedSeconds(startedAt, now))}
-    </span>
   );
 }
 

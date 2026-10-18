@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   previewRestDayRotation,
@@ -28,6 +28,7 @@ import {
   type PlanChangeApproval,
   type PlanControlPreviewInput,
 } from "@/lib/cycles/plan-controls";
+import { valueByKey } from "@/server/db/batch-update";
 import { db } from "@/server/db/client";
 import type { TransactionRunner } from "@/server/db/client";
 import { workoutDays } from "@/server/db/schema";
@@ -1097,21 +1098,26 @@ async function moveDayOffsets(
   cycleId: string,
   moves: readonly { workoutDayId: string; toOffset: number }[],
 ): Promise<void> {
-  for (const move of moves) {
-    await tx
-      .update(workoutDays)
-      .set({ dayOffset: PARKING_OFFSET + move.toOffset })
-      .where(
-        and(eq(workoutDays.cycleId, cycleId), eq(workoutDays.id, move.workoutDayId)),
-      );
-  }
-  for (const move of moves) {
-    await tx
-      .update(workoutDays)
-      .set({ dayOffset: move.toOffset })
-      .where(
-        and(eq(workoutDays.cycleId, cycleId), eq(workoutDays.id, move.workoutDayId)),
-      );
+  // A day listed twice lands where its last move put it.
+  const target = new Map(moves.map((move) => [move.workoutDayId, move.toOffset]));
+  const landings = [...target.entries()];
+  if (landings.length > 0) {
+    const ids = landings.map(([workoutDayId]) => workoutDayId);
+    for (const parking of [PARKING_OFFSET, 0]) {
+      await tx
+        .update(workoutDays)
+        .set({
+          dayOffset: valueByKey(
+            workoutDays.id,
+            "integer",
+            landings.map(([workoutDayId, toOffset]) => [
+              workoutDayId,
+              parking + toOffset,
+            ]),
+          ),
+        })
+        .where(and(eq(workoutDays.cycleId, cycleId), inArray(workoutDays.id, ids)));
+    }
   }
   const [remaining] = await tx
     .select({ count: sql<number>`count(*)::int` })

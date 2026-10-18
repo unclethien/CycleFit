@@ -23,7 +23,7 @@ import { claimOperation, recordResult } from "@/server/repositories/operations";
 import {
   startRecoveredSession,
   validateRecoveredSession,
-} from "@/server/repositories/sessions";
+} from "@/server/repositories/session-start";
 import { hashPayload } from "@/server/workouts/payload-hash";
 import {
   signRecoveryToken,

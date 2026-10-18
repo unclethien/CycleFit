@@ -281,7 +281,7 @@ No per-set load is generated, and recorded values always win.
 ## Same-day history and starting weights
 
 A planned row reads the sessions of **its own day name** first. `findRowHistory`
-(`src/server/repositories/sessions.ts`) returns, per exercise, the last eight
+(`src/server/repositories/session-reads.ts`) returns, per exercise, the last eight
 finished sessions of days named like the row's day (trimmed, case-insensitive,
 exact: "Pull" is not "Pull A"); when no same-named session performed the
 exercise it returns the last eight sessions of any day; when none did, nothing.

@@ -4,7 +4,7 @@ import { db, type TransactionRunner } from "@/server/db/client";
 import {
   findPreviousPerformance,
   type PreviousSetRow,
-} from "@/server/repositories/sessions";
+} from "@/server/repositories/session-reads";
 
 /**
  * What the same exercise looked like last time (PRODUCT_SPEC §13 prefill).

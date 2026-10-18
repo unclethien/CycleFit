@@ -45,12 +45,6 @@ export const EFFORT: Record<EffortScale, EffortBounds> = {
  */
 export const HARD_RIR = 3;
 
-/**
- * Below this many rated sets an average is noise. Showing "RIR 1.0" off a
- * single set reads like a finding when it is one tap.
- */
-export const MIN_RATED = 5;
-
 /** What a set says about its own effort, in either scale. */
 export type RatedSet = {
   rir?: number | null | undefined;

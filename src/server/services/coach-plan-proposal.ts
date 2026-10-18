@@ -84,7 +84,7 @@ import {
   findPlanningCandidates,
   type PlanningCandidatePool,
 } from "@/server/repositories/planning-candidates";
-import { findPainFlagRows, findRowHistory } from "@/server/repositories/sessions";
+import { findPainFlagRows, findRowHistory } from "@/server/repositories/session-reads";
 import {
   markApplied,
   markStale,

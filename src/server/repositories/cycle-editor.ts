@@ -13,6 +13,7 @@ import {
 } from "@/lib/cycles/plan-input";
 import { cycleDayCount, dayCountOf } from "@/lib/cycles/cycle-length";
 import { planDiffSchema, type PlanDiff } from "@/lib/cycles/plan-diff";
+import { valueByKey } from "@/server/db/batch-update";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { visibleExercisesFor } from "@/server/repositories/exercises";
 import { findPatternSlugs } from "@/server/repositories/movement-patterns";
@@ -37,6 +38,7 @@ import {
   trainingCycles,
   workoutDays,
 } from "@/server/db/schema";
+import { parseNumeric } from "@/lib/numeric";
 import {
   markDecided,
   readDraftDigest,
@@ -176,16 +178,6 @@ function readPlanDiff(value: unknown): PlanDiff | null {
   if (value === null || value === undefined) return null;
   const parsed = planDiffSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
-}
-
-/**
- * `numeric` arrives from node-postgres as a string so no precision is lost on
- * the way out. The editor works in numbers, so it is parsed once here rather
- * than in the component, where a forgotten `Number()` would concatenate a load
- * onto a stepper's increment instead of adding it.
- */
-function toNumber(value: string | null): number | null {
-  return value === null ? null : Number(value);
 }
 
 export async function listCycles(userId: string): Promise<CycleSummary[]> {
@@ -356,19 +348,19 @@ export async function findEditableCycle(
         .map(({ workoutDayId: _ignored, progressionConfig, ...exercise }) => ({
           ...exercise,
           primaryPatternSlug: patternSlugs.get(exercise.exerciseId) ?? null,
-          targetLoadKg: toNumber(exercise.targetLoadKg),
+          targetLoadKg: parseNumeric(exercise.targetLoadKg),
           loadSourceNote: loadSourceNoteOf(
             exercise.targetLoadSource,
             seeded.get(startingLoadKey(day.dayOffset, exercise.exerciseId)),
-            toNumber(exercise.targetLoadKg),
+            parseNumeric(exercise.targetLoadKg),
             day.name,
             exercise.exerciseName,
           ),
-          trainingMaxKg: toNumber(exercise.trainingMaxKg),
+          trainingMaxKg: parseNumeric(exercise.trainingMaxKg),
           percentOfMax: readPercentOfMax(progressionConfig) ?? null,
-          targetAssistedLoadKg: toNumber(exercise.targetAssistedLoadKg),
-          targetRpe: toNumber(exercise.targetRpe),
-          targetDistanceM: toNumber(exercise.targetDistanceM),
+          targetAssistedLoadKg: parseNumeric(exercise.targetAssistedLoadKg),
+          targetRpe: parseNumeric(exercise.targetRpe),
+          targetDistanceM: parseNumeric(exercise.targetDistanceM),
         })),
     })),
   };
@@ -929,22 +921,38 @@ export async function replaceDayContents(
     .where(inArray(plannedExercises.workoutDayId, dayIds));
   await tx.delete(exerciseGroups).where(inArray(exerciseGroups.workoutDayId, dayIds));
 
-  for (const day of days) {
+  // One statement for every day: each row takes its own name, flag, estimate
+  // and notes from a per-id branch.
+  const idOf = (day: CyclePlan["days"][number]) =>
+    dayIdByOffset.get(day.dayOffset) as string;
+  if (days.length > 0)
     await tx
       .update(workoutDays)
       .set({
-        name: day.name,
-        isRest: day.isRest,
-        estimatedMinutes: estimates.get(day.dayOffset) ?? null,
-        notes: day.notes ?? null,
+        name: valueByKey(
+          workoutDays.id,
+          "text",
+          days.map((day) => [idOf(day), day.name] as const),
+        ),
+        isRest: valueByKey(
+          workoutDays.id,
+          "boolean",
+          days.map((day) => [idOf(day), day.isRest] as const),
+        ),
+        estimatedMinutes: valueByKey(
+          workoutDays.id,
+          "integer",
+          days.map((day) => [idOf(day), estimates.get(day.dayOffset) ?? null] as const),
+        ),
+        notes: valueByKey(
+          workoutDays.id,
+          "text",
+          days.map((day) => [idOf(day), day.notes ?? null] as const),
+        ),
       })
       .where(
-        and(
-          eq(workoutDays.cycleId, cycleId),
-          eq(workoutDays.id, dayIdByOffset.get(day.dayOffset) as string),
-        ),
+        and(eq(workoutDays.cycleId, cycleId), inArray(workoutDays.id, days.map(idOf))),
       );
-  }
   await writeDayChildren(tx, days, dayIdByOffset);
 }
 

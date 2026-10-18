@@ -13,6 +13,7 @@ import type {
   SnapshotActiveSessionPayload,
   SnapshotTodayPlanPayload,
 } from "./snapshot";
+import { parseNumeric } from "@/lib/numeric";
 
 /**
  * What a set row starts out showing (PRODUCT_SPEC §13 prefill).
@@ -67,14 +68,6 @@ export function isMeasured(field: SetField): field is MeasuredField {
 /** Every editable number on a set row, in the units the user sees. */
 export type SetEntry = Record<MeasuredField, number | null>;
 
-/** A `numeric` column's text as a plain number — no unit crossing involved. */
-function numberFromText(text: string | null | undefined): number | null {
-  if (text == null) return null;
-
-  const value = Number(text);
-  return Number.isFinite(value) ? value : null;
-}
-
 /** The first source that has something to say, in the fixed order of authority. */
 function firstOf(...values: (number | null)[]): number | null {
   return values.find((value) => value !== null) ?? null;
@@ -110,16 +103,16 @@ export function resolveDisplayedTargets(input: {
   };
   choose("loadKg", [
     [prescribedLoad(prescribed, "kg"), "progression"],
-    [numberFromText(previous?.loadKg), "previous"],
-    [numberFromText(planned?.targetLoadKg), "plan"],
+    [parseNumeric(previous?.loadKg), "previous"],
+    [parseNumeric(planned?.targetLoadKg), "plan"],
   ]);
   choose("addedLoadKg", [
     [prescribedLoad(prescribed, "kg"), "progression"],
-    [numberFromText(previous?.addedLoadKg), "previous"],
+    [parseNumeric(previous?.addedLoadKg), "previous"],
   ]);
   choose("assistedLoadKg", [
-    [numberFromText(previous?.assistedLoadKg), "previous"],
-    [numberFromText(planned?.targetAssistedLoadKg), "plan"],
+    [parseNumeric(previous?.assistedLoadKg), "previous"],
+    [parseNumeric(planned?.targetAssistedLoadKg), "plan"],
   ]);
   choose("reps", [
     [prescribed?.reps, "progression"],
@@ -134,15 +127,15 @@ export function resolveDisplayedTargets(input: {
     [planned?.targetDurationSeconds, "plan"],
   ]);
   choose("distanceM", [
-    [numberFromText(previous?.distanceM), "previous"],
-    [numberFromText(planned?.targetDistanceM), "plan"],
+    [parseNumeric(previous?.distanceM), "previous"],
+    [parseNumeric(planned?.targetDistanceM), "plan"],
   ]);
-  choose("speedKmh", [[numberFromText(previous?.speedKmh), "previous"]]);
-  choose("inclinePct", [[numberFromText(previous?.inclinePct), "previous"]]);
+  choose("speedKmh", [[parseNumeric(previous?.speedKmh), "previous"]]);
+  choose("inclinePct", [[parseNumeric(previous?.inclinePct), "previous"]]);
   // Last time's effort is never offered as this set's: a rating is tapped after
   // the set, so a carried-over number would pass as one nobody gave.
   choose("rir", [[planned?.targetRir, "plan"]]);
-  choose("rpe", [[numberFromText(planned?.targetRpe), "plan"]]);
+  choose("rpe", [[parseNumeric(planned?.targetRpe), "plan"]]);
   return { setNumber, side, isWarmup, values, sources };
 }
 
@@ -227,9 +220,9 @@ export function setEntryFor(input: {
     ),
     reps: firstOf(set.reps, target.reps),
     duration: firstOf(set.durationSeconds, target.durationSeconds),
-    distance: firstOf(numberFromText(set.distanceM), target.distanceM),
-    speed: firstOf(numberFromText(set.speedKmh), target.speedKmh),
-    incline: firstOf(numberFromText(set.inclinePct), target.inclinePct),
+    distance: firstOf(parseNumeric(set.distanceM), target.distanceM),
+    speed: firstOf(parseNumeric(set.speedKmh), target.speedKmh),
+    incline: firstOf(parseNumeric(set.inclinePct), target.inclinePct),
   };
 }
 

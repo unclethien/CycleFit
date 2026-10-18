@@ -1,0 +1,117 @@
+"use client";
+
+import { Button } from "@/components/nx";
+import { YoutubeLinks } from "@/features/exercises/youtube-links";
+import { openSheet } from "@/features/ui/sheet-store";
+import type {
+  ExerciseLog,
+  PlannedExercise,
+} from "@/features/workouts/exercise-card-types";
+import { SubstitutePicker } from "@/features/workouts/substitute-picker";
+import type { DemoVideo } from "@/lib/exercises/youtube-links";
+import { describeTarget } from "@/lib/progression/why-copy";
+import type {
+  SnapshotExerciseNamePayload,
+  SnapshotTodayPlanPayload,
+} from "@/lib/workouts/snapshot";
+
+/**
+ * The sheets an exercise box opens from its menu and its diff: the substitute
+ * picker, the reason for the target in full, and the demonstration videos. Each
+ * is given everything it shows, because a sheet mounts outside the provider of
+ * the screen that opened it.
+ */
+
+type SubstitutePickerProps = Parameters<typeof SubstitutePicker>[0];
+
+/** A sheet mounts outside this screen's provider, so it is handed the engine and store. */
+export function openSubstitutePicker({
+  log,
+  name,
+  sessionId,
+  exerciseNames,
+  plan,
+  engine,
+  db,
+}: {
+  log: ExerciseLog;
+  name: string;
+  sessionId: string;
+  exerciseNames: readonly SnapshotExerciseNamePayload[];
+  plan: SnapshotTodayPlanPayload | null;
+  engine: SubstitutePickerProps["engine"];
+  db: SubstitutePickerProps["db"];
+}): void {
+  openSheet((close) => (
+    <SubstitutePicker
+      log={log}
+      name={name}
+      sessionId={sessionId}
+      exerciseNames={exerciseNames}
+      plan={plan}
+      engine={engine}
+      db={db}
+      onDone={close}
+    />
+  ));
+}
+
+/** The reason in full, with the target it argues for. */
+export function openWhySheet({
+  logId,
+  prescription,
+  why,
+  targetReason,
+}: {
+  logId: string;
+  prescription: PlannedExercise["prescription"];
+  why: string | null;
+  targetReason: string | null;
+}): void {
+  const target = prescription === null ? null : describeTarget(prescription);
+  openSheet((close) => (
+    <div data-testid={`why-sheet-${logId}`} className="grid gap-3">
+      <h3>Why this target</h3>
+      {target === null ? null : (
+        <p className="text-[15px] font-semibold tabular-nums">{target}</p>
+      )}
+      {[why, targetReason].map((reason) =>
+        reason === null ? null : (
+          <p key={reason} className="text-[15px] leading-normal text-nx-muted">
+            {reason}
+          </p>
+        ),
+      )}
+      <Button className="w-full" onClick={close}>
+        Done
+      </Button>
+    </div>
+  ));
+}
+
+/** The exercise now in the slot, so a substitute offers its own videos. */
+export function openVideosSheet({
+  logId,
+  name,
+  demoVideos,
+}: {
+  logId: string;
+  name: string;
+  demoVideos: readonly DemoVideo[];
+}): void {
+  openSheet((close) => (
+    <div data-testid={`videos-sheet-${logId}`} className="grid gap-3">
+      <h3>Demo videos</h3>
+      <div className="nx-yt-row">
+        <YoutubeLinks
+          exerciseName={name}
+          videos={demoVideos}
+          testIdPrefix={`youtube-${logId}`}
+        />
+      </div>
+      <Button className="w-full" onClick={close}>
+        Done
+      </Button>
+    </div>
+  ));
+}

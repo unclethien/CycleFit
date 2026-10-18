@@ -1,4 +1,3 @@
-import { relations } from "drizzle-orm";
 import { index, jsonb, pgEnum, pgTable, text, uuid } from "drizzle-orm/pg-core";
 
 import { createdAt, timestampTz } from "./columns.ts";
@@ -72,7 +71,3 @@ export const clientOperations = pgTable(
     index("client_operations_created_at_idx").on(table.createdAt),
   ],
 );
-
-export const clientOperationsRelations = relations(clientOperations, ({ one }) => ({
-  user: one(users, { fields: [clientOperations.userId], references: [users.id] }),
-}));

@@ -1,4 +1,4 @@
-import { relations, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
@@ -138,7 +138,3 @@ export const userProfiles = pgTable(
     ),
   ],
 );
-
-export const userProfilesRelations = relations(userProfiles, ({ one }) => ({
-  user: one(users, { fields: [userProfiles.userId], references: [users.id] }),
-}));

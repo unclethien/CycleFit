@@ -1,4 +1,3 @@
-import { relations } from "drizzle-orm";
 import {
   boolean,
   index,
@@ -111,21 +110,3 @@ export const pushDeliveries = pgTable(
     index("push_deliveries_user_id_idx").on(table.userId),
   ],
 );
-
-export const pushSubscriptionsRelations = relations(pushSubscriptions, ({ one }) => ({
-  user: one(users, { fields: [pushSubscriptions.userId], references: [users.id] }),
-}));
-
-export const notificationPreferencesRelations = relations(
-  notificationPreferences,
-  ({ one }) => ({
-    user: one(users, {
-      fields: [notificationPreferences.userId],
-      references: [users.id],
-    }),
-  }),
-);
-
-export const pushDeliveriesRelations = relations(pushDeliveries, ({ one }) => ({
-  user: one(users, { fields: [pushDeliveries.userId], references: [users.id] }),
-}));

@@ -51,11 +51,6 @@ export const MAX_RESTRICTION_LENGTH = 200;
 export const MAX_RESTRICTIONS = 20;
 
 /**
- * Existing product range; not a claim that one-day training is ineffective.
- */
-export const MIN_AVAILABLE_DAYS = 2;
-
-/**
  * Bounds a session length has to sit inside. Below fifteen minutes nothing
  * fits after a warm-up; above four hours the number is a typo, and it is used
  * as a per-day budget by the plan-validation gate that checks estimated

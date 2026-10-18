@@ -20,6 +20,8 @@ import {
   toOperation,
 } from "./queue";
 import { deriveSyncStatus, type SyncStatus } from "./sync-status";
+import { webLocksLiveness, type SenderLiveness } from "./sender-liveness";
+import { newOperationId } from "./uuid";
 import { QUEUE_OWNER_HEADER } from "./queue-owner";
 
 /**
@@ -116,6 +118,11 @@ export type SyncEngineOptions = {
   fetchSnapshot?: () => Promise<unknown>;
   isOnline?: () => boolean;
   now?: () => number;
+  /**
+   * Tells a queue row another runtime is sending from one it left behind when it
+   * died. Defaults to Web Locks; tests name the runtimes they want alive.
+   */
+  senderLiveness?: SenderLiveness;
 };
 
 type GroupHalt = "failed" | "retry" | "reauth" | null;
@@ -150,6 +157,13 @@ export class SyncEngine {
   private readonly fetchSnapshot: () => Promise<unknown>;
   private readonly isOnline: () => boolean;
   private readonly now: () => number;
+  /**
+   * Names this runtime on every row it marks as sending, so a drain in another
+   * tab can tell a request genuinely open here from one a killed app left behind.
+   */
+  private readonly sendOwner = newOperationId();
+  private readonly liveness: SenderLiveness;
+  private announced: Promise<void> | null = null;
 
   private readonly listeners = new Set<(state: SyncEngineState) => void>();
 
@@ -191,6 +205,7 @@ export class SyncEngine {
       options.fetchSnapshot ?? (() => defaultFetchSnapshot(options.queueOwnerId!));
     this.isOnline = options.isOnline ?? defaultIsOnline;
     this.now = options.now ?? (() => Date.now());
+    this.liveness = options.senderLiveness ?? webLocksLiveness;
   }
 
   getState(): SyncEngineState {
@@ -465,7 +480,16 @@ export class SyncEngine {
       };
     }
 
-    await reclaimStuckSends(this.db, this.now());
+    // Announced before anything is marked as sending, so a runtime that finds
+    // a row stamped with this owner can tell this one is alive.
+    this.announced ??= this.liveness.announce(this.sendOwner);
+    await this.announced;
+    await reclaimStuckSends(
+      this.db,
+      this.now(),
+      this.sendOwner,
+      await this.liveness.liveOwners(),
+    );
 
     const failedGroups: string[] = [];
     const retryGroups: string[] = [];
@@ -586,7 +610,7 @@ export class SyncEngine {
         return { sent, halt: "failed" };
       }
 
-      await markSending(this.db, op.seq);
+      await markSending(this.db, op.seq, { owner: this.sendOwner, now: this.now() });
       await this.notify();
 
       try {
