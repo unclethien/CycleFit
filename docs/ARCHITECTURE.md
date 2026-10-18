@@ -180,8 +180,10 @@ one busboy splits on. A refusal mid-body cancels the stream and answers with
 sign-in is limited on four axes, in the order a request meets them: the
 per-address auth window (an IPv6 client is keyed by its /64, since a subscriber
 holds at least that many addresses, and an IPv4-mapped address is the IPv4 one
-it wraps); a ceiling across every address (300 a minute), because each attempt
-costs a memory-hard hash and a flood can spread over addresses; a progressive
+it wraps); a ceiling across every address on FAILED sign-ins (300 a minute),
+because each attempt costs a memory-hard hash and a flood can spread over
+addresses (a correct sign-in never counts, so a flood cannot use the ceiling to
+keep the owner out); a progressive
 delay on FAILURES keyed by username AND client bucket (five free, then 5 s
 doubling to 15 minutes, forgotten after 15 quiet minutes, cleared by a
 success), read before any hashing so a delayed name costs no CPU; and a global
@@ -203,9 +205,12 @@ workout nothing.
 Every state-changing request (POST, PUT, PATCH, DELETE) is also checked at the
 same first line (`enforceRateLimit` calls `rejectUnsafeMutation`): a
 `Sec-Fetch-Site` of anything but same-origin or none is refused, an `Origin`
-must be the app's own (`APP_URL`) or one of `ALLOWED_ORIGINS`, and a body must
-be JSON or multipart, so the simplest forged cross-site write (an HTML form) is
-refused with 415 even before its origin is looked at. `tests/unit/api-route-guards.test.ts`
+must be the app's own (`APP_URL`) or one of `ALLOWED_ORIGINS`, and a declared
+`Content-Type` must be JSON or multipart (a positive `Content-Length` with no
+type is refused too), so the simplest forged cross-site write (an HTML form) is
+refused with 415 even before its origin is looked at. Framing alone is never a
+reason to refuse: a proxy may forward a bodiless POST or DELETE as chunked, so
+the app's own bodiless writes still name a JSON type. `tests/unit/api-route-guards.test.ts`
 walks the route files and fails when a write handler lacks the limiter or a
 dynamic segment is handed to the database unchecked (a non-uuid id is a 404,
 the same answer as an id nobody owns).
@@ -216,7 +221,10 @@ little about who is at the keyboard. `requireRecentAuth` guards setting a first
 password and adding a passkey: it accepts a stateless cookie (an HMAC of the
 session token hash and an expiry, ten minutes) set by a sign-in or by
 `/api/auth/reauthenticate`, and the client answers the `reauth_required` 403 by
-asking for a password or passkey and retrying once. Settings lists the signed-in
+asking for a password or passkey. A password is retried by the client; a
+passkey is not started on its own afterwards (browsers want a fresh tap for the
+authenticator prompt), so the screen says it is confirmed and the person taps
+Add again. Settings lists the signed-in
 devices (start and last use; a session records no device name) and can sign
 every other device out; a passkey added in the last week is called out so an
 unfamiliar one is noticed. Signing out can also remove what the device keeps

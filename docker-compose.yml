@@ -78,6 +78,13 @@ services:
     cap_drop:
       - ALL
     read_only: true
+    # A crafted upload can make ffmpeg allocate or fork without bound; these
+    # make that kill the container's own work, not the host. The service uses
+    # ~115 MiB and about a dozen processes at rest, and ffmpeg is capped to one
+    # thread, so both limits sit far above real use. The /tmp tmpfs below counts
+    # toward the memory limit.
+    mem_limit: 1536m
+    pids_limit: 256
     tmpfs:
       # ffmpeg's per-analysis frame directory (mkdtemp under the OS temp dir).
       - /tmp:size=64m,mode=1777

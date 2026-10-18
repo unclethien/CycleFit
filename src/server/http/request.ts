@@ -122,20 +122,21 @@ function isAcceptedMediaType(contentType: string | null): boolean {
 }
 
 /**
- * Whether the request declares a body, without reading it.
+ * Whether the request's declared framing is one the API will not read.
  *
- * Judged by what the client said on the wire: a `Content-Length` above zero, or
- * a chunked `Transfer-Encoding` when there is no length. The runtime hands a
- * handler a non-null (empty) stream for every method, a bodiless DELETE
- * included, so the presence of `request.body` says nothing.
+ * Judged by what the client wrote, never by how the bytes happened to travel: a
+ * `Content-Type` that is not JSON or multipart is refused, and so is a body of
+ * known size (`Content-Length` above zero) that names no type at all. A
+ * `Transfer-Encoding` says nothing here. A proxy may forward a bodiless POST or
+ * DELETE as chunked, and a cross-site form that carries a body always names a
+ * type, so framing alone would refuse the app's own bodiless writes through a
+ * tunnel while catching nothing the type does not.
  */
-function hasBody(request: Request): boolean {
-  if (request.body === null) return false;
+function declaresUnacceptedBody(request: Request): boolean {
+  const contentType = request.headers.get("content-type")?.trim() ?? "";
+  if (contentType !== "") return !isAcceptedMediaType(contentType);
 
-  const length = request.headers.get("content-length");
-  if (length !== null) return Number(length) > 0;
-
-  return request.headers.has("transfer-encoding");
+  return Number(request.headers.get("content-length") ?? 0) > 0;
 }
 
 /**
@@ -145,11 +146,11 @@ function hasBody(request: Request): boolean {
  * top-level form post can still ride on. So a write must say it is
  * same-origin: `Sec-Fetch-Site`, which a browser sets and a page cannot
  * override, must not be cross-site or same-site; an `Origin` header, when
- * present, must be the app's own (or one the operator allowed); and a body must
- * be JSON or multipart. A request with neither header is not a browser
- * navigation at all (the service worker's replay and the app's own fetches carry
- * them, a script or a test may not), and falls through to the content-type and
- * session checks.
+ * present, must be the app's own (or one the operator allowed); and a declared
+ * body type must be JSON or multipart. A request with neither header is not a
+ * browser navigation at all (the service worker's replay and the app's own
+ * fetches carry them, a script or a test may not), and falls through to the
+ * content-type and session checks.
  *
  * Reads are never refused here: they change nothing.
  */
@@ -166,7 +167,7 @@ export function rejectUnsafeMutation(request: Request): NextResponse | null {
     return apiError("forbidden", "This request did not come from CycleFit.");
   }
 
-  if (hasBody(request) && !isAcceptedMediaType(request.headers.get("content-type"))) {
+  if (declaresUnacceptedBody(request)) {
     return apiError(
       "unsupported_media_type",
       "Send the request body as JSON or multipart form data.",

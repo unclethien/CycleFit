@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type * as AiQuota from "@/server/http/ai-quota";
+
 import { POST } from "@/app/api/cycles/[cycleId]/review/ai-plan/route";
 
-const stubs = vi.hoisted(() => ({ generate: vi.fn() }));
+const stubs = vi.hoisted(() => ({ generate: vi.fn(), quotaSpent: 0 }));
 vi.mock("@/server/services/ai-next-cycle", () => ({
   generateNextCycle: stubs.generate,
 }));
@@ -10,6 +12,18 @@ vi.mock("@/server/auth/middleware", () => ({
   requireApiUser: async () => ({ ok: true, user: { id: "user-id" } }),
 }));
 vi.mock("@/server/env", () => ({ env: { TRUSTED_PROXY_HOPS: 0 } }));
+// The real quota, counted: what matters is whether a request got as far as
+// spending the planning budget.
+vi.mock("@/server/http/ai-quota", async (importOriginal) => {
+  const actual = await importOriginal<typeof AiQuota>();
+  return {
+    ...actual,
+    enforceAiQuota: (...args: Parameters<typeof actual.enforceAiQuota>) => {
+      stubs.quotaSpent += 1;
+      return actual.enforceAiQuota(...args);
+    },
+  };
+});
 
 const CYCLE_ID = "0192f2f0-0000-7000-8000-00000000000a";
 const NEXT_ID = "0192f2f0-0000-7000-8000-00000000000b";
@@ -26,7 +40,10 @@ function params() {
   return { params: Promise.resolve({ cycleId: CYCLE_ID }) };
 }
 
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  stubs.quotaSpent = 0;
+});
 
 describe("ai next-cycle route", () => {
   it("hands back the planned cycle and says which planner wrote it", async () => {
@@ -121,6 +138,30 @@ describe("ai next-cycle route", () => {
       reason: "invalid",
       error: { code: "bad_request" },
     });
+    expect(stubs.generate).not.toHaveBeenCalled();
+  });
+
+  it("spends the planning budget on a request it goes on to plan", async () => {
+    stubs.generate.mockResolvedValue({ ok: false, reason: "stale_review" });
+
+    await POST(request(), params());
+
+    expect(stubs.quotaSpent).toBe(1);
+  });
+
+  it("spends no planning budget on a request refused as unreadable", async () => {
+    await POST(request({ regenerate: "yes" }), params());
+
+    expect(stubs.quotaSpent).toBe(0);
+  });
+
+  it("spends no planning budget on a cycle id that is not a uuid", async () => {
+    const response = await POST(request(), {
+      params: Promise.resolve({ cycleId: "not-a-uuid" }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(stubs.quotaSpent).toBe(0);
     expect(stubs.generate).not.toHaveBeenCalled();
   });
 

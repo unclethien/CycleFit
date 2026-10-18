@@ -127,6 +127,13 @@ export type UploadInspirationBody = {
 
 const inspirations = (path = "") => `/api/inspirations${path}`;
 
+/**
+ * Named on every JSON write, bodiless ones included. A proxy in front of the
+ * server may frame a bodiless POST or DELETE as chunked, and a write that names
+ * its type is judged on that, not on framing.
+ */
+const JSON_HEADERS = { "content-type": "application/json" };
+
 async function request<T>(
   schema: z.ZodType<T>,
   url: string,
@@ -146,7 +153,7 @@ async function sendJson<T>(
 ): Promise<T> {
   return request(schema, url, {
     method,
-    headers: { "content-type": "application/json" },
+    headers: JSON_HEADERS,
     body: JSON.stringify(body),
   });
 }
@@ -208,6 +215,7 @@ export async function postInspirationUpload(
 export async function postDrain(): Promise<string[]> {
   const { processed } = await request(drainResponseSchema, inspirations("/drain"), {
     method: "POST",
+    headers: JSON_HEADERS,
   });
 
   return processed;
@@ -238,6 +246,9 @@ export async function postCandidateDecision(
 }
 
 export async function deleteInspiration(id: string): Promise<void> {
-  const response = await accountFetch(inspirations(`/${id}`), { method: "DELETE" });
+  const response = await accountFetch(inspirations(`/${id}`), {
+    method: "DELETE",
+    headers: JSON_HEADERS,
+  });
   if (!response.ok) throw await refusal(response);
 }

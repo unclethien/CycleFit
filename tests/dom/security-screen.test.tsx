@@ -24,6 +24,7 @@ const router = { push: vi.fn(), refresh: vi.fn() };
 const ceremony = {
   pending: false,
   error: null as string | null,
+  notice: null as string | null,
   register: vi.fn(async () => true),
   authenticate: vi.fn(async () => true),
 };
@@ -185,6 +186,7 @@ beforeEach(() => {
   deviceData.remove.mockResolvedValue(undefined);
   deviceData.unsynced = 0;
   ceremony.register.mockClear();
+  ceremony.notice = null;
   router.push.mockClear();
   router.refresh.mockClear();
 });
@@ -384,6 +386,26 @@ describe("security screen", () => {
     await screen.findAllByTestId("passkey-row");
 
     expect(screen.queryByTestId("new-passkey-notice")).toBeNull();
+  });
+
+  it("tells the person to tap Add again once the confirmation went through", async () => {
+    ceremony.notice = "Confirmed. Tap Add a passkey to continue.";
+    renderScreen();
+
+    const notice = await screen.findByTestId("passkey-confirmed-notice");
+
+    expect(notice.textContent).toBe("Confirmed. Tap Add a passkey to continue.");
+    expect(notice.getAttribute("role")).toBe("status");
+    // Nothing starts the prompt on its own: the add row is still the way in.
+    expect(ceremony.register).not.toHaveBeenCalled();
+    expect(screen.getByTestId("add-passkey-button")).toBeTruthy();
+  });
+
+  it("shows no confirmation notice by default", async () => {
+    renderScreen();
+    await screen.findByTestId("add-passkey-button");
+
+    expect(screen.queryByTestId("passkey-confirmed-notice")).toBeNull();
   });
 
   it("hands the passkey ceremony a way to confirm identity", async () => {

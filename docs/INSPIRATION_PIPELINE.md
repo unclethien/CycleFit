@@ -180,7 +180,11 @@ environment of `PATH` only — an uploaded file's decoder never sees
 `AUTH_SECRET`, `DATABASE_URL` or the gateway key — closes its stdin, ends it
 with `SIGKILL` at the 120 s deadline, and ffmpeg runs `-nostdin` on one decode
 thread. Both binaries are held to local files by
-`-protocol_whitelist file` ahead of the input (AI_SAFETY.md). The tests that
+`-protocol_whitelist file` ahead of the input (AI_SAFETY.md), may analyse at most
+five seconds and five megabytes to identify a file (`-analyzeduration`,
+`-probesize`), and may only open the demuxers the seven accepted types use
+(`-format_whitelist`, built from the accepted mime types), so a playlist or
+concat list that passes the byte sniff is still refused. The tests that
 really run ffmpeg — one synthesises its own clip, one points a URL, a
 `concat:` input and crafted HLS and concat files at a loopback listener and
 expects no connection — skip themselves when ffmpeg is not on PATH. A missing

@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import type { InspirationMimeType } from "@/lib/inspiration/contract";
+
 /**
  * The pure half of frame extraction: which timestamps to sample, what to hand
  * ffprobe and ffmpeg, and how to read ffprobe's answer.
@@ -26,6 +28,54 @@ export const FFPROBE_BINARY = "ffprobe";
  * to the process's stdout, which is not a protocol — so `pipe` is not needed.
  */
 const LOCAL_FILES_ONLY = ["-protocol_whitelist", "file"] as const;
+
+/**
+ * The ffmpeg demuxer names each accepted type may be opened as.
+ *
+ * Keyed by the accepted mime types so adding a type forces a decision here. A
+ * stored file is sniffed against its declared type before it is ever probed, but
+ * a binary polyglot can still pass the sniff and be recognised by ffmpeg as some
+ * other container; the whitelist makes that a refusal. It also keeps the
+ * text-driven demuxers (HLS playlists, concat lists) out entirely. A still image
+ * is read by `image2` or one of the `*_pipe` readers depending on the encoder's
+ * ffmpeg build, and an animated PNG by `apng`, so each is listed.
+ */
+const DEMUXERS_BY_MIME = {
+  "video/mp4": ["mov", "mp4"],
+  "video/quicktime": ["mov", "mp4"],
+  "video/webm": ["matroska", "webm"],
+  "image/jpeg": ["image2", "jpeg_pipe"],
+  "image/png": ["image2", "png_pipe", "apng"],
+  "image/webp": ["image2", "webp_pipe"],
+  "image/gif": ["gif"],
+} as const satisfies Record<InspirationMimeType, readonly string[]>;
+
+/** The comma-separated list ffmpeg's `-format_whitelist` takes. */
+export const ACCEPTED_DEMUXERS = [
+  ...new Set(Object.values(DEMUXERS_BY_MIME).flat()),
+].join(",");
+
+/**
+ * How much of a file either binary may read to work out what it is, as input
+ * options ahead of the input they govern.
+ *
+ * The defaults let some demuxers keep extending the probe while a stream looks
+ * incomplete, which a crafted container can use to make a probe read and
+ * allocate far past the file's real content. Five seconds of media and five
+ * megabytes cover every phone clip and photo the inbox accepts. The format
+ * whitelist rides along: it is the same "what may this file be" decision.
+ */
+export const ANALYZE_DURATION_MICROSECONDS = 5_000_000;
+export const PROBE_SIZE_BYTES = 5_000_000;
+
+const BOUNDED_INPUT = [
+  "-analyzeduration",
+  String(ANALYZE_DURATION_MICROSECONDS),
+  "-probesize",
+  String(PROBE_SIZE_BYTES),
+  "-format_whitelist",
+  ACCEPTED_DEMUXERS,
+] as const;
 
 /** How many frames a video is sampled at by default. */
 export const DEFAULT_FRAME_COUNT = 6;
@@ -75,6 +125,7 @@ export function ffprobeArgs(path: string): string[] {
     "-v",
     "error",
     ...LOCAL_FILES_ONLY,
+    ...BOUNDED_INPUT,
     "-select_streams",
     "v:0",
     "-show_entries",
@@ -186,6 +237,7 @@ export function ffmpegFrameArgs({
     "-threads",
     "1",
     ...LOCAL_FILES_ONLY,
+    ...BOUNDED_INPUT,
     "-ss",
     String(Math.max(0, atSeconds)),
     "-i",

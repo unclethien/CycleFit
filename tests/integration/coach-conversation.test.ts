@@ -38,6 +38,7 @@ import { COACH_OFF_TOPIC_REPLY } from "@/lib/coach/contracts";
 import { FakeGateway, type FakeGatewayFault } from "@/server/ai/gateway/fake-gateway";
 import type { CoachProposal, CoachReply } from "@/server/ai/gateway/types";
 import { buildCoachMessages } from "@/server/ai/prompts/coach-v1";
+import { env } from "@/server/env";
 import { apiError } from "@/server/http/request";
 import { resetRateLimits } from "@/server/http/rate-limit";
 import { aiRunWriter } from "@/server/repositories/ai-runs";
@@ -439,6 +440,66 @@ describe("a coach turn", () => {
 
     const runs = await db.select().from(aiRuns).where(eq(aiRuns.userId, ownerId));
     expect(runs).toHaveLength(1);
+  });
+
+  describe("at the per-person message limit", () => {
+    // The limit is read from the parsed environment on every call, so a test
+    // can lower it and put it back without re-importing anything.
+    let hourly: number;
+
+    beforeEach(() => {
+      hourly = env.AI_USER_HOURLY_LIMIT;
+      env.AI_USER_HOURLY_LIMIT = 1;
+    });
+
+    afterEach(() => {
+      env.AI_USER_HOURLY_LIMIT = hourly;
+    });
+
+    it("answers a retried send from the saved reply instead of refusing it", async () => {
+      const threadId = await openThread();
+      const first = await send(threadId, "Same question");
+      expect(first.response.status).toBe(200);
+
+      // A new question is refused: the one allowed message is spent.
+      const another = await send(threadId, "A different question");
+      expect(another.response.status).toBe(429);
+
+      // The retry of the send that succeeded is served, and spends nothing.
+      const again = await send(threadId, "Same question", first.requestId);
+      expect(again.response.status).toBe(200);
+      expect(again.json["replayed"]).toBe(true);
+      expect((again.json["message"] as { id: string }).id).toBe(
+        (first.json["message"] as { id: string }).id,
+      );
+
+      const runs = await db.select().from(aiRuns).where(eq(aiRuns.userId, ownerId));
+      expect(runs).toHaveLength(1);
+    });
+
+    it("does not spend the limit on a replay", async () => {
+      env.AI_USER_HOURLY_LIMIT = 2;
+      const threadId = await openThread();
+      const first = await send(threadId, "Same question");
+      for (let retry = 0; retry < 5; retry += 1) {
+        const again = await send(threadId, "Same question", first.requestId);
+        expect(again.json["replayed"]).toBe(true);
+      }
+
+      // One message spent so far, so exactly one more is allowed.
+      expect((await send(threadId, "Second question")).response.status).toBe(200);
+      expect((await send(threadId, "Third question")).response.status).toBe(429);
+    });
+
+    it("still refuses a new request id once the limit is spent", async () => {
+      const threadId = await openThread();
+      await send(threadId, "First question");
+
+      const refused = await send(threadId, "Second question");
+
+      expect(refused.response.status).toBe(429);
+      expect(Number(refused.response.headers.get("retry-after"))).toBeGreaterThan(0);
+    });
   });
 
   it("is honest when this deployment has no model", async () => {

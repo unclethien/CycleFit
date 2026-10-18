@@ -28,7 +28,14 @@ import { fetchJson } from "@/lib/query/fetch-json";
 export type CeremonyState = {
   pending: boolean;
   error: string | null;
+  /**
+   * Something to tell the person that is neither a failure nor a success: the
+   * confirmation went through and the passkey still waits on their next tap.
+   */
+  notice: string | null;
 };
+
+const CONFIRMED_NOTICE = "Confirmed. Tap Add a passkey to continue.";
 
 /** Whether the server asked for a fresh confirmation before adding a credential. */
 function needsReauthentication(error: unknown): boolean {
@@ -36,7 +43,11 @@ function needsReauthentication(error: unknown): boolean {
 }
 
 export function usePasskeyCeremony() {
-  const [state, setState] = useState<CeremonyState>({ pending: false, error: null });
+  const [state, setState] = useState<CeremonyState>({
+    pending: false,
+    error: null,
+    notice: null,
+  });
 
   /**
    * Adds a passkey to the signed-in account.
@@ -57,14 +68,17 @@ export function usePasskeyCeremony() {
       params: {
         credentialLabel?: string;
         /**
-         * Asked when the server wants a fresh confirmation first. Resolves true
-         * once the person confirmed, and the ceremony then runs again once;
-         * false leaves it abandoned without an error to show.
+         * Asked when the server wants a fresh confirmation first. Either way the
+         * ceremony stops there and `register` resolves false: it never starts
+         * the authenticator prompt on its own after a sheet, because browsers
+         * (Safari especially) refuse WebAuthn without a fresh tap, and a
+         * refusal there would read as a failure. A confirmed person is told to
+         * tap again (`notice`); a cancelled one gets nothing to read.
          */
         confirmIdentity?: () => Promise<boolean>;
       } = {},
     ): Promise<boolean> => {
-      setState({ pending: true, error: null });
+      setState({ pending: true, error: null, notice: null });
 
       async function attempt(): Promise<void> {
         if (accountTransitionPending()) throw new StaleAccountError();
@@ -100,20 +114,26 @@ export function usePasskeyCeremony() {
           if (!needsReauthentication(error) || params.confirmIdentity === undefined) {
             throw error;
           }
-          if (!(await params.confirmIdentity())) {
-            setState({ pending: false, error: null });
-            return false;
-          }
-          await attempt();
+          const confirmed = await params.confirmIdentity();
+          setState({
+            pending: false,
+            error: null,
+            notice: confirmed ? CONFIRMED_NOTICE : null,
+          });
+          return false;
         }
 
-        setState({ pending: false, error: null });
+        setState({ pending: false, error: null, notice: null });
         return true;
       } catch (error) {
         // The document is being replaced for the new account; there is
         // nothing to tell the old one.
         const stale = error instanceof StaleAccountError;
-        setState({ pending: false, error: stale ? null : describePasskeyError(error) });
+        setState({
+          pending: false,
+          error: stale ? null : describePasskeyError(error),
+          notice: null,
+        });
         return false;
       }
     },
@@ -121,7 +141,7 @@ export function usePasskeyCeremony() {
   );
 
   const authenticate = useCallback(async (): Promise<boolean> => {
-    setState({ pending: true, error: null });
+    setState({ pending: true, error: null, notice: null });
     try {
       const options = await fetchJson<PublicKeyCredentialRequestOptionsJSON>(
         "/api/auth/webauthn/options",
@@ -138,10 +158,10 @@ export function usePasskeyCeremony() {
         body: JSON.stringify({ kind: "authentication", response: assertion }),
       });
 
-      setState({ pending: false, error: null });
+      setState({ pending: false, error: null, notice: null });
       return true;
     } catch (error) {
-      setState({ pending: false, error: describePasskeyError(error) });
+      setState({ pending: false, error: describePasskeyError(error), notice: null });
       return false;
     }
   }, []);

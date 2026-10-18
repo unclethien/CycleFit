@@ -181,9 +181,64 @@ describe("rejectUnsafeMutation", () => {
   it("treats a declared zero length as no body", () => {
     expect(
       rejectUnsafeMutation(
-        write({ "content-length": "0" }, { method: "DELETE", body: "" }),
+        write({ "content-length": "0" }, { method: "DELETE", body: null }),
       ),
     ).toBeNull();
+  });
+
+  it("passes a chunked bodiless write that names no type, whatever the method", () => {
+    // A tunnel may forward a bodiless POST or DELETE with `Transfer-Encoding:
+    // chunked` and an empty stream; framing alone is not a declared body.
+    for (const method of ["POST", "DELETE", "PUT", "PATCH"]) {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.close();
+        },
+      });
+      const init: RequestInit & { duplex: "half" } = {
+        method,
+        headers: { "transfer-encoding": "chunked" },
+        body: stream,
+        duplex: "half",
+      };
+
+      expect(rejectUnsafeMutation(new Request(URL_, init))).toBeNull();
+    }
+  });
+
+  it("passes a chunked empty write that names JSON", () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close();
+      },
+    });
+    const init: RequestInit & { duplex: "half" } = {
+      method: "POST",
+      headers: { "transfer-encoding": "chunked", ...JSON_HEADERS },
+      body: stream,
+      duplex: "half",
+    };
+
+    expect(rejectUnsafeMutation(new Request(URL_, init))).toBeNull();
+  });
+
+  it("refuses a declared type that is not accepted, even with no body", () => {
+    for (const method of ["POST", "DELETE"]) {
+      const response = rejectUnsafeMutation(
+        write({ "content-type": "text/plain" }, { method, body: null }),
+      );
+
+      expect(response?.status).toBe(415);
+    }
+  });
+
+  it("refuses a positive length that names no type", () => {
+    const request = new Request(URL_, {
+      method: "POST",
+      headers: { "content-length": "12" },
+    });
+
+    expect(rejectUnsafeMutation(request)?.status).toBe(415);
   });
 
   it("still refuses a chunked body of the wrong type", () => {

@@ -67,6 +67,11 @@ describe("the web service", () => {
     expect(web).toMatch(/tmpfs:\s*\n(?:\s*#.*\n)*\s*- \/tmp[:\s]/);
   });
 
+  it("bounds memory and process count so one bad upload cannot take the host", () => {
+    expect(web).toMatch(/^ {4}mem_limit: 1536m$/m);
+    expect(web).toMatch(/^ {4}pids_limit: 256$/m);
+  });
+
   it("publishes on an interface an operator can narrow, defaulting to all", () => {
     expect(web).toContain(
       '"${CYCLEFIT_BIND_ADDRESS:-0.0.0.0}:${CYCLEFIT_PORT:-3000}:3000"',

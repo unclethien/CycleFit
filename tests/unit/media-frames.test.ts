@@ -18,11 +18,14 @@ import {
   type RunCommand,
 } from "@/server/media/processing/ffmpeg";
 import {
+  ACCEPTED_DEMUXERS,
+  ANALYZE_DURATION_MICROSECONDS,
   ffmpegFrameArgs,
   ffprobeArgs,
   frameTimestamps,
   MediaProbeError,
   parseFfprobe,
+  PROBE_SIZE_BYTES,
 } from "@/server/media/processing/frames";
 
 /**
@@ -48,6 +51,11 @@ const execFileAsync = promisify(execFile);
 const ffmpegAvailable = await execFileAsync("ffmpeg", ["-version"]).then(
   () => true,
   () => false,
+);
+
+const encoders = await execFileAsync("ffmpeg", ["-hide_banner", "-encoders"]).then(
+  ({ stdout }) => stdout,
+  () => "",
 );
 
 const PROBE_OUTPUT = JSON.stringify({
@@ -255,6 +263,64 @@ describe("ffmpeg's own limits", () => {
     expect(args[threadsAt + 1]).toBe("1");
     // A decoder option has to precede the input it governs.
     expect(threadsAt).toBeLessThan(inputAt);
+  });
+});
+
+describe("what either binary may read to identify a file", () => {
+  const frameArgs = ffmpegFrameArgs({
+    input: "/media/clip.mp4",
+    atSeconds: 1,
+    output: "/tmp/frame-0.jpg",
+  });
+  const probeArgs = ffprobeArgs("/media/clip.mp4");
+
+  function valueOf(args: string[], flag: string): string | undefined {
+    return args[args.indexOf(flag) + 1];
+  }
+
+  it.each([
+    ["ffprobe", probeArgs, "/media/clip.mp4"],
+    ["ffmpeg", frameArgs, "/media/clip.mp4"],
+  ])("bounds how much %s analyses, ahead of the input", (_name, args, input) => {
+    const inputAt = args.indexOf(input);
+
+    expect(valueOf(args, "-analyzeduration")).toBe(
+      String(ANALYZE_DURATION_MICROSECONDS),
+    );
+    expect(valueOf(args, "-probesize")).toBe(String(PROBE_SIZE_BYTES));
+    expect(args.indexOf("-analyzeduration")).toBeLessThan(inputAt);
+    expect(args.indexOf("-probesize")).toBeLessThan(inputAt);
+    expect(args.indexOf("-format_whitelist")).toBeLessThan(inputAt);
+    expect(valueOf(args, "-format_whitelist")).toBe(ACCEPTED_DEMUXERS);
+  });
+
+  it("keeps the probe and the input options inside sane bounds", () => {
+    expect(ANALYZE_DURATION_MICROSECONDS).toBeGreaterThan(0);
+    expect(ANALYZE_DURATION_MICROSECONDS).toBeLessThanOrEqual(10_000_000);
+    expect(PROBE_SIZE_BYTES).toBeGreaterThan(0);
+    expect(PROBE_SIZE_BYTES).toBeLessThanOrEqual(10_000_000);
+  });
+
+  it("names a demuxer for every accepted type and none of the text-driven ones", () => {
+    const names = ACCEPTED_DEMUXERS.split(",");
+
+    for (const required of [
+      "mov",
+      "mp4",
+      "matroska",
+      "webm",
+      "gif",
+      "image2",
+      "jpeg_pipe",
+      "png_pipe",
+      "webp_pipe",
+    ]) {
+      expect(names).toContain(required);
+    }
+    for (const refused of ["hls", "concat", "rtsp", "sdp", "image2pipe", "lavfi"]) {
+      expect(names).not.toContain(refused);
+    }
+    expect(new Set(names).size).toBe(names.length);
   });
 });
 
@@ -496,6 +562,86 @@ describe.skipIf(!ffmpegAvailable)("extractFrames against the real ffmpeg", () =>
     expect(written.byteLength).toBeGreaterThan(0);
   });
 });
+
+describe.skipIf(!ffmpegAvailable)(
+  "the real binaries against every accepted type",
+  () => {
+    // A one-pixel lossless WebP: ffmpeg is often built without a WebP encoder.
+    const WEBP_1X1 = Buffer.from(
+      "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==",
+      "base64",
+    );
+
+    async function synthesise(name: string, extra: string[] = []): Promise<string> {
+      const path = join(workDir, name);
+      await execFileAsync("ffmpeg", [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=duration=1:size=64x48:rate=5",
+        ...extra,
+        path,
+      ]);
+      return path;
+    }
+
+    const cases: [string, () => Promise<string>, boolean][] = [
+      ["video/mp4", () => synthesise("a.mp4", ["-pix_fmt", "yuv420p"]), true],
+      ["video/quicktime", () => synthesise("a.mov", ["-pix_fmt", "yuv420p"]), true],
+      [
+        "video/webm",
+        () => synthesise("a.webm", ["-c:v", "libvpx"]),
+        encoders.includes("libvpx"),
+      ],
+      ["image/gif", () => synthesise("a.gif"), true],
+      ["image/png", () => synthesise("a.png", ["-frames:v", "1"]), true],
+      ["image/jpeg", () => synthesise("a.jpg", ["-frames:v", "1"]), true],
+      [
+        "image/webp",
+        async () => {
+          const path = join(workDir, "a.webp");
+          await writeFile(path, WEBP_1X1);
+          return path;
+        },
+        true,
+      ],
+    ];
+
+    for (const [mime, make, available] of cases) {
+      it.skipIf(!available)(`reads ${mime} under the bounded arguments`, async () => {
+        const path = await make();
+
+        const probed = await probeMedia(path);
+        expect(probed.width).toBeGreaterThan(0);
+
+        // The ffmpeg arguments directly, so a still the pass-through would
+        // skip is read by ffmpeg too.
+        const output = join(workDir, "out.jpg");
+        await execFileRunner(
+          "ffmpeg",
+          ffmpegFrameArgs({ input: path, atSeconds: 0, output }),
+        );
+        const jpeg = await readFile(output);
+        expect([jpeg[0], jpeg[1]]).toEqual([0xff, 0xd8]);
+      });
+    }
+
+    it("refuses a playlist or a concat list stored under an accepted extension", async () => {
+      const playlist = join(workDir, "playlist.mp4");
+      const list = join(workDir, "list.mov");
+      await writeFile(playlist, "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:1,\nfile.ts\n");
+      await writeFile(list, "ffconcat version 1.0\nfile 'other.mp4'\n");
+
+      for (const path of [playlist, list]) {
+        await expect(probeMedia(path), path).rejects.toThrow();
+      }
+    });
+  },
+);
 
 describe.skipIf(!ffmpegAvailable)("ffmpeg and ffprobe against a URL", () => {
   it("never connects anywhere, however the URL is reached", async () => {

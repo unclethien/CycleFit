@@ -66,6 +66,9 @@ export async function signOut(
   try {
     const response = await fetch("/api/auth/logout", {
       method: "POST",
+      // Named although there is no body: a proxy may frame a bodiless write as
+      // chunked, and the server judges a write by the type it declares.
+      headers: { "content-type": "application/json" },
       cache: "no-store",
       credentials: "same-origin",
     });

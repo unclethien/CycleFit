@@ -364,3 +364,96 @@ describe("env validation", () => {
     await expect(import("@/server/env")).rejects.toThrow();
   });
 });
+
+describe("ALLOWED_ORIGINS", () => {
+  it("defaults to no extra origins, also when compose passes it empty", async () => {
+    setEnv({ ...VALID_ENV, ALLOWED_ORIGINS: "" });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.ALLOWED_ORIGINS).toEqual([]);
+  });
+
+  it("is empty when the variable is absent", async () => {
+    setEnv({ ...VALID_ENV });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.ALLOWED_ORIGINS).toEqual([]);
+  });
+
+  it("reads a comma separated list, trimming blanks and trailing slashes", async () => {
+    setEnv({
+      ...VALID_ENV,
+      ALLOWED_ORIGINS: " http://192.168.1.10:3000/ , https://app.example.com,, ",
+    });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.ALLOWED_ORIGINS).toEqual([
+      "http://192.168.1.10:3000",
+      "https://app.example.com",
+    ]);
+  });
+
+  it.each([
+    ["a path", "https://app.example.com/app"],
+    ["a scheme that is not http or https", "ftp://app.example.com"],
+    ["something that is not a URL", "app.example.com"],
+    ["a good entry beside a bad one", "https://app.example.com,not-an-origin"],
+    ["a query string", "https://app.example.com?x=1"],
+  ])("refuses an entry with %s", async (_label, value) => {
+    setEnv({ ...VALID_ENV, ALLOWED_ORIGINS: value });
+
+    await expect(import("@/server/env")).rejects.toThrow(/ALLOWED_ORIGINS/);
+  });
+});
+
+describe("the per-user model limits", () => {
+  it("defaults to generous ceilings, also when compose passes them empty", async () => {
+    setEnv({ ...VALID_ENV, AI_USER_HOURLY_LIMIT: "", AI_USER_DAILY_LIMIT: "" });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.AI_USER_HOURLY_LIMIT).toBe(120);
+    expect(env.AI_USER_DAILY_LIMIT).toBe(600);
+  });
+
+  it("coerces both from their string form", async () => {
+    setEnv({ ...VALID_ENV, AI_USER_HOURLY_LIMIT: "30", AI_USER_DAILY_LIMIT: "200" });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.AI_USER_HOURLY_LIMIT).toBe(30);
+    expect(env.AI_USER_DAILY_LIMIT).toBe(200);
+  });
+
+  it.each([
+    ["AI_USER_HOURLY_LIMIT", "0"],
+    ["AI_USER_HOURLY_LIMIT", "-5"],
+    ["AI_USER_HOURLY_LIMIT", "1.5"],
+    ["AI_USER_HOURLY_LIMIT", "many"],
+    ["AI_USER_HOURLY_LIMIT", "100001"],
+    ["AI_USER_DAILY_LIMIT", "0"],
+    ["AI_USER_DAILY_LIMIT", "2.5"],
+    ["AI_USER_DAILY_LIMIT", "lots"],
+    ["AI_USER_DAILY_LIMIT", "1000001"],
+  ])("refuses %s=%s rather than falling back to a default", async (name, value) => {
+    setEnv({ ...VALID_ENV, [name]: value });
+
+    await expect(import("@/server/env")).rejects.toThrow(new RegExp(name));
+  });
+
+  it("accepts the largest value each allows", async () => {
+    setEnv({
+      ...VALID_ENV,
+      AI_USER_HOURLY_LIMIT: "100000",
+      AI_USER_DAILY_LIMIT: "1000000",
+    });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.AI_USER_HOURLY_LIMIT).toBe(100_000);
+    expect(env.AI_USER_DAILY_LIMIT).toBe(1_000_000);
+  });
+});

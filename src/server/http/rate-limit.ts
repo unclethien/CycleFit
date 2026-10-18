@@ -11,7 +11,7 @@ import { isIP } from "node:net";
  * The purpose is to blunt credential-stuffing and accidental request storms
  * against a publicly-reachable origin, not to be a precise quota system.
  *
- * The map is bounded by a sweep on write, so a flood of distinct keys cannot
+ * The map is bounded when a key is added, so a flood of distinct keys cannot
  * grow it without limit.
  */
 
@@ -19,7 +19,7 @@ type Window = { count: number; resetAt: number };
 
 const windows = new Map<string, Window>();
 
-/** Cap on tracked keys; beyond this the oldest windows are dropped. */
+/** Cap on tracked keys; beyond this the oldest-inserted windows are dropped. */
 const MAX_TRACKED_KEYS = 10_000;
 
 export type RateLimitResult = {
@@ -45,12 +45,14 @@ export type RateLimitRule = {
 export const AUTH_RATE_LIMIT: RateLimitRule = { limit: 20, windowMs: 60_000 };
 
 /**
- * Password sign-ins across EVERY address, on top of the per-address rule.
+ * FAILED password sign-ins across EVERY address, on top of the per-address rule.
  *
  * The per-address rule cannot see a flood spread over many addresses (or over
  * a /64 an attacker owns), and each attempt costs a memory-hard hash. This is
- * the ceiling on the whole instance: far above the one person who signs in
- * here, below what the hash gate could serve anyway.
+ * the ceiling on guessing for the whole instance: far above the mistakes of the
+ * one person who signs in here, below what the hash gate could serve anyway.
+ * Only failures count, so a flood cannot use it to keep the owner's correct
+ * password out; a correct sign-in never spends from it.
  */
 export const LOGIN_GLOBAL_RATE_LIMIT: RateLimitRule = { limit: 300, windowMs: 60_000 };
 
@@ -103,19 +105,36 @@ export const OPERATIONS_RATE_LIMIT: RateLimitRule = { limit: 1_200, windowMs: 60
 /** The offline snapshot read: one per refresh, so a handful a minute at most. */
 export const SNAPSHOT_RATE_LIMIT: RateLimitRule = { limit: 240, windowMs: 60_000 };
 
-function sweep(now: number): void {
+/**
+ * How many of the oldest windows are shed at once when the map is full, so the
+ * work of making room is spread over many inserts instead of repeated on each.
+ */
+const EVICTION_BATCH = 500;
+
+/**
+ * Makes room for one more key.
+ *
+ * Does nothing until the map is full. Then expired windows go first, and if
+ * the map is still full the oldest-inserted ones are shed, a batch at a time, in
+ * Map order: no sort, so a flood of distinct keys costs a pass over the map once
+ * per batch rather than a sort per request. A key's window is re-inserted at the
+ * end when it restarts (`checkRateLimit`), so insertion order follows window
+ * start.
+ */
+function makeRoom(now: number): void {
+  if (windows.size < MAX_TRACKED_KEYS) return;
+
   for (const [key, window] of windows) {
     if (window.resetAt <= now) windows.delete(key);
   }
 
-  if (windows.size <= MAX_TRACKED_KEYS) return;
+  if (windows.size < MAX_TRACKED_KEYS) return;
 
-  // Still over budget after dropping expired windows: shed the oldest.
-  const excess = windows.size - MAX_TRACKED_KEYS;
-  const oldest = [...windows.entries()]
-    .sort((a, b) => a[1].resetAt - b[1].resetAt)
-    .slice(0, excess);
-  for (const [key] of oldest) windows.delete(key);
+  const target = MAX_TRACKED_KEYS - EVICTION_BATCH;
+  for (const key of windows.keys()) {
+    if (windows.size <= target) break;
+    windows.delete(key);
+  }
 }
 
 export function checkRateLimit(key: string, rule: RateLimitRule): RateLimitResult {
@@ -123,7 +142,10 @@ export function checkRateLimit(key: string, rule: RateLimitRule): RateLimitResul
   const existing = windows.get(key);
 
   if (!existing || existing.resetAt <= now) {
-    sweep(now);
+    makeRoom(now);
+    // Deleted first so a restarted window moves to the end of the insertion
+    // order instead of keeping the place its expired one had.
+    windows.delete(key);
     windows.set(key, { count: 1, resetAt: now + rule.windowMs });
     return { ok: true, retryAfterSeconds: 0, remaining: rule.limit - 1 };
   }
