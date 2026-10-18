@@ -266,6 +266,7 @@ afterEach(() => {
   resetUi();
   document.cookie = "cyclefit_user=; max-age=0";
   resetSyncEngine();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -838,17 +839,28 @@ describe("changing a set", () => {
     });
   });
 
-  it("takes the tick back with a tap on a recorded set that has not been edited", async () => {
-    await cache(snapshot());
-    renderLogger();
+  /** Past the moment a second tap is read as the first one bouncing. */
+  function afterTheDoubleTapGuard(): void {
+    const ticked = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(ticked + 1500);
+  }
 
-    const target = setIds[0]!;
+  async function tickAndSettle(target: string): Promise<void> {
     await userEvent.click(await screen.findByTestId(`complete-set-${target}`));
     await waitFor(() =>
       expect(
         screen.getByTestId(`set-row-${target}`).getAttribute("data-completed"),
       ).toBe("true"),
     );
+  }
+
+  it("takes the tick back with a tap on a recorded set that has not been edited", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[0]!;
+    await tickAndSettle(target);
+    afterTheDoubleTapGuard();
 
     await userEvent.click(screen.getByTestId(`complete-set-${target}`));
 
@@ -865,6 +877,105 @@ describe("changing a set", () => {
     );
   });
 
+  it("reads a rapid double tap on the check as one tick, not a tick and an untick", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[0]!;
+    // Two taps with nothing between them: the second can land after the first
+    // has been stored and the row has gone to its done state.
+    await userEvent.dblClick(await screen.findByTestId(`complete-set-${target}`));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${target}`).getAttribute("data-completed"),
+      ).toBe("true"),
+    );
+
+    // A third tap a moment later is still the same bounce.
+    await userEvent.click(screen.getByTestId(`complete-set-${target}`));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    const ops = await listAllOps(getOfflineDb(userId));
+    expect(ops.map((op) => op.kind)).toEqual(["complete_set"]);
+    expect(screen.getByTestId(`set-row-${target}`).getAttribute("data-completed")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("toast").textContent).not.toContain("unticked");
+  });
+
+  it("says a set was unticked and puts the tick back from the toast", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[0]!;
+    await tickAndSettle(target);
+    afterTheDoubleTapGuard();
+    await userEvent.click(screen.getByTestId(`complete-set-${target}`));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("toast").textContent).toContain("Set unticked"),
+    );
+    expect(screen.getByTestId("toast-action").textContent).toBe("Tick again");
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${target}`).getAttribute("data-completed"),
+      ).toBe("false"),
+    );
+
+    await userEvent.click(screen.getByTestId("toast-action"));
+
+    await waitFor(async () => {
+      const ops = await listAllOps(getOfflineDb(userId));
+      expect(ops.map((op) => op.kind)).toEqual([
+        "complete_set",
+        "edit_set",
+        "complete_set",
+      ]);
+      expect(ops[2]?.entityId).toBe(target);
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${target}`).getAttribute("data-completed"),
+      ).toBe("true"),
+    );
+  });
+
+  it("releases the check even when refreshing the queue view throws", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[0]!;
+    await screen.findByTestId(`set-row-${target}`);
+    const engine = getSyncEngine(userId);
+    if (!engine) throw new Error("no sync engine for the test user");
+    vi.spyOn(engine, "refreshState").mockRejectedValue(new Error("queue read failed"));
+
+    await userEvent.click(screen.getByTestId(`complete-set-${target}`));
+    await waitFor(async () => {
+      expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId(`complete-set-${target}`)).toHaveProperty(
+        "disabled",
+        false,
+      ),
+    );
+    expect(engine.refreshState).toHaveBeenCalled();
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${target}`).getAttribute("data-completed"),
+      ).toBe("true"),
+    );
+
+    // Still usable: the untick is not swallowed by a stuck busy flag.
+    afterTheDoubleTapGuard();
+    await userEvent.click(screen.getByTestId(`complete-set-${target}`));
+    await waitFor(async () => {
+      const ops = await listAllOps(getOfflineDb(userId));
+      expect(ops.map((op) => op.kind)).toEqual(["complete_set", "edit_set"]);
+    });
+  });
   it("adds a set beyond the ones the plan contained", async () => {
     await cache(snapshot());
     renderLogger();

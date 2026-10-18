@@ -103,6 +103,12 @@ export const FIELD_HEADINGS: Record<MeasuredField, (unit: EntryUnit) => string> 
 };
 
 /**
+ * How long after a set is ticked a second tap on it is ignored. A thumb on a
+ * phone lands twice well inside this; a lifter changing their mind does not.
+ */
+export const DOUBLE_TAP_GUARD_MS = 1000;
+
+/**
  * The measurements that get big −/+ buttons: a set's first two (its weight and
  * reps, or whatever stands in for them). Speed and incline are typed.
  */
@@ -390,9 +396,16 @@ export function SetRow({
     }
 
     // Re-read the queue before releasing the check, so the status shown next
-    // comes from what the engine actually holds.
-    await engine?.refreshState();
-    setBusy(false);
+    // comes from what the engine actually holds. Released whatever the read
+    // does: the change is already on disk, and a read that throws must not
+    // leave this row's check disabled.
+    try {
+      await engine?.refreshState();
+    } catch {
+      // The next queue read shows the change.
+    } finally {
+      setBusy(false);
+    }
     if (!accountStillCurrent(account)) return;
     onStored?.();
 
@@ -436,14 +449,48 @@ export function SetRow({
   }
 
   /**
+   * Puts a tick back that was just taken back, with what the line held when it
+   * was unticked (an untick keeps the measurements).
+   */
+  function tickAgain(recorded: SetEntry): void {
+    void write((database) =>
+      completeSet(database, {
+        sessionId,
+        setLogId: set.id,
+        entry: recorded,
+        unit,
+        variant,
+        bodyweightKg,
+      }),
+    );
+  }
+
+  /**
    * One tap, three meanings. On a line with nothing typed into it the tick asks
    * first, since a set recorded with nothing measured is rarely what the tap was
    * for; on a recorded line it takes the tick back.
+   *
+   * A tap on a line within a second of its tick is the first tap bouncing, not a
+   * change of mind: the check stays enabled once the set is recorded, so a
+   * double tap would otherwise file the tick and then its untick, and an unticked
+   * set counts as a miss when the next weights are set. A real untick says so,
+   * and offers the tick back.
    */
   function record(): void {
     if (checkState === "done") {
-      void write((database) =>
-        uncompleteSet(database, { sessionId, setLogId: set.id }),
+      if (set.completedAt !== null) {
+        const age = Date.now() - Date.parse(set.completedAt);
+        if (age >= 0 && age < DOUBLE_TAP_GUARD_MS) return;
+      }
+
+      const recorded = entry;
+      void write(
+        (database) => uncompleteSet(database, { sessionId, setLogId: set.id }),
+        () =>
+          toast("Set unticked", {
+            label: "Tick again",
+            run: () => tickAgain(recorded),
+          }),
       );
       return;
     }

@@ -485,7 +485,8 @@ The worker's listeners are appended after the caching routes in
 push to fall back on), `notificationclick` focuses an existing same-origin
 window and navigates it rather than opening a second one,
 `pushsubscriptionchange` re-subscribes with the old application server key and
-re-posts the result, and `message` schedules the rest notification. The worker
+re-posts the result, and `message` schedules the rest notification (one at a
+time: a new deadline replaces it, and `cancel-rest-notification` withdraws it). The worker
 imports nothing from the app graph, because it is a separate compilation unit.
 
 Automated coverage stops at the push service: the browser journey stubs

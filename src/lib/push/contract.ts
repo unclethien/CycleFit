@@ -228,3 +228,17 @@ export const restNotificationMessageSchema = z.object({
 });
 
 export type RestNotificationMessage = z.infer<typeof restNotificationMessageSchema>;
+
+/**
+ * Takes back the rest announcement the page asked for: the set that started the
+ * rest was unticked, or the rest was skipped, so the deadline is gone.
+ */
+export const CANCEL_REST_NOTIFICATION_MESSAGE = "cancel-rest-notification";
+
+export const cancelRestNotificationMessageSchema = z.object({
+  type: z.literal(CANCEL_REST_NOTIFICATION_MESSAGE),
+});
+
+export type CancelRestNotificationMessage = z.infer<
+  typeof cancelRestNotificationMessageSchema
+>;

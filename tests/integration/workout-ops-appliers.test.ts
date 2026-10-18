@@ -272,40 +272,49 @@ describe("start_session", () => {
     expect(sessions).toHaveLength(1);
   });
 
-  it("refuses a start dated later than the clock allows", async () => {
-    const outcome = await applyWorkoutOperation({
-      userId,
-      operation: buildStartSession({
-        plan,
-        dayOffset: 0,
-        startedAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-      }),
-    });
+  it.for([
+    ["an hour", 60 * 60 * 1000],
+    ["just over a quarter of an hour", 16 * 60 * 1000],
+    ["a few minutes", 5 * 60 * 1000],
+  ] as const)(
+    "starts a workout dated %s ahead, pulling the start back to now",
+    async ([, ahead]) => {
+      const before = Date.now();
+      const outcome = await applyWorkoutOperation({
+        userId,
+        operation: buildStartSession({
+          plan,
+          dayOffset: 0,
+          startedAt: new Date(before + ahead).toISOString(),
+        }),
+      });
+      const after = Date.now();
 
-    expect(outcome).toMatchObject({
-      status: "rejected",
-      reason: "conflict",
-      message: expect.stringMatching(/in the future/i),
-    });
-    expect(
-      await db
-        .select({ id: workoutSessions.id })
+      expect(outcome.status).toBe("applied");
+      const [session] = await db
+        .select({ startedAt: workoutSessions.startedAt })
         .from(workoutSessions)
-        .where(eq(workoutSessions.userId, userId)),
-    ).toHaveLength(0);
-  });
+        .where(eq(workoutSessions.userId, userId));
+      // Not refused, which would strand every set queued behind the start, and
+      // not trusted, which would rank the workout in the future.
+      expect(session?.startedAt.getTime()).toBeGreaterThanOrEqual(before);
+      expect(session?.startedAt.getTime()).toBeLessThanOrEqual(after);
+    },
+  );
 
-  it("allows a start a phone's slightly fast clock dated just ahead", async () => {
+  it("keeps a start dated in the past exactly as the phone stamped it", async () => {
+    const startedAt = "2026-08-25T17:00:00.000Z";
     const outcome = await applyWorkoutOperation({
       userId,
-      operation: buildStartSession({
-        plan,
-        dayOffset: 0,
-        startedAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
-      }),
+      operation: buildStartSession({ plan, dayOffset: 0, startedAt }),
     });
 
     expect(outcome.status).toBe("applied");
+    const [session] = await db
+      .select({ startedAt: workoutSessions.startedAt })
+      .from(workoutSessions)
+      .where(eq(workoutSessions.userId, userId));
+    expect(session?.startedAt.toISOString()).toBe(startedAt);
   });
 
   it("refuses a start that repeats a set number and side within one exercise", async () => {
@@ -880,6 +889,74 @@ describe("set operations", () => {
     // RIR and RPE are never conflated: the scale the user recorded is stored.
     expect(row?.effortScale).toBe("rir");
     expect(row?.entryUnit).toBe("lb");
+  });
+
+  it.for(["complete_set", "edit_set", "add_set"] as const)(
+    "pulls a %s time from a fast clock back to now",
+    async (kind) => {
+      const operation = await startToday();
+      const exerciseLogId = operation.payload.exerciseLogs[0]?.id;
+      const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
+      if (!exerciseLogId || !setLogId) throw new Error("fixture produced no set logs");
+
+      const before = Date.now();
+      const future = new Date(before + 60 * 60 * 1000).toISOString();
+      const addedId = uuidv7();
+      if (kind === "complete_set") {
+        await apply({
+          operationId: uuidv7(),
+          kind,
+          entityId: setLogId,
+          payload: { completedAt: future, reps: 8 },
+        });
+      } else if (kind === "edit_set") {
+        await apply({
+          operationId: uuidv7(),
+          kind,
+          entityId: setLogId,
+          payload: { completedAt: future, reps: 8 },
+        });
+      } else {
+        await apply({
+          operationId: uuidv7(),
+          kind,
+          entityId: addedId,
+          payload: {
+            exerciseLogId,
+            setNumber: 9,
+            completed: true,
+            completedAt: future,
+          },
+        });
+      }
+      const after = Date.now();
+
+      const [row] = await db
+        .select({ completedAt: setLogs.completedAt })
+        .from(setLogs)
+        .where(eq(setLogs.id, kind === "add_set" ? addedId : setLogId));
+      expect(row?.completedAt?.getTime()).toBeGreaterThanOrEqual(before);
+      expect(row?.completedAt?.getTime()).toBeLessThanOrEqual(after);
+    },
+  );
+
+  it("keeps a tick time in the past exactly as the phone stamped it", async () => {
+    const operation = await startToday();
+    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    if (!setLogId) throw new Error("fixture produced no set logs");
+
+    await apply({
+      operationId: uuidv7(),
+      kind: "complete_set",
+      entityId: setLogId,
+      payload: { completedAt: "2026-08-25T17:12:00Z", reps: 8 },
+    });
+
+    const [row] = await db
+      .select({ completedAt: setLogs.completedAt })
+      .from(setLogs)
+      .where(eq(setLogs.id, setLogId));
+    expect(row?.completedAt?.toISOString()).toBe("2026-08-25T17:12:00.000Z");
   });
 
   it("leaves a set completed when edit_set corrects it", async () => {

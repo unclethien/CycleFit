@@ -45,13 +45,18 @@ import { isRecoverablePlannedStart, WorkoutRecovery } from "./workout-recovery";
 
 function describe(op: PendingOp): string {
   // Said as what it means for the person, not as the server's refusal.
-  if (isStartBlockedByOpenSession(op)) return "A workout is open on another device";
+  if (isStartBlockedByOpenSession(op)) return "Another workout is already open";
   return `${op.kind.replace(/_/g, " ")}${op.lastError ? ` — ${op.lastError}` : ""}`;
 }
 
-/** The sets this phone logged for a workout, which discarding it takes with it. */
-function loggedSetCount(ops: readonly PendingOp[]): number {
-  return ops.filter((op) => op.kind === "complete_set").length;
+/**
+ * Everything queued behind a workout's start, which discarding the workout takes
+ * with it: ticked sets, typed corrections, added sets and a queued finish alike.
+ * Counted by operation, not by the sets that read as done now, since a set
+ * unticked since is still a change this phone holds the only copy of.
+ */
+function changesBehindStart(ops: readonly PendingOp[]): PendingOp[] {
+  return ops.filter((op) => op.kind !== "start_session");
 }
 
 /**
@@ -270,17 +275,19 @@ function FailedOperationsSheet({
 
   /**
    * A start refused because a workout is already open. Both ways out end this
-   * phone's copy of the workout, together with every set logged behind its
+   * phone's copy of the workout, together with every change queued behind its
    * start, because none of them can land on a session the server never made;
-   * they differ in what the person is taken to. The sets are shown first and the
-   * discard names how many there are, since this device holds the only copy.
+   * they differ in what the person is taken to. The changes are shown first and
+   * the discard names how many there are, since this device holds the only copy.
+   * The way that keeps the workout is not a button here: finishing or
+   * abandoning the other workout, then "Try again", lands this one whole.
    */
   async function resolveOpenElsewhere(
     op: PendingOp,
     openTheOther: boolean,
   ): Promise<void> {
     // Read at the tap, not trusted from the list loaded on open: a discard that
-    // missed the sets behind this start would skip the question about them.
+    // missed the changes behind this start would skip the question about them.
     let queued: PendingOp[];
     try {
       if (db === null) throw new Error("no offline store");
@@ -289,7 +296,7 @@ function FailedOperationsSheet({
       setError("This device could not read the queue. Nothing was discarded.");
       return;
     }
-    const sets = loggedSetCount(queued);
+    const behind = changesBehindStart(queued);
     const go = (): void =>
       void run(async (store) => {
         await discardQueueGroup(store, op.queueGroup);
@@ -298,21 +305,22 @@ function FailedOperationsSheet({
           : null;
         toast(
           openTheOther && snapshot?.activeSession
-            ? "Opened the workout from your other device."
+            ? "Opened the other workout."
             : openTheOther
               ? "Discarded. Your open workout shows once this phone is online."
               : "Discarded this workout.",
         );
       });
 
-    if (sets === 0) {
+    if (behind.length === 0) {
       go();
       return;
     }
 
+    const finishQueued = behind.some((op) => op.kind === "finish_session");
     openConfirm({
       title: "Discard this workout?",
-      body: `${sets === 1 ? "One set" : `${String(sets)} sets`} logged on this phone for it will be discarded. The server never received them, so no other device can bring them back.`,
+      body: `${behind.length === 1 ? "One change" : `${String(behind.length)} changes`} made on this phone for it will be discarded${finishQueued ? ", including its finish" : ""}. The server never received them, so no other device can bring them back.`,
       confirmLabel: "Discard it",
       cancelLabel: "Keep it for now",
       danger: true,
@@ -361,10 +369,11 @@ function FailedOperationsSheet({
             {isStartBlockedByOpenSession(op) ? (
               <div className="grid gap-2" data-testid={`open-elsewhere-${op.opId}`}>
                 <p className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted">
-                  A workout is already open on another device, so this one could not
-                  start. Open that workout to carry on there, or discard this one. The
-                  sets logged here are waiting behind this start and cannot be saved
-                  while it is refused.
+                  Another workout is already open for you, on another device or one this
+                  phone has not finished with, so this one could not start. The sets
+                  logged here are waiting behind this start and cannot be saved while it
+                  is refused. Finish or abandon the other workout, then Try again to
+                  keep this one. Or discard this one for good.
                 </p>
                 <details>
                   <summary className="nx-failed-summary">
@@ -391,7 +400,7 @@ function FailedOperationsSheet({
                   data-testid={`open-other-${op.opId}`}
                   onClick={() => void resolveOpenElsewhere(op, true)}
                 >
-                  Open the other workout
+                  Discard this one and open the other
                 </Button>
                 <Button
                   size="sm"

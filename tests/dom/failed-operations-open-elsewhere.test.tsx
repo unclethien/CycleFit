@@ -20,9 +20,15 @@ import { enqueueOperation, listAllOps, markFailed } from "@/lib/offline/queue";
 import {
   SESSION_ALREADY_ACTIVE_CODE,
   type StartSessionOperation,
+  type WorkoutOperation,
 } from "@/lib/workouts/operations";
 
-import { completeSet, startSession } from "../fixtures/offline-operations";
+import {
+  completeSet,
+  editSet,
+  finishSession,
+  startSession,
+} from "../fixtures/offline-operations";
 
 /**
  * A start the server refused because a workout is already open elsewhere.
@@ -50,7 +56,11 @@ vi.mock("@/features/offline/sync-engine-provider", () => ({
 let db: OfflineDb;
 let start: StartSessionOperation;
 
-async function queueSession(setsBehind: "all" | "none", code: string | undefined) {
+async function queueSession(
+  setsBehind: "all" | "none",
+  code: string | undefined,
+  extra: (sessionId: string) => WorkoutOperation[] = () => [],
+) {
   start = startSession() as StartSessionOperation;
   const queued = await enqueueOperation(db, {
     operation: start,
@@ -65,6 +75,9 @@ async function queueSession(setsBehind: "all" | "none", code: string | undefined
         });
       }
     }
+  }
+  for (const operation of extra(start.entityId)) {
+    await enqueueOperation(db, { operation, queueGroup: start.entityId });
   }
   await markFailed(db, queued.seq, {
     error: "A workout session is already active.",
@@ -100,14 +113,14 @@ afterEach(async () => {
   await db.delete();
 });
 
-describe("a start refused because a workout is open on another device", () => {
+describe("a start refused because another workout is already open", () => {
   it("says what happened and offers the two ways out for the whole workout", async () => {
     const queued = await queueSession("all", SESSION_ALREADY_ACTIVE_CODE);
 
     const sheet = await openSheet();
 
     expect(screen.getByTestId("failed-operations").textContent).toContain(
-      "A workout is open on another device",
+      "Another workout is already open",
     );
     expect(within(sheet).getByTestId(`open-elsewhere-${queued.opId}`)).toBeDefined();
     expect(within(sheet).getByTestId(`open-other-${queued.opId}`)).toBeDefined();
@@ -116,6 +129,23 @@ describe("a start refused because a workout is open on another device", () => {
     expect(
       within(sheet).queryByRole("button", { name: "Discard this change" }),
     ).toBeNull();
+  });
+
+  it("names the discard plainly and says how to keep the workout instead", async () => {
+    const queued = await queueSession("all", SESSION_ALREADY_ACTIVE_CODE);
+
+    const sheet = await openSheet();
+
+    expect(within(sheet).getByTestId(`open-other-${queued.opId}`).textContent).toBe(
+      "Discard this one and open the other",
+    );
+    const explanation = within(sheet).getByTestId(`open-elsewhere-${queued.opId}`);
+    const text = explanation.textContent?.replace(/\s+/g, " ") ?? "";
+    expect(text).toContain(
+      "Finish or abandon the other workout, then Try again to keep this one.",
+    );
+    expect(text).not.toContain("on another device. Open that workout");
+    expect(within(sheet).getByTestId("retry-failed")).toBeDefined();
   });
 
   it("lists everything the phone would discard, sets included", async () => {
@@ -137,7 +167,7 @@ describe("a start refused because a workout is open on another device", () => {
     fireEvent.click(within(sheet).getByTestId(`discard-workout-${queued.opId}`));
 
     const confirm = await screen.findByTestId(`open-elsewhere-confirm-${queued.opId}`);
-    expect(confirm.textContent).toMatch(/sets? logged on this phone/);
+    expect(confirm.textContent).toMatch(/changes? made on this phone/);
     fireEvent.click(
       within(confirm).getByTestId(`open-elsewhere-confirm-${queued.opId}-cancel`),
     );
@@ -146,6 +176,44 @@ describe("a start refused because a workout is open on another device", () => {
       expect(screen.queryByTestId(`open-elsewhere-confirm-${queued.opId}`)).toBeNull(),
     );
     expect(await listAllOps(db)).toHaveLength(before);
+  });
+
+  it("asks about a queued finish and typed edits even when no set is ticked", async () => {
+    // Nothing here is a `complete_set`, so a count of ticks alone would call the
+    // workout empty and discard it without a word.
+    const queued = await queueSession("none", SESSION_ALREADY_ACTIVE_CODE, (id) => [
+      editSet(),
+      finishSession({ sessionId: id }),
+    ]);
+    const before = (await listAllOps(db)).length;
+    const sheet = await openSheet();
+
+    fireEvent.click(within(sheet).getByTestId(`discard-workout-${queued.opId}`));
+
+    const confirm = await screen.findByTestId(`open-elsewhere-confirm-${queued.opId}`);
+    expect(confirm.textContent).toContain("2 changes made on this phone");
+    expect(confirm.textContent).toContain("including its finish");
+    expect(await listAllOps(db)).toHaveLength(before);
+  });
+
+  it("counts a set that was ticked and unticked, which still holds a change", async () => {
+    const setLogId = crypto.randomUUID();
+    const queued = await queueSession("none", SESSION_ALREADY_ACTIVE_CODE, () => [
+      completeSet({ setLogId }),
+      {
+        operationId: crypto.randomUUID(),
+        kind: "edit_set",
+        entityId: setLogId,
+        payload: { completed: false },
+      },
+    ]);
+    const sheet = await openSheet();
+
+    fireEvent.click(within(sheet).getByTestId(`discard-workout-${queued.opId}`));
+
+    const confirm = await screen.findByTestId(`open-elsewhere-confirm-${queued.opId}`);
+    expect(confirm.textContent).toContain("2 changes made on this phone");
+    expect(confirm.textContent).not.toContain("including its finish");
   });
 
   it("discards the start and every set behind it once confirmed", async () => {
@@ -175,7 +243,7 @@ describe("a start refused because a workout is open on another device", () => {
     await waitFor(() => expect(sync.engine.refreshSnapshot).toHaveBeenCalledTimes(1));
     await waitFor(() =>
       expect(screen.getByTestId("toast").textContent).toContain(
-        "Opened the workout from your other device.",
+        "Opened the other workout.",
       ),
     );
   });

@@ -9,6 +9,7 @@ import {
   pushServiceEndpoint,
   pushPayloadSchema,
   pushSubscriptionSchema,
+  cancelRestNotificationMessageSchema,
   restNotificationMessageSchema,
 } from "@/lib/push/contract";
 
@@ -252,6 +253,21 @@ describe("rest notification message", () => {
         type: "something-else",
         at: 1_800_000_000_000,
         title: "Rest is over",
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("cancel rest notification message", () => {
+  it("is the cancel type and nothing else", () => {
+    expect(
+      cancelRestNotificationMessageSchema.safeParse({
+        type: "cancel-rest-notification",
+      }).success,
+    ).toBe(true);
+    expect(
+      cancelRestNotificationMessageSchema.safeParse({
+        type: "schedule-rest-notification",
       }).success,
     ).toBe(false);
   });

@@ -13,6 +13,12 @@
  * - Vibration is absent on iOS and in most desktop browsers, so it is attempted
  *   and never relied on.
  *
+ * iOS also lets the ringer switch silence Web Audio, which no page can detect,
+ * so a phone on silent hears nothing (and iOS has no vibration); the setting
+ * says so. WebKit parks the context as `interrupted` after a lock, a call or an
+ * app switch, not only as `suspended`, so any state but running is resumed:
+ * when the page comes back to the front, and again at the moment a cue is due.
+ *
  * Whether it plays is a choice kept on this device (localStorage), not in the
  * profile: a speaker and a vibration motor belong to a phone, and the same
  * person may want it on one and off on another. Absent reads as on.
@@ -73,8 +79,29 @@ function audioContextClass(): typeof AudioContext | null {
 }
 
 /**
+ * Asks the browser to run a context it parked. Every state but `running` (and a
+ * `closed` context, which cannot be revived) is worth the ask: WebKit's
+ * `interrupted` is as recoverable as `suspended`.
+ */
+function resumeContext(audio: AudioContext): Promise<void> {
+  if (audio.state === "running" || audio.state === "closed") return Promise.resolve();
+  return audio.resume().catch(() => {});
+}
+
+let watchingVisibility = false;
+
+/** Tries again whenever the page returns to the front, without waiting for a tap. */
+function resumeOnReturn(): void {
+  if (watchingVisibility || typeof document === "undefined") return;
+  watchingVisibility = true;
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && context !== null) void resumeContext(context);
+  });
+}
+
+/**
  * Readies the audio context from a user's tap. Safe to call on every tick: it
- * makes the context once and only resumes one the browser suspended.
+ * makes the context once and resumes one the browser parked.
  */
 export function unlockRestCue(): void {
   if (!restCueEnabled()) return;
@@ -84,8 +111,9 @@ export function unlockRestCue(): void {
       const Context = audioContextClass();
       if (Context === null) return;
       context = new Context();
+      resumeOnReturn();
     }
-    if (context.state === "suspended") void context.resume().catch(() => {});
+    void resumeContext(context);
   } catch {
     // No audio on this device; the buzz and the notification still speak.
   }
@@ -106,7 +134,17 @@ function note(audio: AudioContext, frequency: number, startsAt: number): void {
   oscillator.stop(startsAt + 0.25);
 }
 
-/** Plays the cue if the lifter has it on; never throws. */
+function sound(audio: AudioContext): void {
+  const now = audio.currentTime;
+  note(audio, 880, now);
+  note(audio, 1175, now + 0.26);
+}
+
+/**
+ * Plays the cue if the lifter has it on; never throws. A context found parked
+ * is resumed first and the notes follow once the browser lets it run, so a lock
+ * or an app switch between two sets does not cost the rest its sound.
+ */
 export function playRestCue(): void {
   if (!restCueEnabled()) return;
 
@@ -116,11 +154,23 @@ export function playRestCue(): void {
     // Not supported or refused; the sound is the other half.
   }
 
+  const audio = context;
+  if (audio === null) return;
+
   try {
-    if (context === null || context.state !== "running") return;
-    const now = context.currentTime;
-    note(context, 880, now);
-    note(context, 1175, now + 0.26);
+    if (audio.state === "running") {
+      sound(audio);
+      return;
+    }
+    if (audio.state === "closed") return;
+
+    void resumeContext(audio).then(() => {
+      try {
+        if (audio.state === "running") sound(audio);
+      } catch {
+        // A context the browser has since closed; nothing to play on.
+      }
+    });
   } catch {
     // A context the browser has since closed; nothing to play on.
   }

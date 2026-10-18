@@ -257,6 +257,8 @@ test.describe("carrying the weight to the next set", () => {
         // A mistaken tick is taken back with a second tap on the same box: the
         // set stops counting but keeps the numbers typed into it.
         const first = rows.first();
+        // Past the second in which a tap on a ticked box is read as a bounce.
+        await page.waitForTimeout(1_100);
         await first.getByTestId(/^complete-set-/).click();
         await expect(first.getByTestId(/^complete-set-/)).toHaveText("Complete", {
           timeout: 20_000,

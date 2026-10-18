@@ -27,7 +27,7 @@ export function RestCueRow() {
     <Row
       icon="timer"
       title="Rest-over sound and buzz"
-      subtitle="Plays when a rest ends while the app is open. This device only."
+      subtitle="Plays when a rest ends while the app is open. This device only. An iPhone's silent switch mutes the sound, and iPhones do not buzz."
     >
       <Switch
         checked={enabled}

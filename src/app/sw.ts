@@ -663,6 +663,19 @@ self.addEventListener("pushsubscriptionchange", (event) => {
  */
 const MAX_REST_NOTIFICATION_DELAY_MS = 60 * 60 * 1000;
 
+/**
+ * The one announcement waiting to fire. A new deadline replaces it (a restart or
+ * a ±15 s change moves the end of the rest, and the old time is no longer true),
+ * and the page can withdraw it when the set that began the rest is unticked.
+ */
+let pendingRestTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearPendingRest(): void {
+  if (pendingRestTimer === null) return;
+  clearTimeout(pendingRestTimer);
+  pendingRestTimer = null;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Shell probe (PWA.md §2)                                                    */
 /* -------------------------------------------------------------------------- */
@@ -765,6 +778,10 @@ self.addEventListener("message", (event) => {
   }
 
   const message = data as { type?: unknown; at?: unknown; title?: unknown };
+  if (message.type === "cancel-rest-notification") {
+    clearPendingRest();
+    return;
+  }
   if (message.type !== "schedule-rest-notification") return;
   if (typeof message.at !== "number" || typeof message.title !== "string") return;
 
@@ -775,7 +792,9 @@ self.addEventListener("message", (event) => {
 
   const title = message.title;
 
-  setTimeout(() => {
+  clearPendingRest();
+  pendingRestTimer = setTimeout(() => {
+    pendingRestTimer = null;
     void (async () => {
       const clients = await self.clients.matchAll({
         type: "window",

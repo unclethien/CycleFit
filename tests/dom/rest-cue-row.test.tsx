@@ -24,6 +24,12 @@ afterEach(() => {
 });
 
 describe("the rest-over sound setting", () => {
+  it("says the silent switch mutes it on an iPhone", () => {
+    render(<RestCueRow />);
+
+    expect(document.body.textContent).toMatch(/silent switch mutes the sound/i);
+  });
+
   it("reads as on for a device that was never asked", async () => {
     render(<RestCueRow />);
 

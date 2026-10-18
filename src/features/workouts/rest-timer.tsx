@@ -5,7 +5,11 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
 
-import { scheduleRestNotification, topicRemembered } from "@/lib/push/client";
+import {
+  cancelRestNotification,
+  scheduleRestNotification,
+  topicRemembered,
+} from "@/lib/push/client";
 import { playRestCue } from "@/lib/workouts/rest-cue";
 import {
   formatRest,
@@ -117,9 +121,18 @@ export function useRestTimer({
    * that the rest is over (docs/PWA.md "Web Push"). The preference is read
    * from this device's mirror, because the logger answers with no network;
    * the worker stays quiet if a window is visible at the deadline.
+   *
+   * With no deadline (the set was unticked, the rest skipped or long over) the
+   * announcement is withdrawn, so a locked phone is not told a rest is over for
+   * a set that is no longer done. The worker keeps its timer across page loads,
+   * so this is said on every mount without a rest, not only on a change.
    */
   useEffect(() => {
-    if (deadlineMs === null || !topicRemembered("rest_complete")) return;
+    if (deadlineMs === null) {
+      cancelRestNotification();
+      return;
+    }
+    if (!topicRemembered("rest_complete")) return;
     scheduleRestNotification(deadlineMs, "Rest is over");
   }, [deadlineMs]);
 
