@@ -94,6 +94,34 @@ describe("<RecordsTimeline />", () => {
     expect(screen.getByTestId("record-value-long").textContent).toBe("1:35");
   });
 
+  it("renders least assistance as a minus load times reps, in the reader's unit", () => {
+    // 36.29 kg of help is 80 lb. Less help is the lift getting heavier, so the
+    // sign is a minus; the set's own (negative) load is not repeated beside it.
+    const entry = record({
+      id: "assist",
+      category: "least_assistance",
+      value: 36.29,
+      secondaryValue: 10,
+      unit: "kg-assist",
+      exerciseName: "Superband Assisted Bar Chin Up",
+      setSummary: { loadKg: -36.29, reps: 10, durationSeconds: null, distanceM: null },
+    });
+
+    const { unmount } = render(<RecordsTimeline records={[entry]} unit="lb" />);
+
+    expect(screen.getByTestId("record-value-assist").textContent).toBe(
+      "\u221280 lb × 10",
+    );
+    expect(line(entry)).toContain("Least assistance");
+    expect(line(entry)).not.toContain("-80");
+    unmount();
+
+    render(<RecordsTimeline records={[entry]} unit="kg" />);
+    expect(screen.getByTestId("record-value-assist").textContent).toBe(
+      "\u221236.3 kg × 10",
+    );
+  });
+
   it("reads a distance in kilometres once it passes one, and a pace per km", () => {
     const distance = record({
       id: "far",

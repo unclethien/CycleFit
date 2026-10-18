@@ -74,6 +74,9 @@ type SetSpec = {
   completed?: boolean;
   isWarmup?: boolean;
   loadKg?: string | null;
+  addedLoadKg?: string | null;
+  assistedLoadKg?: string | null;
+  bodyweightKg?: string | null;
   reps?: number | null;
   durationSeconds?: number | null;
 };
@@ -121,6 +124,9 @@ async function logSession(input: {
       completed: spec.completed ?? true,
       isWarmup: spec.isWarmup ?? false,
       loadKg: spec.loadKg ?? null,
+      addedLoadKg: spec.addedLoadKg ?? null,
+      assistedLoadKg: spec.assistedLoadKg ?? null,
+      bodyweightKg: spec.bodyweightKg ?? null,
       reps: spec.reps ?? null,
       durationSeconds: spec.durationSeconds ?? null,
       completedAt: input.startedAt,
@@ -173,6 +179,30 @@ describe("readHeatmap", () => {
     expect(days[0]?.sets).toBe(2);
     expect(days[0]?.sessions).toBe(1);
     expect(days[0]?.volumeKg).toBe(600);
+  });
+
+  it("counts external load only: bodyweight and assisted reps add nothing", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(2),
+      sets: [
+        // A barbell set.
+        { loadKg: "100.00", reps: 5 },
+        // A plain pull-up, with a bodyweight snapshot that must not be weighed.
+        { bodyweightKg: "80.00", reps: 10 },
+        // A weighted pull-up adds only its plate.
+        { bodyweightKg: "80.00", addedLoadKg: "10.00", reps: 5 },
+        // A band chin-up: assistance is neither load nor subtracted.
+        { bodyweightKg: "80.00", assistedLoadKg: "45.36", reps: 10 },
+      ],
+    });
+
+    const days = await readHeatmap(userId, dayAgo(30));
+
+    expect(days).toHaveLength(1);
+    expect(days[0]?.sets).toBe(4);
+    expect(days[0]?.volumeKg).toBe(500 + 0 + 50 + 0);
   });
 
   it("adds up two sessions that fall on the same day", async () => {
@@ -681,6 +711,26 @@ describe("readWeeklyVolume", () => {
     expect(await readWeeklyVolume(userId, dayAgo(21))).toEqual([
       { weekStart: THIS_WEEK, region: "chest", volumeKg: 0, sets: 2 },
     ]);
+  });
+
+  it("agrees with the heatmap on a mixed fixture of loaded, bodyweight, weighted and assisted work", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(1),
+      sets: [
+        { loadKg: "100.00", reps: 5 },
+        { bodyweightKg: "80.00", reps: 10 },
+        { bodyweightKg: "80.00", addedLoadKg: "10.00", reps: 5 },
+        { bodyweightKg: "80.00", assistedLoadKg: "45.36", reps: 10 },
+      ],
+    });
+
+    expect(await readWeeklyVolume(userId, dayAgo(21))).toEqual([
+      { weekStart: THIS_WEEK, region: "chest", volumeKg: 550, sets: 4 },
+    ]);
+    const days = await readHeatmap(userId, dayAgo(21));
+    expect(days.reduce((sum, day) => sum + day.volumeKg, 0)).toBe(550);
   });
 
   it("adds up the exercises of a week without counting one twice", async () => {

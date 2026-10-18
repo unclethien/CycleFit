@@ -142,6 +142,71 @@ describe("candidates from bodyweight work", () => {
   });
 });
 
+describe("candidates from assisted work", () => {
+  // 45.36 kg of help for 10 reps, then 36.29 kg (80 lb) for 8, then 36.29 kg
+  // again for 10, then a lighter-help single that is not a rep of work.
+  const sets = [
+    set({ setLogId: "set-1", assistedLoadKg: "45.36", reps: 10 }),
+    set({ setLogId: "set-2", assistedLoadKg: "36.29", reps: 8 }),
+    set({ setLogId: "set-3", assistedLoadKg: "36.29", reps: 10 }),
+    set({ setLogId: "set-4", assistedLoadKg: "27.22", reps: null }),
+  ];
+
+  const candidates = recordCandidates("strength", sets);
+
+  it("offers least assistance and no load-based category", () => {
+    expect(candidates.map((entry) => entry.category)).toEqual(["least_assistance"]);
+  });
+
+  it("takes the lowest assistance, and on a tie the most reps", () => {
+    expect(pick(candidates, "least_assistance")).toMatchObject({
+      value: 36.29,
+      secondaryValue: 10,
+      setLogId: "set-3",
+    });
+  });
+
+  it("keeps the earlier set when assistance and reps are both equal", () => {
+    const tied = recordCandidates("bodyweight", [
+      set({ setLogId: "set-1", assistedLoadKg: "36.29", reps: 10 }),
+      set({ setLogId: "set-2", assistedLoadKg: "36.29", reps: 10 }),
+    ]);
+    expect(pick(tied, "least_assistance")?.setLogId).toBe("set-1");
+  });
+
+  it("ignores warm-ups and unticked sets", () => {
+    expect(
+      recordCandidates("strength", [
+        set({ assistedLoadKg: "20.00", reps: 10, isWarmup: true }),
+        set({ assistedLoadKg: "20.00", reps: 10, completed: false }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("offers nothing when external load was also on the set", () => {
+    // Net of the help this is still a load, so it is a load record and not a
+    // least-assistance one.
+    const loaded = recordCandidates("strength", [
+      set({ loadKg: "100.00", assistedLoadKg: "20.00", reps: 5 }),
+      set({ addedLoadKg: "10.00", assistedLoadKg: "20.00", reps: 5 }),
+    ]);
+    expect(pick(loaded, "least_assistance")).toBeUndefined();
+  });
+
+  it("never offers a load record or an estimate for an assisted set", () => {
+    const only = recordCandidates("strength", [
+      set({ assistedLoadKg: "45.36", reps: 10 }),
+    ]);
+    expect(pick(only, "highest_load")).toBeUndefined();
+    expect(pick(only, "highest_e1rm")).toBeUndefined();
+    expect(pick(only, "most_reps_at_load")).toBeUndefined();
+  });
+
+  it("is not read from a plain bodyweight set", () => {
+    expect(recordCandidates("bodyweight", [set({ reps: 12 })])).toEqual([]);
+  });
+});
+
 describe("candidates from a held position", () => {
   it("takes the longest hold and offers no loaded category", () => {
     const candidates = recordCandidates("isometric", [
@@ -250,6 +315,16 @@ describe("beating a stored record", () => {
     expect(beats(stored, candidate("fastest_pace", 280))).toBe(true);
     expect(beats(stored, candidate("fastest_pace", 300))).toBe(false);
     expect(beats(stored, candidate("fastest_pace", 320))).toBe(false);
+  });
+
+  it("reads less assistance as better, then more reps at the same assistance", () => {
+    const stored = { value: 36.29, secondaryValue: 8 };
+
+    expect(beats(stored, candidate("least_assistance", 31.75, 3))).toBe(true);
+    expect(beats(stored, candidate("least_assistance", 36.29, 9))).toBe(true);
+    expect(beats(stored, candidate("least_assistance", 36.29, 8))).toBe(false);
+    expect(beats(stored, candidate("least_assistance", 36.29, 5))).toBe(false);
+    expect(beats(stored, candidate("least_assistance", 45.36, 20))).toBe(false);
   });
 
   it("weighs load before reps for the rep record", () => {

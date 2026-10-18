@@ -607,7 +607,20 @@ assistance typed as the load, so the load moved to assisted_load_kg, and the
 estimated 1RMs of those sets and the person's `highest_load`, `highest_e1rm`
 and `most_reps_at_load` records for the exercise were deleted
 (`scripts/audit-assisted-sets.sql` lists them beforehand). The same migration
-added `least_assistance` to `personal_record_category`; nothing writes it yet.
+added `least_assistance` to `personal_record_category`; it could not write one,
+because the migrator runs in one transaction and an enum value cannot be used in
+the transaction that added it, so `scripts/repair-assisted-records.sql` writes
+them afterwards (see **personal_records**).
+
+**Volume** is Σ (coalesce(load_kg, 0) + coalesce(added_load_kg, 0)) ×
+coalesce(reps, 0) over completed, non-warm-up sets: the external load only,
+defined once as `setVolumeKg` in `src/server/stats/repository.ts` and applied by
+the Overview tile (`readHeatmap`) and the weekly body-region bars
+(`readWeeklyVolume`), and by `volumeKg` in `src/lib/workouts/workout-summary.ts`
+for the post-workout summary. Bodyweight is not folded in and assistance is not
+subtracted, so a plain bodyweight set and an assisted set add 0, and a weighted
+pull-up adds only its plate. A hold or a run has no reps and adds 0. Planner,
+coach and review "volume" are set counts and are unrelated.
 
 **daily_checkins** — id, user_id FK, date date, energy int, soreness int,
 sleep_quality int nullable, notes text, unique(user_id, date).
@@ -650,8 +663,9 @@ tables that did ship.
 
 **personal_records** — id, user_id FK, exercise_id FK, category
 enum(`highest_load`,`highest_e1rm`,`most_reps_at_load`,`longest_duration`,
-`longest_distance`,`fastest_pace`), value numeric(8,2), secondary_value
-numeric(8,2) nullable (e.g. load for most-reps-at-load), set_log_id FK,
+`longest_distance`,`fastest_pace`,`least_assistance`), value numeric(8,2),
+secondary_value numeric(8,2) nullable (the load for most-reps-at-load, the reps
+for least-assistance), set_log_id FK,
 achieved_at, created_at. A row is the current best rather than an append-only
 log, and the unique key on (user_id, exercise_id, category) is what makes
 "beaten" an in-place update instead of a read-then-insert two finishing
@@ -664,6 +678,20 @@ first takes that person's transaction-scoped advisory lock (key pair `8471025`
 and `hashtext(user_id)`), so two of them never lock record rows in opposite
 orders (WORKOUT_IMPORT.md "Lock order"). A discarded import's records are
 refilled from what remains rather than left empty.
+
+`least_assistance` is the record of an assisted lift and is set-driven, not
+flag-driven: its candidate is a completed working set with assisted_load_kg > 0,
+no external load (load + added load is zero) and at least one rep, in a
+strength or bodyweight modality. value is the assistance in kilograms and
+secondary_value the reps done at it. Less assistance wins; at equal assistance
+more reps wins; a tie keeps the earlier set (`beats` in
+`src/domain/records/prs.ts`, the way `fastest_pace` is lower-is-better). Such a
+set has an external load at or below zero, so it sets no `highest_load`,
+`highest_e1rm` or `most_reps_at_load` record and has no `estimated_1rms` row.
+The screens write it as a minus load times reps, for example "−80 lb × 10".
+`scripts/repair-assisted-records.sql` is the one-off that writes it for sets
+logged before the category existed, with the rule above and the values the
+finish would store; it is idempotent (an existing record is never touched).
 
 **estimated_1rms** — id, user_id FK, exercise_id FK, set_log_id FK, formula
 enum(`epley`,`brzycki`), value_kg numeric(6,2), calculated_at. Only for

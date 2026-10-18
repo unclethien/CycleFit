@@ -16,7 +16,7 @@ import type { RecordCategory } from "@/domain/records/prs";
  */
 
 /** What the number on a record row is measured in, as stored. */
-export type RecordUnit = "kg" | "reps" | "s" | "m" | "s/km";
+export type RecordUnit = "kg" | "reps" | "s" | "m" | "s/km" | "kg-assist";
 
 export const RECORD_UNITS: Record<RecordCategory, RecordUnit> = {
   highest_load: "kg",
@@ -25,6 +25,7 @@ export const RECORD_UNITS: Record<RecordCategory, RecordUnit> = {
   longest_duration: "s",
   longest_distance: "m",
   fastest_pace: "s/km",
+  least_assistance: "kg-assist",
 };
 
 /**
@@ -42,6 +43,7 @@ export const RECORD_LABELS: Record<RecordCategory, string> = {
   longest_duration: "Longest hold",
   longest_distance: "Furthest distance",
   fastest_pace: "Fastest pace",
+  least_assistance: "Least assistance",
 };
 
 /**
@@ -64,7 +66,10 @@ export type RecordEntry = {
   category: RecordCategory;
   /** In `unit`. Compare against nothing else — categories are incomparable. */
   value: number;
-  /** The qualifier a category needs; only `most_reps_at_load` has one. */
+  /**
+   * The qualifier a category needs: the load of `most_reps_at_load`, the reps
+   * of `least_assistance`.
+   */
   secondaryValue: number | null;
   unit: RecordUnit;
   /** ISO instant the set was performed. */

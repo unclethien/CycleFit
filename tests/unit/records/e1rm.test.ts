@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  assistanceOnlyKg,
   estimateSetE1rm,
   externalLoadKg,
   isWorkingSet,
@@ -88,6 +89,25 @@ describe("external load on a set", () => {
     for (const row of rows) {
       expect(externalLoadKg(row)).toBe(loggedWeightKg(asHistoryRow(row)));
     }
+  });
+});
+
+describe("assistance with no external load", () => {
+  it("is the assistance of a set done with help and nothing on the bar or belt", () => {
+    expect(assistanceOnlyKg(set({ assistedLoadKg: "45.36" }))).toBe(45.36);
+    expect(assistanceOnlyKg(set({ loadKg: "0.00", assistedLoadKg: "20.00" }))).toBe(20);
+  });
+
+  it("is null without assistance or with a load beside it", () => {
+    expect(assistanceOnlyKg(set())).toBeNull();
+    expect(assistanceOnlyKg(set({ assistedLoadKg: "0.00" }))).toBeNull();
+    expect(assistanceOnlyKg(set({ addedLoadKg: "10.00" }))).toBeNull();
+    expect(
+      assistanceOnlyKg(set({ loadKg: "60.00", assistedLoadKg: "20.00" })),
+    ).toBeNull();
+    expect(
+      assistanceOnlyKg(set({ addedLoadKg: "5.00", assistedLoadKg: "20.00" })),
+    ).toBeNull();
   });
 });
 

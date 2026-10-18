@@ -5,6 +5,7 @@ import type { SessionMode } from "../progression/policies.ts";
 // erased before Node ever looks for the module.
 import type { ExerciseModality } from "../progression/from-cyclefit.ts";
 import {
+  assistanceOnlyKg,
   estimateSetE1rm,
   externalLoadKg,
   isWorkingSet,
@@ -29,7 +30,7 @@ import {
  */
 
 /**
- * The six categories, in `personal_record_category` order.
+ * The seven categories, in `personal_record_category` order.
  *
  * Spelled out rather than imported from the schema, because this module is pure
  * and must not pull Drizzle in behind it; a unit test pins the tuple against
@@ -42,6 +43,7 @@ export const RECORD_CATEGORIES = [
   "longest_duration",
   "longest_distance",
   "fastest_pace",
+  "least_assistance",
 ] as const;
 
 export type RecordCategory = (typeof RECORD_CATEGORIES)[number];
@@ -51,7 +53,10 @@ export type RecordCandidate = {
   category: RecordCategory;
   /** kg, reps, seconds, metres, or seconds per kilometre — see the category. */
   value: number;
-  /** The qualifier a category needs; only `most_reps_at_load` has one. */
+  /**
+   * The qualifier a category needs: the load for `most_reps_at_load`, the reps
+   * done at that assistance for `least_assistance`.
+   */
   secondaryValue: number | null;
   setLogId: string;
   achievedAt: Date;
@@ -115,6 +120,13 @@ export function beats(
 
   if (candidate.category === "fastest_pace") return candidate.value < current.value;
 
+  if (candidate.category === "least_assistance") {
+    // Less help is the better lift, the way a lower pace is. Only at the same
+    // assistance does the rep count decide, and more reps wins.
+    if (candidate.value !== current.value) return candidate.value < current.value;
+    return (candidate.secondaryValue ?? 0) > (current.secondaryValue ?? 0);
+  }
+
   if (candidate.category === "most_reps_at_load") {
     // Load first: more reps at a lighter weight is not the same record. Only
     // at the same load does the rep count decide.
@@ -142,8 +154,9 @@ function bestOf(candidates: readonly RecordCandidate[]): RecordCandidate | null 
  * Working sets only — a warm-up single is not a personal record, and an
  * unticked row is work that was planned and not done. Which categories a
  * modality offers follows how it is logged: load, reps and an estimate need a
- * load and a rep count; a hold is measured in seconds; distance work is
- * measured in metres and in how long they took.
+ * load and a rep count; assisted work is measured by how little help it took;
+ * a hold is measured in seconds; distance work is measured in metres and in how
+ * long they took.
  */
 export function recordCandidates(
   modality: ExerciseModality,
@@ -193,6 +206,23 @@ export function recordCandidates(
           setLogId: row.set.setLogId,
           achievedAt: instantOf(row.set.achievedAt),
         })),
+      ),
+      bestOf(
+        working.flatMap((set) => {
+          const assistance = assistanceOnlyKg(set);
+          const reps = set.reps ?? 0;
+          return assistance === null || reps < 1
+            ? []
+            : [
+                {
+                  category: "least_assistance" as const,
+                  value: round2(assistance),
+                  secondaryValue: reps,
+                  setLogId: set.setLogId,
+                  achievedAt: instantOf(set.achievedAt),
+                },
+              ];
+        }),
       ),
     );
   }
