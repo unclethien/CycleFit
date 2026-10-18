@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { requireApiUser } from "@/server/auth/middleware";
+import { enforceAiQuota } from "@/server/http/ai-quota";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import { uuidParams } from "@/server/http/route-params";
 import { PlannerBusyError } from "@/server/repositories/ai-runs";
 import {
   generateRewrite,
@@ -44,7 +46,12 @@ export async function POST(
   if (!auth.ok) return auth.response;
   const body = await parseJsonBody(request, rewriteGenerationSchema, 1024);
   if (!body.ok) return body.response;
-  const { cycleId } = await context.params;
+  const params = await uuidParams(context.params);
+  if (!params.ok) return params.response;
+  const { cycleId } = params.value;
+
+  const overQuota = enforceAiQuota(auth.user.id, "planner");
+  if (overQuota) return overQuota;
 
   let outcome;
   try {
@@ -96,7 +103,9 @@ export async function GET(
     .safeParse(new URL(request.url).searchParams.get("requestId"));
   if (!requestId.success)
     return apiError("bad_request", "A rewrite request id is required.");
-  const { cycleId } = await context.params;
+  const params = await uuidParams(context.params);
+  if (!params.ok) return params.response;
+  const { cycleId } = params.value;
 
   const outcome = await readRewriteDraft(auth.user.id, cycleId, requestId.data);
   if (!outcome.ok) {

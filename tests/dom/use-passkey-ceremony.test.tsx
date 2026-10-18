@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { usePasskeyCeremony } from "@/features/auth/use-passkey-ceremony";
+import { HttpError } from "@/lib/query/client";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { bindFakeAccount, type FakeAccount } from "../fixtures/fake-account";
 
@@ -102,5 +103,80 @@ describe("adding a passkey", () => {
     expect(added).toBe(false);
     expect(request).not.toHaveBeenCalled();
     expect(browser.startRegistration).not.toHaveBeenCalled();
+  });
+
+  describe("when the server wants a fresh confirmation first", () => {
+    const reauth = () =>
+      new HttpError(403, "Confirm it's you to continue.", "reauth_required");
+
+    function refuseFirstOptions() {
+      let refused = false;
+      request.mockImplementation((url: string) => {
+        if (url === "/api/auth/webauthn/options" && !refused) {
+          refused = true;
+          return Promise.reject(reauth());
+        }
+        return Promise.resolve({ ok: true });
+      });
+    }
+
+    it("runs the ceremony again once the person has confirmed", async () => {
+      refuseFirstOptions();
+      const confirm = vi.fn(async () => true);
+      const { result } = renderHook(() => usePasskeyCeremony());
+
+      let added = false;
+      await act(async () => {
+        added = await result.current.register({ confirmIdentity: confirm });
+      });
+
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(added).toBe(true);
+      expect(verifyCalls()).toHaveLength(1);
+    });
+
+    it("abandons quietly when the person cancels the confirmation", async () => {
+      refuseFirstOptions();
+      const { result } = renderHook(() => usePasskeyCeremony());
+
+      let added = true;
+      await act(async () => {
+        added = await result.current.register({ confirmIdentity: async () => false });
+      });
+
+      expect(added).toBe(false);
+      expect(result.current.error).toBeNull();
+      expect(browser.startRegistration).not.toHaveBeenCalled();
+    });
+
+    it("shows the refusal when nothing can ask for the confirmation", async () => {
+      refuseFirstOptions();
+      const { result } = renderHook(() => usePasskeyCeremony());
+
+      let added = true;
+      await act(async () => {
+        added = await result.current.register();
+      });
+
+      expect(added).toBe(false);
+      expect(result.current.error).toBe("Confirm it's you to continue.");
+    });
+
+    it("asks only once, even when the second attempt is refused again", async () => {
+      request.mockImplementation((url: string) =>
+        url === "/api/auth/webauthn/options"
+          ? Promise.reject(reauth())
+          : Promise.resolve({ ok: true }),
+      );
+      const confirm = vi.fn(async () => true);
+      const { result } = renderHook(() => usePasskeyCeremony());
+
+      await act(async () => {
+        await result.current.register({ confirmIdentity: confirm });
+      });
+
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(result.current.error).toBe("Confirm it's you to continue.");
+    });
   });
 });

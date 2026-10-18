@@ -9,6 +9,7 @@ import {
   isPayloadTooLarge,
   parseJsonBody,
 } from "@/server/http/request";
+import { uuidParams } from "@/server/http/route-params";
 import { resolveMapping } from "@/server/services/workout-import";
 
 import { importRefusal } from "../../refusals";
@@ -41,7 +42,11 @@ export async function POST(
     return apiError("bad_request", "That is not a mapping this endpoint accepts.");
   }
 
-  const { runId } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { runId } = params.value;
   const outcome = await resolveMapping(auth.user.id, runId, body.data);
 
   if (!outcome.ok) return importRefusal(outcome.reason);

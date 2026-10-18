@@ -30,6 +30,9 @@ import { env } from "@/server/env";
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
+/** What a caller is told when a registration does not verify, whatever the cause. */
+const REGISTRATION_FAILED = "That passkey could not be added. Try again.";
+
 /** Discoverable credentials, so login needs no username field at all. */
 const AUTHENTICATOR_SELECTION = {
   residentKey: "required",
@@ -153,14 +156,15 @@ export async function verifyAdditionalCredential(params: {
       requireUserVerification: true,
     });
   } catch (error) {
-    return {
-      ok: false,
-      reason: error instanceof Error ? error.message : "Registration failed.",
-    };
+    // The library's own message names the check that failed — challenge,
+    // origin, RP ID, counter — which tells a prober what to adjust. The caller
+    // gets one fixed sentence; the detail stays in the log.
+    console.warn("Passkey registration was rejected.", error);
+    return { ok: false, reason: REGISTRATION_FAILED };
   }
 
   if (!verification.verified || !verification.registrationInfo) {
-    return { ok: false, reason: "Registration could not be verified." };
+    return { ok: false, reason: REGISTRATION_FAILED };
   }
 
   const { credential, credentialDeviceType, credentialBackedUp } =
@@ -247,10 +251,8 @@ export async function verifyAuthentication(
       requireUserVerification: true,
     });
   } catch (error) {
-    return {
-      ok: false,
-      reason: error instanceof Error ? error.message : "Authentication failed.",
-    };
+    console.warn("Passkey authentication was rejected.", error);
+    return { ok: false, reason: "Authentication failed." };
   }
 
   if (!verification.verified) {

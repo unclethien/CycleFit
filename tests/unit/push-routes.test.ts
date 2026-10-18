@@ -99,7 +99,7 @@ describe("with ENABLE_PUSH off", () => {
 
   it("answers 404 on every push route and touches no repository", async () => {
     const responses = await Promise.all([
-      getVapidKey(),
+      getVapidKey(new Request("http://localhost/api/push/vapid-key")),
       postSubscription(request("/api/push/subscriptions", "POST", SUBSCRIPTION)),
       deleteSubscription(
         request("/api/push/subscriptions", "DELETE", {
@@ -126,13 +126,17 @@ describe("with ENABLE_PUSH off", () => {
     // The flag check comes first on purpose: a signed-out probe must not learn
     // the difference between "no push here" and "no session".
     stubs.user.ok = false;
-    expect((await getVapidKey()).status).toBe(404);
+    expect(
+      (await getVapidKey(new Request("http://localhost/api/push/vapid-key"))).status,
+    ).toBe(404);
   });
 });
 
 describe("GET /api/push/vapid-key", () => {
   it("serves the configured public key", async () => {
-    const response = await getVapidKey();
+    const response = await getVapidKey(
+      new Request("http://localhost/api/push/vapid-key"),
+    );
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ publicKey: "a-public-key" });
@@ -140,7 +144,9 @@ describe("GET /api/push/vapid-key", () => {
 
   it("needs a session", async () => {
     stubs.user.ok = false;
-    expect((await getVapidKey()).status).toBe(401);
+    expect(
+      (await getVapidKey(new Request("http://localhost/api/push/vapid-key"))).status,
+    ).toBe(401);
   });
 });
 

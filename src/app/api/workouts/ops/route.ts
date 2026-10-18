@@ -7,8 +7,9 @@ import {
 } from "@/lib/workouts/payload-limits";
 import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
 import { requireApiUser } from "@/server/auth/middleware";
-import { apiError, parseJsonBody } from "@/server/http/request";
+import { apiError, parseJsonBody, enforceRateLimit } from "@/server/http/request";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
+import { OPERATIONS_RATE_LIMIT } from "@/server/http/rate-limit";
 
 /**
  * `POST /api/workouts/ops` — the single idempotent write the offline queue
@@ -20,17 +21,21 @@ import { applyWorkoutOperation } from "@/server/services/workout-ops";
  * Server Action is load-bearing — action ids are per-build, so an operation
  * enqueued before a deploy would drain into an id that no longer exists.
  *
- * Deliberately NOT rate limited. A queue drain legitimately bursts a whole
- * offline session's operations at once, and §6 maps every 4xx to permanent
- * failure — a 429 here would park real workout data as `failed`. The endpoint
- * is auth-gated, single-user, and each request has a bounded body (starts have
- * a larger allowance for captured targets). If a rate limit is added, treat 429 as
- * retryable first.
+ * Rate limited, but far above any real session. A queue drain legitimately
+ * bursts a whole offline session's operations at once, and §6 maps every 4xx
+ * to permanent failure except 408 and 429 — so a refusal here is a 429, which
+ * the sync engine retries instead of parking real workout data as `failed`. The
+ * ceiling is there for a client stuck in a loop, not for a person; the endpoint
+ * is also auth-gated, single-user, and each request has a bounded body (starts
+ * have a larger allowance for captured targets).
  */
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "workout-ops", OPERATIONS_RATE_LIMIT);
+  if (limited) return limited;
+
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 

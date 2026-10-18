@@ -752,10 +752,10 @@ skipped, because skipping is what breaks order.
 **408 and 429 are retryable, not permanent.** §6 maps every 4xx to permanent
 failure, which is right for what the appliers actually return: a 404 or a 409
 will not resolve itself. These two are the server saying it could not deal
-with the request _now_. `POST /api/workouts/ops` is deliberately not rate
-limited (see ARCHITECTURE.md) precisely so a burst drain cannot meet a 429,
-but the day a limit appears anywhere in front of it, treating that as
-permanent would park a real logged workout as unrecoverable.
+with the request _now_. `POST /api/workouts/ops` is rate limited far above
+what a burst drain sends (see ARCHITECTURE.md "Auth"), and a proxy in front of
+it may limit too, so a 429 has to be a retry: treating it as permanent would
+park a real logged workout as unrecoverable.
 
 **Each op is re-read immediately before it is sent**, rather than trusted from
 the listing that opened the group. Sending one op takes as long as a request,
@@ -846,7 +846,8 @@ instead of reading back a claimed row with an empty result.
 
 The endpoint is `POST /api/workouts/ops` for every kind, per Phase 3's
 architecture — one ledger-backed handler rather than one per entity. It is
-deliberately not rate-limited; see ARCHITECTURE.md "Auth".
+rate limited far above a real session, and a 429 is retried; see
+ARCHITECTURE.md "Auth".
 
 ### Why Route Handlers, not Server Actions
 
@@ -1062,10 +1063,10 @@ skipped, because skipping is what breaks order.
 **408 and 429 are retryable, not permanent.** §6 maps every 4xx to permanent
 failure, which is right for what the appliers actually return: a 404 or a 409
 will not resolve itself. These two are the server saying it could not deal
-with the request _now_. `POST /api/workouts/ops` is deliberately not rate
-limited (see ARCHITECTURE.md) precisely so a burst drain cannot meet a 429,
-but the day a limit appears anywhere in front of it, treating that as
-permanent would park a real logged workout as unrecoverable.
+with the request _now_. `POST /api/workouts/ops` is rate limited far above
+what a burst drain sends (see ARCHITECTURE.md "Auth"), and a proxy in front of
+it may limit too, so a 429 has to be a retry: treating it as permanent would
+park a real logged workout as unrecoverable.
 
 **Each op is re-read immediately before it is sent**, rather than trusted from
 the listing that opened the group. Sending one op takes as long as a request,
@@ -1156,7 +1157,8 @@ instead of reading back a claimed row with an empty result.
 
 The endpoint is `POST /api/workouts/ops` for every kind, per Phase 3's
 architecture — one ledger-backed handler rather than one per entity. It is
-deliberately not rate-limited; see ARCHITECTURE.md "Auth".
+rate limited far above a real session, and a 429 is retried; see
+ARCHITECTURE.md "Auth".
 
 ### Why Route Handlers, not Server Actions
 

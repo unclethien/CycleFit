@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -39,12 +39,29 @@ function keysOf(value: unknown): { p256dh: string; auth: string } | null {
 }
 
 /**
+ * An endpoint another account holds, offered by someone who cannot prove it is
+ * theirs.
+ */
+export class PushEndpointOwnedError extends Error {
+  constructor() {
+    super("This push endpoint belongs to another account.");
+    this.name = "PushEndpointOwnedError";
+  }
+}
+
+/**
  * Stores a browser's endpoint, or updates the row it already has.
  *
  * Conflict on the endpoint rather than on (user, endpoint): the endpoint is
  * the identity the push service knows, and the same browser signing in as
  * someone else must move the row instead of leaving one that would deliver
  * this user's notifications to the previous one.
+ *
+ * Moving a row from one account to another needs more than the endpoint: the
+ * keys the browser generated with it must match the stored ones too. The
+ * browser that really holds the subscription has both; someone who learned only
+ * the endpoint URL does not, and cannot take the row, or silence the
+ * notifications of whoever owns it, by posting it.
  */
 export async function upsertPushSubscription(
   userId: string,
@@ -70,10 +87,15 @@ export async function upsertPushSubscription(
     .onConflictDoUpdate({
       target: pushSubscriptions.endpoint,
       set: { userId, keys: input.keys, userAgent, expirationTime, lastUsedAt: now },
+      // Decided by the statement itself so two requests cannot race past a
+      // separate check: the row changes hands only for its own account, or for
+      // whoever brings the keys it was stored with.
+      setWhere: sql`${pushSubscriptions.userId} = ${userId} or ${pushSubscriptions.keys} = ${JSON.stringify(input.keys)}::jsonb`,
     })
     .returning({ id: pushSubscriptions.id });
 
-  if (!row) throw new Error("Storing the push subscription returned no row.");
+  // A conflict whose `setWhere` failed updates nothing and returns nothing.
+  if (!row) throw new PushEndpointOwnedError();
   return row.id;
 }
 

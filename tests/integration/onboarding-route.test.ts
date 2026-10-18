@@ -179,7 +179,9 @@ describe("GET /api/onboarding/status", () => {
       .set({ coachName: "Rina" })
       .where(eq(userProfiles.userId, signedInUser.id));
 
-    const body = await (await STATUS()).json();
+    const body = await (
+      await STATUS(new Request("http://localhost/api/onboarding/status"))
+    ).json();
 
     expect(body.onboarded).toBe(false);
     expect(body.unitSystem).toBe("imperial");
@@ -190,14 +192,18 @@ describe("GET /api/onboarding/status", () => {
   it("falls back to the default name for a user with no profile row", async () => {
     await db.delete(userProfiles).where(eq(userProfiles.userId, signedInUser.id));
 
-    const body = await (await STATUS()).json();
+    const body = await (
+      await STATUS(new Request("http://localhost/api/onboarding/status"))
+    ).json();
 
     expect(body.coachName).toBe(DEFAULT_COACH_PREFERENCES.coachName);
   });
 
   it("refuses an anonymous caller", async () => {
     authenticated = false;
-    expect((await STATUS()).status).toBe(401);
+    expect(
+      (await STATUS(new Request("http://localhost/api/onboarding/status"))).status,
+    ).toBe(401);
   });
 });
 

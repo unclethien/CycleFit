@@ -8,6 +8,7 @@ import {
   checkRateLimit,
   clientKey,
   resetRateLimits,
+  ruleForKey,
 } from "@/server/http/rate-limit";
 
 import { countingStream, settle, streamedRequest } from "../fixtures/counting-stream";
@@ -567,8 +568,10 @@ describe("the upload endpoint before and around the parser", () => {
   it("refuses a caller over the rate limit before asking who they are", async () => {
     const { request, state } = uploadRequest(multipartChunks([imagePart(64 * MIB)]));
     const key = clientKey(request, "inspiration-upload", 0);
-    for (let spent = 0; spent < MUTATION_RATE_LIMIT.limit; spent += 1) {
-      checkRateLimit(key, MUTATION_RATE_LIMIT);
+    // A caller with no usable address shares a wider bucket; spend that one.
+    const rule = ruleForKey(key, MUTATION_RATE_LIMIT);
+    for (let spent = 0; spent < rule.limit; spent += 1) {
+      checkRateLimit(key, rule);
     }
 
     try {

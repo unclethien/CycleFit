@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { requireApiUser } from "@/server/auth/middleware";
-import { apiError } from "@/server/http/request";
+import { apiError, enforceRateLimit } from "@/server/http/request";
 import { readRecordTimeline } from "@/server/stats/repository";
+import { PUBLIC_READ_RATE_LIMIT } from "@/server/http/rate-limit";
 
 /**
  * `GET /api/stats/records?limit=50` — the records this user currently holds.
@@ -28,6 +29,9 @@ export const dynamic = "force-dynamic";
 const paramsSchema = z.object({ limit: z.coerce.number().int().min(1).max(200) });
 
 export async function GET(request: Request): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "stats-read", PUBLIC_READ_RATE_LIMIT);
+  if (limited) return limited;
+
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 

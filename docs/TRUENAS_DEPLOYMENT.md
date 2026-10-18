@@ -195,6 +195,9 @@ All values are placeholders. Never commit a real `.env`.
 | `VAPID_SUBJECT`                                                                | `mailto:` address or https URL a push service can reach a human at when it has a problem with your sends.                                                                                                                                                                                        | `mailto:admin@example.com`                             |
 | `DEFAULT_TIMEZONE`                                                             | Default user timezone (spec §7).                                                                                                                                                                                                                                                                 | `America/Chicago`                                      |
 | `TRUSTED_PROXY_HOPS`                                                           | How many reverse proxies in front of the app append to `X-Forwarded-For`. Decides which hop the rate limiter trusts, counted from the right. `0` ignores the header entirely. See "Reverse proxy" below.                                                                                         | `1`                                                    |
+| `ALLOWED_ORIGINS`                                                              | Optional, comma-separated bare origins (`http://192.168.1.20:3000`) that may send writes in addition to `APP_URL`. Leave empty on a public domain. See "Browser checks and headers" below.                                                                                                       | empty                                                  |
+| `AI_USER_HOURLY_LIMIT`                                                         | Most model calls one user may start per hour, counted separately for planning, the coach and inspiration analysis. A ceiling for the bill, not for rationing.                                                                                                                                    | `120`                                                  |
+| `AI_USER_DAILY_LIMIT`                                                          | The same, per 24 hours.                                                                                                                                                                                                                                                                          | `600`                                                  |
 | `MEDIA_STORAGE_PATH`                                                           | In-container path media is written to (fixed app-side path, not a host path).                                                                                                                                                                                                                    | `/app/data/media`                                      |
 | `CYCLEFIT_DATA_PATH`                                                           | Host bind-mount path for Postgres data (compose-file variable, used only by `docker-compose.yml` volume interpolation).                                                                                                                                                                          | `/mnt/<pool>/apps/cyclefit/postgres`                   |
 | `CYCLEFIT_MEDIA_PATH`                                                          | Host bind-mount path for media, mounted into `web` at `MEDIA_STORAGE_PATH`.                                                                                                                                                                                                                      | `/mnt/<pool>/apps/cyclefit/media`                      |
@@ -370,10 +373,64 @@ Two failure modes worth knowing, because neither is loud:
 - **Too low**: the limiter reads a proxy's own address, so every visitor shares
   one bucket and a single busy client can lock everyone out.
 
+When `TRUSTED_PROXY_HOPS` is above `0` and the request carries `CF-Connecting-IP`
+(Cloudflare sets it, overwriting anything the caller sent), that address is used
+first, then the `X-Forwarded-For` hop above, then `X-Real-IP`. This suits a tunnel
+whose connector runs on another LAN host: every request reaches the app from that
+host, and the real client is only in the headers. The headers are only as
+trustworthy as the path, so a caller who reaches `<vm-ip>:3000` directly can send
+any of them and mint a bucket per request; the limits that do not depend on an
+address (the per-account sign-in delay, the instance-wide sign-in ceiling, the
+password-hash gate) are what hold in that case. A caller with no usable address
+shares one bucket whose budget is five times the ordinary one, so a missing
+header never locks out the one real user.
+
+An IPv6 client is keyed by its /64 prefix rather than the full address (a subscriber
+holds at least that many), and an IPv4-mapped IPv6 address is keyed as the IPv4 one.
+
 A request whose chain is shorter than the configured hop count, or whose
 selected hop does not parse as an IP address, is not guessed at — it falls into
 the shared `unknown` bucket. If a proxy sets `X-Real-IP` instead of appending,
 that is used when `X-Forwarded-For` is absent.
+
+### Browser checks and headers
+
+Every write (POST, PUT, PATCH, DELETE) must say it came from the app. The server
+refuses a `Sec-Fetch-Site` of cross-site or same-site, an `Origin` that is not
+`APP_URL`'s origin or listed in `ALLOWED_ORIGINS`, and a body that is not JSON or
+multipart (415). Nothing to configure on a public domain.
+
+If you also open the app by its LAN address (`http://<vm-ip>:3000`) while
+`APP_URL` is the public hostname, writes from that page are refused with a 403
+("This request did not come from CycleFit."), because their `Origin` is the LAN
+address. Add the exact origin to `ALLOWED_ORIGINS` (scheme, host and port, no
+path) and restart; reads still work without it. Passkeys need the public HTTPS
+origin anyway, so this is only for a password sign-in on the LAN.
+
+Responses carry a static `Content-Security-Policy` (same-origin only; inline
+scripts and styles are allowed because the offline shells are prerendered and
+cached, so no per-request nonce can exist), `X-Frame-Options: DENY`,
+`X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, a
+`Permissions-Policy` that turns off camera, microphone and geolocation, and
+`Strict-Transport-Security: max-age=15552000` (180 days, no `includeSubDomains`,
+no `preload`). The app sends HSTS itself so a bare-origin deployment is covered;
+if Cloudflare already adds HSTS for the zone, the two do not conflict. Add
+`includeSubDomains` or preload at Cloudflare, where the choice about the whole
+domain belongs. The app loads nothing from a third party, so there is no origin
+to allow-list; a screen that suddenly goes blank after an update is the first
+place to look at the browser console for a "Content Security Policy" line.
+
+Rate limits are loose per-address windows that a single user never meets: 20 a
+minute on sign-in and passkey ceremonies, 120 a minute on writes, 240 a minute
+on the unauthenticated reads and the offline snapshot, 1200 a minute on the
+workout sync drain, plus 300 a minute of password sign-ins across all addresses.
+Failed password sign-ins slow down per username and client (five free, then
+5 s doubling to 15 minutes). A 429 carries `Retry-After`, and the sync engine
+retries it.
+
+Sessions last 75 days by design. Settings, Sign-in and security lists the signed-in
+devices and can sign out every other one; adding a password or a passkey asks
+for a fresh password or passkey first.
 
 ## OmniRouter (external, not deployed by this repo)
 

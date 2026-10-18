@@ -16,8 +16,8 @@ import {
 import {
   checkRateLimit,
   clientKey,
-  peekRateLimit,
   type RateLimitRule,
+  ruleForKey,
 } from "@/server/http/rate-limit";
 
 /**
@@ -53,6 +53,13 @@ export type ApiErrorCode =
    */
   | typeof SESSION_ALREADY_ACTIVE_CODE
   | "payload_too_large"
+  /** A write whose body is neither JSON nor multipart. */
+  | "unsupported_media_type"
+  /**
+   * A change to credentials that needs the person to prove who they are again.
+   * Still a 403 on the wire; the client opens its confirmation step.
+   */
+  | "reauth_required"
   | "rate_limited"
   | "internal_error"
   /**
@@ -72,6 +79,8 @@ const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
   repeat_not_confirmed: 409,
   session_already_active: 409,
   payload_too_large: 413,
+  unsupported_media_type: 415,
+  reauth_required: 403,
   rate_limited: 429,
   internal_error: 500,
   unavailable: 503,
@@ -91,36 +100,100 @@ export function apiError(
   );
 }
 
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/** What a request's `Sec-Fetch-Site` says about who sent it. */
+const SAME_ORIGIN_FETCH_SITES = new Set(["same-origin", "none"]);
+
+/** The origins a write may come from: the app's own, plus any the operator named. */
+function allowedOrigins(): Set<string> {
+  return new Set([new URL(env.APP_URL).origin, ...env.ALLOWED_ORIGINS]);
+}
+
+/**
+ * Whether a body's media type is one the API reads: JSON, or multipart for the
+ * two upload routes. A cross-site HTML form can only send urlencoded, multipart
+ * or plain text, so refusing the rest closes the simplest forged write even
+ * before the origin is looked at.
+ */
+function isAcceptedMediaType(contentType: string | null): boolean {
+  const type = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  return type === "application/json" || type === "multipart/form-data";
+}
+
+/**
+ * Whether the request declares a body, without reading it.
+ *
+ * Judged by what the client said on the wire: a `Content-Length` above zero, or
+ * a chunked `Transfer-Encoding` when there is no length. The runtime hands a
+ * handler a non-null (empty) stream for every method, a bodiless DELETE
+ * included, so the presence of `request.body` says nothing.
+ */
+function hasBody(request: Request): boolean {
+  if (request.body === null) return false;
+
+  const length = request.headers.get("content-length");
+  if (length !== null) return Number(length) > 0;
+
+  return request.headers.has("transfer-encoding");
+}
+
+/**
+ * Refuses a state-changing request that did not come from this app.
+ *
+ * The session cookie is `SameSite=Lax`, which a sibling subdomain or a forged
+ * top-level form post can still ride on. So a write must say it is
+ * same-origin: `Sec-Fetch-Site`, which a browser sets and a page cannot
+ * override, must not be cross-site or same-site; an `Origin` header, when
+ * present, must be the app's own (or one the operator allowed); and a body must
+ * be JSON or multipart. A request with neither header is not a browser
+ * navigation at all (the service worker's replay and the app's own fetches carry
+ * them, a script or a test may not), and falls through to the content-type and
+ * session checks.
+ *
+ * Reads are never refused here: they change nothing.
+ */
+export function rejectUnsafeMutation(request: Request): NextResponse | null {
+  if (!MUTATING_METHODS.has(request.method)) return null;
+
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (fetchSite !== null && !SAME_ORIGIN_FETCH_SITES.has(fetchSite)) {
+    return apiError("forbidden", "This request did not come from CycleFit.");
+  }
+
+  const origin = request.headers.get("origin");
+  if (origin !== null && !allowedOrigins().has(origin)) {
+    return apiError("forbidden", "This request did not come from CycleFit.");
+  }
+
+  if (hasBody(request) && !isAcceptedMediaType(request.headers.get("content-type"))) {
+    return apiError(
+      "unsupported_media_type",
+      "Send the request body as JSON or multipart form data.",
+    );
+  }
+
+  return null;
+}
+
 /**
  * Applies a rate-limit rule, returning a 429 response when the caller is over
  * budget and `null` when the request may proceed.
+ *
+ * This is the first line of every handler, so the cross-site check for writes
+ * rides with it: a handler that limits its callers also refuses a forged write,
+ * and a test walks the route files to hold every write handler to that.
  */
 export function enforceRateLimit(
   request: Request,
   scope: string,
   rule: RateLimitRule,
 ): NextResponse | null {
-  const result = checkRateLimit(
-    clientKey(request, scope, env.TRUSTED_PROXY_HOPS),
-    rule,
-  );
+  const unsafe = rejectUnsafeMutation(request);
+  if (unsafe) return unsafe;
 
-  return result.ok ? null : rateLimited(result.retryAfterSeconds);
-}
-
-/**
- * The same 429 for a key the route computed itself, such as the account a
- * sign-in names rather than the address it came from.
- *
- * Reports the window without spending it: the rules this serves count failures,
- * and the route records those itself with `checkRateLimit` once it knows the
- * attempt failed.
- */
-export function enforceRateLimitKey(
-  key: string,
-  rule: RateLimitRule,
-): NextResponse | null {
-  const result = peekRateLimit(key, rule);
+  const key = clientKey(request, scope, env.TRUSTED_PROXY_HOPS);
+  const result = checkRateLimit(key, ruleForKey(key, rule));
 
   return result.ok ? null : rateLimited(result.retryAfterSeconds);
 }

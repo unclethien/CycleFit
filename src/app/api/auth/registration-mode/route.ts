@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 
 import { isFirstUserBootstrap } from "@/server/auth/invites";
 import { setupTokenRequired } from "@/server/auth/setup-token";
+import { enforceRateLimit } from "@/server/http/request";
+import { PUBLIC_READ_RATE_LIMIT } from "@/server/http/rate-limit";
 
 /**
  * Tells the register screen whether this instance is still in first-user
@@ -16,7 +18,14 @@ import { setupTokenRequired } from "@/server/auth/setup-token";
  */
 export const dynamic = "force-dynamic";
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(request: Request): Promise<NextResponse> {
+  const limited = enforceRateLimit(
+    request,
+    "registration-mode",
+    PUBLIC_READ_RATE_LIMIT,
+  );
+  if (limited) return limited;
+
   const bootstrap = (await isFirstUserBootstrap()) && !setupTokenRequired();
   return NextResponse.json({ bootstrap });
 }

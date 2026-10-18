@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 
 import { requireApiUser } from "@/server/auth/middleware";
 import { readBodyweightSeries } from "@/server/stats/repository";
+import { enforceRateLimit } from "@/server/http/request";
+import { PUBLIC_READ_RATE_LIMIT } from "@/server/http/rate-limit";
 
 /**
  * `GET /api/stats/bodyweight` — every weigh-in this user has, oldest first.
@@ -21,7 +23,10 @@ export const dynamic = "force-dynamic";
 /** The most readings one response carries, newest kept. */
 export const MAX_BODYWEIGHT_POINTS = 365;
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(request: Request): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "stats-read", PUBLIC_READ_RATE_LIMIT);
+  if (limited) return limited;
+
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 

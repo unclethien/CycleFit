@@ -184,4 +184,60 @@ describe("signing out", () => {
     expect(result).toMatchObject({ signedOut: false });
     expect(documentReplacements()).toEqual([]);
   });
+
+  describe("and clearing this device", () => {
+    it("removes the account's offline data once the server ended the session", async () => {
+      allowDocumentReplacement();
+      stubLogout("ended");
+      window.localStorage.setItem(`cyclefit.draft.${owner}`, "mine");
+      await queueOneSet();
+      await renderSignedIn();
+
+      let result: Awaited<ReturnType<typeof signOut>> | undefined;
+      await act(async () => {
+        result = await signOut(undefined, { removeDeviceData: true });
+      });
+
+      expect(result).toEqual({ signedOut: true });
+      expect(documentReplacements()).toEqual(["/login"]);
+      expect(await queuedRows()).toBe(0);
+      expect(window.localStorage.getItem(`cyclefit.draft.${owner}`)).toBeNull();
+      // Someone else's keys, and keys that name nobody, are not this account's.
+      expect(window.localStorage.getItem("cyclefit.unrelated")).toBe("kept");
+    });
+
+    it("keeps everything when the server refuses to sign out", async () => {
+      stubLogout("refused");
+      window.localStorage.setItem(`cyclefit.draft.${owner}`, "mine");
+      await queueOneSet();
+      await renderSignedIn();
+
+      let result: Awaited<ReturnType<typeof signOut>> | undefined;
+      await act(async () => {
+        result = await signOut(undefined, { removeDeviceData: true });
+      });
+
+      expect(result).toMatchObject({ signedOut: false });
+      expect(await queuedRows()).toBe(1);
+      expect(window.localStorage.getItem(`cyclefit.draft.${owner}`)).toBe("mine");
+    });
+
+    it("still signs out when the data cannot be removed", async () => {
+      allowDocumentReplacement();
+      stubLogout("ended");
+      vi.spyOn(indexedDB, "deleteDatabase").mockImplementation(() => {
+        throw new Error("storage refused");
+      });
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      await renderSignedIn();
+
+      let result: Awaited<ReturnType<typeof signOut>> | undefined;
+      await act(async () => {
+        result = await signOut(undefined, { removeDeviceData: true });
+      });
+
+      expect(result).toEqual({ signedOut: true });
+      expect(documentReplacements()).toEqual(["/login"]);
+    });
+  });
 });

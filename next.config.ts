@@ -1,5 +1,62 @@
 import type { NextConfig } from "next";
 
+const isDev = process.env.NODE_ENV === "development";
+
+/**
+ * The content security policy, in the form the installed Next guide documents
+ * for an app without nonces.
+ *
+ * No nonce, on purpose. A nonce is minted per request, so every page would have
+ * to be rendered per request — and `/today` and `/workout` are prerendered
+ * shells that the service worker precaches so a cold start works with no
+ * network. Next's own inline bootstrap scripts cannot be hashed ahead of time
+ * either, so `'unsafe-inline'` stays on `script-src`; what the policy buys is
+ * everything around it: no foreign script origin, no plugin, no foreign frame,
+ * no foreign form target, no foreign connection.
+ *
+ * Every directive is same-origin because every resource the app loads is. The
+ * typeface is self-hosted by next/font, exercise media is served by the app's
+ * own routes, push goes through the browser rather than a page request, and the
+ * YouTube buttons are plain links that open a new tab, not embeds. A new
+ * external origin has to be added here deliberately.
+ *
+ * `'unsafe-eval'` is development only: React uses eval there to rebuild
+ * server-side stacks in the browser, and production never needs it.
+ */
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' blob: data:",
+  "media-src 'self' blob:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "worker-src 'self'",
+  "manifest-src 'self'",
+  "frame-src 'none'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+const SECURITY_HEADERS = [
+  { key: "Content-Security-Policy", value: CONTENT_SECURITY_POLICY },
+  // The invite token travels in a query string; nothing cross-origin needs to
+  // see where a visitor came from.
+  { key: "Referrer-Policy", value: "same-origin" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  // Superseded by `frame-ancestors` above; kept for browsers that predate it.
+  { key: "X-Frame-Options", value: "DENY" },
+  {
+    key: "Permissions-Policy",
+    value: "camera=(), microphone=(), geolocation=(), browsing-topics=()",
+  },
+  // No `includeSubDomains` and no `preload`: this host may share a zone with
+  // other sites, and a pin that reaches them is not this app's to set.
+  { key: "Strict-Transport-Security", value: "max-age=15552000" },
+];
+
 /**
  * Next config.
  *
@@ -17,6 +74,10 @@ const nextConfig: NextConfig = {
   output: "standalone",
   reactStrictMode: true,
   poweredByHeader: false,
+
+  async headers() {
+    return [{ source: "/:path*", headers: SECURITY_HEADERS }];
+  },
 
   /**
    * Migrations run in the deployed image via

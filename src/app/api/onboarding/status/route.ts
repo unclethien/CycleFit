@@ -4,6 +4,8 @@ import { withCoachDefaults } from "@/lib/coach/preferences";
 import { requireApiUser } from "@/server/auth/middleware";
 import { env } from "@/server/env";
 import { findOnboardingStatus } from "@/server/repositories/profile";
+import { enforceRateLimit } from "@/server/http/request";
+import { PUBLIC_READ_RATE_LIMIT } from "@/server/http/rate-limit";
 
 /**
  * Has this user finished onboarding?
@@ -16,7 +18,14 @@ import { findOnboardingStatus } from "@/server/repositories/profile";
  */
 export const dynamic = "force-dynamic";
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(request: Request): Promise<NextResponse> {
+  const limited = enforceRateLimit(
+    request,
+    "onboarding-status",
+    PUBLIC_READ_RATE_LIMIT,
+  );
+  if (limited) return limited;
+
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 

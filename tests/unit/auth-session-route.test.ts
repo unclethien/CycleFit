@@ -29,6 +29,8 @@ vi.mock("@/server/auth/session", () => ({
   },
 }));
 
+vi.mock("@/server/env", () => ({ env: { TRUSTED_PROXY_HOPS: 0 } }));
+
 vi.mock("next/headers", () => ({
   cookies: () =>
     Promise.resolve({
@@ -52,7 +54,7 @@ beforeEach(() => {
 
 describe("GET /api/auth/session", () => {
   it("is never stored by a browser or proxy cache", async () => {
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/auth/session"));
 
     const cacheControl = response.headers.get("cache-control") ?? "";
     expect(cacheControl).toContain("no-store");
@@ -63,14 +65,14 @@ describe("GET /api/auth/session", () => {
     stubs.user = A;
     stubs.companion = "user-a";
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/auth/session"));
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ user: A });
   });
 
   it("answers null for a signed-out visitor", async () => {
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/auth/session"));
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ user: null });
@@ -79,7 +81,7 @@ describe("GET /api/auth/session", () => {
   it("still repairs a missing companion cookie", async () => {
     stubs.user = A;
 
-    await GET();
+    await GET(new Request("http://localhost/api/auth/session"));
 
     expect(stubs.refreshed).toEqual(["user-a"]);
   });

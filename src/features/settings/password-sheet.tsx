@@ -5,10 +5,12 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Button, FieldError } from "@/components/nx";
+import { confirmIdentity } from "@/features/auth/confirm-identity";
 import { PasswordField } from "@/features/auth/password-field";
 import { openSheet, toast, type SheetHandle } from "@/features/ui/sheet-store";
 import { passwordSchema } from "@/lib/auth/password";
 import { isStaleAccountError } from "@/lib/query/account-fetch";
+import { HttpError } from "@/lib/query/client";
 import { fetchJson } from "@/lib/query/fetch-json";
 
 /**
@@ -36,11 +38,25 @@ export function PasswordSheet({
   const [invalid, setInvalid] = useState<string | null>(null);
 
   const save = useMutation({
-    mutationFn: (input: { currentPassword?: string; newPassword: string }) =>
-      fetchJson<{ ok: true; sessionsRevoked: number }>("/api/settings/password", {
-        method: "PUT",
-        body: JSON.stringify(input),
-      }),
+    mutationFn: async (input: { currentPassword?: string; newPassword: string }) => {
+      const send = () =>
+        fetchJson<{ ok: true; sessionsRevoked: number }>("/api/settings/password", {
+          method: "PUT",
+          body: JSON.stringify(input),
+        });
+
+      try {
+        return await send();
+      } catch (error) {
+        // Adding the first password has no current one to prove with, so the
+        // server asks for a fresh passkey check; the save then runs once more.
+        if (!(error instanceof HttpError) || error.code !== "reauth_required") {
+          throw error;
+        }
+        if (!(await confirmIdentity({ hasPassword }))) throw error;
+        return await send();
+      }
+    },
     onSuccess: (data) => {
       if (data.sessionsRevoked > 0) toast("Other devices were signed out.");
       router.refresh();

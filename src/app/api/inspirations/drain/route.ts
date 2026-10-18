@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { requireApiUser } from "@/server/auth/middleware";
+import { enforceAiQuota } from "@/server/http/ai-quota";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { enforceRateLimit } from "@/server/http/request";
 import { drainInspirations } from "@/server/services/inspirations";
@@ -25,6 +26,9 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
+
+  const overQuota = enforceAiQuota(auth.user.id, "analysis");
+  if (overQuota) return overQuota;
 
   const { processed } = await drainInspirations(auth.user.id);
 

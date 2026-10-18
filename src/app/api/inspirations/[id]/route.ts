@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit } from "@/server/http/request";
+import { uuidParams } from "@/server/http/route-params";
 import {
   deleteInspiration,
   getInspirationDetail,
@@ -26,7 +27,11 @@ export async function GET(
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 
-  const { id } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { id } = params.value;
   const inspiration = await getInspirationDetail(auth.user.id, id);
 
   if (inspiration === null) {
@@ -46,7 +51,11 @@ export async function DELETE(
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 
-  const { id } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { id } = params.value;
   const outcome = await deleteInspiration(auth.user.id, id);
 
   if (!outcome.ok) {

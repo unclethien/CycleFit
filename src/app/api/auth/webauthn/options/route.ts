@@ -6,6 +6,7 @@ import {
   buildRegistrationOptions,
   sweepExpiredChallenges,
 } from "@/server/auth/webauthn";
+import { requireRecentAuth } from "@/server/auth/middleware";
 import { getSessionUser, sweepExpiredSessions } from "@/server/auth/session";
 import { AUTH_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
@@ -47,6 +48,11 @@ export async function POST(request: Request): Promise<NextResponse> {
   // sign into it.
   const currentUser = await getSessionUser();
   if (!currentUser) return apiError("unauthorized", "Sign in required.");
+
+  // A new passkey outlives the cookie that added it, so it takes a recent
+  // authentication on top of the session.
+  const stale = await requireRecentAuth();
+  if (stale) return stale;
 
   return NextResponse.json(
     await buildRegistrationOptions({

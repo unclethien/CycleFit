@@ -3,10 +3,11 @@ import { z } from "zod";
 
 import { gridStartDay } from "@/lib/stats/heatmap-grid";
 import { requireApiUser } from "@/server/auth/middleware";
-import { apiError } from "@/server/http/request";
+import { apiError, enforceRateLimit } from "@/server/http/request";
 import { findProfileSnapshotSettings } from "@/server/repositories/profile";
 import { readHeatmap } from "@/server/stats/repository";
 import { localDate, resolveTimeZone } from "@/server/time/zone";
+import { PUBLIC_READ_RATE_LIMIT } from "@/server/http/rate-limit";
 
 /**
  * `GET /api/stats/heatmap?weeks=26` — training days for the activity grid.
@@ -26,6 +27,9 @@ export const dynamic = "force-dynamic";
 const paramsSchema = z.object({ weeks: z.coerce.number().int().min(1).max(104) });
 
 export async function GET(request: Request): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "stats-read", PUBLIC_READ_RATE_LIMIT);
+  if (limited) return limited;
+
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 

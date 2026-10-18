@@ -3,8 +3,9 @@ import { z } from "zod";
 
 import { buildExerciseSeries } from "@/lib/stats/e1rm-series";
 import { requireApiUser } from "@/server/auth/middleware";
-import { apiError } from "@/server/http/request";
+import { apiError, enforceRateLimit } from "@/server/http/request";
 import { readExerciseRecordHistory, readExerciseSets } from "@/server/stats/repository";
+import { PUBLIC_READ_RATE_LIMIT } from "@/server/http/rate-limit";
 
 /**
  * `GET /api/stats/exercise/:exerciseId/e1rm` — one exercise's progress curve.
@@ -33,9 +34,12 @@ type RouteContext = { params: Promise<{ exerciseId: string }> };
 const paramsSchema = z.object({ exerciseId: z.string().uuid() });
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: RouteContext,
 ): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "stats-read", PUBLIC_READ_RATE_LIMIT);
+  if (limited) return limited;
+
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 

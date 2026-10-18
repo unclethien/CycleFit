@@ -124,7 +124,9 @@ describe.each(ROUTES)("$name", ({ call, malformedMessage }) => {
     const body = JSON.stringify({ padding: "a".repeat(MAX_JSON_BODY_BYTES) });
     const { stream, state } = countingStream(utf8Chunks(body, 16 * 1024));
 
-    const response = await call(streamedRequest(stream));
+    const response = await call(
+      streamedRequest(stream, { "content-type": "application/json" }),
+    );
 
     expect(response.status).toBe(413);
     await expect(response.json()).resolves.toEqual({
@@ -137,7 +139,9 @@ describe.each(ROUTES)("$name", ({ call, malformedMessage }) => {
   it("keeps its own sentence for a body that is merely malformed", async () => {
     const { stream } = countingStream(utf8Chunks("{not json", 4));
 
-    const response = await call(streamedRequest(stream));
+    const response = await call(
+      streamedRequest(stream, { "content-type": "application/json" }),
+    );
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toMatchObject({

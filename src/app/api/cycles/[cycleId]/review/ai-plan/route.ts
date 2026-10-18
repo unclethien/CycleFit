@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { nextCycleResultSchema } from "@/lib/reviews/contract";
 import { requireApiUser } from "@/server/auth/middleware";
+import { enforceAiQuota } from "@/server/http/ai-quota";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import {
   apiError,
@@ -11,6 +12,7 @@ import {
   parseJsonBody,
   type ApiErrorCode,
 } from "@/server/http/request";
+import { uuidParams } from "@/server/http/route-params";
 import {
   generateNextCycle,
   readNextCycleDraft,
@@ -89,7 +91,14 @@ export async function POST(
     return refusal("invalid", "That is not a request this endpoint accepts.");
   }
 
-  const { cycleId } = await context.params;
+  const overQuota = enforceAiQuota(auth.user.id, "planner");
+  if (overQuota) return overQuota;
+
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { cycleId } = params.value;
   const outcome = await generateNextCycle(auth.user.id, cycleId, {
     regenerate: body.data.regenerate,
     ...(body.data.requestId === undefined ? {} : { requestId: body.data.requestId }),
@@ -147,7 +156,11 @@ export async function GET(
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 
-  const { cycleId } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { cycleId } = params.value;
   return NextResponse.json(await readNextCycleDraft(auth.user.id, cycleId), {
     headers: { "Cache-Control": "no-store" },
   });

@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 
 import { requireApiUser } from "@/server/auth/middleware";
 import { env } from "@/server/env";
-import { apiError } from "@/server/http/request";
+import { apiError, enforceRateLimit } from "@/server/http/request";
 import { pushUnavailable } from "@/server/push/availability";
+import { PUBLIC_READ_RATE_LIMIT } from "@/server/http/rate-limit";
 
 /**
  * The VAPID public key the browser needs to subscribe.
@@ -18,7 +19,10 @@ import { pushUnavailable } from "@/server/push/availability";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(request: Request): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "push-vapid-key", PUBLIC_READ_RATE_LIMIT);
+  if (limited) return limited;
+
   const disabled = pushUnavailable();
   if (disabled) return disabled;
 

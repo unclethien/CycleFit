@@ -3,6 +3,7 @@ import { planChangeRequestSchema } from "@/lib/cycles/plan-controls";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import { uuidParams } from "@/server/http/route-params";
 import {
   CoachRepositoryError,
   recordPlanChangeRequest,
@@ -28,7 +29,9 @@ export async function POST(
   if (!auth.ok) return auth.response;
   const body = await parseJsonBody(request, planChangeRequestSchema, 4096);
   if (!body.ok) return body.response;
-  const { cycleId } = await context.params;
+  const params = await uuidParams(context.params);
+  if (!params.ok) return params.response;
+  const { cycleId } = params.value;
   if (body.data.cycleId !== cycleId)
     return apiError(
       "bad_request",

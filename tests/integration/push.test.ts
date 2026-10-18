@@ -17,6 +17,7 @@ import {
   deleteSubscriptionByEndpoint,
   listPushSubscriptions,
   markDelivery,
+  PushEndpointOwnedError,
   readNotificationPreferences,
   saveNotificationPreferences,
   upsertPushSubscription,
@@ -156,6 +157,26 @@ describe("subscriptions", () => {
     // to this browser, which is the one outcome that must not happen.
     expect(rows[0]?.userId).toBe(otherUserId);
     expect(await listPushSubscriptions(userId)).toEqual([]);
+  });
+
+  it("refuses an endpoint another account holds when the keys do not match", async () => {
+    await upsertPushSubscription(userId, subscription());
+
+    // Knowing an endpoint is not owning it: the keys came with the browser that
+    // subscribed, and a different set means someone else is offering the URL.
+    await expect(
+      upsertPushSubscription(
+        otherUserId,
+        subscription({
+          keys: { p256dh: "another-public-key", auth: "another-secret" },
+        }),
+      ),
+    ).rejects.toBeInstanceOf(PushEndpointOwnedError);
+
+    const rows = await storedRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.userId).toBe(userId);
+    expect(await listPushSubscriptions(otherUserId)).toEqual([]);
   });
 
   it("keeps each user's endpoints separate and reads back its keys", async () => {

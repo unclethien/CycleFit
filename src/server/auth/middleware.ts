@@ -8,7 +8,7 @@ import {
   EXPECTED_OWNER_HEADER,
 } from "@/lib/auth/expected-owner";
 import { apiError } from "@/server/http/request";
-import { getSessionUser, type SessionUser } from "@/server/auth/session";
+import { getSessionUser, hasRecentAuth, type SessionUser } from "@/server/auth/session";
 
 /**
  * Authorization guards.
@@ -50,6 +50,21 @@ export async function requireApiUser(): Promise<ApiAuth> {
   }
 
   return { ok: true, user };
+}
+
+/**
+ * Route Handler guard for adding a way to sign in.
+ *
+ * A signed-in session is not proof the owner is there: it lasts 75 days and may
+ * be a copied cookie. A new credential would outlive the cookie it was added
+ * with, so it asks for a sign-in or confirmation from the last few minutes.
+ * Null when that holds, otherwise the 403 the client answers by asking the
+ * person to confirm.
+ */
+export async function requireRecentAuth(): Promise<NextResponse | null> {
+  if (await hasRecentAuth()) return null;
+
+  return apiError("reauth_required", "Confirm it's you to continue.");
 }
 
 /** Route Handler guard for admin-only endpoints (invites). */

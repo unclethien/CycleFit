@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { coachClientCapabilitiesSchema, coachSendSchema } from "@/lib/coach/contracts";
 import { requireApiUser } from "@/server/auth/middleware";
+import { acquireAiSlot, enforceAiQuota } from "@/server/http/ai-quota";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import {
   apiError,
@@ -64,8 +65,32 @@ export async function POST(
   if (!z.uuid().safeParse(threadId).success)
     return apiError("not_found", "That conversation does not exist.");
 
-  const { capabilities = [], ...send } = body.data;
-  const outcome = await sendCoachMessage(auth.user.id, threadId, send, {
+  // One model turn at a time per person, across every thread: the per-thread
+  // check only stops a second reply in the same conversation.
+  const release = acquireAiSlot(auth.user.id, "coach");
+  if (release === null) {
+    return apiError("conflict", "Kai is still answering your last message.", {
+      details: { reason: "conflict" },
+    });
+  }
+
+  try {
+    const overQuota = enforceAiQuota(auth.user.id, "coach");
+    if (overQuota) return overQuota;
+
+    return await sendAndRespond(auth.user.id, threadId, body.data);
+  } finally {
+    release();
+  }
+}
+
+async function sendAndRespond(
+  userId: string,
+  threadId: string,
+  data: z.infer<typeof sendBodySchema>,
+): Promise<NextResponse> {
+  const { capabilities = [], ...send } = data;
+  const outcome = await sendCoachMessage(userId, threadId, send, {
     capabilities,
   });
   if (!outcome.ok) {

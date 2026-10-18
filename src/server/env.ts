@@ -120,6 +120,61 @@ const envSchema = z
       .max(200, "SETUP_TOKEN cannot exceed 200 characters")
       .optional(),
 
+    /**
+     * Extra origins allowed to send state-changing requests, comma separated.
+     *
+     * A write must come from `APP_URL`'s own origin; anything else, including a
+     * LAN address that reaches the same container, is refused with a 403. List
+     * the extra origin here — `http://192.168.1.10:3000`, say — to use the app
+     * through it. Each entry is a bare origin, no path. Unset means `APP_URL`
+     * only, which is what a deployment behind one public hostname wants.
+     */
+    ALLOWED_ORIGINS: z
+      .string()
+      .trim()
+      .transform((value) =>
+        value
+          .split(",")
+          .map((entry) => entry.trim().replace(/\/+$/, ""))
+          .filter((entry) => entry.length > 0),
+      )
+      .pipe(
+        z.array(
+          z.string().refine((entry) => {
+            try {
+              const parsed = new URL(entry);
+              return (
+                (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+                parsed.origin === entry
+              );
+            } catch {
+              return false;
+            }
+          }, "ALLOWED_ORIGINS entries must be bare http(s) origins such as https://app.example.com"),
+        ),
+      )
+      .default([]),
+
+    /**
+     * Per-user ceilings on calls that reach a model, counted separately for
+     * planning, the coach and inspiration analysis. Generous on purpose: they
+     * exist to stop a runaway client or a stolen session from running up the
+     * gateway bill, not to ration normal use. Counted in memory, so a restart
+     * resets them.
+     */
+    AI_USER_HOURLY_LIMIT: z.coerce
+      .number()
+      .int("AI_USER_HOURLY_LIMIT must be a whole number")
+      .min(1, "AI_USER_HOURLY_LIMIT must be at least 1")
+      .max(100_000, "AI_USER_HOURLY_LIMIT cannot exceed 100000")
+      .default(120),
+    AI_USER_DAILY_LIMIT: z.coerce
+      .number()
+      .int("AI_USER_DAILY_LIMIT must be a whole number")
+      .min(1, "AI_USER_DAILY_LIMIT must be at least 1")
+      .max(1_000_000, "AI_USER_DAILY_LIMIT cannot exceed 1000000")
+      .default(600),
+
     DATABASE_URL: nonEmpty("DATABASE_URL").pipe(
       z.string().regex(/^postgres(ql)?:\/\//, "DATABASE_URL must be a postgres:// URL"),
     ),

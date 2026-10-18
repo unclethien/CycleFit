@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 
 import { requireApiUser } from "@/server/auth/middleware";
 import { readLoggedExercises } from "@/server/stats/repository";
+import { enforceRateLimit } from "@/server/http/request";
+import { PUBLIC_READ_RATE_LIMIT } from "@/server/http/rate-limit";
 
 /**
  * `GET /api/stats/exercises` — the exercises this user has actually trained.
@@ -14,7 +16,10 @@ import { readLoggedExercises } from "@/server/stats/repository";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(request: Request): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "stats-read", PUBLIC_READ_RATE_LIMIT);
+  if (limited) return limited;
+
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 

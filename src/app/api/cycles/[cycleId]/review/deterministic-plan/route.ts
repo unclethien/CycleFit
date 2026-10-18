@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import { uuidParams } from "@/server/http/route-params";
 import { createDeterministicNextCycle } from "@/server/services/deterministic-plan";
 
 /**
@@ -60,7 +61,11 @@ export async function POST(
   const body = await parseJsonBody(request, requestSchema);
   if (!body.ok) return body.response;
 
-  const { cycleId } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { cycleId } = params.value;
   const outcome = await createDeterministicNextCycle(
     auth.user.id,
     cycleId,

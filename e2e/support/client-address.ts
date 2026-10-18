@@ -39,6 +39,7 @@ export const CLIENT_ADDRESS = {
   privateMedia: "192.0.2.22",
   push: "192.0.2.15",
   safeArea: "192.0.2.17",
+  securityHeaders: "192.0.2.43",
   stats: "192.0.2.14",
   swPrivateCache: "192.0.2.19",
   swUpdate: "192.0.2.42",

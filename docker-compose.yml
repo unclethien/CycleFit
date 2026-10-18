@@ -59,6 +59,9 @@ services:
       DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-America/Chicago}
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
       SETUP_TOKEN: ${SETUP_TOKEN:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      AI_USER_HOURLY_LIMIT: ${AI_USER_HOURLY_LIMIT:-}
+      AI_USER_DAILY_LIMIT: ${AI_USER_DAILY_LIMIT:-}
       MEDIA_STORAGE_PATH: ${MEDIA_STORAGE_PATH:-/app/data/media}
     ports:
       # The interface defaults to every one, so an existing tunnel or proxy that

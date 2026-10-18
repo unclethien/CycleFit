@@ -177,16 +177,75 @@ The Content-Type must follow RFC 2045's parameter grammar with one RFC 2046
 boundary, quoted if it holds a space or a tspecial, so the boundary read is the
 one busboy splits on. A refusal mid-body cancels the stream and answers with
 `Connection: close`, and a client still uploading may see a reset. Password
-sign-in is limited on two axes: the per-address auth window, and ten FAILED
-attempts per username per 15 minutes, checked before any hashing so a locked
-name costs no CPU and successes never spend the budget. The accepted trade-off
-is that an attacker can lock one username for 15 minutes; passkey sign-in
-bypasses that key entirely, so the account is never actually shut out. One
-deliberate exception: `POST /api/workouts/ops` is NOT rate-limited. A queue
-drain legitimately bursts a whole offline session's operations at once and
-OFFLINE_SYNC §6 maps every 4xx to permanent failure, so a 429 there would park
-real workout data as `failed`. It stays auth-gated and body-capped; adding a
-limit requires teaching the drain to treat 429 as retryable first.
+sign-in is limited on four axes, in the order a request meets them: the
+per-address auth window (an IPv6 client is keyed by its /64, since a subscriber
+holds at least that many addresses, and an IPv4-mapped address is the IPv4 one
+it wraps); a ceiling across every address (300 a minute), because each attempt
+costs a memory-hard hash and a flood can spread over addresses; a progressive
+delay on FAILURES keyed by username AND client bucket (five free, then 5 s
+doubling to 15 minutes, forgotten after 15 quiet minutes, cleared by a
+success), read before any hashing so a delayed name costs no CPU; and a global
+gate on hashing itself (two at once, six waiting, then a fast 429). Keying the
+delay on the client as well as the name means someone guessing from their own
+network slows only themselves; the owner, signing in from another network or
+with a passkey, is never shut out. Re-checking the current password
+(`/api/settings/password`) and confirming identity use the same policy.
+Every other route that can be reached without a session, or that writes, is
+limited as well, on a loose per-address rule (`MUTATION_RATE_LIMIT` for writes,
+`PUBLIC_READ_RATE_LIMIT` for the unauthenticated reads and the session probe,
+`SNAPSHOT_RATE_LIMIT` for the offline snapshot, `OPERATIONS_RATE_LIMIT` for the
+sync drain). All are far above what one person produces. `POST
+/api/workouts/ops` is limited at 1200 a minute: a queue drain legitimately
+bursts a whole offline session at once, and the sync engine treats 429 as a
+retry rather than a failure (OFFLINE_SYNC §6), so the limit costs a logged
+workout nothing.
+
+Every state-changing request (POST, PUT, PATCH, DELETE) is also checked at the
+same first line (`enforceRateLimit` calls `rejectUnsafeMutation`): a
+`Sec-Fetch-Site` of anything but same-origin or none is refused, an `Origin`
+must be the app's own (`APP_URL`) or one of `ALLOWED_ORIGINS`, and a body must
+be JSON or multipart, so the simplest forged cross-site write (an HTML form) is
+refused with 415 even before its origin is looked at. `tests/unit/api-route-guards.test.ts`
+walks the route files and fails when a write handler lacks the limiter or a
+dynamic segment is handed to the database unchecked (a non-uuid id is a 404,
+the same answer as an id nobody owns).
+
+Adding a way to sign in needs a recent authentication on top of the session,
+because a session lasts 75 days (an accepted decision) and holding one proves
+little about who is at the keyboard. `requireRecentAuth` guards setting a first
+password and adding a passkey: it accepts a stateless cookie (an HMAC of the
+session token hash and an expiry, ten minutes) set by a sign-in or by
+`/api/auth/reauthenticate`, and the client answers the `reauth_required` 403 by
+asking for a password or passkey and retrying once. Settings lists the signed-in
+devices (start and last use; a session records no device name) and can sign
+every other device out; a passkey added in the last week is called out so an
+unfamiliar one is noticed. Signing out can also remove what the device keeps
+offline, after saying how many unsynced changes that would lose.
+
+Model calls are bounded per USER as well as per address: planner, coach and
+inspiration analysis each have an hourly and a daily ceiling
+(`AI_USER_HOURLY_LIMIT`, `AI_USER_DAILY_LIMIT`, generous by default) counted
+separately, and a coach message holds one slot per user so a second concurrent
+message is refused rather than queued. The ceilings are in memory, like the
+limiter, so a restart resets them.
+
+A push subscription is owned by the account that registered it: the endpoint
+URL alone proves nothing, so an endpoint another account holds is only taken
+over by a request that also presents that subscription's own keys (a browser
+signing in as someone else on the same device does), and is otherwise refused.
+
+Browser-facing headers are static, set in `next.config.ts`, because the offline
+shells (`/today`, `/workout`) are prerendered and cached by the service worker
+and so cannot carry a per-request nonce. The content policy therefore allows
+inline scripts and styles (`'unsafe-inline'`, which Next's own bootstrap needs)
+and holds the rest of the line: everything is same-origin (the app loads no
+third-party script, font, image or frame; YouTube is a link, not an embed),
+`object-src 'none'`, `base-uri 'self'`, `form-action 'self'`,
+`frame-ancestors 'none'`, plus `X-Frame-Options`, `nosniff`, a same-origin
+referrer policy, a permissions policy that turns off camera, microphone and
+geolocation, and HSTS without `includeSubDomains` or `preload` (preload is a
+decision about the whole domain; set it at the proxy). `e2e/security-headers.spec.ts`
+walks the signed-in app and fails on any policy violation the browser reports.
 PASSKEY_RP_ID = the public domain. Multiple credentials per user,
 naming, removal, recovery + admin reset path. RP ID/origin from env — must work
 behind HTTPS reverse proxy (APP_URL/PASSKEY_ORIGIN). First-user bootstrap flow.

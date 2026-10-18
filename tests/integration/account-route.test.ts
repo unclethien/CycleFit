@@ -4,7 +4,11 @@ import { uuidv7 } from "uuidv7";
 
 import { db, pool } from "@/server/db/client";
 import { sessions, users } from "@/server/db/schema";
-import { MUTATION_RATE_LIMIT, resetRateLimits } from "@/server/http/rate-limit";
+import {
+  MUTATION_RATE_LIMIT,
+  resetRateLimits,
+  ruleForKey,
+} from "@/server/http/rate-limit";
 
 /**
  * Renaming the account at the HTTP boundary, against real Postgres.
@@ -167,7 +171,9 @@ describe("PUT /api/settings/account", () => {
 
   it("rate limits repeated renames and supplies a retry window", async () => {
     let limited: Response | undefined;
-    for (let index = 0; index <= MUTATION_RATE_LIMIT.limit; index += 1) {
+    // These callers send no address, so they share the wider unidentified bucket.
+    const { limit } = ruleForKey("scope:unknown", MUTATION_RATE_LIMIT);
+    for (let index = 0; index <= limit; index += 1) {
       const response = await PUT(put({ displayName: `Name ${String(index)}` }));
       if (response.status === 429) {
         limited = response;

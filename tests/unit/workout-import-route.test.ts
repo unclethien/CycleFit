@@ -6,6 +6,7 @@ import {
   checkRateLimit,
   clientKey,
   resetRateLimits,
+  ruleForKey,
 } from "@/server/http/rate-limit";
 
 import { countingStream, settle, streamedRequest } from "../fixtures/counting-stream";
@@ -683,8 +684,10 @@ describe("POST /api/imports/workouts before and around the parser", () => {
       multipartChunks([csvPart(filledChunks(64 * 1024 * 1024))]),
     );
     const key = clientKey(request, "workout-import", 0);
-    for (let spent = 0; spent < MUTATION_RATE_LIMIT.limit; spent += 1) {
-      checkRateLimit(key, MUTATION_RATE_LIMIT);
+    // A caller with no usable address shares a wider bucket; spend that one.
+    const rule = ruleForKey(key, MUTATION_RATE_LIMIT);
+    for (let spent = 0; spent < rule.limit; spent += 1) {
+      checkRateLimit(key, rule);
     }
 
     try {

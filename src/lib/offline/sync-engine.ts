@@ -58,10 +58,9 @@ export function backoffDelayMs(failureCount: number): number {
  * §6 maps every 4xx to permanent failure, which is correct for the codes the
  * appliers actually produce — a 404 or a 409 will not resolve itself. These two
  * are different in kind: both are the server saying it could not deal with the
- * request *now*. `POST /api/workouts/ops` is deliberately unrated-limited today
- * precisely so a burst drain cannot meet a 429, but the day a limit appears
- * anywhere in front of it — a proxy, a future middleware — treating that as
- * permanent would park a real logged workout as unrecoverable.
+ * request *now*. `POST /api/workouts/ops` is rate limited, far above what a
+ * burst drain sends, and a proxy in front of it may limit too; treating a 429
+ * as permanent would park a real logged workout as unrecoverable.
  */
 const RETRYABLE_CLIENT_STATUSES = new Set([408, 429]);
 

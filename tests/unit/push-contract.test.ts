@@ -222,6 +222,17 @@ describe("payload", () => {
     ).toBe(false);
   });
 
+  it("refuses a URL that a browser reads as another site", () => {
+    // `//host` is relative to the scheme and lands on `host`; a backslash is
+    // read as a slash by the same parsers.
+    for (const url of ["//elsewhere.example.com", "/\\elsewhere.example.com", "///x"]) {
+      expect(pushPayloadSchema.safeParse({ ...valid, url }).success).toBe(false);
+    }
+    expect(pushPayloadSchema.safeParse({ ...valid, url: "/plan?tab=2" }).success).toBe(
+      true,
+    );
+  });
+
   it("refuses an unknown topic and an empty title", () => {
     expect(pushPayloadSchema.safeParse({ ...valid, topic: "invented" }).success).toBe(
       false,

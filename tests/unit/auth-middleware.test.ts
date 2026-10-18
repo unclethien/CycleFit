@@ -20,6 +20,7 @@ const stubs = vi.hoisted(() => ({
     isAdmin: boolean;
   },
   headers: new Headers(),
+  recent: false,
 }));
 
 // The guard's error helper reads the validated environment at import.
@@ -27,6 +28,7 @@ vi.mock("@/server/env", () => ({ env: {} }));
 
 vi.mock("@/server/auth/session", () => ({
   getSessionUser: () => Promise.resolve(stubs.user),
+  hasRecentAuth: () => Promise.resolve(stubs.recent),
 }));
 
 vi.mock("next/headers", () => ({
@@ -37,13 +39,15 @@ vi.mock("next/navigation", () => ({
   redirect: vi.fn(),
 }));
 
-const { requireApiAdmin, requireApiUser } = await import("@/server/auth/middleware");
+const { requireApiAdmin, requireApiUser, requireRecentAuth } =
+  await import("@/server/auth/middleware");
 
 const A = { id: "user-a", username: "a", displayName: "A", isAdmin: true };
 
 beforeEach(() => {
   stubs.user = A;
   stubs.headers = new Headers();
+  stubs.recent = false;
 });
 
 describe("requireApiUser", () => {
@@ -100,5 +104,21 @@ describe("requireApiUser", () => {
 
     expect(auth.ok).toBe(false);
     if (!auth.ok) expect(auth.response.status).toBe(403);
+  });
+});
+
+describe("requireRecentAuth", () => {
+  it("lets a recently confirmed session through", async () => {
+    stubs.recent = true;
+
+    expect(await requireRecentAuth()).toBeNull();
+  });
+
+  it("asks a session that has gone quiet to confirm, with a code the client acts on", async () => {
+    const response = await requireRecentAuth();
+
+    expect(response?.status).toBe(403);
+    const body = (await response?.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("reauth_required");
   });
 });

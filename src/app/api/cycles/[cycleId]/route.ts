@@ -4,6 +4,7 @@ import { cyclePlanSchema, MAX_CYCLE_PLAN_BODY_BYTES } from "@/lib/cycles/plan-in
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import { uuidParams } from "@/server/http/route-params";
 import {
   CycleNotEditableError,
   IncompatiblePrescriptionError,
@@ -24,7 +25,11 @@ export async function GET(_request: Request, context: Context): Promise<NextResp
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 
-  const { cycleId } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { cycleId } = params.value;
   const cycle = await findEditableCycle(auth.user.id, cycleId);
 
   // Someone else's cycle is "not found", not "forbidden": answering differently
@@ -44,7 +49,11 @@ export async function PUT(request: Request, context: Context): Promise<NextRespo
   const body = await parseJsonBody(request, cyclePlanSchema, MAX_CYCLE_PLAN_BODY_BYTES);
   if (!body.ok) return body.response;
 
-  const { cycleId } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { cycleId } = params.value;
 
   try {
     const replaced = await replaceCyclePlan(auth.user.id, cycleId, body.data);
@@ -81,7 +90,11 @@ export async function DELETE(
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 
-  const { cycleId } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { cycleId } = params.value;
   const outcome = await deleteCycle(auth.user.id, cycleId);
 
   // Someone else's cycle is "not found" like a missing one; the refusals below

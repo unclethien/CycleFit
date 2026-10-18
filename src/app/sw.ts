@@ -489,6 +489,23 @@ type WorkerPushPayload = {
   tag: string;
 };
 
+/**
+ * Whether a notification URL stays on this app.
+ *
+ * Starting with `/` is not enough: `//evil.example` and `/\evil.example` both do
+ * and both resolve to another origin. The URL is resolved against the worker's
+ * own origin and the result compared, which is what a tap will do with it.
+ */
+function isAppUrl(url: string): boolean {
+  if (!url.startsWith("/")) return false;
+
+  try {
+    return new URL(url, self.location.origin).origin === self.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 function payloadOf(event: PushEvent): WorkerPushPayload | null {
   if (!event.data) return null;
 
@@ -508,7 +525,7 @@ function payloadOf(event: PushEvent): WorkerPushPayload | null {
     typeof record.url !== "string" ||
     typeof record.tag !== "string" ||
     record.title === "" ||
-    !record.url.startsWith("/")
+    !isAppUrl(record.url)
   ) {
     return null;
   }
@@ -559,12 +576,15 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
 
   const data: unknown = event.notification.data;
-  const url =
+  const candidate =
     typeof data === "object" &&
     data !== null &&
     typeof (data as { url?: unknown }).url === "string"
       ? (data as { url: string }).url
       : "/today";
+  // Checked again where the tap lands: the notification may have been shown by
+  // an older worker that accepted what this one refuses.
+  const url = isAppUrl(candidate) ? candidate : "/today";
   const target = new URL(url, self.location.origin);
 
   event.waitUntil(

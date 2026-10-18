@@ -9,6 +9,7 @@ import {
   verifyAdditionalCredential,
   verifyAuthentication,
 } from "@/server/auth/webauthn";
+import { requireRecentAuth } from "@/server/auth/middleware";
 import { createSession, getSessionUser } from "@/server/auth/session";
 import { AUTH_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
@@ -70,6 +71,9 @@ export async function POST(request: Request): Promise<NextResponse> {
   // accounts themselves are created through the password route.
   const currentUser = await getSessionUser();
   if (!currentUser) return apiError("unauthorized", "Sign in required.");
+
+  const stale = await requireRecentAuth();
+  if (stale) return stale;
 
   const added = await verifyAdditionalCredential({
     response: body.data.response as unknown as RegistrationResponseJSON,
