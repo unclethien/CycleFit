@@ -9,8 +9,12 @@ import {
   findOperation,
   recordResult,
 } from "@/server/repositories/operations";
+import { startSession } from "@/server/repositories/session-start";
+import type {
+  Applied,
+  ApplyFailure,
+} from "@/server/repositories/session-write-support";
 import {
-  type Applied,
   abandonSession,
   addSet,
   completeSet,
@@ -18,10 +22,8 @@ import {
   finishSession,
   flagPain,
   removeSet,
-  startSession,
   substituteExercise,
   upsertCheckin,
-  type ApplyFailure,
 } from "@/server/repositories/sessions";
 
 /**

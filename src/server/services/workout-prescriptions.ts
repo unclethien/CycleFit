@@ -41,7 +41,10 @@ import {
   findBestEstimated1RMs,
   findPlannedTrainingMaxes,
 } from "@/server/repositories/progression-references";
-import { findExerciseHistory, findRowHistory } from "@/server/repositories/sessions";
+import {
+  findExerciseHistory,
+  findRowHistory,
+} from "@/server/repositories/session-reads";
 
 /**
  * The next target for each planned exercise, computed here and shipped in the

@@ -343,11 +343,8 @@ export async function sweepExpiredSessions(): Promise<void> {
   await db.delete(sessions).where(lt(sessions.expiresAt, new Date()));
 }
 
-/**
- * Constant-time compare for secrets that arrive from a request.
- * Exported here because it is auth-shaped, not because sessions use it.
- */
-export function safeEqual(a: string, b: string): boolean {
+/** Constant-time compare for a secret that arrives from a request. */
+function safeEqual(a: string, b: string): boolean {
   const left = Buffer.from(a);
   const right = Buffer.from(b);
   if (left.length !== right.length) return false;

@@ -1,4 +1,3 @@
-import { relations } from "drizzle-orm";
 import {
   type AnyPgColumn,
   boolean,
@@ -122,17 +121,3 @@ export const planDrafts = pgTable(
     index("plan_drafts_cycle_review_id_idx").on(table.cycleReviewId),
   ],
 );
-
-export const aiRunsRelations = relations(aiRuns, ({ one, many }) => ({
-  user: one(users, { fields: [aiRuns.userId], references: [users.id] }),
-  planDrafts: many(planDrafts),
-}));
-
-export const planDraftsRelations = relations(planDrafts, ({ one }) => ({
-  user: one(users, { fields: [planDrafts.userId], references: [users.id] }),
-  aiRun: one(aiRuns, { fields: [planDrafts.aiRunId], references: [aiRuns.id] }),
-  cycleReview: one(cycleReviews, {
-    fields: [planDrafts.cycleReviewId],
-    references: [cycleReviews.id],
-  }),
-}));

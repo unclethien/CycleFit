@@ -11,6 +11,7 @@ import {
   markFailed,
   markSending,
 } from "@/lib/offline/queue";
+import type { SenderLiveness } from "@/lib/offline/sender-liveness";
 import {
   backoffDelayMs,
   createSyncEngine,
@@ -109,6 +110,14 @@ function snapshotPayload(restTimerDefaultSeconds = 120): WorkoutSnapshotPayload 
       restTimerDefaultSeconds,
       wakeLockEnabled: true,
     },
+  };
+}
+
+/** Names the runtimes that are alive, in place of the browser's Web Locks. */
+function aliveRuntimes(...owners: string[]): SenderLiveness {
+  return {
+    announce: () => Promise.resolve(),
+    liveOwners: () => Promise.resolve(new Set(owners)),
   };
 }
 
@@ -1010,6 +1019,77 @@ describe("one drain at a time", () => {
     expect(outcome.sent).toBe(2);
     expect(remote.ids()).toEqual([stranded.opId, behind.opId]);
     expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("leaves a request another tab started a moment ago open, and halts behind it", async () => {
+    const db = freshDb();
+    const remote = server();
+    const inFlight = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const behind = await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-a",
+    });
+    await markSending(db, inFlight.seq, {
+      owner: "another-tab",
+      now: 1_700_000_000_000 - 1_000,
+    });
+
+    const outcome = await engineFor(db, {
+      ...remote,
+      senderLiveness: aliveRuntimes("another-tab"),
+    }).drain();
+
+    // Resetting the other tab's row would send it twice; the group waits for it.
+    expect(outcome.sent).toBe(0);
+    expect(remote.ids()).toEqual([]);
+    expect(await db.pendingOps.get(inFlight.seq)).toMatchObject({ status: "sending" });
+    expect(await db.pendingOps.get(behind.seq)).toMatchObject({ status: "pending" });
+  });
+
+  it("takes back a request a closed tab left behind a moment ago", async () => {
+    const db = freshDb();
+    const remote = server();
+    const left = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    await markSending(db, left.seq, {
+      owner: "closed-tab",
+      now: 1_700_000_000_000 - 1_000,
+    });
+
+    const outcome = await engineFor(db, {
+      ...remote,
+      senderLiveness: aliveRuntimes(),
+    }).drain();
+
+    expect(outcome.sent).toBe(1);
+    expect(remote.ids()).toEqual([left.opId]);
+    expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("stamps what it is sending with its own owner", async () => {
+    const db = freshDb();
+    const remote = server();
+    const queued = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    let during:
+      { sendingOwner?: string | null; sendingSince?: number | null } | undefined;
+    remote.postOperation.mockImplementationOnce(async (operation) => {
+      remote.sent.push(operation);
+      during = await db.pendingOps.get(queued.seq);
+      return { ok: true };
+    });
+
+    await engineFor(db, remote).drain();
+
+    expect(during?.sendingOwner).toEqual(expect.any(String));
+    expect(during?.sendingSince).toBe(1_700_000_000_000);
   });
 
   it("halts a group rather than sending past an operation another runtime has in flight", async () => {

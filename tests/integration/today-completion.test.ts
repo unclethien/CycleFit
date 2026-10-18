@@ -11,7 +11,10 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import { workoutOperationSchema } from "@/lib/workouts/operations";
-import { findExerciseHistory, findRowHistory } from "@/server/repositories/sessions";
+import {
+  findExerciseHistory,
+  findRowHistory,
+} from "@/server/repositories/session-reads";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
 import {

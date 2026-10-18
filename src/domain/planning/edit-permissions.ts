@@ -6,6 +6,7 @@ import {
   needsManualSetProgression,
   readPlannedSets,
 } from "@/domain/workouts/planned-set-prescription";
+import { parseNumeric } from "@/lib/numeric";
 
 /**
  * What a model may be allowed to change about a planned exercise, decided
@@ -325,9 +326,9 @@ export function evidenceFingerprintFor(
         .filter((row) => !row.isWarmup)
         .map((row) => ({
           completed: row.completed,
-          loadKg: numeric(row.loadKg),
-          addedLoadKg: numeric(row.addedLoadKg),
-          assistedLoadKg: numeric(row.assistedLoadKg),
+          loadKg: parseNumeric(row.loadKg),
+          addedLoadKg: parseNumeric(row.addedLoadKg),
+          assistedLoadKg: parseNumeric(row.assistedLoadKg),
           reps: row.reps,
           seconds: row.durationSeconds,
         })),
@@ -395,12 +396,6 @@ export function describe(bundle: TargetBundle, unit: Unit): string {
     parts.push(`${String(bundle.targetDurationSeconds)} s`);
   if (bundle.targetLoad !== null) parts.push(`at ${String(bundle.targetLoad)} ${unit}`);
   return parts.length === 0 ? "no targets set" : parts.join(", ");
-}
-
-function numeric(value: string | number | null | undefined): number | null {
-  if (value == null) return null;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
 }
 
 function refuse(reason: EditRefusal): EditPermission {

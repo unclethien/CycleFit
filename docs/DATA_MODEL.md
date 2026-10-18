@@ -320,7 +320,7 @@ Cycle/account deletion may cascade; ordinary plan changes must preserve this his
 New snapshots also preserve canonical exercise metadata: historical identity must
 not acquire today's labels or movement semantics during recovery. Older snapshots
 without that evidence remain immutable and cannot authorize historical recovery;
-see the [recovery validator](../src/server/repositories/sessions.ts).
+see the [recovery validator](../src/server/repositories/session-start.ts).
 
 The authenticated [plan-preview endpoint](../src/app/api/cycles/[cycleId]/changes/preview/route.ts)
 provides a read-only eligibility/schedule preview. Its
@@ -502,7 +502,7 @@ an abandoned workout in a review. A logged set locks all of that again.
 Nullable `original_plan_revision` and `original_planned_for` preserve the cached
 plan used to start a workout. Null means unknown legacy provenance, not revision
 zero or today's date. They are never rewritten from a refreshed plan. The
-[session repository](../src/server/repositories/sessions.ts) owns admission and
+[session start repository](../src/server/repositories/session-start.ts) owns admission and
 persistence; the [offline contract](./OFFLINE_SYNC.md#original-plan-provenance)
 explains compatibility and retained conflicts.
 Explicit recovery may resolve unknown provenance from a selected immutable

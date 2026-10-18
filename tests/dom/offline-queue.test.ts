@@ -18,6 +18,7 @@ import {
   reclaimStuckSends,
   removeOp,
   retryFailedOperations,
+  STALE_SEND_MS,
   toOperation,
 } from "@/lib/offline/queue";
 import type { WorkoutOperation } from "@/lib/workouts/operations";
@@ -326,6 +327,105 @@ describe("status transitions", () => {
     expect(await db.pendingOps.get(untouched.seq)).toMatchObject({
       status: "pending",
       lastError: null,
+    });
+  });
+
+  describe("a row another runtime may be sending", () => {
+    const NOW = 1_700_000_000_000;
+
+    async function sentBy(db: OfflineDb, owner: string, since: number) {
+      const queued = await enqueueOperation(db, {
+        operation: completeSet(),
+        queueGroup: "session-a",
+      });
+      await markSending(db, queued.seq, { owner, now: since });
+      return queued;
+    }
+
+    it("is left alone while its request can still be open", async () => {
+      const db = freshDb();
+      const queued = await sentBy(db, "other-tab", NOW - 1_000);
+
+      expect(await reclaimStuckSends(db, NOW, "this-tab")).toBe(0);
+      expect(await db.pendingOps.get(queued.seq)).toMatchObject({
+        status: "sending",
+        sendingOwner: "other-tab",
+      });
+    });
+
+    it("is taken back once it has been open longer than any request lives", async () => {
+      const db = freshDb();
+      const queued = await sentBy(db, "other-tab", NOW - STALE_SEND_MS);
+
+      expect(await reclaimStuckSends(db, NOW, "this-tab")).toBe(1);
+      expect(await db.pendingOps.get(queued.seq)).toMatchObject({
+        status: "pending",
+        sendingOwner: null,
+        sendingSince: null,
+      });
+    });
+
+    it("is left alone while its owner is alive, however old the stamp", async () => {
+      const db = freshDb();
+      const queued = await sentBy(db, "other-tab", NOW - STALE_SEND_MS + 1);
+
+      expect(await reclaimStuckSends(db, NOW, "this-tab", new Set(["other-tab"]))).toBe(
+        0,
+      );
+      expect(await db.pendingOps.get(queued.seq)).toMatchObject({ status: "sending" });
+    });
+
+    it("is taken back at once when its owner is gone", async () => {
+      const db = freshDb();
+      const queued = await sentBy(db, "other-tab", NOW - 1_000);
+
+      expect(
+        await reclaimStuckSends(db, NOW, "this-tab", new Set(["a-third-tab"])),
+      ).toBe(1);
+      expect(await db.pendingOps.get(queued.seq)).toMatchObject({
+        status: "pending",
+        sendingOwner: null,
+      });
+    });
+
+    it("is taken back when this runtime is the one that left it", async () => {
+      const db = freshDb();
+      const queued = await sentBy(db, "this-tab", NOW - 1_000);
+
+      expect(await reclaimStuckSends(db, NOW, "this-tab")).toBe(1);
+      expect(await db.pendingOps.get(queued.seq)).toMatchObject({ status: "pending" });
+    });
+
+    it("is taken back when its stamp is from the future of this clock", async () => {
+      const db = freshDb();
+      const queued = await sentBy(db, "other-tab", NOW + 60_000);
+
+      expect(await reclaimStuckSends(db, NOW, "this-tab")).toBe(1);
+      expect(await db.pendingOps.get(queued.seq)).toMatchObject({ status: "pending" });
+    });
+
+    it("is taken back when it names no owner", async () => {
+      const db = freshDb();
+      const queued = await enqueueOperation(db, {
+        operation: completeSet(),
+        queueGroup: "session-a",
+      });
+      await markSending(db, queued.seq);
+
+      expect(await reclaimStuckSends(db, NOW, "this-tab")).toBe(1);
+    });
+
+    it("loses its owner when the send fails", async () => {
+      const db = freshDb();
+      const queued = await sentBy(db, "this-tab", NOW);
+
+      await markRetryable(db, queued.seq, { error: "offline", now: NOW });
+
+      expect(await db.pendingOps.get(queued.seq)).toMatchObject({
+        status: "pending",
+        sendingOwner: null,
+        sendingSince: null,
+      });
     });
   });
 

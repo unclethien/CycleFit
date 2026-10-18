@@ -17,8 +17,22 @@ import {
   editSetFeel,
   uncompleteSet,
 } from "@/features/workouts/set-operations";
+import { SetStepperDrawer } from "@/features/workouts/set-row-drawer";
+import {
+  columnFor,
+  FIELD_LABELS,
+  fieldTestId,
+  SIDE_MARKS,
+  SIDE_WORDS,
+  stepped,
+  STEP_SIZES,
+  steppedFields,
+  toDraft,
+  toEntry,
+  type Draft,
+  type StoppedWork,
+} from "@/features/workouts/set-row-fields";
 import { activeAccount } from "@/lib/auth/active-account";
-import { nullableNumber } from "@/lib/forms/numbers";
 import { accountStillCurrent } from "@/lib/query/account-fetch";
 import { unlockRestCue } from "@/lib/workouts/rest-cue";
 import {
@@ -31,7 +45,6 @@ import {
 import { variantHasField, type SetVariant } from "@/lib/workouts/modality";
 import { feelOfSet, lastSetLabel, lastSetText } from "@/lib/workouts/set-summary";
 import {
-  emptyEntry,
   entryDiffers,
   entryIsBlank,
   isMeasured,
@@ -75,130 +88,10 @@ type SetLog = SnapshotActiveSessionPayload["exerciseLogs"][number]["setLogs"][nu
 type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
 
 /**
- * Each cell's accessible name. Loads carry the user's unit; distance, speed
- * and incline carry the column's own, since `load-units.ts` converts kilograms
- * and pounds only.
- */
-export const FIELD_LABELS: Record<MeasuredField, (unit: EntryUnit) => string> = {
-  load: (unit) => `Load (${unit})`,
-  addedLoad: (unit) => `Added (${unit})`,
-  assistedLoad: (unit) => `Assist (${unit})`,
-  reps: () => "Reps",
-  duration: () => "Duration (s)",
-  distance: () => "Distance (m)",
-  speed: () => "Speed (km/h)",
-  incline: () => "Incline (%)",
-};
-
-/** The short column heading over each cell, narrow enough for three abreast. */
-export const FIELD_HEADINGS: Record<MeasuredField, (unit: EntryUnit) => string> = {
-  load: (unit) => unit,
-  addedLoad: (unit) => `+${unit}`,
-  assistedLoad: (unit) => `−${unit}`,
-  reps: () => "Reps",
-  duration: () => "Sec",
-  distance: () => "m",
-  speed: () => "km/h",
-  incline: () => "%",
-};
-
-/**
  * How long after a set is ticked a second tap on it is ignored. A thumb on a
  * phone lands twice well inside this; a lifter changing their mind does not.
  */
 export const DOUBLE_TAP_GUARD_MS = 1000;
-
-/**
- * The measurements that get big −/+ buttons: a set's first two (its weight and
- * reps, or whatever stands in for them). Speed and incline are typed.
- */
-function steppedFields(variant: SetVariant): MeasuredField[] {
-  return variant.fields
-    .filter(
-      (field): field is MeasuredField =>
-        isMeasured(field) && field !== "speed" && field !== "incline",
-    )
-    .slice(0, 2);
-}
-
-/**
- * How far one press of the stepper moves each measurement: the smallest change
- * worth a press on a phone, not the finest the column stores.
- */
-const STEP_SIZES: Record<MeasuredField, (loadStep: number) => number> = {
-  load: (loadStep) => loadStep,
-  addedLoad: (loadStep) => loadStep,
-  assistedLoad: (loadStep) => loadStep,
-  reps: () => 1,
-  duration: () => 5,
-  distance: () => 10,
-  speed: () => 0.5,
-  incline: () => 0.5,
-};
-
-/**
- * The width class a field's cell takes: `w` for the loads, `r` for the other
- * measurements. The card's column heading uses the same classes, so the two
- * stay aligned.
- */
-export function columnFor(field: MeasuredField): "w" | "r" {
-  if (field === "load" || field === "addedLoad" || field === "assistedLoad") return "w";
-  return "r";
-}
-
-const SIDE_MARKS = { both: "", left: "L", right: "R" } as const;
-const SIDE_WORDS = { both: "", left: " left", right: " right" } as const;
-
-/**
- * The duration a Stop on the work timer produced, for the set it was timing.
- *
- * `stoppedAtMs` belongs to the identity: a hold restarted after a fumbled first
- * attempt is timed twice, and without the instant the second stop would look
- * like the first and the duration cell would not update.
- */
-export type StoppedWork = {
-  setId: string;
-  stoppedAtMs: number;
-  durationSeconds: number;
-  /** "Stop and complete set": the row records the set with this duration too. */
-  complete: boolean;
-};
-
-/** The cells' text exactly as typed; numbers are parsed only when a write is built. */
-type Draft = Record<MeasuredField, string>;
-
-function toDraft(entry: SetEntry): Draft {
-  const draft = {} as Draft;
-  for (const field of MEASURED_FIELDS) {
-    const value = entry[field];
-    draft[field] = value === null ? "" : formatLoad(value);
-  }
-  return draft;
-}
-
-/**
- * The typed text as an entry. `nullableNumber` answers null for an empty cell
- * and for a half-typed number such as `135.`, so neither can be recorded as a
- * value the user did not mean.
- */
-function toEntry(draft: Draft): SetEntry {
-  const entry = emptyEntry();
-  for (const field of MEASURED_FIELDS) {
-    entry[field] = nullableNumber(draft[field]);
-  }
-  return entry;
-}
-
-/** A measurement one step up or down, never below zero. Only offered once the cell has a value. */
-function stepped(text: string, size: number, direction: 1 | -1): string {
-  const from = nullableNumber(text) ?? 0;
-  return formatLoad(Math.max(0, Math.round((from + direction * size) * 100) / 100));
-}
-
-/** `addedLoad` reads as `added-load` in a test id, as it does across the app. */
-function fieldTestId(field: MeasuredField): string {
-  return field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-}
 
 export function SetRow({
   set,
@@ -674,35 +567,17 @@ export function SetRow({
         nothing to step from, so its stepper waits for a value instead of
         inventing one from zero.
       */}
-      <div className="nx-set-drawer" hidden={!open}>
-        {steppers.map((field) => (
-          <div key={field} className="nx-stepper" hidden={draft[field] === ""}>
-            <button
-              type="button"
-              aria-label={`${labelFor(field)} down`}
-              data-testid={`${testIdFor(field)}-down`}
-              aria-describedby={aboutId}
-              disabled={busy}
-              onClick={() => move(field, -1)}
-            >
-              <Icon name="minus" />
-            </button>
-            <span className="nx-set-what" aria-hidden="true">
-              {FIELD_HEADINGS[field](unit)}
-            </span>
-            <button
-              type="button"
-              aria-label={`${labelFor(field)} up`}
-              data-testid={`${testIdFor(field)}-up`}
-              aria-describedby={aboutId}
-              disabled={busy}
-              onClick={() => move(field, 1)}
-            >
-              <Icon name="plus" />
-            </button>
-          </div>
-        ))}
-      </div>
+      <SetStepperDrawer
+        open={open}
+        steppers={steppers}
+        draft={draft}
+        unit={unit}
+        aboutId={aboutId}
+        busy={busy}
+        labelFor={labelFor}
+        testIdFor={testIdFor}
+        onMove={move}
+      />
 
       {asksFeel && feelOpen ? (
         <FeelTaps

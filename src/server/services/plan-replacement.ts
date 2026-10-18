@@ -9,7 +9,7 @@ import {
   captureCycleRevision,
 } from "@/server/repositories/cycle-revisions";
 import { readDraftDigest } from "@/server/repositories/plan-drafts";
-import { findSessionsOn } from "@/server/repositories/sessions";
+import { findSessionsOn } from "@/server/repositories/session-reads";
 import { activateDraftCycle } from "@/server/services/cycle-activation";
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import {

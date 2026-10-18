@@ -76,6 +76,14 @@ export type PendingOp = {
    */
   lastErrorCode?: string | null;
   lastAttemptAt: number | null;
+  /**
+   * Which runtime has this row in flight, and since when (milliseconds since
+   * epoch), while `status` is `sending`. Not indexed, so a row written before
+   * they existed reads as absent, and an absent owner reads as "nobody can
+   * still be sending this".
+   */
+  sendingOwner?: string | null;
+  sendingSince?: number | null;
 };
 
 /** A row on its way in, before Dexie assigns the auto-increment key. */

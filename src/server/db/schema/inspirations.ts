@@ -1,4 +1,3 @@
-import { relations } from "drizzle-orm";
 import {
   boolean,
   index,
@@ -218,56 +217,3 @@ export const exerciseCandidates = pgTable(
     index("exercise_candidates_ai_run_id_idx").on(table.aiRunId),
   ],
 );
-
-export const inspirationsRelations = relations(inspirations, ({ one, many }) => ({
-  user: one(users, { fields: [inspirations.userId], references: [users.id] }),
-  media: one(inspirationMedia, {
-    fields: [inspirations.id],
-    references: [inspirationMedia.inspirationId],
-  }),
-  candidates: many(exerciseCandidates),
-}));
-
-export const inspirationMediaRelations = relations(
-  inspirationMedia,
-  ({ one, many }) => ({
-    inspiration: one(inspirations, {
-      fields: [inspirationMedia.inspirationId],
-      references: [inspirations.id],
-    }),
-    segments: many(inspirationSegments),
-  }),
-);
-
-export const inspirationSegmentsRelations = relations(
-  inspirationSegments,
-  ({ one }) => ({
-    media: one(inspirationMedia, {
-      fields: [inspirationSegments.inspirationMediaId],
-      references: [inspirationMedia.id],
-    }),
-    aiRun: one(aiRuns, {
-      fields: [inspirationSegments.aiRunId],
-      references: [aiRuns.id],
-    }),
-  }),
-);
-
-export const exerciseCandidatesRelations = relations(exerciseCandidates, ({ one }) => ({
-  inspiration: one(inspirations, {
-    fields: [exerciseCandidates.inspirationId],
-    references: [inspirations.id],
-  }),
-  segment: one(inspirationSegments, {
-    fields: [exerciseCandidates.segmentId],
-    references: [inspirationSegments.id],
-  }),
-  aiRun: one(aiRuns, {
-    fields: [exerciseCandidates.aiRunId],
-    references: [aiRuns.id],
-  }),
-  resolvedExercise: one(exercises, {
-    fields: [exerciseCandidates.resolvedExerciseId],
-    references: [exercises.id],
-  }),
-}));

@@ -2,24 +2,19 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 import { FormProvider, useForm, useWatch } from "react-hook-form";
-import { z } from "zod";
 
 import { Icon } from "@/components/icon";
-import { Button, FieldError, TextField } from "@/components/nx";
 import { getUiState, openSheet, type SheetHandle } from "@/features/ui/sheet-store";
-import { cycleDayCount, planWeeks, type PlanWeek } from "@/lib/cycles/cycle-length";
-import { formatDateRange } from "@/lib/cycles/describe";
+import { cycleDayCount, planWeeks } from "@/lib/cycles/cycle-length";
 import { TRAINING_CYCLE_STATUS_LABELS } from "@/lib/cycles/labels";
 import {
   cycleEndDate,
   cyclePlanSchema,
   emptyCyclePlan,
   type CyclePlan,
-  type CyclePlanExerciseInput,
   type CyclePlanInput,
   type TrainingCycleStatus,
 } from "@/lib/cycles/plan-input";
@@ -31,11 +26,19 @@ import { cycleKeys } from "@/lib/query/keys";
 import { postDeterministicPlan } from "@/lib/reviews/review-client";
 import { entryUnitFor, type UnitSystem } from "@/lib/workouts/load-units";
 import type { EditableCycle } from "@/server/repositories/cycle-editor";
-import type { PlanDraftDigest } from "@/server/repositories/plan-drafts";
 
-import { DayCard } from "./day-card";
+import { CycleEditorHeader, DatesAndGoalBox, PlanWeeks } from "./cycle-editor-sections";
+import {
+  fallbackReasonOf,
+  isLocalDate,
+  planFingerprint,
+  toFormValues,
+} from "./cycle-editor-values";
+import { DiscardConfirm } from "./discard-confirm";
 import { GeneratedDraftBanner } from "./generated-draft-banner";
 import { PlanDiffPanel } from "./plan-diff-panel";
+import { StartPlanBox, StoredDraftActions } from "./start-plan-box";
+import { useExerciseLookups } from "./use-exercise-lookups";
 import { useUnsavedGuard } from "./use-unsaved-guard";
 
 /**
@@ -49,173 +52,6 @@ import { useUnsavedGuard } from "./use-unsaved-guard";
  * Validation runs through `cyclePlanSchema`, the same module the Route Handler
  * re-validates with (FRONTEND_DATA_ARCHITECTURE.md §6).
  */
-
-function toFormValues(cycle: EditableCycle): CyclePlanInput {
-  return {
-    startsOn: cycle.startsOn,
-    goal: cycle.goal,
-    days: cycle.days.map((day) => ({
-      dayOffset: day.dayOffset,
-      name: day.name,
-      isRest: day.isRest,
-      estimatedMinutes: day.estimatedMinutes,
-      ...(day.notes === null ? {} : { notes: day.notes }),
-      groups: day.groups.map((group) => ({
-        id: group.id,
-        kind: group.kind,
-        label: group.label,
-        rounds: group.rounds,
-        restSecondsAfter: group.restSecondsAfter,
-      })),
-      exercises: day.exercises.map((exercise) => ({
-        id: exercise.id,
-        exerciseId: exercise.exerciseId,
-        groupId: exercise.groupId,
-        sets: exercise.sets,
-        plannedSets: exercise.plannedSets,
-        repMin: exercise.repMin,
-        repMax: exercise.repMax,
-        targetLoadKg: exercise.targetLoadKg,
-        // Round-tripped untouched, so saving a plan never strips who owns a load.
-        ...(exercise.targetLoadSource == null
-          ? {}
-          : { targetLoadSource: exercise.targetLoadSource }),
-        trainingMaxKg: exercise.trainingMaxKg,
-        percentOfMax: exercise.percentOfMax,
-        targetAssistedLoadKg: exercise.targetAssistedLoadKg,
-        targetRir: exercise.targetRir,
-        targetRpe: exercise.targetRpe,
-        targetDurationSeconds: exercise.targetDurationSeconds,
-        targetDistanceM: exercise.targetDistanceM,
-        restSeconds: exercise.restSeconds,
-        // The repository types these as plain strings because they come back
-        // from Drizzle as the column type; the enum tuples they belong to are
-        // pinned against the Postgres enums by unit test.
-        progressionStrategy:
-          exercise.progressionStrategy as CyclePlanExerciseInput["progressionStrategy"],
-        sourceType: exercise.sourceType as CyclePlanExerciseInput["sourceType"],
-        ...(exercise.note === null ? {} : { note: exercise.note }),
-      })),
-    })),
-  };
-}
-
-/**
- * Why the engine's plan is on screen after a model was asked, if it was.
- *
- * Read off the draft digest rather than taken as a prop: the reason is decided
- * when the draft is written, and by the time the plan screen renders it the
- * request that planned it is long over. Parsed rather than dereferenced
- * because the digest comes from a jsonb payload some other build may have
- * written, where the field is simply absent.
- */
-const fallbackReasonSchema = z.object({ fallbackReason: z.string().nullish() });
-
-function fallbackReasonOf(draft: PlanDraftDigest | null): string | null {
-  const parsed = fallbackReasonSchema.safeParse(draft);
-  return parsed.success ? (parsed.data.fallbackReason ?? null) : null;
-}
-
-/**
- * The plan as the server would store it, rendered so two of them can be
- * compared.
- *
- * Compared after normalization rather than field by field, because the form
- * holds strings where the payload holds numbers: `"5"` and `5` are the same
- * saved plan and must not read as an unsaved edit. A draft that does not
- * currently validate has no fingerprint at all, which is the right answer — it
- * is certainly not what was last saved.
- */
-function planFingerprint(values: unknown): string | null {
-  const parsed = cyclePlanSchema.safeParse(values);
-  return parsed.success ? JSON.stringify(parsed.data) : null;
-}
-
-/**
- * The discard confirm keeps its own error line: the sheet renders outside the
- * editor's tree, so the mutation's `isError` cannot reach it as a prop.
- */
-function DiscardConfirm({
-  onConfirm,
-  close,
-  reviewDraft = false,
-}: {
-  onConfirm: () => Promise<unknown>;
-  close: () => void;
-  /** A draft proposed from a cycle review: rejecting it is a decision. */
-  reviewDraft?: boolean;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  return (
-    <div className="grid gap-4" data-testid="delete-cycle-confirm">
-      <div>
-        <h3>{reviewDraft ? "Reject this plan?" : "Discard this draft?"}</h3>
-        <p className="text-[15px] leading-normal text-nx-muted">
-          The cycle and every day on it are removed. Nothing has been logged against a
-          draft, so there is nothing else to lose.
-          {reviewDraft
-            ? " The cycle you finished stays measured, and you can plan the next one again from its review."
-            : ""}
-        </p>
-      </div>
-      <FieldError message={error ?? undefined} testId="delete-error" />
-      <div className="grid gap-2">
-        <Button
-          variant="danger"
-          icon="trash"
-          className="w-full"
-          disabled={busy}
-          data-testid="delete-cycle-confirmed"
-          onClick={() => {
-            setBusy(true);
-            setError(null);
-            onConfirm()
-              .then(() => close())
-              .catch((cause: unknown) => {
-                setError(cause instanceof Error ? cause.message : "Could not discard.");
-                setBusy(false);
-              });
-          }}
-        >
-          {busy ? "Discarding…" : "Discard"}
-        </Button>
-        <Button
-          variant="ghost"
-          className="w-full"
-          onClick={close}
-          data-autofocus
-          data-testid="delete-cycle-cancel"
-        >
-          Keep it
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-/** The dates one plan week covers, or null while the start date is unreadable. */
-function weekRange(startsOn: string | undefined, week: PlanWeek): string | null {
-  if (!startsOn || !isLocalDate(startsOn)) return null;
-  return formatDateRange(
-    cycleEndDate(startsOn, week.first + 1),
-    cycleEndDate(startsOn, week.last + 1),
-  );
-}
-
-/** The day indexes one plan week holds, in order. */
-function dayIndexes(week: PlanWeek): number[] {
-  return Array.from(
-    { length: week.last - week.first + 1 },
-    (_, day) => week.first + day,
-  );
-}
-
-/** Whether the start date input holds a whole date yet. */
-function isLocalDate(value: string): boolean {
-  return z.iso.date().safeParse(value).success;
-}
 
 export function CycleEditor({
   cycle,
@@ -265,22 +101,14 @@ export function CycleEditor({
   const router = useRouter();
   const queryClient = useQueryClient();
 
-  /**
-   * Names for the exercises already on the plan, so a saved cycle reads as
-   * exercise names rather than uuids. Seeded from the server's join and added
-   * to as the picker resolves new ones — the plan itself carries only ids,
-   * which is what the tables store.
-   */
-  const [exerciseNames, setExerciseNames] = useState<Map<string, string>>(
-    () =>
-      new Map(
-        (cycle?.days ?? []).flatMap((day) =>
-          day.exercises.map(
-            (exercise) => [exercise.exerciseId, exercise.exerciseName] as const,
-          ),
-        ),
-      ),
-  );
+  const {
+    exerciseNames,
+    lateralities,
+    modalities,
+    patternSlugs,
+    loadNotes,
+    nameExercise,
+  } = useExerciseLookups(cycle);
 
   const form = useForm<CyclePlanInput, unknown, CyclePlan>({
     resolver: zodResolver(cyclePlanSchema),
@@ -292,56 +120,6 @@ export function CycleEditor({
           ) as CyclePlanInput)
         : toFormValues(cycle),
   });
-
-  const [lateralities, setLateralities] = useState(
-    () =>
-      new Map(
-        (cycle?.days ?? []).flatMap((day) =>
-          day.exercises.map(
-            (exercise) => [exercise.exerciseId, exercise.laterality ?? null] as const,
-          ),
-        ),
-      ),
-  );
-
-  /**
-   * What each exercise is logged as, kept beside the names for the same
-   * reason: the plan stores ids, and the settings sheet needs the catalog's
-   * modality to decide which progression rules the exercise can carry.
-   */
-  const [modalities, setModalities] = useState(
-    () =>
-      new Map(
-        (cycle?.days ?? []).flatMap((day) =>
-          day.exercises.map(
-            (exercise) => [exercise.exerciseId, exercise.modality ?? null] as const,
-          ),
-        ),
-      ),
-  );
-
-  /** Where each seeded load came from, as the server read it when the plan loaded. */
-  const loadNotes = new Map(
-    (cycle?.days ?? []).flatMap((day) =>
-      day.exercises.flatMap((exercise) =>
-        exercise.loadSourceNote
-          ? [[exercise.id, exercise.loadSourceNote] as const]
-          : [],
-      ),
-    ),
-  );
-
-  const [patternSlugs, setPatternSlugs] = useState(
-    () =>
-      new Map(
-        (cycle?.days ?? []).flatMap((day) =>
-          day.exercises.map(
-            (exercise) =>
-              [exercise.exerciseId, exercise.primaryPatternSlug ?? null] as const,
-          ),
-        ),
-      ),
-  );
 
   const startsOn = useWatch({ control: form.control, name: "startsOn" });
 
@@ -674,31 +452,50 @@ export function CycleEditor({
   /** A draft the user is being asked to accept in place of the last cycle. */
   const reviewDraft = isDraft && previousCycleId !== null;
 
+  function openDiscard(): void {
+    trackSheet(
+      openSheet(
+        (close) => (
+          <DiscardConfirm
+            onConfirm={async () => {
+              /**
+               * Checked here rather than on the button that
+               * opened this: a confirmation already on
+               * screen when something else begins is outside
+               * the editor, and none of the dimming below
+               * reaches it.
+               */
+              if (!beginOperation()) {
+                throw new Error(
+                  "Something else is changing this plan just now. Try again in a moment.",
+                );
+              }
+              try {
+                return await discard.mutateAsync();
+              } finally {
+                endOperation();
+              }
+            }}
+            close={close}
+            reviewDraft={reviewDraft}
+          />
+        ),
+        { kind: "center" },
+      ),
+    );
+  }
+
   return (
     <main className="nx-page">
-      <header className="nx-pagehdr">
-        <Link href="/plan" className="nx-iconbtn" aria-label="Back to plan">
-          <Icon name="chevronLeft" />
-        </Link>
-        <div>
-          <h1>{cycle === undefined ? "New cycle" : "Cycle"}</h1>
-          <p className="nx-pagehdr-sub">
-            {startsOn && endsOn
-              ? formatDateRange(startsOn, endsOn)
-              : `${dayCount} days`}
-          </p>
-        </div>
-        {/* Said on the draft itself, so "start" reads as the thing that has
-            not happened yet rather than as one of two ways to save. The
-            hollow dot is a day not yet trained. */}
-        {isDraft ? (
-          <span className="nx-label" data-testid="draft-status">
-            <i />
-            Not started yet
-          </span>
-        ) : null}
-        {cycle?.status === "active" ? changeMenu : null}
-      </header>
+      <CycleEditorHeader
+        isNew={cycle === undefined}
+        status={cycle?.status}
+        isDraft={isDraft}
+        startsOn={startsOn}
+        endsOn={endsOn}
+        dayCount={dayCount}
+        changeMenu={changeMenu}
+      />
 
       <div className="grid gap-4">
         {cycle === undefined ? null : (
@@ -800,273 +597,66 @@ export function CycleEditor({
               data-locked={!isDraft || undefined}
               className="grid gap-4"
             >
-              <section className="nx-box">
-                <h2 className="nx-box-head">Dates and goal</h2>
-                <div className="nx-form">
-                  <div className="nx-field">
-                    <label className="nx-field-label" htmlFor="starts-on-input">
-                      Starts on
-                    </label>
-                    <TextField
-                      id="starts-on-input"
-                      type="date"
-                      data-testid="starts-on-input"
-                      {...form.register("startsOn", {
-                        onChange: (event: { target: { value: string } }) => {
-                          startDateChanged(event.target.value);
-                        },
-                      })}
-                    />
-                    <FieldError
-                      message={form.formState.errors.startsOn?.message}
-                      testId="starts-on-error"
-                    />
-                  </div>
-                  <div className="nx-field">
-                    <label className="nx-field-label" htmlFor="cycle-goal-input">
-                      Goal for this cycle (optional)
-                    </label>
-                    <TextField
-                      id="cycle-goal-input"
-                      type="text"
-                      placeholder="e.g. Base building"
-                      data-testid="cycle-goal-input"
-                      {...form.register("goal")}
-                    />
-                  </div>
-                  <p className="nx-form-note" data-testid="cycle-length-note">
-                    {firstCycle && isDraft
-                      ? "A first cycle ends on a Sunday, so the next one starts on a Monday. If a new start date changes its length, every day is rebuilt from the plan's last week, and changes made only to earlier days are lost."
-                      : `${dayCount} days from the start date.`}
-                  </p>
-                </div>
-              </section>
+              <DatesAndGoalBox
+                firstCycle={firstCycle}
+                isDraft={isDraft}
+                dayCount={dayCount}
+                onStartDateChange={startDateChanged}
+              />
 
-              {/* The cycle as a history read top to bottom: each plan week a
-                  rail, each day a node on it, the workout days boxes off it. */}
-              {weeks.map((week, index) => {
-                const range = weekRange(startsOn, week);
-                return (
-                  <section
-                    key={`${layout}-${week.first}`}
-                    className="nx-week"
-                    aria-label={`Week ${index + 1}`}
-                    data-testid="plan-week"
-                  >
-                    <h2 className="nx-week-head">
-                      Week {index + 1}
-                      {range === null ? null : <span> · {range}</span>}
-                    </h2>
-                    <ol className="nx-rail">
-                      {dayIndexes(week).map((dayIndex) => (
-                        <DayCard
-                          key={`${layout}-${dayIndex}`}
-                          dayIndex={dayIndex}
-                          startsOn={startsOn ?? ""}
-                          unitSystem={unitSystem}
-                          exerciseNames={exerciseNames}
-                          lateralities={lateralities}
-                          modalities={modalities}
-                          loadNotes={loadNotes}
-                          patternSlugs={patternSlugs}
-                          onOpenSheet={trackSheet}
-                          onNameExercise={(exercise) => {
-                            setExerciseNames((current) =>
-                              new Map(current).set(exercise.id, exercise.name),
-                            );
-                            setLateralities((current) =>
-                              new Map(current).set(
-                                exercise.id,
-                                exercise.laterality ?? null,
-                              ),
-                            );
-                            setModalities((current) =>
-                              new Map(current).set(
-                                exercise.id,
-                                exercise.modality ?? null,
-                              ),
-                            );
-                            setPatternSlugs((current) =>
-                              new Map(current).set(
-                                exercise.id,
-                                exercise.primaryPatternSlug ?? null,
-                              ),
-                            );
-                          }}
-                        />
-                      ))}
-                    </ol>
-                  </section>
-                );
-              })}
+              <PlanWeeks
+                weeks={weeks}
+                layout={layout}
+                startsOn={startsOn}
+                unitSystem={unitSystem}
+                exerciseNames={exerciseNames}
+                lateralities={lateralities}
+                modalities={modalities}
+                loadNotes={loadNotes}
+                patternSlugs={patternSlugs}
+                onOpenSheet={trackSheet}
+                onNameExercise={nameExercise}
+              />
             </fieldset>
 
             {isDraft ? (
-              // The merge box: what starting does, then the one thing to do
-              // next (DESIGN_SYSTEM §6). Starting is what the draft is for and
-              // saving is how it waits; starting saves first, so the secondary
-              // action is never a prerequisite.
-              <section
-                className="nx-box nx-merge"
-                data-rail
-                aria-label="Start this plan"
+              <StartPlanBox
+                unsaved={unsaved}
+                saved={cycleId !== null}
+                hasFormErrors={Object.keys(form.formState.errors).length > 0}
+                daysError={form.formState.errors.days?.message}
+                saveError={save.isError ? save.error.message : undefined}
+                activateError={activate.isError ? activate.error.message : undefined}
+                staleStart={staleStart}
+                busy={busy}
+                starting={starting}
+                saving={save.isPending && !starting}
+                onStart={() => void startPlan()}
               >
-                <div
-                  className="nx-merge-status"
-                  data-state={
-                    Object.keys(form.formState.errors).length > 0 ||
-                    save.isError ||
-                    activate.isError
-                      ? "error"
-                      : undefined
-                  }
-                >
-                  <span className="nx-merge-icon" aria-hidden="true">
-                    <Icon name="play" />
-                  </span>
-                  <div>
-                    <h2 className="nx-merge-title">
-                      {unsaved
-                        ? "Unsaved changes"
-                        : cycleId === null
-                          ? "Not saved yet"
-                          : "Saved as a draft"}
-                    </h2>
-                    <p className="nx-merge-text">
-                      Starting saves what is on screen and makes this the plan Today
-                      follows.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="nx-merge-acts">
-                  <FieldError
-                    message={form.formState.errors.days?.message}
-                    testId="days-error"
-                  />
-
-                  <FieldError
-                    message={save.isError ? save.error.message : undefined}
-                    testId="save-error"
-                  />
-
-                  <FieldError
-                    message={activate.isError ? activate.error.message : undefined}
-                    testId="activate-error"
-                  />
-
-                  <FieldError
-                    message={
-                      staleStart
-                        ? "The plan changed while it was being saved, so it was not started. Your changes are saved on screen — start it again to begin this version."
+                {cycle !== undefined && cycle.status === "draft" ? (
+                  <StoredDraftActions
+                    offerStandardPlan={
+                      reviewDraft && cycle.source === "ai" && previousCycleId !== null
+                    }
+                    standardPlanError={
+                      useDeterministic.isError
+                        ? useDeterministic.error.message
                         : undefined
                     }
-                    testId="start-stale-edits"
+                    standardPlanPending={useDeterministic.isPending}
+                    busy={busy}
+                    rejecting={reviewDraft}
+                    onUseStandardPlan={() => {
+                      if (previousCycleId === null || !beginOperation()) return;
+                      void useDeterministic
+                        .mutateAsync(previousCycleId)
+                        .catch(() => undefined)
+                        .finally(endOperation);
+                    }}
+                    onDiscard={openDiscard}
                   />
-
-                  <Button
-                    variant="primary"
-                    icon="play"
-                    className="nx-go"
-                    disabled={busy}
-                    onClick={() => void startPlan()}
-                    data-testid="activate-cycle"
-                  >
-                    {starting ? "Starting…" : "Start this plan"}
-                  </Button>
-
-                  <Button
-                    type="submit"
-                    variant="tinted"
-                    icon="check"
-                    className="nx-go"
-                    disabled={busy}
-                    data-testid="save-cycle"
-                  >
-                    {save.isPending && !starting ? "Saving…" : "Save draft"}
-                  </Button>
-
-                  {cycle !== undefined && cycle.status === "draft" ? (
-                    <>
-                      {/* Only a model's plan has a deterministic alternative to
-                          fall back to: the engine's own draft already is one. */}
-                      {reviewDraft &&
-                      cycle.source === "ai" &&
-                      previousCycleId !== null ? (
-                        <>
-                          <FieldError
-                            message={
-                              useDeterministic.isError
-                                ? useDeterministic.error.message
-                                : undefined
-                            }
-                            testId="use-deterministic-instead-error"
-                          />
-                          <Button
-                            icon="clipboard"
-                            className="nx-go"
-                            disabled={busy}
-                            onClick={() => {
-                              if (!beginOperation()) return;
-                              void useDeterministic
-                                .mutateAsync(previousCycleId)
-                                .catch(() => undefined)
-                                .finally(endOperation);
-                            }}
-                            data-testid="use-deterministic-instead"
-                          >
-                            {useDeterministic.isPending
-                              ? "Planning…"
-                              : "Use the standard plan instead"}
-                          </Button>
-                        </>
-                      ) : null}
-
-                      <Button
-                        variant="ghost"
-                        icon="trash"
-                        className="nx-merge-discard"
-                        disabled={busy}
-                        data-testid="delete-cycle"
-                        onClick={() =>
-                          trackSheet(
-                            openSheet(
-                              (close) => (
-                                <DiscardConfirm
-                                  onConfirm={async () => {
-                                    /**
-                                     * Checked here rather than on the button that
-                                     * opened this: a confirmation already on
-                                     * screen when something else begins is outside
-                                     * the editor, and none of the dimming below
-                                     * reaches it.
-                                     */
-                                    if (!beginOperation()) {
-                                      throw new Error(
-                                        "Something else is changing this plan just now. Try again in a moment.",
-                                      );
-                                    }
-                                    try {
-                                      return await discard.mutateAsync();
-                                    } finally {
-                                      endOperation();
-                                    }
-                                  }}
-                                  close={close}
-                                  reviewDraft={reviewDraft}
-                                />
-                              ),
-                              { kind: "center" },
-                            ),
-                          )
-                        }
-                      >
-                        {reviewDraft ? "Reject this plan" : "Discard this draft"}
-                      </Button>
-                    </>
-                  ) : null}
-                </div>
-              </section>
+                ) : null}
+              </StartPlanBox>
             ) : null}
           </form>
         </FormProvider>

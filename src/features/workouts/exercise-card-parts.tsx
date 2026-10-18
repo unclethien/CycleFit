@@ -1,0 +1,323 @@
+"use client";
+
+import { Icon } from "@/components/icon";
+import { Button, Media } from "@/components/nx";
+import { ItemMenu, type ItemMenuAction } from "@/components/ui/item-menu";
+import type { ExerciseLog } from "@/features/workouts/exercise-card-types";
+import { columnFor, FIELD_HEADINGS } from "@/features/workouts/set-row-fields";
+import type { PrescriptionKind } from "@/domain/progression/next-prescription";
+import type { EntryUnit } from "@/lib/workouts/load-units";
+import type { MeasuredField } from "@/lib/workouts/set-entry";
+
+/**
+ * The parts of an exercise box that only draw: the grey header, the diff of what
+ * changed since last time, the notes, the column headings and the foot. Every
+ * value they show is worked out once by `ExerciseCard` and handed down, so two
+ * parts cannot disagree about it.
+ */
+
+/**
+ * The engine's verdict as a pill. Up takes the ramp, because it is more work;
+ * a deload is set apart without a hue of its own, since red is reserved for
+ * the diff's old value.
+ */
+export const CHIP_CLASS: Record<PrescriptionKind, string> = {
+  first: "nx-chip",
+  up: "nx-chip nx-chip-up",
+  hold: "nx-chip",
+  deload: "nx-chip nx-chip-warn",
+  off: "nx-chip",
+};
+
+/** The exercise's name and target in the grey header, with its one menu. */
+export function ExerciseHead({
+  logId,
+  name,
+  partnerLabel,
+  verdict,
+  headTarget,
+  finished,
+  folded,
+  onToggleFold,
+  menuActions,
+}: {
+  logId: string;
+  name: string;
+  /** `A1`, `A2` … when this exercise is a partner in a superset or circuit. */
+  partnerLabel: string | null;
+  /** The engine's verdict pill, or null when there is none. */
+  verdict: { kind: PrescriptionKind; label: string } | null;
+  headTarget: string;
+  finished: boolean;
+  folded: boolean;
+  onToggleFold: () => void;
+  menuActions: ItemMenuAction[];
+}) {
+  return (
+    <div className="nx-box-head nx-ex-head">
+      {folded ? (
+        <span className="nx-ex-mark" aria-hidden="true">
+          <Icon name="check" />
+        </span>
+      ) : null}
+      <div className="nx-ex-headmain">
+        {/*
+          Its own test id because a candidate's label in the substitute
+          sheet could otherwise satisfy an assertion on the whole box.
+        */}
+        <h2 className="nx-ex-name" data-testid={`exercise-name-${logId}`}>
+          {partnerLabel === null ? null : (
+            <span className="nx-chip nx-chip-partner" data-testid={`partner-${logId}`}>
+              {partnerLabel}
+            </span>
+          )}
+          {verdict === null ? null : (
+            <span
+              className={CHIP_CLASS[verdict.kind]}
+              data-testid={`prescription-${logId}`}
+            >
+              {verdict.label}
+            </span>
+          )}
+          {name}
+        </h2>
+        {headTarget === "" ? null : (
+          <p
+            className="nx-ex-sub tabular-nums"
+            data-testid={`exercise-target-${logId}`}
+          >
+            {headTarget}
+          </p>
+        )}
+      </div>
+      {finished ? (
+        <button
+          type="button"
+          className="nx-ex-fold"
+          aria-expanded={!folded}
+          onClick={onToggleFold}
+        >
+          <Icon name={folded ? "chevronDown" : "chevronUp"} />
+          <span className="sr-only">{folded ? "Show sets" : "Hide sets"}</span>
+        </button>
+      ) : null}
+      <ItemMenu item={name} actions={menuActions} testId={`menu-${logId}`} />
+    </div>
+  );
+}
+
+/** The exercise animation, minimizable here only. */
+export function ExerciseMedia({
+  logId,
+  name,
+  gifPath,
+  imagePath,
+  compact,
+}: {
+  logId: string;
+  name: string;
+  /** The exercise animation, from the snapshot. Null for most exercises. */
+  gifPath: string | null;
+  /** Its still frame, shown when the animation is paused. */
+  imagePath: string | null;
+  /** Half size inside a superset, where two movements share the screen. */
+  compact: boolean;
+}) {
+  return (
+    <div className="nx-ex-media">
+      <Media
+        gifPath={gifPath}
+        imagePath={imagePath}
+        alt={name}
+        compact={compact}
+        minimizable
+        testId={`exercise-media-${logId}`}
+      />
+    </div>
+  );
+}
+
+/**
+ * What changed, drawn as a diff: last time as the old line, then the reason for
+ * today's target, which opens in full on a tap.
+ */
+export function ExerciseDiff({
+  logId,
+  previousCopy,
+  whyLine,
+  hasVerdict,
+  onOpenWhy,
+}: {
+  logId: string;
+  previousCopy: string | null;
+  whyLine: string | null;
+  /** Whether a verdict pill is beside the name for the sentence to explain. */
+  hasVerdict: boolean;
+  onOpenWhy: () => void;
+}) {
+  return (
+    <div className="nx-diff tabular-nums">
+      {previousCopy === null ? null : (
+        <div className="nx-diff-line" data-kind="del" data-testid={`previous-${logId}`}>
+          <i aria-hidden="true">−</i>
+          <span>Last time: {previousCopy}</span>
+        </div>
+      )}
+      {whyLine === null ? null : (
+        <button
+          type="button"
+          className="nx-diff-why"
+          data-testid={`why-${logId}`}
+          onClick={onOpenWhy}
+        >
+          {/* Beside a verdict chip the sentence explains it; with none it is a wall of text, so the sheet holds it. */}
+          <span>{hasVerdict ? whyLine : "Why this target"}</span>
+          <Icon name="chevronRight" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Facts about the exercise, not about a control. Pain blocks progression (§17)
+ * and nothing here diagnoses it. Once substituted the wording says SLOT: the
+ * flag stays on the slot through a swap, and "this exercise" would then name one
+ * nobody performed.
+ */
+export function ExerciseNotes({
+  log,
+  retired,
+  cue,
+}: {
+  log: Pick<ExerciseLog, "id" | "painFlag" | "substituted" | "substitutionReason">;
+  retired: boolean;
+  /** The nudge to the next partner, shown only right after a set was completed. */
+  cue: string | null;
+}) {
+  return (
+    <>
+      {log.painFlag ? (
+        <p
+          className="nx-ex-note"
+          data-tone="flag"
+          data-testid={`pain-flagged-${log.id}`}
+        >
+          <Icon name="flag" />
+          {log.substituted
+            ? "Pain flagged earlier in this slot — it will not be progressed."
+            : "Pain flagged — this exercise will not be progressed."}
+        </p>
+      ) : null}
+
+      {retired ? (
+        <p className="nx-ex-note" data-testid={`retired-${log.id}`}>
+          This exercise has been retired from the library. You can still log it, or
+          substitute it from the menu.
+        </p>
+      ) : null}
+
+      {/* A renamed box would leave a substitution looking like a mistake. */}
+      {log.substituted ? (
+        <p className="nx-ex-note" data-testid={`substituted-${log.id}`}>
+          Substituted
+          {log.substitutionReason ? ` — ${log.substitutionReason}` : null}
+        </p>
+      ) : null}
+
+      {/* Announced: the user has just tapped a check and may be watching the rest bar. */}
+      {cue === null ? null : (
+        <p
+          className="nx-ex-note"
+          data-tone="now"
+          aria-live="polite"
+          data-testid={`cue-${log.id}`}
+        >
+          {cue}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** The heading line over the set rows, where they share one set of columns. */
+export function SetColumnHeadings({
+  logId,
+  measured,
+  unit,
+  timeable,
+}: {
+  logId: string;
+  measured: readonly MeasuredField[];
+  unit: EntryUnit;
+  timeable: boolean;
+}) {
+  return (
+    <div className="nx-set-cols" aria-hidden="true" data-testid={`set-cols-${logId}`}>
+      <span className="nx-set-n">Set</span>
+      <span className="nx-set-last">Last</span>
+      <span className="nx-set-cells">
+        {measured.map((field) => (
+          <span key={field} className="nx-set-cell" data-col={columnFor(field)}>
+            {FIELD_HEADINGS[field](unit)}
+          </span>
+        ))}
+      </span>
+      {timeable ? <span className="nx-set-go" /> : null}
+      <span className="nx-set-check">
+        <Icon name="check" />
+      </span>
+    </div>
+  );
+}
+
+/** Add a set, and on a finished exercise the way on to the next one. */
+export function ExerciseFoot({
+  logId,
+  addDisabled,
+  onAdd,
+  finished,
+  onNext,
+}: {
+  logId: string;
+  addDisabled: boolean;
+  onAdd: () => void;
+  finished: boolean;
+  /**
+   * Moves on to the next exercise, offered at the foot of a finished card that
+   * has one. Null when there is nothing to move to, or when the screen shows
+   * every exercise at once and there is no "next" to be taken to.
+   */
+  onNext: (() => void) | null;
+}) {
+  return (
+    <div className="nx-ex-foot">
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="plus"
+        data-testid={`add-set-${logId}`}
+        disabled={addDisabled}
+        onClick={onAdd}
+      >
+        Add set
+      </Button>
+      {/*
+        At the foot of the finished exercise, where the last tick leaves
+        the thumb: the focus bar above stays where it is, and this saves
+        the trip back up to it.
+      */}
+      {finished && onNext !== null ? (
+        <Button
+          variant="primary"
+          size="sm"
+          icon="chevronRight"
+          data-testid={`next-exercise-${logId}`}
+          onClick={onNext}
+        >
+          Next exercise
+        </Button>
+      ) : null}
+    </div>
+  );
+}

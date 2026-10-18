@@ -38,6 +38,7 @@ import {
   trainingCycles,
   workoutDays,
 } from "@/server/db/schema";
+import { parseNumeric } from "@/lib/numeric";
 import { visibleExercisesFor } from "@/server/repositories/exercises";
 
 /**
@@ -172,11 +173,6 @@ export type ApprovedInspirationExercise = {
  */
 function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
-}
-
-/** `numeric` arrives as text; null stays null. */
-function toNumber(value: string | null): number | null {
-  return value === null ? null : Number(value);
 }
 
 function parseNormalized(value: unknown): NormalizedCandidate | null {
@@ -802,8 +798,8 @@ type CandidateJoinRow = {
 };
 
 function toCandidate(row: CandidateJoinRow): CandidateRecord {
-  const start = toNumber(row.segmentStartSeconds);
-  const end = toNumber(row.segmentEndSeconds);
+  const start = parseNumeric(row.segmentStartSeconds);
+  const end = parseNumeric(row.segmentEndSeconds);
 
   return {
     id: row.id,

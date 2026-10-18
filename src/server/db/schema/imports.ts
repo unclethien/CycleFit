@@ -1,4 +1,3 @@
-import { relations } from "drizzle-orm";
 import {
   boolean,
   index,
@@ -228,60 +227,4 @@ export const externalReferences = pgTable(
     ),
     index("external_references_entity_idx").on(table.entityType, table.entityId),
   ],
-);
-
-export const importRunsRelations = relations(importRuns, ({ one, many }) => ({
-  user: one(users, { fields: [importRuns.userId], references: [users.id] }),
-  records: many(exerciseImportRecords),
-  workoutRecords: many(workoutImportRecords),
-}));
-
-export const exerciseImportRecordsRelations = relations(
-  exerciseImportRecords,
-  ({ one }) => ({
-    run: one(importRuns, {
-      fields: [exerciseImportRecords.importRunId],
-      references: [importRuns.id],
-    }),
-    exercise: one(exercises, {
-      fields: [exerciseImportRecords.exerciseId],
-      references: [exercises.id],
-    }),
-  }),
-);
-
-export const workoutImportRecordsRelations = relations(
-  workoutImportRecords,
-  ({ one }) => ({
-    run: one(importRuns, {
-      fields: [workoutImportRecords.importRunId],
-      references: [importRuns.id],
-    }),
-    exercise: one(exercises, {
-      fields: [workoutImportRecords.exerciseId],
-      references: [exercises.id],
-    }),
-    session: one(workoutSessions, {
-      fields: [workoutImportRecords.sessionId],
-      references: [workoutSessions.id],
-    }),
-    setLog: one(setLogs, {
-      fields: [workoutImportRecords.setLogId],
-      references: [setLogs.id],
-    }),
-  }),
-);
-
-export const exerciseNameMappingsRelations = relations(
-  exerciseNameMappings,
-  ({ one }) => ({
-    user: one(users, {
-      fields: [exerciseNameMappings.userId],
-      references: [users.id],
-    }),
-    exercise: one(exercises, {
-      fields: [exerciseNameMappings.exerciseId],
-      references: [exercises.id],
-    }),
-  }),
 );

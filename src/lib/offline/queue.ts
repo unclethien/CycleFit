@@ -145,9 +145,30 @@ export function countPendingOps(db: OfflineDb): Promise<number> {
   return db.pendingOps.count();
 }
 
-/** Marks an operation as in flight. */
-export async function markSending(db: OfflineDb, seq: number): Promise<void> {
-  await db.pendingOps.update(seq, { status: "sending" });
+/**
+ * How long a request another runtime started may stay open before its row is
+ * taken to be abandoned even though that runtime still looks alive. Longer than
+ * any request this app makes can legitimately take.
+ */
+export const STALE_SEND_MS = 5 * 60_000;
+
+/**
+ * Marks an operation as in flight.
+ *
+ * `claim` names the runtime that is sending it and when it began, so a drain in
+ * another runtime can tell a request that is genuinely open from one left behind
+ * by a killed app. Left out, the row carries no owner and reads as a leftover.
+ */
+export async function markSending(
+  db: OfflineDb,
+  seq: number,
+  claim?: { owner: string; now: number },
+): Promise<void> {
+  await db.pendingOps.update(seq, {
+    status: "sending",
+    sendingOwner: claim?.owner ?? null,
+    sendingSince: claim?.now ?? null,
+  });
 }
 
 /** Confirmed by the server; the ledger row is the record from here on. */
@@ -176,6 +197,8 @@ export async function markRetryable(
     attempts: op.attempts + 1,
     lastError: input.error,
     lastAttemptAt: input.now,
+    sendingOwner: null,
+    sendingSince: null,
   });
 }
 
@@ -199,41 +222,62 @@ export async function markFailed(
     lastError: input.error,
     lastErrorCode: input.code ?? null,
     lastAttemptAt: input.now,
+    sendingOwner: null,
+    sendingSince: null,
   });
 }
 
 /**
- * Returns operations stranded mid-send to the queue, and says how many.
+ * Puts back a `sending` row nobody is sending any more.
  *
- * Load-bearing, and the reason the drain can obey §6's "skip anything already
- * sending" without that rule turning into a trap. `sending` is a persisted
- * status, so a tab closed or a phone killed with a request open leaves one
- * behind — and a drain that skips those and nothing else would step over a real
- * set of logged work on every future attempt, forever.
+ * A request cut off by a killed app or a lost connection leaves its row at
+ * `sending`, and nothing else ever moves it, so without this it would stay at
+ * the head of its group and hold back every operation behind it forever. A
+ * drain begins by reclaiming, so work interrupted in an earlier life of the app
+ * is retried rather than stranded.
  *
  * The engine runs at most one drain at a time, so when a drain starts nothing
- * THIS runtime sent is still in flight. That does not make every `sending` row a
- * leftover: a second runtime sharing the same database — a browser tab open
- * beside the installed app — may have a request genuinely open, and this resets
- * that row too, so both end up sending it.
+ * THIS runtime sent is still in flight, and its own rows are always reclaimed.
+ * A second runtime sharing the same database — a browser tab open beside the
+ * installed app — may have a request genuinely open, and that row is left alone:
+ * it carries that runtime's owner and the time it began. It is taken back when
+ * the owner is no longer alive (`liveOwners` names the ones that are, from
+ * `sender-liveness.ts`), when no owner was written (a row from before owners
+ * existed), or when it has been open longer than `STALE_SEND_MS`, which no live
+ * request outlasts. Without `liveOwners` only the age tells a left-behind row
+ * from an open one, and a stamp from the future of this clock counts as stale.
  *
- * Accepted rather than worked around, because the cure is worse. Distinguishing
- * the two cases needs either an owner stamp that a killed app never gets to
- * clear, or a staleness timeout guessing how long a request may legitimately
- * take — and guessing short strands work, which is the failure this exists to
- * prevent. The duplicate is harmless by construction: the second delivery meets
- * its own ledger row and is answered from the stored result rather than applied
- * again, which is what the idempotency key is for and what
- * `tests/integration/offline-drain.test.ts` proves against real Postgres.
+ * If a request is reclaimed anyway the worst case is a second delivery, which
+ * is harmless by construction: it meets its own ledger row and is answered from
+ * the stored result rather than applied again, which is what the idempotency key
+ * is for and what `tests/integration/offline-drain.test.ts` proves against real
+ * Postgres.
  */
-export async function reclaimStuckSends(db: OfflineDb, now: number): Promise<number> {
-  const stranded = await db.pendingOps.where("status").equals("sending").toArray();
+export async function reclaimStuckSends(
+  db: OfflineDb,
+  now: number,
+  owner?: string,
+  liveOwners?: ReadonlySet<string>,
+): Promise<number> {
+  const stranded = (
+    await db.pendingOps.where("status").equals("sending").toArray()
+  ).filter(
+    (op) =>
+      op.sendingOwner == null ||
+      op.sendingOwner === owner ||
+      (liveOwners !== undefined && !liveOwners.has(op.sendingOwner)) ||
+      op.sendingSince == null ||
+      op.sendingSince > now ||
+      now - op.sendingSince >= STALE_SEND_MS,
+  );
 
   for (const op of stranded) {
     await db.pendingOps.update(op.seq, {
       status: "pending",
       lastError: "Interrupted before the server answered; it will try again.",
       lastAttemptAt: now,
+      sendingOwner: null,
+      sendingSince: null,
     });
   }
 

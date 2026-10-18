@@ -35,6 +35,7 @@ import {
   gateActionsOf,
   previousCycleForGates,
 } from "@/server/services/deterministic-plan";
+import { parseNumeric } from "@/lib/numeric";
 import {
   inspirationGateOffer,
   inspirationOfferOf,
@@ -262,12 +263,12 @@ export async function activateDraftCycle(
           plannedSets: row.plannedSets,
           repMin: row.repMin,
           repMax: row.repMax,
-          targetLoadKg: numeric(row.targetLoadKg),
-          targetAssistedLoadKg: numeric(row.targetAssistedLoadKg),
+          targetLoadKg: parseNumeric(row.targetLoadKg),
+          targetAssistedLoadKg: parseNumeric(row.targetAssistedLoadKg),
           targetRir: row.targetRir,
-          targetRpe: numeric(row.targetRpe),
+          targetRpe: parseNumeric(row.targetRpe),
           targetDurationSeconds: row.targetDurationSeconds,
-          targetDistanceM: numeric(row.targetDistanceM),
+          targetDistanceM: parseNumeric(row.targetDistanceM),
           restSeconds: row.restSeconds,
           progressionStrategy: row.progressionStrategy,
           sourceType: row.sourceType,
@@ -567,10 +568,6 @@ async function completePreviousCycle(
   await advanceCycleRevision(tx, userId, previous.id);
 
   return { ok: true, activatedAt };
-}
-
-function numeric(value: string | null): number | null {
-  return value === null ? null : Number(value);
 }
 
 function hasContiguousPositions(rows: readonly { position: number }[]): boolean {

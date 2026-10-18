@@ -86,13 +86,6 @@ export async function computeCycleReview(
   return review;
 }
 
-export async function createDeterministicPlan(
-  cycleId: string,
-  signal?: AbortSignal,
-): Promise<DeterministicPlanResult> {
-  return postDeterministicPlan(cycleId, {}, signal);
-}
-
 /**
  * Plans the next cycle deterministically, optionally in place of the draft
  * that is already waiting.

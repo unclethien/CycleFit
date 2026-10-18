@@ -194,7 +194,10 @@ function hasMovementPatternSlug(slugs: string[]): SQL {
  *
  * Aliases are stored pre-normalized (slug form) by the importer, so the query
  * is normalized the same way rather than the column being lowered at read
- * time — that keeps `exercise_aliases_normalized_alias_idx` usable.
+ * time. The `%...%` pattern starts with a wildcard, which a btree index cannot
+ * serve (`exercise_aliases_normalized_alias_idx` only helps equality and prefix
+ * lookups, such as the importer's); this match is a scan of the alias rows,
+ * which the catalog's size keeps cheap.
  */
 function matchesQuery(query: string, viewerId: string): SQL {
   const nameMatch = ilike(exercises.name, `%${escapeLike(query)}%`);

@@ -1,4 +1,4 @@
-import { relations, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
@@ -164,21 +164,3 @@ export const userInvites = pgTable(
   },
   (table) => [index("user_invites_created_by_idx").on(table.createdBy)],
 );
-
-export const usersRelations = relations(users, ({ many, one }) => ({
-  credentials: many(userCredentials),
-  sessions: many(sessions),
-  password: one(userPasswords),
-}));
-
-export const userPasswordsRelations = relations(userPasswords, ({ one }) => ({
-  user: one(users, { fields: [userPasswords.userId], references: [users.id] }),
-}));
-
-export const userCredentialsRelations = relations(userCredentials, ({ one }) => ({
-  user: one(users, { fields: [userCredentials.userId], references: [users.id] }),
-}));
-
-export const sessionsRelations = relations(sessions, ({ one }) => ({
-  user: one(users, { fields: [sessions.userId], references: [users.id] }),
-}));

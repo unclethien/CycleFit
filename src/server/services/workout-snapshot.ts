@@ -31,7 +31,7 @@ import {
   findSessionSetLogs,
   type SessionExerciseLogRow,
   type SessionSetLogRow,
-} from "@/server/repositories/sessions";
+} from "@/server/repositories/session-reads";
 import {
   getPreviousPerformance,
   type PreviousPerformance,

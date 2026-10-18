@@ -33,7 +33,7 @@ import {
 } from "@/server/db/schema";
 import { findPlannerProfile } from "@/server/repositories/profile";
 import { completedSetCount } from "@/server/repositories/trained-sessions";
-import { findExerciseHistory } from "@/server/repositories/sessions";
+import { findExerciseHistory } from "@/server/repositories/session-reads";
 import { HISTORY_SESSIONS } from "@/server/services/workout-prescriptions";
 import { localDate, resolveTimeZone } from "@/server/time/zone";
 

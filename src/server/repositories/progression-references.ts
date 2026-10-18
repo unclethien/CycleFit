@@ -5,6 +5,7 @@ import { RECORD_FORMULA } from "@/domain/records/e1rm";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { estimated1rms } from "@/server/db/schema/reviews";
 import { plannedExercises } from "@/server/db/schema";
+import { parseNumeric } from "@/lib/numeric";
 
 /**
  * The two references a percentage rule works from, read where the engine
@@ -86,7 +87,6 @@ export async function findPlannedTrainingMaxes(
 
 /** `numeric` columns arrive as strings; a malformed one is no reference at all. */
 function numeric(value: string | null): number | null {
-  if (value === null) return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  const parsed = parseNumeric(value);
+  return parsed !== null && parsed > 0 ? parsed : null;
 }
