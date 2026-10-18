@@ -442,4 +442,35 @@ describe("what moving between units must never cost", () => {
     expect(onScreen(await unit(0))).toBe(true);
     expect(onScreen(await unit(1))).toBe(false);
   });
+
+  it("offers a Next exercise button once the unit is done, and only then", async () => {
+    await cache(
+      snapshot([
+        { name: "Back squat", groupPosition: null },
+        { name: "Leg curl", groupPosition: null },
+      ]),
+    );
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]![0]}`);
+    expect(screen.queryByTestId(`next-exercise-${logIds[0]}`)).toBeNull();
+
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]![0]}`));
+
+    const next = await screen.findByTestId(`next-exercise-${logIds[0]}`);
+    expect(onScreen(await unit(0))).toBe(true);
+
+    await userEvent.click(next);
+
+    expect(screen.getByTestId("focus-position").textContent).toBe("Exercise 2 of 2");
+    expect(onScreen(await unit(1))).toBe(true);
+    // The last unit has nowhere further to go, so it offers no such button.
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[1]![0]}`));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${setIds[1]![0]}`).getAttribute("data-completed"),
+      ).toBe("true"),
+    );
+    expect(screen.queryByTestId(`next-exercise-${logIds[1]}`)).toBeNull();
+  });
 });

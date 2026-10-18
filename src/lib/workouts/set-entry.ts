@@ -261,6 +261,14 @@ export function entryDiffers(a: SetEntry, b: SetEntry, variant: SetVariant): boo
   return variant.fields.filter(isMeasured).some((field) => a[field] !== b[field]);
 }
 
+/**
+ * Whether every cell the variant shows is empty: a tick on such a row would
+ * record a set with nothing measured, which the lifter may not have meant.
+ */
+export function entryIsBlank(entry: SetEntry, variant: SetVariant): boolean {
+  return variant.fields.filter(isMeasured).every((field) => entry[field] === null);
+}
+
 /** An entry with nothing in it, for a field list to be laid over. */
 export function emptyEntry(): SetEntry {
   return Object.fromEntries(MEASURED_FIELDS.map((field) => [field, null])) as SetEntry;

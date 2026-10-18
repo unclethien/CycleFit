@@ -25,16 +25,25 @@ export type UnitSystem = "imperial" | "metric";
 export const LB_PER_KG = 2.2046226218;
 
 /**
- * The finest reading a pound value is snapped back to.
+ * The finest reading a load is snapped to, in whichever unit it is in.
  *
- * Storage is 0.01 kg, which is about 0.011 lb, so a value that made the round
- * trip lands within half of this of where it started. Snapping therefore
+ * Storage is 0.01 kg, which is about 0.011 lb, so a pound value that made the
+ * round trip lands within half of this of where it started. Snapping therefore
  * recovers exactly any entered value that is a multiple of 0.05 lb — every real
  * loading down to a pair of quarter-pound microplates. A hand-typed 135.13 lb
  * reads back as 135.1; that is the honest cost of a kilogram column, and it is
  * finer than a barbell can be loaded.
+ *
+ * The progression engine snaps its prescriptions with the same quantum, through
+ * `snapToLoadQuantum`, so a weight it names and the weight that reads back from
+ * the column are never one rounding apart.
  */
-const POUND_QUANTUM = 0.05;
+export const LOAD_QUANTUM = 0.05;
+
+/** The nearest multiple of `LOAD_QUANTUM`, free of float residue. */
+export function snapToLoadQuantum(value: number): number {
+  return round(Math.round(value / LOAD_QUANTUM) * LOAD_QUANTUM, 2);
+}
 
 /** What the user types in, given the system they chose at onboarding. */
 export function entryUnitFor(unitSystem: UnitSystem): EntryUnit {
@@ -78,7 +87,7 @@ export function toKilograms(value: number, unit: EntryUnit): number {
 export function fromKilograms(kg: number, unit: EntryUnit): number {
   if (unit === "kg") return round(kg, 2);
 
-  return round(Math.round((kg * LB_PER_KG) / POUND_QUANTUM) * POUND_QUANTUM, 2);
+  return snapToLoadQuantum(kg * LB_PER_KG);
 }
 
 /**

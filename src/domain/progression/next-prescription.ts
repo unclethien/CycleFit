@@ -27,7 +27,7 @@
  * succeeded.
  */
 
-import { fromKilograms } from "@/lib/workouts/load-units";
+import { fromKilograms, snapToLoadQuantum } from "@/lib/workouts/load-units";
 
 import { trainingMaxOf } from "./one-rm";
 import {
@@ -185,12 +185,13 @@ export type PrescriptionInput = {
   cyclePolicy?: Policy | null | undefined;
 };
 
-const round1 = (value: number): number => Math.round(value * 10) / 10;
-
-/** Snap to a loadable multiple of the step. */
+/**
+ * Snap to a loadable multiple of the step, then to the quantum a load is stored
+ * at, so a prescription and the same weight read back from a set agree.
+ */
 export function snap(value: number, step: number): number {
-  if (!(step > 0)) return round1(value);
-  return round1(Math.round(value / step) * step);
+  if (!(step > 0)) return snapToLoadQuantum(value);
+  return snapToLoadQuantum(Math.round(value / step) * step);
 }
 
 /**

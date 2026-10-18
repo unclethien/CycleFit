@@ -311,8 +311,11 @@ function applyCompleteSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {
 }
 
 /**
- * An edit never touches `completed` — removing a set is what `remove_set` is
- * for, and the server applier holds the same rule.
+ * An edit changes measurements and, with `completed: false`, takes a tick back.
+ *
+ * An untick clears the completion time with the flag, as the server does, so a
+ * set never keeps a time it was not done at. Nothing else an edit says can make
+ * a set done: that is `complete_set`.
  */
 function applyEditSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {
   const set = findSet(exerciseLogs, op.entityId);
@@ -324,6 +327,10 @@ function applyEditSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {
 
   if (payload.isWarmup !== undefined) set.isWarmup = payload.isWarmup;
   if (payload.side !== undefined) set.side = payload.side;
+  if (payload.completed === false) {
+    set.completed = false;
+    set.completedAt = null;
+  }
   if (payload.completedAt !== undefined) set.completedAt = payload.completedAt;
 }
 
@@ -332,18 +339,34 @@ function applyAddSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {
   const log = exerciseLogs.find((candidate) => candidate.id === payload.exerciseLogId);
   if (log === undefined) return;
 
-  if (findSet(exerciseLogs, op.entityId) === null) {
-    addProjectedSet(log, op.entityId, payload, payload.side ?? "both");
+  const side = payload.side ?? "both";
+  const existing = findSet(exerciseLogs, op.entityId);
+  if (existing === null) {
+    log.setLogs.push(projectedSet(op.entityId, payload, side));
+  } else if (placeholders.has(existing)) {
+    // The other half of a pair arrives after the half that stood in for it.
+    Object.assign(existing, projectedSet(op.entityId, payload, side));
+    placeholders.delete(existing);
   }
 
   if (
     payload.siblingSetLogId !== undefined &&
-    (payload.side === "left" || payload.side === "right")
+    (payload.side === "left" || payload.side === "right") &&
+    findSet(exerciseLogs, payload.siblingSetLogId) === null
   ) {
-    const siblingSide = payload.side === "left" ? "right" : "left";
-    if (findSet(exerciseLogs, payload.siblingSetLogId) === null) {
-      addProjectedSet(log, payload.siblingSetLogId, payload, siblingSide);
-    }
+    // Only the row's place: the sibling's own operation carries its values,
+    // and this one's belong to the side it names.
+    const placeholder = projectedSet(
+      payload.siblingSetLogId,
+      {
+        exerciseLogId: payload.exerciseLogId,
+        setNumber: payload.setNumber,
+        ...(payload.isWarmup === undefined ? {} : { isWarmup: payload.isWarmup }),
+      },
+      payload.side === "left" ? "right" : "left",
+    );
+    placeholders.add(placeholder);
+    log.setLogs.push(placeholder);
   }
 
   // Stable, so unilateral rows sharing a set number keep the order they were
@@ -351,20 +374,34 @@ function applyAddSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {
   log.setLogs.sort((a, b) => a.setNumber - b.setNumber);
 }
 
-function addProjectedSet(
-  log: ExerciseLog,
+/**
+ * Rows standing in for the unqueued half of an added pair, until that half's own
+ * operation fills them in. Keyed by the row object, which a projection makes
+ * afresh each time, so nothing outlives the render it was made for.
+ */
+const placeholders = new WeakSet<SetLog>();
+
+function projectedSet(
   id: string,
-  payload: OperationOf<"add_set">["payload"],
+  payload: Pick<
+    OperationOf<"add_set">["payload"],
+    | keyof SetMeasurements
+    | "exerciseLogId"
+    | "setNumber"
+    | "isWarmup"
+    | "completed"
+    | "completedAt"
+  >,
   side: SetLog["side"],
-): void {
-  log.setLogs.push({
+): SetLog {
+  return {
     ...emptySetLog(id, payload.exerciseLogId, payload.setNumber),
     ...measurementPatch(payload),
     isWarmup: payload.isWarmup ?? false,
     side,
     completed: payload.completed ?? false,
     completedAt: payload.completedAt ?? null,
-  });
+  };
 }
 
 function applyRemoveSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {

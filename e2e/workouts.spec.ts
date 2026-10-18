@@ -253,6 +253,45 @@ test.describe("carrying the weight to the next set", () => {
             { timeout: 20_000 },
           )
           .toEqual({ checked: "3", loaded: "3", rated: "1", easy: "1" });
+
+        // A mistaken tick is taken back with a second tap on the same box: the
+        // set stops counting but keeps the numbers typed into it.
+        const first = rows.first();
+        await first.getByTestId(/^complete-set-/).click();
+        await expect(first.getByTestId(/^complete-set-/)).toHaveText("Complete", {
+          timeout: 20_000,
+        });
+        await expect
+          .poll(
+            async () => {
+              const result = await pool.query<{ checked: string; loaded: string }>(
+                `select count(*) filter (where completed) as checked,
+                        count(*) filter (where load_kg is not null) as loaded
+                   from set_logs`,
+              );
+              return result.rows[0];
+            },
+            { timeout: 20_000 },
+          )
+          .toEqual({ checked: "2", loaded: "3" });
+        await expect(field(first, "load")).toHaveValue(LOAD);
+
+        // And ticking it again records it as before.
+        await first.getByTestId(/^complete-set-/).click();
+        await expect(first.getByTestId(/^complete-set-/)).toHaveText("Done", {
+          timeout: 20_000,
+        });
+        await expect
+          .poll(
+            async () => {
+              const result = await pool.query<{ checked: string }>(
+                `select count(*) filter (where completed) as checked from set_logs`,
+              );
+              return result.rows[0]?.checked;
+            },
+            { timeout: 20_000 },
+          )
+          .toBe("3");
       } finally {
         await pool.end();
       }

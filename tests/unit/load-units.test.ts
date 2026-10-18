@@ -6,6 +6,7 @@ import {
   fromKilograms,
   loadFromText,
   loadIncrement,
+  snapToLoadQuantum,
   toKilograms,
 } from "@/lib/workouts/load-units";
 
@@ -128,5 +129,22 @@ describe("formatLoad", () => {
     expect(formatLoad(135)).toBe("135");
     expect(formatLoad(52.5)).toBe("52.5");
     expect(formatLoad(61.23)).toBe("61.23");
+  });
+});
+
+describe("snapToLoadQuantum", () => {
+  it("lands on a multiple of the quantum without float residue", () => {
+    expect(snapToLoadQuantum(135.04)).toBe(135.05);
+    expect(snapToLoadQuantum(135.02)).toBe(135);
+    expect(snapToLoadQuantum(0.1 + 0.2)).toBe(0.3);
+  });
+
+  it("agrees with the pound reading of a stored kilogram value", () => {
+    // The prescription and the set read back from the column go through the
+    // same snap, so they cannot disagree by a rounding step.
+    for (let pounds = 5; pounds <= 500; pounds += 2.5) {
+      const stored = toKilograms(pounds, "lb");
+      expect(fromKilograms(stored, "lb")).toBe(snapToLoadQuantum(pounds));
+    }
   });
 });

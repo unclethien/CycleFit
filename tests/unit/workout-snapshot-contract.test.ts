@@ -43,15 +43,17 @@ type Extends<A, B> = A extends B ? true : false;
 const serverFitsClient: Extends<WorkoutSnapshot, WorkoutSnapshotPayload> = true;
 // Legacy caches may omit provenance, the cycle's length, the zone the copy was
 // built for, the day a waiting cycle begins, and an exercise's slug and demo
-// videos. Every new server snapshot supplies all six.
+// videos. Every new server snapshot supplies all six. The retired flag is sent
+// only when true, so it is optional on both sides.
 type LegacyCompatibleSnapshot = Omit<
   WorkoutSnapshot,
   "todayPlan" | "preferences" | "exerciseNames"
 > & {
   exerciseNames: (Omit<
     WorkoutSnapshot["exerciseNames"][number],
-    "slug" | "demoVideos"
+    "slug" | "demoVideos" | "retired"
   > & {
+    retired?: true | undefined;
     slug?: string | undefined;
     demoVideos?: WorkoutSnapshot["exerciseNames"][number]["demoVideos"] | undefined;
   })[];

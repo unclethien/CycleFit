@@ -7,9 +7,11 @@ import { formatRest } from "@/lib/workouts/rest-timer";
 import { workStateAt } from "@/lib/workouts/work-timer";
 
 /**
- * A held set being performed: one large clock in a centre sheet, and Stop,
- * which hands the duration back to the set that was being timed. The screen
- * opens and closes the sheet (`workout-screen.tsx`); this draws the time.
+ * A held set being performed: one large clock in a centre sheet, and three ways
+ * out. Stop hands the duration back to the set that was being timed and leaves
+ * the tick to the lifter; Stop and complete set records the set with it too;
+ * Cancel drops the timer and fills in nothing. The screen opens and closes the
+ * sheet (`workout-screen.tsx`); this draws the time.
  *
  * The number reads the way the rest dock's does — a countdown while there is
  * a target, `+m:ss` past it — so the two clocks are glanced at, not learned. A
@@ -23,12 +25,19 @@ export function WorkTimerSheet({
   exerciseName,
   targetSeconds,
   onStop,
+  onStopAndComplete,
+  onCancel,
 }: {
   startedAtMs: number;
   exerciseName: string;
   /** The plan's `targetDurationSeconds`, when it set one. */
   targetSeconds: number | null;
+  /** Fills the duration into the set; the lifter ticks it. */
   onStop: () => void;
+  /** Fills the duration in and records the set. */
+  onStopAndComplete: () => void;
+  /** Drops the timer; the set is left as it was. */
+  onCancel: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
 
@@ -86,15 +95,39 @@ export function WorkTimerSheet({
         <i style={{ transform: `scaleX(${filled / 100})` }} />
       </div>
 
-      <Button
-        variant="primary"
-        icon="check"
-        className="w-full"
-        data-testid="work-stop"
-        onClick={onStop}
-      >
-        Stop
-      </Button>
+      <div className="grid gap-2">
+        <Button
+          variant="primary"
+          icon="check"
+          className="w-full"
+          data-testid="work-stop-complete"
+          onClick={onStopAndComplete}
+        >
+          Stop and complete set
+        </Button>
+        <Button
+          className="w-full"
+          data-testid="work-stop"
+          aria-describedby="work-stop-note"
+          onClick={onStop}
+        >
+          Stop
+        </Button>
+        <p
+          id="work-stop-note"
+          className="text-center text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted"
+        >
+          Stop fills in the time; tick the set to record it.
+        </p>
+        <Button
+          variant="ghost"
+          className="w-full"
+          data-testid="work-cancel"
+          onClick={onCancel}
+        >
+          Cancel timer
+        </Button>
+      </div>
     </div>
   );
 }

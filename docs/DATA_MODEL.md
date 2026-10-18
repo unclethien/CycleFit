@@ -572,7 +572,11 @@ import can),
 effort_scale enum(`rir`,`rpe`) nullable (which scale the row was recorded on —
 RIR and RPE never conflated), entry_unit enum(`lb`,`kg`)
 nullable, completed_at timestamptz. Wide-nullable by design; modality rules
-live in domain validation. Index (exercise_log_id, set_number).
+live in domain validation. Unique index (exercise_log_id, set_number, side):
+one row per number and side within an exercise, so the two sides of a
+unilateral set share a number but nothing else does. The migration that added it
+kept every existing duplicate and moved the later ones above the highest number
+in use (`scripts/audit-duplicate-set-numbers.sql` counts them beforehand).
 Conventions (domain-enforced): **unilateral logging** = two set_logs rows
 (side `left`/`right`) sharing set_number — never reps-doubled in one row.
 **Assisted** is not a modality: an exercise is assisted-loggable when its

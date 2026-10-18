@@ -400,6 +400,12 @@ no background execution to schedule from, and iOS Safari has no Vibration API.
 A rest timer here is primarily something the user looks at — which is the other
 half of why Wake Lock earns its place despite being unreliable on older iOS.
 
+For the page that is open and looked away from, the logger plays a short sound
+and a vibration when a rest ends (`src/lib/workouts/rest-cue.ts`). Audio is
+unlocked from the tap that completes a set, which is what iOS requires for every
+later sound; vibration is attempted and never relied on. It is a setting on the
+Preferences screen, kept on the device and on by default.
+
 ### Web Push
 
 Supported iOS 16.4+, installed-PWA only (not a bare Safari tab), explicit

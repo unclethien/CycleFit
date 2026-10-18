@@ -820,10 +820,9 @@ describe("changing a set", () => {
     const target = setIds[0]!;
     await userEvent.click(await screen.findByTestId(`complete-set-${target}`));
     await waitFor(() =>
-      expect(screen.getByTestId(`complete-set-${target}`)).toHaveProperty(
-        "disabled",
-        true,
-      ),
+      expect(
+        screen.getByTestId(`set-row-${target}`).getAttribute("data-completed"),
+      ).toBe("true"),
     );
 
     // Typing alone must not file anything: the server applier is explicit that
@@ -837,6 +836,33 @@ describe("changing a set", () => {
       const ops = await listAllOps(getOfflineDb(userId));
       expect(ops.map((op) => op.kind)).toEqual(["complete_set", "edit_set"]);
     });
+  });
+
+  it("takes the tick back with a tap on a recorded set that has not been edited", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[0]!;
+    await userEvent.click(await screen.findByTestId(`complete-set-${target}`));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${target}`).getAttribute("data-completed"),
+      ).toBe("true"),
+    );
+
+    await userEvent.click(screen.getByTestId(`complete-set-${target}`));
+
+    await waitFor(async () => {
+      const ops = await listAllOps(getOfflineDb(userId));
+      expect(ops.map((op) => op.kind)).toEqual(["complete_set", "edit_set"]);
+      expect(ops[1]?.entityId).toBe(target);
+      expect(ops[1]?.payload).toEqual({ completed: false });
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${target}`).getAttribute("data-completed"),
+      ).toBe("false"),
+    );
   });
 
   it("adds a set beyond the ones the plan contained", async () => {
@@ -854,6 +880,31 @@ describe("changing a set", () => {
     expect(op?.payload).toMatchObject({ exerciseLogId: logId, setNumber: 3 });
     // And it is on screen straight away, because the projection reads the queue.
     await waitFor(() => expect(screen.getAllByTestId(/^set-row-/)).toHaveLength(3));
+  });
+
+  it("releases the card's controls even when refreshing the queue view throws", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    const engine = getSyncEngine(userId);
+    if (!engine) throw new Error("no sync engine for the test user");
+    vi.spyOn(engine, "refreshState").mockRejectedValue(new Error("queue read failed"));
+
+    await userEvent.click(screen.getByTestId(`add-set-${logId}`));
+    await waitFor(async () => {
+      expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId(`add-set-${logId}`)).toHaveProperty("disabled", false),
+    );
+    expect(engine.refreshState).toHaveBeenCalled();
+
+    // Still usable: the second tap is not swallowed by a stuck busy flag.
+    await userEvent.click(screen.getByTestId(`add-set-${logId}`));
+    await waitFor(async () => {
+      expect(await listAllOps(getOfflineDb(userId))).toHaveLength(2);
+    });
   });
 
   it("removes a set, but never the last one standing", async () => {
@@ -879,6 +930,163 @@ describe("changing a set", () => {
       expect(ops.map((op) => op.kind)).toEqual(["remove_set"]);
     });
     await waitFor(() => expect(screen.queryByTestId(`set-row-${target}`)).toBeNull());
+  });
+});
+
+describe("an exercise the library has retired", () => {
+  it("still logs, and says it is retired", async () => {
+    const payload = snapshot();
+    payload.exerciseNames[0]!.retired = true;
+    await cache(payload);
+    renderLogger();
+
+    expect((await screen.findByTestId(`retired-${logId}`)).textContent).toContain(
+      "retired",
+    );
+
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+    await waitFor(async () => {
+      const ops = await listAllOps(getOfflineDb(userId));
+      expect(ops.map((op) => op.kind)).toEqual(["complete_set"]);
+    });
+  });
+
+  it("says nothing about an exercise that is still in the library", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    expect(screen.queryByTestId(`retired-${logId}`)).toBeNull();
+  });
+});
+
+describe("ticking a set with nothing in it", () => {
+  async function blankFirstSet(): Promise<string> {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[0]!;
+    await userEvent.clear(await screen.findByTestId(`set-reps-${target}`));
+    await userEvent.click(screen.getByTestId(`complete-set-${target}`));
+    await screen.findByTestId(`empty-set-${target}`);
+    return target;
+  }
+
+  it("asks first, and records nothing if the lifter goes back", async () => {
+    const target = await blankFirstSet();
+
+    await userEvent.click(screen.getByTestId(`empty-set-${target}-cancel`));
+
+    await waitFor(() => expect(screen.queryByTestId(`empty-set-${target}`)).toBeNull());
+    expect(await listAllOps(getOfflineDb(userId))).toHaveLength(0);
+    expect(screen.getByTestId(`set-row-${target}`).getAttribute("data-completed")).toBe(
+      "false",
+    );
+  });
+
+  it("records the set when the lifter completes it anyway", async () => {
+    const target = await blankFirstSet();
+
+    await userEvent.click(screen.getByTestId(`empty-set-${target}-confirm`));
+
+    await waitFor(async () => {
+      const ops = await listAllOps(getOfflineDb(userId));
+      expect(ops.map((op) => op.kind)).toEqual(["complete_set"]);
+    });
+  });
+
+  it("does not ask about a set that has numbers in it", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+
+    await waitFor(async () => {
+      expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
+    });
+    expect(screen.queryByTestId(`empty-set-${setIds[0]}`)).toBeNull();
+  });
+});
+
+describe("removing a set", () => {
+  it("asks before removing one that was already recorded", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[1]!;
+    await userEvent.click(await screen.findByTestId(`complete-set-${target}`));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${target}`).getAttribute("data-completed"),
+      ).toBe("true"),
+    );
+
+    await openExerciseMenu();
+    await userEvent.click(await screen.findByTestId(`remove-set-${target}`));
+    await userEvent.click(await screen.findByTestId(`remove-confirm-${logId}-cancel`));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId(`remove-confirm-${logId}`)).toBeNull(),
+    );
+    const ops = await listAllOps(getOfflineDb(userId));
+    expect(ops.map((op) => op.kind)).toEqual(["complete_set"]);
+    expect(screen.getByTestId(`set-row-${target}`)).toBeTruthy();
+  });
+
+  it("puts the set back, completed, from the Undo on the toast", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[1]!;
+    await userEvent.click(await screen.findByTestId(`complete-set-${target}`));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${target}`).getAttribute("data-completed"),
+      ).toBe("true"),
+    );
+
+    await openExerciseMenu();
+    await userEvent.click(await screen.findByTestId(`remove-set-${target}`));
+    await userEvent.click(await screen.findByTestId(`remove-confirm-${logId}-confirm`));
+    await waitFor(() => expect(screen.queryByTestId(`set-row-${target}`)).toBeNull());
+
+    await userEvent.click(await screen.findByTestId("toast-action"));
+
+    await waitFor(async () => {
+      const ops = await listAllOps(getOfflineDb(userId));
+      expect(ops.map((op) => op.kind)).toEqual([
+        "complete_set",
+        "remove_set",
+        "add_set",
+      ]);
+      expect(ops[2]?.entityId).toBe(target);
+      expect(ops[2]?.payload).toMatchObject({
+        exerciseLogId: logId,
+        setNumber: 2,
+        completed: true,
+        reps: 5,
+      });
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${target}`).getAttribute("data-completed"),
+      ).toBe("true"),
+    );
+  });
+
+  it("offers Undo for a set that was never recorded, without asking first", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[1]!;
+    await openExerciseMenu();
+    await userEvent.click(await screen.findByTestId(`remove-set-${target}`));
+    await waitFor(() => expect(screen.queryByTestId(`set-row-${target}`)).toBeNull());
+    expect(screen.queryByTestId(`remove-confirm-${logId}`)).toBeNull();
+
+    await userEvent.click(await screen.findByTestId("toast-action"));
+
+    await waitFor(() => expect(screen.getByTestId(`set-row-${target}`)).toBeTruthy());
   });
 });
 

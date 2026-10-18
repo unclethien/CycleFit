@@ -1,5 +1,6 @@
 import {
   REPEAT_NOT_CONFIRMED_CODE,
+  SESSION_ALREADY_ACTIVE_CODE,
   workoutOperationSchema,
   type WorkoutOperation,
 } from "@/lib/workouts/operations";
@@ -306,6 +307,22 @@ export function isUnconfirmedRepeat(op: PendingOp): boolean {
     op.status === "failed" &&
     op.kind === "start_session" &&
     op.lastErrorCode === REPEAT_NOT_CONFIRMED_CODE
+  );
+}
+
+/**
+ * Whether a parked row is a start the server refused only because a workout is
+ * already open for this person, usually on another device.
+ *
+ * Every set queued behind it names this session, which the server never
+ * created, so none of them can land: the way out is a choice about the whole
+ * workout (`discardQueueGroup`), not a retry of one row.
+ */
+export function isStartBlockedByOpenSession(op: PendingOp): boolean {
+  return (
+    op.status === "failed" &&
+    op.kind === "start_session" &&
+    op.lastErrorCode === SESSION_ALREADY_ACTIVE_CODE
   );
 }
 

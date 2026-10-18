@@ -410,8 +410,8 @@ describe("the nudge to the next partner", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByTestId(`complete-set-${setIds[1]}`).getAttribute("disabled"),
-      ).not.toBeNull(),
+        screen.getByTestId(`set-row-${setIds[1]}`).getAttribute("data-completed"),
+      ).toBe("true"),
     );
     expect(screen.queryByTestId(`cue-${logIds[1]}`)).toBeNull();
   });

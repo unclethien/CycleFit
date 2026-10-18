@@ -14,6 +14,7 @@ import {
   nextPrescription,
   readSession,
   sessionsFor,
+  snap,
   stallCount,
   type ExerciseConfig,
   type LoggedEntry,
@@ -752,5 +753,20 @@ describe("applyPrescription", () => {
       sets: 3,
     });
     expect(out).toEqual([]);
+  });
+});
+
+describe("snap", () => {
+  it("rounds to a multiple of the step, at the precision a load is stored", () => {
+    expect(snap(61.3, 2.5)).toBe(62.5);
+    expect(snap(61.2, 2.5)).toBe(60);
+    // 0.05 granularity, not 0.1: a fine step is not coarsened.
+    expect(snap(10.05, 0.05)).toBe(10.05);
+    expect(snap(10.05, 0.25)).toBe(10);
+  });
+
+  it("falls back to the stored precision when there is no step", () => {
+    expect(snap(12.34, 0)).toBe(12.35);
+    expect(snap(12.34, -1)).toBe(12.35);
   });
 });

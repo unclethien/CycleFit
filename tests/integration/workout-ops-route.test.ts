@@ -160,7 +160,11 @@ describe("POST /api/workouts/ops", () => {
     );
 
     expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ error: { code: "conflict" } });
+    // A code of its own, which the queue keeps so the phone can offer to open
+    // the workout that is already running instead of retrying this start.
+    expect(await response.json()).toMatchObject({
+      error: { code: "session_already_active" },
+    });
   });
 
   it("answers 400 for an unrecognised operation kind", async () => {

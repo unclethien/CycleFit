@@ -411,6 +411,13 @@ describe("prescriptions that listen to how the last set felt", () => {
     new Date(
       Date.parse(FEEL_TAPS_SINCE) + days * DAY_MS + 17 * 3_600_000,
     ).toISOString();
+  /**
+   * A workout start `days` before now: after the taps shipped (true for any
+   * clock from the second day after them) and never in the future, which the
+   * server refuses for a start.
+   */
+  const daysAgo = (days: number): string =>
+    new Date(Date.now() - days * DAY_MS).toISOString();
 
   async function setup() {
     const plan = await seedPlan({
@@ -432,7 +439,7 @@ describe("prescriptions that listen to how the last set felt", () => {
 
   it("drops one step after two clean workouts that ended Hard, once the taps exist", async () => {
     const { plan, target } = await setup();
-    for (const startedAt of [around(2), around(4)]) {
+    for (const startedAt of [daysAgo(2), daysAgo(1)]) {
       await performSession({
         plan,
         target,
@@ -453,7 +460,7 @@ describe("prescriptions that listen to how the last set felt", () => {
     await performSession({
       plan,
       target,
-      startedAt: around(2),
+      startedAt: daysAgo(2),
       loadKg: 60,
       reps: [12, 12, 12],
       lastSetRir: 0,
@@ -471,7 +478,7 @@ describe("prescriptions that listen to how the last set felt", () => {
       await performSession({
         plan,
         target,
-        startedAt: around(2),
+        startedAt: daysAgo(2),
         loadKg: 60,
         reps: [12, 12, 12],
         ...(lastSetRir === undefined ? {} : { lastSetRir }),
@@ -505,7 +512,7 @@ describe("prescriptions that listen to how the last set felt", () => {
     await performSession({
       plan,
       target,
-      startedAt: around(2),
+      startedAt: daysAgo(2),
       loadKg: 60,
       reps: [12, 12, 12],
       lastSetRir: 0,
@@ -513,7 +520,7 @@ describe("prescriptions that listen to how the last set felt", () => {
     await performSession({
       plan,
       target,
-      startedAt: around(4),
+      startedAt: daysAgo(1),
       loadKg: 60,
       reps: [12, 12, 12],
       lastSetRir: 0,

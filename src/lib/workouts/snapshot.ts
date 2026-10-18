@@ -303,6 +303,14 @@ const snapshotExerciseName = z.object({
    */
   substitutionFor: z.array(z.uuid()).default([]),
   /**
+   * The library has retired this exercise. A plan day may still carry one, and a
+   * workout starts with it regardless; the logger says so on its card and the
+   * menu can substitute it. Present, and true, only for a retired exercise, so a
+   * snapshot cached before the field existed reads as not retired, which is all
+   * it could have said.
+   */
+  retired: z.literal(true).optional(),
+  /**
    * The exercise animation and its still frame, as `exercise_media` storage
    * paths (docs/DATA_SOURCES.md). Null on the great majority of exercises,
    * which have no media at all.

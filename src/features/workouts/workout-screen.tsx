@@ -48,6 +48,7 @@ import { blocksFor, type WorkoutEntry } from "@/lib/workouts/exercise-groups";
 import { entryUnitFor } from "@/lib/workouts/load-units";
 import { setVariantFor } from "@/lib/workouts/modality";
 import { plannedExerciseFor, sessionPlanFor } from "@/lib/workouts/planned-exercise";
+import { unlockRestCue } from "@/lib/workouts/rest-cue";
 import { restAnchorFor } from "@/lib/workouts/rest-timer";
 import { cycleDayCountOf } from "@/lib/workouts/snapshot";
 import { workoutSyncMessage } from "@/lib/workouts/sync-message";
@@ -341,8 +342,10 @@ function ActiveWorkout() {
     setRunning({ setId, startedAtMs: Date.now() });
   }
 
-  function stopWork(): void {
+  function stopWork(complete = false): void {
     if (running === null) return;
+    // The tap that records a set is the one that lets the rest cue make sound.
+    if (complete) unlockRestCue();
 
     const stoppedAtMs = Date.now();
 
@@ -350,7 +353,13 @@ function ActiveWorkout() {
       setId: running.setId,
       stoppedAtMs,
       durationSeconds: durationFrom({ startedAtMs: running.startedAtMs, stoppedAtMs }),
+      complete,
     });
+    setRunning(null);
+  }
+
+  /** Drops the timer and leaves the set, and its cell, exactly as they were. */
+  function cancelWork(): void {
     setRunning(null);
   }
 
@@ -395,14 +404,16 @@ function ActiveWorkout() {
    * The work timer is a locked centre sheet for as long as `work` resolves.
    *
    * Opened and closed from here rather than by the row, because what ends it is
-   * not only Stop: the set being completed, removed or drained away all derive
+   * not only Stop or Cancel: the set being completed, removed or drained away all derive
    * `work` back to null, and the sheet has to go with it. Stop reads the
    * CURRENT `stopWork` through a ref, so a sheet opened one render ago cannot
-   * stop a timer that has since been replaced.
+   * stop a timer that has since been replaced; Cancel does the same.
    */
   const stopWorkRef = useRef(stopWork);
+  const cancelWorkRef = useRef(cancelWork);
   useEffect(() => {
     stopWorkRef.current = stopWork;
+    cancelWorkRef.current = cancelWork;
   });
   const workSheet = useRef<SheetHandle | null>(null);
   const workKey = work === null ? null : `${work.startedAtMs}:${work.exerciseName}`;
@@ -422,6 +433,8 @@ function ActiveWorkout() {
           exerciseName={work.exerciseName}
           targetSeconds={work.targetSeconds}
           onStop={() => stopWorkRef.current()}
+          onStopAndComplete={() => stopWorkRef.current(true)}
+          onCancel={() => cancelWorkRef.current()}
         />
       ),
       // No heading to be named after: the label it opens with names it.
@@ -713,7 +726,7 @@ function ActiveWorkout() {
     next: WorkoutEntry | null,
     joined: boolean,
     /** Only an ungrouped block is its own row; a group's wrapper carries these. */
-    unitOptions: { hidden?: boolean } = {},
+    unitOptions: { hidden?: boolean; advance?: (() => void) | null } = {},
   ) {
     /**
      * The exercise behind the log row, which carries the two columns that
@@ -753,6 +766,7 @@ function ActiveWorkout() {
         laterality={exercise?.laterality ?? null}
         partnerLabel={entry.partnerLabel}
         cue={cue}
+        retired={exercise?.retired ?? false}
         joinedToPrevious={joined}
         sessionId={activeSession.id}
         exerciseNames={snapshot?.exerciseNames ?? []}
@@ -763,7 +777,8 @@ function ActiveWorkout() {
         timingSetId={timingSetId}
         stoppedWork={stopped}
         onStartWork={startWork}
-        onStopWork={stopWork}
+        onStopWork={() => stopWork()}
+        onNext={unitOptions.advance ?? null}
       />
     );
   }
@@ -899,10 +914,23 @@ function ActiveWorkout() {
            * exactly that.
            */
           const unitHidden = focused && block.key !== walk[focusIndex]?.key;
+          /**
+           * The way on from a finished unit: only the unit on screen has one,
+           * and only while a unit follows it in the walk.
+           */
+          const blockProgress = blockSetProgress(block);
+          const advance =
+            focused &&
+            !unitHidden &&
+            focusIndex < walk.length - 1 &&
+            blockProgress.total > 0 &&
+            blockProgress.done === blockProgress.total
+              ? () => focusUnit(focusIndex + 1)
+              : null;
 
           return block.group === null ? (
             block.entries.map((entry) =>
-              card(entry, null, false, { hidden: unitHidden }),
+              card(entry, null, false, { hidden: unitHidden, advance }),
             )
           ) : (
             <li
@@ -933,7 +961,10 @@ function ActiveWorkout() {
 
               <ol className="nx-group-list">
                 {block.entries.map((entry, entryIndex) =>
-                  card(entry, block.entries[entryIndex + 1] ?? null, entryIndex > 0),
+                  card(entry, block.entries[entryIndex + 1] ?? null, entryIndex > 0, {
+                    // Once, on the last partner: the unit is finished together.
+                    advance: entryIndex === block.entries.length - 1 ? advance : null,
+                  }),
                 )}
               </ol>
             </li>

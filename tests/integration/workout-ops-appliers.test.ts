@@ -17,7 +17,11 @@ import {
   users,
   workoutSessions,
 } from "@/server/db/schema";
-import type { OperationOf, WorkoutOperation } from "@/lib/workouts/operations";
+import {
+  MAX_SET_NUMBER,
+  type OperationOf,
+  type WorkoutOperation,
+} from "@/lib/workouts/operations";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
 import { signPreparationProof } from "@/server/workouts/preparation-token";
@@ -257,12 +261,67 @@ describe("start_session", () => {
     expect(second.status).toBe("rejected");
     if (second.status !== "rejected") return;
     expect(second.reason).toBe("conflict");
+    // Named, so a phone holding sets behind the refused start can tell this from
+    // a plan problem without reading the message.
+    expect(second.code).toBe("session_already_active");
 
     const sessions = await db
       .select({ id: workoutSessions.id })
       .from(workoutSessions)
       .where(eq(workoutSessions.userId, userId));
     expect(sessions).toHaveLength(1);
+  });
+
+  it("refuses a start dated later than the clock allows", async () => {
+    const outcome = await applyWorkoutOperation({
+      userId,
+      operation: buildStartSession({
+        plan,
+        dayOffset: 0,
+        startedAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      }),
+    });
+
+    expect(outcome).toMatchObject({
+      status: "rejected",
+      reason: "conflict",
+      message: expect.stringMatching(/in the future/i),
+    });
+    expect(
+      await db
+        .select({ id: workoutSessions.id })
+        .from(workoutSessions)
+        .where(eq(workoutSessions.userId, userId)),
+    ).toHaveLength(0);
+  });
+
+  it("allows a start a phone's slightly fast clock dated just ahead", async () => {
+    const outcome = await applyWorkoutOperation({
+      userId,
+      operation: buildStartSession({
+        plan,
+        dayOffset: 0,
+        startedAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+      }),
+    });
+
+    expect(outcome.status).toBe("applied");
+  });
+
+  it("refuses a start that repeats a set number and side within one exercise", async () => {
+    const operation = buildStartSession({ plan, dayOffset: 0 });
+    const [log] = operation.payload.exerciseLogs;
+    const first = log?.setLogs[0];
+    if (!log || !first) throw new Error("fixture produced no set logs");
+    log.setLogs.push({ id: uuidv7(), setNumber: first.setNumber });
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome).toMatchObject({
+      status: "rejected",
+      reason: "conflict",
+      message: expect.stringMatching(/duplicate set rows/i),
+    });
   });
 
   it("refuses a cycle belonging to someone else", async () => {
@@ -387,7 +446,7 @@ describe("start_session", () => {
     },
   );
 
-  it("refuses an inactive canonical exercise in a planned start", async () => {
+  it("starts a planned workout whose plan still carries a retired exercise", async () => {
     const planned = plannedForDay(plan, 0)[0];
     if (!planned) throw new Error("fixture produced no planned exercise");
     await db
@@ -395,14 +454,25 @@ describe("start_session", () => {
       .set({ active: false })
       .where(eq(exercises.id, planned.exerciseId));
 
-    const outcome = await applyWorkoutOperation({
-      userId,
-      operation: buildStartSession({ plan, dayOffset: 0 }),
-    });
+    const operation = buildStartSession({ plan, dayOffset: 0 });
+    const outcome = await applyWorkoutOperation({ userId, operation });
 
-    expect(outcome.status).toBe("rejected");
-    if (outcome.status !== "rejected") return;
-    expect(outcome.reason).toBe("conflict");
+    expect(outcome.status).toBe("applied");
+
+    // The sets behind it still land: a retired exercise is only retired from
+    // the library, not from the workout already carrying it.
+    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    if (!setLogId) throw new Error("fixture produced no set logs");
+    const completed = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "complete_set",
+        entityId: setLogId,
+        payload: { completedAt: "2026-08-25T17:12:00Z", loadKg: 60, reps: 8 },
+      },
+    });
+    expect(completed.status).toBe("applied");
   });
 
   it("refuses modality-inappropriate targets in a planned start", async () => {
@@ -873,6 +943,214 @@ describe("set operations", () => {
 
     expect(rows).toHaveLength(4);
     expect(rows.find((row) => row.id === setLogId)?.setNumber).toBe(4);
+  });
+
+  it("takes a tick back on edit_set with completed false, keeping the numbers", async () => {
+    const operation = await startToday();
+    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    if (!setLogId) throw new Error("fixture produced no set logs");
+
+    await apply({
+      operationId: uuidv7(),
+      kind: "complete_set",
+      entityId: setLogId,
+      payload: { completedAt: "2026-08-25T17:12:00Z", loadKg: 60, reps: 8 },
+    });
+    await apply({
+      operationId: uuidv7(),
+      kind: "edit_set",
+      entityId: setLogId,
+      payload: { completed: false },
+    });
+
+    const [row] = await db
+      .select({
+        completed: setLogs.completed,
+        completedAt: setLogs.completedAt,
+        reps: setLogs.reps,
+        loadKg: setLogs.loadKg,
+      })
+      .from(setLogs)
+      .where(eq(setLogs.id, setLogId));
+
+    expect(row?.completed).toBe(false);
+    expect(row?.completedAt).toBeNull();
+    expect(row?.reps).toBe(8);
+    expect(row?.loadKg).toBe("60.00");
+
+    // And the set can be ticked again afterwards, as itself.
+    await apply({
+      operationId: uuidv7(),
+      kind: "complete_set",
+      entityId: setLogId,
+      payload: { completedAt: "2026-08-25T17:20:00Z", loadKg: 60, reps: 9 },
+    });
+    const [again] = await db
+      .select({ completed: setLogs.completed, reps: setLogs.reps })
+      .from(setLogs)
+      .where(eq(setLogs.id, setLogId));
+    expect(again).toEqual({ completed: true, reps: 9 });
+  });
+
+  it("treats an untick of a set that was never ticked as already done", async () => {
+    const operation = await startToday();
+    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    if (!setLogId) throw new Error("fixture produced no set logs");
+
+    await apply({
+      operationId: uuidv7(),
+      kind: "edit_set",
+      entityId: setLogId,
+      payload: { completed: false },
+    });
+
+    const [row] = await db
+      .select({ completed: setLogs.completed })
+      .from(setLogs)
+      .where(eq(setLogs.id, setLogId));
+    expect(row?.completed).toBe(false);
+  });
+
+  it("answers a second add of the same set id without adding another row", async () => {
+    const operation = await startToday();
+    const exerciseLogId = operation.payload.exerciseLogs[0]?.id;
+    if (!exerciseLogId) throw new Error("fixture produced no logs");
+
+    const setLogId = uuidv7();
+    const payload = { exerciseLogId, setNumber: 4, reps: 6, loadKg: 65 };
+    await apply({
+      operationId: uuidv7(),
+      kind: "add_set",
+      entityId: setLogId,
+      payload,
+    });
+    // A different operation id: a client that re-sent it after losing the answer.
+    await apply({
+      operationId: uuidv7(),
+      kind: "add_set",
+      entityId: setLogId,
+      payload,
+    });
+
+    const rows = await db
+      .select({ id: setLogs.id })
+      .from(setLogs)
+      .where(eq(setLogs.exerciseLogId, exerciseLogId));
+    expect(rows).toHaveLength(4);
+  });
+
+  it("gives an added set that collides on number and side the next free number", async () => {
+    const operation = await startToday();
+    const exerciseLogId = operation.payload.exerciseLogs[0]?.id;
+    if (!exerciseLogId) throw new Error("fixture produced no logs");
+
+    // The plan holds sets 1 to 3; two devices both add "set 4", then a third
+    // asks for 2.
+    const ids = [uuidv7(), uuidv7(), uuidv7()];
+    for (const [index, setNumber] of [4, 4, 2].entries()) {
+      await apply({
+        operationId: uuidv7(),
+        kind: "add_set",
+        entityId: ids[index]!,
+        payload: { exerciseLogId, setNumber, reps: 5 },
+      });
+    }
+
+    const rows = await db
+      .select({ id: setLogs.id, setNumber: setLogs.setNumber })
+      .from(setLogs)
+      .where(eq(setLogs.exerciseLogId, exerciseLogId));
+    const numbers = rows.map((row) => row.setNumber).sort((a, b) => a - b);
+    expect(numbers).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(rows.find((row) => row.id === ids[0])?.setNumber).toBe(4);
+    expect(rows.find((row) => row.id === ids[1])?.setNumber).toBe(5);
+    expect(rows.find((row) => row.id === ids[2])?.setNumber).toBe(6);
+  });
+
+  it("keeps the two sides of an added unilateral set on one number when they collide", async () => {
+    const operation = await startToday();
+    const unilateralLog = operation.payload.exerciseLogs[1];
+    if (!unilateralLog) throw new Error("fixture produced no unilateral log");
+    const highest = Math.max(...unilateralLog.setLogs.map((set) => set.setNumber));
+
+    // An existing pair already holds this number, so both sides collide.
+    const left = uuidv7();
+    const right = uuidv7();
+    await apply({
+      operationId: uuidv7(),
+      kind: "add_set",
+      entityId: left,
+      payload: {
+        exerciseLogId: unilateralLog.id,
+        setNumber: 1,
+        side: "left",
+        siblingSetLogId: right,
+      },
+    });
+    await apply({
+      operationId: uuidv7(),
+      kind: "add_set",
+      entityId: right,
+      payload: {
+        exerciseLogId: unilateralLog.id,
+        setNumber: 1,
+        side: "right",
+        siblingSetLogId: left,
+      },
+    });
+
+    const rows = await db
+      .select({ id: setLogs.id, setNumber: setLogs.setNumber, side: setLogs.side })
+      .from(setLogs)
+      .where(eq(setLogs.exerciseLogId, unilateralLog.id));
+    const added = rows.filter((row) => row.id === left || row.id === right);
+    expect(added.map((row) => row.setNumber)).toEqual([highest + 1, highest + 1]);
+    expect(added.map((row) => row.side).sort()).toEqual(["left", "right"]);
+  });
+
+  it("refuses an added set when no number is left for it", async () => {
+    const operation = await startToday();
+    const exerciseLogId = operation.payload.exerciseLogs[0]?.id;
+    if (!exerciseLogId) throw new Error("fixture produced no logs");
+
+    await apply({
+      operationId: uuidv7(),
+      kind: "add_set",
+      entityId: uuidv7(),
+      payload: { exerciseLogId, setNumber: MAX_SET_NUMBER },
+    });
+
+    const outcome = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "add_set",
+        entityId: uuidv7(),
+        payload: { exerciseLogId, setNumber: MAX_SET_NUMBER },
+      },
+    });
+
+    expect(outcome).toMatchObject({ status: "rejected", reason: "conflict" });
+  });
+
+  it("cannot hold two rows with one number and side, whatever writes them", async () => {
+    const operation = await startToday();
+    const log = operation.payload.exerciseLogs[0];
+    const first = log?.setLogs[0];
+    if (!log || !first) throw new Error("fixture produced no set logs");
+
+    await expect(
+      db.insert(setLogs).values({
+        id: uuidv7(),
+        exerciseLogId: log.id,
+        setNumber: first.setNumber,
+        side: "both",
+      }),
+    ).rejects.toMatchObject({
+      cause: expect.objectContaining({
+        constraint: "set_logs_exercise_log_id_set_number_side_idx",
+      }),
+    });
   });
 
   it("records two rows for the two sides of a unilateral set", async () => {
