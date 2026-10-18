@@ -56,12 +56,39 @@ export const IMAGE_PASSTHROUGH_MAX_BYTES = 6 * 1024 * 1024;
 /** The model request carries at most this many image parts. */
 export const MAX_FRAMES = 8;
 
+/** Used only when the server itself has no PATH to pass on. */
+const FALLBACK_PATH = "/usr/local/bin:/usr/bin:/bin";
+
+/**
+ * What a media child process can see of the server's environment: its search
+ * path and nothing else.
+ *
+ * ffmpeg and ffprobe parse files strangers uploaded. A decoder bug that runs
+ * attacker-chosen code must not find `AUTH_SECRET`, `DATABASE_URL` or the model
+ * gateway key in its own environment, and `execFile` hands over the whole of
+ * `process.env` unless told otherwise. Exported so a test can pin it.
+ */
+export function mediaChildEnv(): Record<string, string> {
+  return { PATH: process.env.PATH ?? FALLBACK_PATH };
+}
+
 export const execFileRunner: RunCommand = async (binary, args) => {
-  const { stdout, stderr } = await execFileAsync(binary, [...args], {
+  const pending = execFileAsync(binary, [...args], {
+    // Next's typings make NODE_ENV a required member of ProcessEnv, which a
+    // child launched with PATH alone deliberately does not have.
+    env: mediaChildEnv() as NodeJS.ProcessEnv,
     maxBuffer: MAX_STDOUT_BYTES,
     timeout: COMMAND_TIMEOUT_MS,
+    // A hung decoder can ignore the default SIGTERM; the deadline has to end it.
+    killSignal: "SIGKILL",
     windowsHide: true,
   });
+
+  // Nothing is ever written to either binary, and an open pipe is a read it
+  // could block on. Closing it makes "no input" literally true.
+  pending.child.stdin?.end();
+
+  const { stdout, stderr } = await pending;
 
   return { stdout, stderr };
 };

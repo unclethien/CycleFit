@@ -7,6 +7,7 @@ import { usernameSchema } from "@/lib/auth/username";
 import { findUsableInvite, isFirstUserBootstrap } from "@/server/auth/invites";
 import { registerWithPassword } from "@/server/auth/register-account";
 import { createSession, getSessionUser } from "@/server/auth/session";
+import { matchesSetupToken, setupTokenRequired } from "@/server/auth/setup-token";
 import { AUTH_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
 
@@ -14,7 +15,9 @@ import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request
  * Account creation: username, display name and password.
  *
  * The first user of an instance registers freely and administers it; everyone
- * after needs an invite. Never cached — it writes a session cookie.
+ * after needs an invite. When the operator has set `SETUP_TOKEN`, that first
+ * registration needs the token too, presented in the `inviteToken` field.
+ * Never cached — it writes a session cookie.
  */
 export const dynamic = "force-dynamic";
 
@@ -23,7 +26,10 @@ const bodySchema = z
     username: usernameSchema,
     displayName: displayNameSchema,
     password: passwordSchema,
-    /** Required for every registration after the first user. */
+    /**
+     * Required for every registration after the first user, and for the first
+     * one too when `SETUP_TOKEN` is configured (then it carries that token).
+     */
     inviteToken: z.string().trim().min(1).max(200).optional(),
   })
   .superRefine((value, ctx) => {
@@ -54,7 +60,13 @@ export async function POST(request: Request): Promise<NextResponse> {
   const bootstrap = await isFirstUserBootstrap();
 
   let inviteId: string | undefined;
-  if (!bootstrap) {
+  if (bootstrap && setupTokenRequired()) {
+    // Same answer as a missing invite: the response must not say whether a
+    // token exists, let alone how close a guess was.
+    if (!matchesSetupToken(body.data.inviteToken)) {
+      return apiError("forbidden", "Registration requires an invite.");
+    }
+  } else if (!bootstrap) {
     const { inviteToken } = body.data;
     if (!inviteToken) return apiError("forbidden", "Registration requires an invite.");
 

@@ -150,6 +150,14 @@ reset instead. The form carries only `file`, `inspirationId`, `title` and
 `notes`, each at most once; the text fields are capped at 64 B, 1 KiB and 8 KiB
 as they arrive, before the character limits apply.
 
+The declared type is the client's word, so the file's first bytes must agree
+with it (`src/server/media/sniff.ts`: JPEG, PNG, GIF, WebP, WebM, and the
+MP4/QuickTime box family) before anything is written or handed to ffprobe. A
+text file or archive renamed to an accepted type is refused as
+`unsupported_type`, for a URL fetch as well as an upload. It is a signature
+check, not validation: a file with the right header and a broken body still
+fails later, in the probe or the analysis.
+
 Inspiration media is **private**. `GET /media/inspirations/<id>/<file>` requires
 a session, looks the entry's owner up and 404s unless it is the person asking,
 and answers `Cache-Control: private, no-store` (docs/PWA.md "Exercise media") rather than the
@@ -167,7 +175,11 @@ per timestamp, at most eight. An image is sent as-is when it is 6 MB or less
 and downscaled through the same ffmpeg path otherwise.
 
 `run(binary, args)` wraps `execFile` and is injected, so the unit tests cover
-every branch without a binary. Both binaries are held to local files by
+every branch without a binary. The real runner starts each child with an
+environment of `PATH` only — an uploaded file's decoder never sees
+`AUTH_SECRET`, `DATABASE_URL` or the gateway key — closes its stdin, ends it
+with `SIGKILL` at the 120 s deadline, and ffmpeg runs `-nostdin` on one decode
+thread. Both binaries are held to local files by
 `-protocol_whitelist file` ahead of the input (AI_SAFETY.md). The tests that
 really run ffmpeg — one synthesises its own clip, one points a URL, a
 `concat:` input and crafted HLS and concat files at a loopback listener and

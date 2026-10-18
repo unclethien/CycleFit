@@ -58,8 +58,9 @@ pnpm dev            # http://localhost:3000
 
 Register the first user at `/register` — pick a username, a display name and a
 password of at least twelve characters. The first account on an instance
-bootstraps freely and becomes the administrator. Everyone after needs an invite
-link generated from `/settings/security`. Registration finishes on a short
+bootstraps freely and becomes the administrator, unless the operator set
+`SETUP_TOKEN` (then that registration must present it in the invite-code field).
+Everyone after needs an invite link generated from `/settings/security`. Registration finishes on a short
 walkthrough for putting the app on a phone's Home Screen.
 
 A passkey is optional and is added afterwards from Settings. Passkeys work over

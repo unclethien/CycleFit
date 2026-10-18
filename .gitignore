@@ -20,6 +20,13 @@ playwright-report/
 blob-report/
 .playwright/
 
+# runtime data — database dumps, media archives and uploads never belong in git
+# (scripts/backup.sh writes to ./backups when CYCLEFIT_BACKUP_PATH is unset)
+/backups/
+/data/
+*.dump
+media-*.tar.gz
+
 # env — never commit real secrets
 .env
 .env.local

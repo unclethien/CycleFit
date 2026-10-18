@@ -5,13 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  execFileRunner,
   extractFrames,
   FfmpegUnavailableError,
   IMAGE_PASSTHROUGH_MAX_BYTES,
   MAX_FRAMES,
+  mediaChildEnv,
   probeMedia,
   type RunCommand,
 } from "@/server/media/processing/ffmpeg";
@@ -236,6 +238,78 @@ describe("ffmpegFrameArgs", () => {
     expect(args[flag + 1]).toBe("file");
     expect(flag).toBeLessThan(args.indexOf("-i"));
     expect(args.filter((arg) => arg === "-i")).toHaveLength(1);
+  });
+});
+
+describe("ffmpeg's own limits", () => {
+  it("never reads stdin and decodes on one thread", () => {
+    const args = ffmpegFrameArgs({
+      input: "/media/clip.mp4",
+      atSeconds: 1,
+      output: "/tmp/frame-0.jpg",
+    });
+    const inputAt = args.indexOf("-i");
+    const threadsAt = args.indexOf("-threads");
+
+    expect(args).toContain("-nostdin");
+    expect(args[threadsAt + 1]).toBe("1");
+    // A decoder option has to precede the input it governs.
+    expect(threadsAt).toBeLessThan(inputAt);
+  });
+});
+
+describe("the media child process environment", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("is the search path and nothing else", () => {
+    vi.stubEnv("AUTH_SECRET", "must-not-reach-a-decoder");
+    vi.stubEnv("DATABASE_URL", "postgres://u:p@db/x");
+    vi.stubEnv("PATH", "/usr/bin:/bin");
+
+    expect(mediaChildEnv()).toEqual({ PATH: "/usr/bin:/bin" });
+  });
+
+  it("falls back to a standard search path rather than none", () => {
+    vi.stubEnv("PATH", undefined as unknown as string);
+    delete process.env.PATH;
+
+    expect(mediaChildEnv().PATH).toContain("/usr/bin");
+  });
+
+  it("is what a spawned child actually receives", async () => {
+    vi.stubEnv("AUTH_SECRET", "must-not-reach-a-decoder");
+    vi.stubEnv("AI_GATEWAY_API_KEY", "must-not-reach-a-decoder");
+
+    const { stdout } = await execFileRunner(process.execPath, [
+      "-e",
+      "process.stdout.write(JSON.stringify(Object.keys(process.env)))",
+    ]);
+    const keys = (JSON.parse(stdout) as string[]).filter(
+      // The OS may add its own bookkeeping variables (macOS adds one for text
+      // encoding); what matters is that none of the server's own are among them.
+      (key) =>
+        ![
+          "PWD",
+          "SHLVL",
+          "_",
+          "OLDPWD",
+          "LC_CTYPE",
+          "__CF_USER_TEXT_ENCODING",
+        ].includes(key),
+    );
+
+    expect(keys).toEqual(["PATH"]);
+  });
+
+  it("closes the child's stdin, so a read of it ends instead of hanging", async () => {
+    const { stdout } = await execFileRunner(process.execPath, [
+      "-e",
+      "process.stdin.on('end', () => process.stdout.write('eof')); process.stdin.resume();",
+    ]);
+
+    expect(stdout).toBe("eof");
   });
 });
 
