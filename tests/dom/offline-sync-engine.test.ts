@@ -634,6 +634,25 @@ describe("an operation the server refuses", () => {
     expect(await db.pendingOps.get(behind.seq)).toMatchObject({ status: "pending" });
   });
 
+  it("publishes how many of the queued rows are parked, apart from the ones that wait", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(404, "That set does not exist."));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    await enqueueOperation(db, { operation: editSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+
+    expect(await engine.refreshState()).toMatchObject({
+      pendingCount: 2,
+      failedCount: 0,
+    });
+
+    await engine.drain();
+
+    // One parked, one stopped behind it: both are still queued, one is refused.
+    expect(engine.getState()).toMatchObject({ pendingCount: 2, failedCount: 1 });
+  });
+
   it("leaves another group free to drain", async () => {
     const db = freshDb();
     const remote = server();

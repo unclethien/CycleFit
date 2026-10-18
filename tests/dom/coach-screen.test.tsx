@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -491,6 +491,68 @@ describe("CoachScreen", () => {
     await waitFor(() => expect(input().disabled).toBe(false));
   });
 
+  it("frees the box and puts the cursor back as soon as Stop lands, however slowly the stopped turn is looked for", async () => {
+    let hang = false;
+    stubNetwork((url, method, init) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: [thread()] });
+      // After the stop the server never answers a read, so a composer that
+      // waited for the stopped turn to be dealt with would stay shut.
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return hang
+          ? new Promise<Response>(() => undefined)
+          : json({ thread: thread(), messages: [] });
+      if (url === `/api/coach/threads/${THREAD}/messages` && method === "POST")
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            hang = true;
+            reject(new DOMException("aborted", "AbortError"));
+          });
+        });
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const user = renderScreen();
+
+    await user.type(input(), "Long one?");
+    await user.click(send());
+    await user.click(await screen.findByTestId("coach-stop"));
+
+    await waitFor(() => expect(input().disabled).toBe(false));
+    expect((await screen.findByTestId("coach-failure")).textContent).toContain(
+      "You stopped this reply",
+    );
+    expect(document.activeElement).toBe(input());
+  });
+
+  it("keeps Stop on screen but disabled while it is taking hold", async () => {
+    let release!: () => void;
+    stubNetwork((url, method, init) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: [thread()] });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({ thread: thread(), messages: [] });
+      if (url === `/api/coach/threads/${THREAD}/messages` && method === "POST")
+        return new Promise<Response>((_resolve, reject) => {
+          // The abort is acknowledged only when the test lets it be.
+          release = () => reject(new DOMException("aborted", "AbortError"));
+          init?.signal?.addEventListener("abort", () => undefined);
+        });
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const user = renderScreen();
+
+    await user.type(input(), "Long one?");
+    await user.click(send());
+    await user.click(await screen.findByTestId("coach-stop"));
+
+    const stop = screen.getByTestId("coach-stop") as HTMLButtonElement;
+    expect(stop.disabled).toBe(true);
+    expect(screen.getByTestId("coach-status").textContent).toContain("Stopping");
+
+    act(() => release());
+    await waitFor(() => expect(input().disabled).toBe(false));
+  });
+
   it("asks nothing of the coach when Stop lands while the thread is still being made", async () => {
     let created!: (response: Response) => void;
     stubNetwork((url, method) => {
@@ -790,6 +852,53 @@ describe("CoachScreen", () => {
       "workouts still log offline",
     );
     expect(input().disabled).toBe(true);
+  });
+});
+
+describe("CoachScreen without a connection", () => {
+  afterEach(() => {
+    onlineManager.setOnline(true);
+  });
+
+  it("does not claim to be loading a conversation that cannot be fetched until the connection is back", async () => {
+    // The query client pauses a fetch it cannot make; that is not loading.
+    onlineManager.setOnline(false);
+    sync.state = {
+      initialized: true,
+      status: "offline",
+      pendingCount: 0,
+      reauthRequired: false,
+      reachable: false,
+    };
+    stubOneTurn("Squats first.");
+    renderScreen();
+
+    expect(await screen.findByTestId("coach-offline")).toBeTruthy();
+    expect(screen.queryByText("Loading your conversation…")).toBeNull();
+    expect(screen.getByTestId("coach-status").textContent).toContain("Offline");
+    // Nothing was asked of the network, and the box stays shut.
+    expect(calls).toEqual([]);
+    expect(input().disabled).toBe(true);
+  });
+
+  it("loads the conversation once the connection returns", async () => {
+    onlineManager.setOnline(false);
+    stubNetwork((url, method) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: [thread()] });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({
+          thread: thread(),
+          messages: [question("What now?"), reply("Squats first.")],
+        });
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    renderScreen();
+    expect(screen.queryByText("Loading your conversation…")).toBeNull();
+
+    act(() => onlineManager.setOnline(true));
+
+    expect(await screen.findByTestId("coach-reply")).toBeTruthy();
   });
 });
 

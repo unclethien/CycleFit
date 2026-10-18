@@ -7,7 +7,7 @@ import { Button, TextField } from "@/components/nx";
 import { useAccount, useAccountCoordinator } from "@/features/auth/account-provider";
 import { PasswordField } from "@/features/auth/password-field";
 import { usePasskeyCeremony } from "@/features/auth/use-passkey-ceremony";
-import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
+import { getUiState, openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 import { fetchJson } from "@/lib/query/fetch-json";
 import type { SyncEngine } from "@/lib/offline/sync-engine";
 
@@ -108,6 +108,7 @@ function CompactReauthenticationBanner(props: ReauthenticationPromptProps) {
   return (
     <div className="mx-auto max-w-[560px] px-4 pt-2">
       <section
+        role="status"
         aria-label="Sign in to sync"
         className="nx-box flex items-center justify-between gap-3 p-3"
         data-testid="reauthentication-banner"
@@ -120,6 +121,14 @@ function CompactReauthenticationBanner(props: ReauthenticationPromptProps) {
           size="sm"
           icon="key"
           onClick={() => {
+            // A second tap before the sheet's backdrop is in the way would
+            // stack another form under the first, and only one would be locked.
+            const open = sheet.current;
+            if (
+              open !== null &&
+              getUiState().sheets.some((entry) => entry.id === open.id)
+            )
+              return;
             sheet.current = openSheet(() => (
               <RequiredReauthenticationPrompt {...props} inSheet onBusyChange={lock} />
             ));

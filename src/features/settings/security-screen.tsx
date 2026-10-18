@@ -11,7 +11,6 @@ import { confirmIdentity } from "@/features/auth/confirm-identity";
 import { confirmSignOut } from "@/features/auth/confirm-sign-out";
 import { signOut } from "@/features/auth/sign-out";
 import { usePasskeyCeremony } from "@/features/auth/use-passkey-ceremony";
-import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { openPasswordSheet } from "@/features/settings/password-sheet";
 import { openConfirm } from "@/features/ui/confirm-sheet";
 import { openSheet, toast } from "@/features/ui/sheet-store";
@@ -80,7 +79,6 @@ export function SecurityScreen({
   isAdmin: boolean;
 }) {
   const router = useRouter();
-  const { state: syncState } = useSyncEngine();
   const queryClient = useQueryClient();
   const ceremony = usePasskeyCeremony();
 
@@ -404,7 +402,7 @@ export function SecurityScreen({
             icon="signOut"
             title="Sign out"
             danger
-            onClick={() => confirmSignOut(router, syncState.pendingCount)}
+            onClick={() => confirmSignOut(router)}
             testId="sign-out"
           />
           <Row

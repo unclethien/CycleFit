@@ -140,6 +140,9 @@ export function CoachConversation({
   // Aborts the request in flight, so Stop works before the server has named a row.
   const sendAbort = useRef<AbortController | null>(null);
   const [stopping, setStopping] = useState(false);
+  // Set when Stop ended a send, so focus goes to the composer once it is
+  // enabled again instead of falling to the page with the button that had it.
+  const refocusComposer = useRef(false);
 
   const threads = useQuery({
     queryKey: coachKeys.lists(userId),
@@ -152,6 +155,10 @@ export function CoachConversation({
   // and a send would start a second one beside it. So a send waits for the list,
   // and a failed list is shown with its own Retry rather than skipped.
   const listPending = aiEnabled && selected === null && threads.isPending;
+  // A list that is only waiting for a connection is not loading: offline it
+  // would read "Loading…" for as long as the phone stays offline, under a status
+  // line that already says why. The send stays held either way.
+  const listLoading = listPending && threads.fetchStatus !== "paused";
   // A background refresh that fails keeps the list already on screen, which is
   // still the truth about what exists.
   const listFailed =
@@ -187,6 +194,13 @@ export function CoachConversation({
     sending !== null && !messages.some((m) => m.requestId === sending.requestId)
       ? sending
       : null;
+
+  useEffect(() => {
+    if (sending !== null || !refocusComposer.current) return;
+    refocusComposer.current = false;
+    if (document.activeElement === document.body || document.activeElement === null)
+      composer.current?.focus();
+  }, [sending]);
 
   const availability = planControlAvailability(state);
   const offline = availability === "offline" || availability === "reauth";
@@ -246,11 +260,19 @@ export function CoachConversation({
           retryable: false,
           text: trimmed,
         });
-        if (id !== null && posted) await cancelClaimedTurn(id, requestId);
-        if (id !== null)
-          void queryClient.invalidateQueries({
-            queryKey: coachKeys.thread(userId, id),
-          });
+        // Not awaited: looking for the row can take seconds, and the composer
+        // is free the moment the person has stopped. The thread is read again
+        // once the row has been dealt with.
+        if (id !== null) {
+          const thread = id;
+          const refresh = () =>
+            void queryClient.invalidateQueries({
+              queryKey: coachKeys.thread(userId, thread),
+            });
+          refresh();
+          if (posted) void cancelClaimedTurn(thread, requestId).then(refresh);
+        }
+        refocusComposer.current = true;
         return;
       }
       const refusal = caught instanceof CoachError ? caught : null;
@@ -479,7 +501,10 @@ export function CoachConversation({
             aria-label={`Conversation with ${coachName}`}
             data-testid="coach-messages"
           >
-            {(conversation.isPending && threadId !== null) || listPending ? (
+            {(conversation.isPending &&
+              conversation.fetchStatus !== "paused" &&
+              threadId !== null) ||
+            listLoading ? (
               <p className="nx-thread-event">
                 <i />
                 Loading your conversation…
@@ -547,15 +572,14 @@ export function CoachConversation({
               <div className="nx-thread-event" data-tone="now">
                 <i />
                 <span aria-busy="true">{coachName} is thinking…</span>
-                {stopping ? null : (
-                  <Button
-                    size="xs"
-                    onClick={() => void stop()}
-                    data-testid="coach-stop"
-                  >
-                    Stop
-                  </Button>
-                )}
+                <Button
+                  size="xs"
+                  disabled={stopping}
+                  onClick={() => void stop()}
+                  data-testid="coach-stop"
+                >
+                  Stop
+                </Button>
               </div>
             ) : null}
 

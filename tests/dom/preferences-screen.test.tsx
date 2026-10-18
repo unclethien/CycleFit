@@ -29,7 +29,9 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/features/offline/sync-engine-provider", () => ({
   resetSyncEngine: vi.fn(),
-  useSyncEngine: () => ({ state: { pendingCount: 1 } }),
+  useSyncEngine: () => ({
+    state: { initialized: true, pendingCount: 1, failedCount: 0 },
+  }),
 }));
 
 vi.mock("next/link", () => ({

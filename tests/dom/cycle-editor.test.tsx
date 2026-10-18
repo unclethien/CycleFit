@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -494,6 +495,22 @@ describe("cycle editor", () => {
       expect(screen.getByTestId("exercise-name-0-0").textContent).toBe(SQUAT.name),
     );
     expect(screen.getByTestId("exercise-name-0-1").textContent).toBe(ROW.name);
+  });
+
+  it("takes the Undo off the toast line when the editor goes", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    await user.click(screen.getByTestId("remove-exercise-0-0"));
+    expect(getUiState().toastAction?.label).toBe("Undo");
+
+    cleanup();
+
+    // Left up, it would act on a form that is no longer on screen.
+    expect(getUiState().toastAction).toBeNull();
+    expect(getUiState().toastMessage).toBe("");
   });
 
   it("offers Undo for a removed group and gives it back its exercises", async () => {

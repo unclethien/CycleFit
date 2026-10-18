@@ -93,6 +93,8 @@ export type SyncEngineState = {
   status: SyncStatus;
   /** Every queued row, whatever its status — the Today badge's count (§8). */
   pendingCount: number;
+  /** How many of those the server refused and parked until someone retries or discards them. */
+  failedCount: number;
   /** A 401 or 403 halted the drain; a passkey re-login has to clear it. */
   reauthRequired: boolean;
   reachable: boolean;
@@ -247,6 +249,7 @@ export class SyncEngine {
     initialized: false,
     status: "saved",
     pendingCount: 0,
+    failedCount: 0,
     reauthRequired: false,
     reachable: true,
     snapshotStale: false,
@@ -1044,6 +1047,7 @@ export class SyncEngine {
       initialized: true,
       status: deriveSyncStatus({ ops, reachable }),
       pendingCount: ops.length,
+      failedCount: ops.filter((op) => op.status === "failed").length,
       reauthRequired: this.reauthRequired,
       reachable,
       snapshotStale: this.snapshotStale,

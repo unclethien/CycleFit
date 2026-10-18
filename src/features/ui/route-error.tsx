@@ -15,27 +15,34 @@ import { Button } from "@/components/nx";
  * segment again, which is the right answer to a blip and a harmless one to
  * anything else.
  *
- * Announced as an alert and given focus on arrival: a screen that changed to an
- * error under a screen reader or a keyboard would otherwise leave them on
- * nothing.
+ * The heading is announced as an alert and takes focus on arrival: a screen
+ * that changed to an error under a screen reader or a keyboard would otherwise
+ * leave them on nothing. Only the heading is the alert, so it is read once and
+ * not again as the focus lands on it. The error itself goes to the console,
+ * where its digest can be matched against the server's logs; nothing of it is
+ * drawn, because on the server's side its text is not the person's to read.
  */
 export type RouteErrorProps = {
   error: Error & { digest?: string };
   retry: () => void;
 };
 
-export function RouteError({ retry }: RouteErrorProps) {
+export function RouteError({ error, retry }: RouteErrorProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
   }, []);
+  useEffect(() => {
+    console.error(error);
+  }, [error]);
 
   return (
     <main className="nx-page" data-testid="route-error">
-      <section className="nx-box" role="alert">
+      <section className="nx-box">
         <div className="nx-box-head">
           <h1
             ref={heading}
+            role="alert"
             tabIndex={-1}
             className="text-[length:var(--nx-fs-box-head)] font-semibold outline-none"
           >

@@ -57,7 +57,9 @@ const sync = vi.hoisted(() => ({ pendingCount: 0 }));
 
 vi.mock("@/features/offline/sync-engine-provider", () => ({
   resetSyncEngine: vi.fn(),
-  useSyncEngine: () => ({ state: { pendingCount: sync.pendingCount } }),
+  useSyncEngine: () => ({
+    state: { initialized: true, pendingCount: sync.pendingCount, failedCount: 0 },
+  }),
 }));
 
 const deviceData = vi.hoisted(() => ({

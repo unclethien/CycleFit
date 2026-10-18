@@ -3,11 +3,16 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FormProvider, useForm, useWatch } from "react-hook-form";
 
 import { Icon } from "@/components/icon";
-import { getUiState, openSheet, type SheetHandle } from "@/features/ui/sheet-store";
+import {
+  dismissActionToast,
+  getUiState,
+  openSheet,
+  type SheetHandle,
+} from "@/features/ui/sheet-store";
 import { cycleDayCount, planWeeks } from "@/lib/cycles/cycle-length";
 import { TRAINING_CYCLE_STATUS_LABELS } from "@/lib/cycles/labels";
 import {
@@ -293,6 +298,10 @@ export function CycleEditor({
   /** Whether the screen is showing something the server has not been told about. */
   const unsaved = form.formState.isDirty;
   useUnsavedGuard(unsaved);
+
+  // An Undo left on the toast line when the editor goes would act on a form
+  // that is no longer on screen: it would say nothing and change nothing.
+  useEffect(() => dismissActionToast, []);
 
   /**
    * A start that stopped because the plan moved while it was being saved.

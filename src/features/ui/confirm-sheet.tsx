@@ -1,7 +1,9 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import { Button } from "@/components/nx";
-import { openSheet } from "@/features/ui/sheet-store";
+import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 
 /**
  * A yes/no question in a centre sheet, for an act that is easy to do by
@@ -9,11 +11,14 @@ import { openSheet } from "@/features/ui/sheet-store";
  * either way, and "keep" is the one that takes the focus.
  *
  * Opened from a handler rather than mounted, like every other sheet, so the
- * caller keeps no state for it. `onConfirm` runs after the sheet has closed.
+ * caller keeps no state for it. `onConfirm` runs after the sheet has closed. The
+ * handle comes back for a caller that has to know whether the question is still
+ * open, such as one that must not ask it twice.
  */
 export function openConfirm(input: {
   title: string;
-  body: string;
+  /** Text, or a component that reads live state while the sheet is open. */
+  body: ReactNode;
   confirmLabel: string;
   cancelLabel: string;
   /** Prefix of the two buttons' test ids: `<id>-confirm` and `<id>-cancel`. */
@@ -21,8 +26,8 @@ export function openConfirm(input: {
   /** The act destroys or discards something, so the confirm button is the red one. */
   danger?: boolean;
   onConfirm: () => void;
-}): void {
-  openSheet(
+}): SheetHandle {
+  return openSheet(
     (close) => (
       <div className="grid gap-4" data-testid={input.testId}>
         <div>
