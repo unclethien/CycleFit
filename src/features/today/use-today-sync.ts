@@ -12,6 +12,8 @@ import { workoutKeys } from "@/lib/query/keys";
 export type TodaySync = {
   /** The queue's own word, or null until the durable queue has been read. */
   sync: { status: SyncStatus; pendingCount: number } | null;
+  /** The refresh that follows a sync did not land; see `SyncEngineState`. */
+  planStale: boolean;
   /** Opens the recovery list over every queue group. */
   review: () => void;
 };
@@ -46,6 +48,7 @@ export function useTodaySync(): TodaySync {
   });
 
   return {
+    planStale: state.snapshotStale,
     sync: state.initialized
       ? { status: state.status, pendingCount: state.pendingCount }
       : null,

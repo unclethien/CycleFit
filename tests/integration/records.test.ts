@@ -103,7 +103,12 @@ async function performDayZero(input: {
   reps: number[];
   seconds: number[];
 }): Promise<FinishedSession> {
-  const start = buildStartSession({ plan, dayOffset: 0, startedAt: input.startedAt });
+  const start = buildStartSession({
+    plan,
+    dayOffset: 0,
+    startedAt: input.startedAt,
+    repeat: true,
+  });
   await apply(start);
 
   const startedAt = new Date(input.startedAt).getTime();

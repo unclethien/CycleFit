@@ -12,6 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DISMISSED_KEY } from "@/features/pwa/install-guidance";
+import type * as registrar from "@/features/pwa/service-worker-registrar";
 import {
   pickTodayStatus,
   TodayStatusRow,
@@ -70,6 +71,7 @@ const sync = vi.hoisted(() => ({
     reauthRequired: false,
     reachable: true,
     initialized: true,
+    snapshotStale: false,
   } as SyncEngineState,
   engine: {
     subscribe: vi.fn(() => () => {}),
@@ -81,6 +83,14 @@ const sync = vi.hoisted(() => ({
 
 vi.mock("@/features/offline/sync-engine-provider", () => ({
   useSyncEngine: () => sync,
+}));
+
+const update = vi.hoisted(() => ({ ready: false, apply: vi.fn() }));
+
+vi.mock("@/features/pwa/service-worker-registrar", async (importOriginal) => ({
+  ...(await importOriginal<typeof registrar>()),
+  useServiceWorkerUpdateReady: () => update.ready,
+  applyServiceWorkerUpdate: update.apply,
 }));
 
 let opened: OfflineDb[] = [];
@@ -103,6 +113,41 @@ describe("pickTodayStatus", () => {
     expect(pickTodayStatus({ ...QUIET, sync: null, readiness: null })).toBeNull();
     expect(pickTodayStatus({ ...QUIET, readiness: "checking" })).toBeNull();
     expect(pickTodayStatus({ ...QUIET, readiness: "rest" })).toBeNull();
+  });
+
+  it("says the plan may be out of date after a sync whose refresh failed", () => {
+    expect(pickTodayStatus({ ...QUIET, planStale: true })).toMatchObject({
+      kind: "plan",
+      tone: "warn",
+    });
+  });
+
+  it("keeps a failed sync ahead of a stale plan, and a stale plan ahead of the offline line", () => {
+    expect(
+      pickTodayStatus({
+        ...QUIET,
+        sync: { status: "failed", pendingCount: 1 },
+        planStale: true,
+      })?.kind,
+    ).toBe("sync");
+    expect(pickTodayStatus({ ...QUIET, offline: true, planStale: true })?.kind).toBe(
+      "plan",
+    );
+  });
+
+  it("offers a waiting update when nothing more pressing is there, ahead of install and push", () => {
+    expect(pickTodayStatus({ ...QUIET, update: true })?.kind).toBe("update");
+    expect(
+      pickTodayStatus({
+        ...QUIET,
+        update: true,
+        install: "other",
+        push: { failed: false },
+      })?.kind,
+    ).toBe("update");
+    expect(pickTodayStatus({ ...QUIET, update: true, offline: true })?.kind).toBe(
+      "offline",
+    );
   });
 
   it("puts a sync problem over everything else", () => {
@@ -339,13 +384,13 @@ function dbFor(userId: string): OfflineDb {
   return db;
 }
 
-function renderRow(offline = false) {
+function renderRow(offline = false, workoutOpen = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <TodayStatusRow offline={offline} />
+      <TodayStatusRow offline={offline} workoutOpen={workoutOpen} />
       <Sheets />
     </QueryClientProvider>,
   );
@@ -377,8 +422,11 @@ beforeEach(() => {
     reauthRequired: false,
     reachable: true,
     initialized: true,
+    snapshotStale: false,
   };
   sync.engine.isDraining.mockReturnValue(false);
+  update.ready = false;
+  update.apply.mockClear();
   vi.stubGlobal(
     "matchMedia",
     vi.fn(() => ({
@@ -737,6 +785,75 @@ describe("the row on Today", () => {
       await waitFor(() =>
         expect(fetchMock).toHaveBeenCalledWith("/api/push/today", expect.anything()),
       );
+    });
+  });
+
+  describe("the plan after a sync", () => {
+    it("says it may be out of date and refreshes it from the action", async () => {
+      await writeSnapshot(sync.db!, snapshotFor(today()));
+      sync.state = { ...sync.state, snapshotStale: true };
+      const fetchMock = vi.fn(() => Promise.resolve(json(snapshotFor(today()))));
+      vi.stubGlobal("fetch", fetchMock);
+
+      renderRow();
+
+      expect((await screen.findByTestId("today-plan-stale")).textContent).toContain(
+        "Couldn't refresh today's plan after syncing",
+      );
+      fireEvent.click(screen.getByTestId("today-plan-refresh"));
+
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(
+          expect.stringContaining("/api/workouts/snapshot"),
+          expect.anything(),
+        ),
+      );
+    });
+
+    it("says nothing while the plan is current", async () => {
+      renderRow();
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.queryByTestId("today-plan-stale")).toBeNull();
+    });
+  });
+
+  describe("a waiting update", () => {
+    it("is offered between workouts and applied from the action", async () => {
+      update.ready = true;
+
+      renderRow();
+
+      expect((await screen.findByTestId("today-update-ready")).textContent).toContain(
+        "Update ready",
+      );
+      fireEvent.click(screen.getByTestId("today-update-apply"));
+      expect(update.apply).toHaveBeenCalledTimes(1);
+    });
+
+    it("is held back while a workout is open", async () => {
+      update.ready = true;
+
+      renderRow(false, true);
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.queryByTestId("today-update-ready")).toBeNull();
+    });
+
+    it("is held back while changes are still on this phone", async () => {
+      update.ready = true;
+      sync.state = { ...sync.state, status: "pending", pendingCount: 2 };
+
+      renderRow();
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.queryByTestId("today-update-ready")).toBeNull();
     });
   });
 

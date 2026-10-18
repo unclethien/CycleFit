@@ -139,10 +139,20 @@ async function waitForUnits(row: Locator): Promise<void> {
   });
 }
 
-/** Today's workout, opened on the logger. */
-async function startWorkout(page: Page): Promise<Locator> {
-  await expect(page.getByTestId("today-workout")).toBeVisible({ timeout: 20_000 });
-  await page.getByTestId("start-workout").click();
+/**
+ * Today's workout, opened on the logger. `again` is the second go at a day
+ * already finished, which Today offers as "Start another" instead of Start.
+ */
+async function startWorkout(page: Page, again = false): Promise<Locator> {
+  if (again) {
+    await expect(page.getByTestId("today-workout-done")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("start-another").click();
+  } else {
+    await expect(page.getByTestId("today-workout")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("start-workout").click();
+  }
   await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
 
   const row = page.getByTestId(/^set-row-/).first();
@@ -222,7 +232,7 @@ test.describe("prefilling a set from the previous session", () => {
         page.goto("/today"),
       ]);
 
-      const secondRow = await startWorkout(page);
+      const secondRow = await startWorkout(page, true);
 
       // The row says what happened last time in its Last column, in the
       // user's own unit.

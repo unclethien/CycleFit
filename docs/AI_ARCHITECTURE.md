@@ -159,7 +159,7 @@ The limits (`COACH_EDIT_LIMITS`) are printed once in the legend. Targets are
 offered for the next seven days and additions and removals inside the 14-day
 window, never for today or a trained day. It never offers a delete;
 the prompt says the user deletes a plan from the Plan page. Prompt: `src/server/ai/prompts/coach-v1.ts`
-(`prompt_version` `coach-v14`); the conversation service and the safety
+(`prompt_version` `coach-v15`); the conversation service and the safety
 properties are in `docs/AI_SAFETY.md`, "The coach".
 
 A plan can now run up to 28 days, so the plan data is windowed: the first 14
@@ -212,6 +212,15 @@ arrangement against the live plan (nothing before today moves, nothing trained
 moves, nothing lost or doubled) and records a `reschedule` request; approval
 re-runs the same check under the lock. Exercises are never touched, only the
 offset each moved day sits at.
+
+The catch-up capability proposes `catch_up_day` with one `missedDate`, a date
+from the offer's `missed` list (skipped workouts, most recent first, each with
+its name behind an `exercise-names` key because the plan block starts at today).
+The offer is written only when a day could be brought to today, or as unavailable
+with the reason while a workout is open. The model never writes the arrangement:
+the server previews `reschedule` with `catchUpFrom`, records the date and the
+arrangement it computed, and approval computes it again under the lock. A build
+sends the `catch_up_day` client capability to be offered it.
 
 A build claims only the capabilities it can display, and the server offers,
 records and replays nothing a build did not claim. `COACH_CAPABILITIES` is every

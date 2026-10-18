@@ -278,6 +278,65 @@ describe("versioned plan request contracts", () => {
       ).toBe(false);
     });
 
+    describe("a catch-up", () => {
+      const catchUp = { ...reschedule, catchUpFrom: "2026-09-07" };
+
+      it("is a reschedule that also names the skipped day, in the request and the preview", () => {
+        expect(planChangeRequestSchema.parse(catchUp)).toEqual(catchUp);
+        const asked = {
+          kind: "reschedule",
+          expectedRevision: 0,
+          catchUpFrom: "2026-09-07",
+        };
+        // The server arranges it, so a preview needs no assignments.
+        expect(planControlPreviewSchema.parse(asked)).toEqual(asked);
+      });
+
+      it("keeps a plain reschedule exactly as it was", () => {
+        expect(planChangeRequestSchema.parse(reschedule)).not.toHaveProperty(
+          "catchUpFrom",
+        );
+        expect(planControlPreviewSchema.safeParse(preview).success).toBe(true);
+        expect(
+          planControlPreviewSchema.safeParse({
+            kind: "reschedule",
+            expectedRevision: 0,
+          }).success,
+        ).toBe(false);
+      });
+
+      it.each([
+        { catchUpFrom: "yesterday" },
+        { catchUpFrom: undefined, assignments: undefined },
+        { draftId: uuidv7() },
+      ])("rejects a malformed catch-up request (%#)", (overrides) => {
+        expect(
+          planChangeRequestSchema.safeParse({ ...catchUp, ...overrides }).success,
+        ).toBe(false);
+      });
+
+      it("is refused on any other kind", () => {
+        for (const kind of ["skip", "swap", "reset", "rewrite", "end", "extend"]) {
+          expect(
+            planControlPreviewSchema.safeParse({
+              kind,
+              expectedRevision: 0,
+              catchUpFrom: "2026-09-07",
+            }).success,
+            kind,
+          ).toBe(false);
+        }
+        expect(
+          planChangeRequestSchema.safeParse({
+            ...request,
+            kind: "skip",
+            requestedDate: "2026-09-07",
+            catchUpFrom: "2026-09-07",
+          }).success,
+        ).toBe(false);
+      });
+    });
+
     describe("a reset's opening day", () => {
       it("is kept trimmed on a reset request and its preview", () => {
         expect(

@@ -396,9 +396,10 @@ describe("today's check-in in the prompt", () => {
 
   it("is a new prompt generation, because it changed what the model is told", () => {
     // `ai_runs.prompt_version` is how a reply is traced back to the text that
-    // produced it. v14 changes how the coach answers a message with no question
-    // in it, so a reply is read against different words than v13's.
-    expect(COACH_PROMPT_VERSION).toBe("coach-v14");
+    // produced it. v15 adds the catch-up action, which the coach is told about
+    // only when the server lists a skipped workout, so a reply that proposes one
+    // is read against words v14 never had.
+    expect(COACH_PROMPT_VERSION).toBe("coach-v15");
   });
 
   it("answers a greeting with a greeting, not the day's workout, and closes without an offer", () => {
@@ -1191,6 +1192,7 @@ describe("a production-shaped fortnight of offered actions", () => {
         offer.kind === "extend_plan" ||
         offer.kind === "swap_days" ||
         offer.kind === "reschedule_days" ||
+        offer.kind === "catch_up_day" ||
         offer.kind === "day_edits"
       )
         continue;
@@ -1730,6 +1732,84 @@ describe("the reschedule offer in the prompt", () => {
       available: false,
       why: "There are not two days left in this plan that could be rearranged.",
     });
+  });
+});
+
+describe("the catch-up offer in the prompt", () => {
+  const catchUpOffer = (
+    overrides: Partial<Extract<CoachActionOffer, { kind: "catch_up_day" }>> = {},
+  ): CoachActionOffer => ({
+    kind: "catch_up_day",
+    available: true,
+    reason: null,
+    missed: [
+      { date: "2026-09-06", name: "Pull" },
+      { date: "2026-09-05", name: null },
+    ],
+    ...overrides,
+  });
+
+  const withOffers = (offers: CoachActionOffer[]) =>
+    userMessage(coachReplyInput({ offers }));
+  const system = (offers: CoachActionOffer[]) =>
+    systemText(coachReplyInput({ offers }));
+  const parsed = (prompt: string) =>
+    JSON.parse(
+      prompt.split("\n").find((row) => row.startsWith('{"controls":')) ?? "{}",
+    ) as {
+      catchUp?: { available: boolean; missed: [string, string][]; why?: string };
+    };
+  const namesIn = (prompt: string) =>
+    JSON.parse(
+      prompt.split("\n")[
+        prompt.split("\n").findIndex((row) => row.includes('label="exercise-names"')) +
+          1
+      ] ?? "{}",
+    ) as Record<string, string>;
+
+  it("tells the coach to name one listed date and never write the arrangement, only when offered", () => {
+    const offered = withOffers([catchUpOffer()]);
+    expect(offered).toContain("propose kind catch_up_day");
+    expect(offered).toContain("missedDate");
+    expect(offered).toContain("Never use swap_days or reschedule_days for this");
+    expect(offered).toContain("never write the arrangement yourself");
+
+    expect(withOffers([])).not.toContain("catch_up_day");
+    expect(withOffers([])).not.toContain('"catchUp"');
+  });
+
+  it("lists the skipped days most recent first, each with its name behind a key", () => {
+    const prompt = withOffers([catchUpOffer()]);
+    const { catchUp } = parsed(prompt);
+    const names = namesIn(prompt);
+
+    expect(catchUp?.available).toBe(true);
+    expect(catchUp?.missed.map(([date]) => date)).toEqual(["2026-09-06", "2026-09-05"]);
+    expect(catchUp?.missed.map(([, key]) => names[key])).toEqual(["Pull", "Workout"]);
+  });
+
+  it("keeps the server's reason when a workout left open closes it", () => {
+    const { catchUp } = parsed(
+      withOffers([
+        catchUpOffer({
+          available: false,
+          reason:
+            "Finish or end the workout in progress before catching up a missed day.",
+          missed: [],
+        }),
+      ]),
+    );
+    expect(catchUp).toEqual({
+      available: false,
+      missed: [],
+      why: "Finish or end the workout in progress before catching up a missed day.",
+    });
+  });
+
+  it("says in the rules that it is offered only when listed", () => {
+    expect(system([])).toContain(
+      "Doing a skipped workout today IS offered when catchUp is listed",
+    );
   });
 });
 

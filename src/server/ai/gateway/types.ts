@@ -325,6 +325,17 @@ export type CoachActionOffer =
       trainedDates: string[];
     }
   | {
+      kind: "catch_up_day";
+      available: boolean;
+      reason: string | null;
+      /**
+       * The skipped workouts the server would bring to today, most recent first:
+       * the same list the Today card and the Plan menu offer. The model names one
+       * date from it and nothing else; the server works the slide out itself.
+       */
+      missed: { date: string; name: string | null }[];
+    }
+  | {
       kind: "day_edits";
       /**
        * Rows that may take a direct edit, each with what it may take. A row

@@ -75,6 +75,28 @@ give the same revision and no needless re-download; same commit and different
 assets give a new one, so the HTML is re-precached together with the chunks it
 references. The SHA stays in front as the trace back to the deploy.
 
+### Updating a running app
+
+A new deploy installs a new worker behind the one running the open page, and the
+new worker **waits** (`skipWaiting: false` in `src/app/sw.ts`). Taking over at
+once would swap the precached chunks under a page that is mid-workout and
+reload it under a queue that is not empty. The registrar
+([`service-worker-registrar.tsx`](../src/features/pwa/service-worker-registrar.tsx))
+notices a worker that has installed or is already waiting behind a controller
+and publishes it; Today's status row then says "Update ready" with an **Update**
+action, and only while no workout is open and the queue is empty and saved.
+Selecting it posts `{type: "SKIP_WAITING"}` to the waiting worker, which calls
+`skipWaiting()`; the page reloads once on the resulting `controllerchange`, so
+the document and its chunks come from one build. A first install is not an
+update (it has no controller and `clientsClaim` activates it), and a
+`controllerchange` nobody asked for reloads nothing. Closing every tab lets the
+worker activate on its own, which is the other way an update lands.
+
+The browser looks for a new worker only when the page navigates, and an installed
+app is resumed rather than reopened, so the registrar also calls
+`registration.update()` when the page returns to the foreground, at most once
+every 30 minutes; a check that fails (no signal) does not use up the interval.
+
 ### Shell availability probe
 
 The page can ask the worker controlling it whether it can still serve the shell.
@@ -526,6 +548,10 @@ behavior beyond standard manifest/SW install. Not the primary dogfood target
 - Offline cold start: Playwright — install SW, close context, new context with
   `setOffline(true)`, navigate to `/today`, assert workout renders from
   snapshot and a set can be logged to the queue.
+- Waiting update: a worker installed behind a running one is offered, not
+  applied; the offer is held while a workout is open or changes are queued;
+  applying posts `SKIP_WAITING` and reloads once (`tests/dom/service-worker-registrar.test.tsx`,
+  `tests/dom/today-status-row.test.tsx`).
 - SW revision bump on deploy: build artifact's precache manifest revision
   changes when git SHA changes; stale SW does not serve an old shell after a
   simulated redeploy (Playwright: register SW, deploy new build, reload,

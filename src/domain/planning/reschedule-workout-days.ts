@@ -46,6 +46,12 @@ export type RescheduleFailure =
  * plan said on that date. Identities, names and everything planned under a day
  * are untouched: only the offset it sits at changes.
  *
+ * One exception, named by the caller as `catchUp`: bringing a skipped day to
+ * today. Then the date that was missed may give its day to today, and the day
+ * that absorbs the slide may land on the missed date, and nothing else behind
+ * today is touched. That is an exact shape rather than a looser rule, so any
+ * other move into or out of the past still refuses, with or without it.
+ *
  * Calendar-only arithmetic, like the swap beside it, so a daylight-saving
  * change cannot add or remove an hour from a date.
  */
@@ -56,6 +62,8 @@ export function previewWorkoutDayReschedule(input: {
   availableWeekdays: readonly number[];
   trainedDayIds: readonly string[];
   assignments: readonly RescheduleAssignment[];
+  /** The offset of the skipped day being brought to today; see above. */
+  catchUp?: { missedOffset: number };
 }):
   | { ok: true; preview: WorkoutDayReschedule }
   | { ok: false; reason: RescheduleFailure } {
@@ -97,7 +105,35 @@ export function previewWorkoutDayReschedule(input: {
     )
   )
     return { ok: false, reason: "outside_cycle" };
-  if (placed.some((entry) => entry.to < todayOffset || entry.from < todayOffset))
+  const missedOffset = input.catchUp?.missedOffset;
+  if (
+    missedOffset !== undefined &&
+    (!Number.isInteger(missedOffset) ||
+      missedOffset < 0 ||
+      missedOffset >= todayOffset ||
+      !placed.some((entry) => entry.from === missedOffset && entry.to === todayOffset))
+  )
+    return { ok: false, reason: "invalid_schedule" };
+  // Exactly one day lands on the missed date, and it comes from today or later:
+  // two claimants, or one reaching back into the past, is not the catch-up shape.
+  if (missedOffset !== undefined) {
+    const absorbing = placed.filter((entry) => entry.to === missedOffset);
+    if (absorbing.length !== 1 || absorbing[0]!.from < todayOffset)
+      return { ok: false, reason: "invalid_schedule" };
+  }
+  // The catch-up's two legs are the only entries allowed to touch the past: the
+  // missed day arriving on today, and the day that absorbs the slide arriving on
+  // the missed date.
+  const isCatchUpLeg = (entry: { to: number; from: number }) =>
+    missedOffset !== undefined &&
+    ((entry.from === missedOffset && entry.to === todayOffset) ||
+      (entry.to === missedOffset && entry.from >= todayOffset));
+  if (
+    placed.some(
+      (entry) =>
+        (entry.to < todayOffset || entry.from < todayOffset) && !isCatchUpLeg(entry),
+    )
+  )
     return { ok: false, reason: "in_past" };
 
   const targets = new Set(placed.map((entry) => entry.to));
@@ -136,17 +172,22 @@ export function previewWorkoutDayReschedule(input: {
         toOffset: entry.to,
         fromDate: dateAt(start, entry.from),
         toDate: dateAt(start, entry.to),
-        // Nothing before today moves or receives a day, so this stays false.
-        // It is kept so the shape is a swap's and one renderer reads both.
-        landsInPast: false,
+        // Only a catch-up sends a workout back, when no rest day was left to
+        // absorb the slide; the preview says so out loud.
+        landsInPast: !day.isRest && entry.to < todayOffset,
       };
     })
     .sort((a, b) => a.toOffset - b.toOffset);
 
+  // A workout sent back to a past date is never trained there, and the missed
+  // workout landing on today is a day the user chose by asking for the catch-up;
+  // neither needs consent for being on a day they do not usually train.
   const unavailableDates = moves
     .filter(
       (move) =>
         !move.isRest &&
+        !move.landsInPast &&
+        !(missedOffset !== undefined && move.fromOffset === missedOffset) &&
         !input.availableWeekdays.includes(
           new Date(start + move.toOffset * DAY_MS).getUTCDay(),
         ),

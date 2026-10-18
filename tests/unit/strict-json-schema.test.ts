@@ -91,7 +91,7 @@ describe("coachResponseJsonSchema.proposal", () => {
     // Nullability is the last alternative, not a wrapper around the other
     // variants: `z.discriminatedUnion(...).nullable()` is what produced the
     // nested `oneOf` the provider refused.
-    expect(alternatives).toHaveLength(11);
+    expect(alternatives).toHaveLength(12);
 
     const kinds = alternatives
       .filter((alternative) => alternative["type"] === "object")
@@ -111,6 +111,7 @@ describe("coachResponseJsonSchema.proposal", () => {
       "swap_days",
       "edit_days",
       "reschedule_days",
+      "catch_up_day",
     ]);
     expect(alternatives.at(-1)).toEqual({ type: "null" });
   });

@@ -6,6 +6,13 @@ import {
   type RestDayRotation,
 } from "@/domain/planning/rotate-rest-day";
 import {
+  catchUpMissedDay,
+  missedDaysFor,
+  type CatchUp,
+  type CatchUpFailure,
+  type MissedDay,
+} from "@/domain/planning/catch-up-missed-day";
+import {
   previewWorkoutDayReschedule,
   type RescheduleAssignment,
   type WorkoutDayReschedule,
@@ -103,6 +110,8 @@ export type PlanControlPreview =
       WorkoutDayReschedule & {
         kind: "reschedule";
         requiresAvailabilityConfirmation: boolean;
+        /** Present when the arrangement is a catch-up the server computed. */
+        catchUp?: CatchUpPreview;
       })
   | (PreviewBase & RewritePreviewDetails & { kind: "rewrite" })
   | (PreviewBase & {
@@ -111,6 +120,18 @@ export type PlanControlPreview =
       loggedWorkouts: number;
     })
   | (PreviewBase & ExtendPreviewDetails & { kind: "extend" });
+
+/**
+ * What a catch-up adds to a reschedule preview: the skipped date, the
+ * arrangement the server computed for it (which the client records beside
+ * `catchUpFrom`, and which approval recomputes and compares), and the workout
+ * that will not happen this cycle when no rest day was left to absorb the slide.
+ */
+export type CatchUpPreview = {
+  missedDate: string;
+  assignments: RescheduleAssignment[];
+  dropped: CatchUp["dropped"];
+};
 
 type PlanControlFailure =
   | "not_found"
@@ -135,7 +156,12 @@ type PlanControlFailure =
   | "not_onboarded"
   | "too_long"
   | "ended"
-  | "schedule_changed";
+  | "schedule_changed"
+  | "not_missed"
+  | "missed_rest_day"
+  | "missed_outside_cycle"
+  | "catch_up_trained_today"
+  | "catch_up_workout_open";
 
 export type PlanControlPreviewOutcome =
   | { ok: true; preview: PlanControlPreview }
@@ -170,6 +196,14 @@ const MESSAGES = {
   ended: "This plan has already run its last day. Review it and plan the next one.",
   schedule_changed:
     "This plan no longer fits your schedule, equipment or session length, or cannot be repeated as it stands. Ask for a fresh plan instead.",
+  not_missed: "Only a day that has already passed can be caught up.",
+  missed_rest_day: "That was a rest day, so there is nothing to catch up.",
+  missed_outside_cycle:
+    "That date is not in this plan. Only a day of the current plan can be caught up.",
+  catch_up_trained_today:
+    "You have already trained today, so a missed day cannot be moved onto it.",
+  catch_up_workout_open:
+    "Finish or end the workout in progress before catching up a missed day.",
   context_changed: "The plan changed since you reviewed this move. Review it again.",
   not_pending: "That request was already decided.",
   availability_unconfirmed:
@@ -311,6 +345,27 @@ export async function previewPlanControl(
           },
         };
       }
+      if (request.kind === "reschedule" && request.catchUpFrom !== undefined) {
+        // Any assignments sent beside it are ignored: the server arranges a
+        // catch-up itself, and what it arranged is what the client then records.
+        const caught = catchUpFor(context, request.catchUpFrom);
+        if (!caught.ok) return fail(caught.reason);
+        return {
+          ok: true,
+          preview: {
+            ...base,
+            ...caught.preview,
+            kind: "reschedule",
+            requiresAvailabilityConfirmation:
+              caught.preview.unavailableDates.length > 0,
+            catchUp: {
+              missedDate: request.catchUpFrom,
+              assignments: caught.catchUp.assignments,
+              dropped: caught.catchUp.dropped,
+            },
+          },
+        };
+      }
       if (request.kind === "reschedule") {
         if (request.assignments === undefined) return fail("invalid_request");
         const reschedule = rescheduleFor(context, request.assignments);
@@ -410,6 +465,69 @@ function rescheduleFor(
     trainedDayIds: trainedDayIds(context),
     assignments,
   });
+}
+
+/** The refusal a catch-up's own rules give, in the words the controls share. */
+const CATCH_UP_REASONS: Record<CatchUpFailure, PlanControlFailure> = {
+  invalid_schedule: "invalid_schedule",
+  outside_cycle: "outside_cycle",
+  missed_outside_cycle: "missed_outside_cycle",
+  not_missed: "not_missed",
+  missed_rest_day: "missed_rest_day",
+  started_workout: "started_workout",
+  trained_today: "catch_up_trained_today",
+};
+
+/**
+ * Bringing a skipped day to today, computed from state read under the lock.
+ *
+ * Its own predicate beside the reschedule's: a reschedule is told a whole
+ * arrangement and asks whether it may, this is told one date and works the
+ * arrangement out. What it works out then goes through the reschedule's own
+ * validation, with the catch-up named, so the two cannot disagree about a
+ * trained day, a date outside the plan or where a workout lands. A workout that
+ * is open anywhere on the plan holds it, since a forgotten session from
+ * yesterday is the one thing that would otherwise be slid under the user.
+ */
+function catchUpFor(
+  context: PlanControlContext,
+  missedDate: string,
+):
+  | { ok: true; preview: WorkoutDayReschedule; catchUp: CatchUp }
+  | { ok: false; reason: PlanControlFailure } {
+  if (!context.profile?.availableDays?.length)
+    return { ok: false, reason: "profile_required" };
+  if (hasActiveSession(context)) return { ok: false, reason: "catch_up_workout_open" };
+  const computed = catchUpMissedDay({
+    startsOn: context.cycle.startsOn,
+    today: context.today,
+    days: context.days,
+    trainedDayIds: trainedDayIds(context),
+    missedDate,
+  });
+  if (!computed.ok) return { ok: false, reason: CATCH_UP_REASONS[computed.reason] };
+  const checked = previewWorkoutDayReschedule({
+    startsOn: context.cycle.startsOn,
+    today: context.today,
+    days: context.days,
+    availableWeekdays: context.profile.availableDays,
+    trainedDayIds: trainedDayIds(context),
+    assignments: computed.catchUp.assignments,
+    catchUp: { missedOffset: computed.catchUp.missedOffset },
+  });
+  if (!checked.ok) return { ok: false, reason: checked.reason };
+  return { ok: true, preview: checked.preview, catchUp: computed.catchUp };
+}
+
+/** The same arrangement, whichever order the dates were listed in. */
+function sameAssignments(
+  a: readonly RescheduleAssignment[],
+  b: readonly RescheduleAssignment[] | undefined,
+): boolean {
+  if (b === undefined || a.length !== b.length) return false;
+  const key = (entry: RescheduleAssignment) => `${entry.date}<${entry.from}`;
+  const recorded = new Set(b.map(key));
+  return a.every((entry) => recorded.has(key(entry)));
 }
 
 export type RestDayRotationResult = {
@@ -795,7 +913,23 @@ async function applyRescheduleWithin(
     await markStale(tx, recorded, now);
     return fail("invalid_request");
   }
-  const reschedule = rescheduleFor(context, assignments);
+  const catchUpFrom = recorded.payload.catchUpFrom;
+  let reschedule:
+    | { ok: true; preview: WorkoutDayReschedule }
+    | { ok: false; reason: PlanControlFailure };
+  if (catchUpFrom === undefined) {
+    reschedule = rescheduleFor(context, assignments);
+  } else {
+    // A catch-up is worked out again from the skipped date, never read from the
+    // list: what was recorded has to be what the server arranges now, or the plan
+    // is not the one the user reviewed and the request closes as stale.
+    const caught = catchUpFor(context, catchUpFrom);
+    if (caught.ok && !sameAssignments(caught.catchUp.assignments, assignments)) {
+      await markStale(tx, recorded, now);
+      return fail("context_changed");
+    }
+    reschedule = caught;
+  }
   if (!reschedule.ok) {
     await markStale(tx, recorded, now);
     return fail(reschedule.reason);
@@ -876,6 +1010,66 @@ export async function readSwapDayOptions(
           days: context.days,
           trainedDayIds: trainedDayIds(context),
         }),
+      };
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+}
+
+/**
+ * The skipped days a catch-up could bring to today, and why there may be none.
+ *
+ * Read by the Plan menu and by the coach's offer, so both list exactly what the
+ * preview would accept. Read-only and unlocked, like every other preview: the
+ * approval recomputes the arrangement under the lock.
+ */
+export type CatchUpOfferOutcome =
+  | {
+      ok: true;
+      today: string;
+      expectedRevision: number;
+      contextHash: string;
+      /** Most recent first; the first is the one to default to. */
+      missed: MissedDay[];
+    }
+  | { ok: false; reason: PlanControlFailure; message: string };
+
+export async function readCatchUpOffer(
+  userId: string,
+  cycleId: string,
+  expectedRevision: number,
+  now = new Date(),
+): Promise<CatchUpOfferOutcome> {
+  if (!z.uuid().safeParse(cycleId).success) return fail("not_found");
+  return db.transaction(
+    async (tx) => {
+      const loaded = await loadPlanControlContext(tx, {
+        userId,
+        cycleId,
+        kind: "reschedule",
+        expectedRevision,
+        now,
+        lock: false,
+      });
+      if (!loaded.ok) return fail(loaded.reason);
+      const context = loaded.context;
+      if (!context.profile?.availableDays?.length) return fail("profile_required");
+      const missed = missedDaysFor({
+        startsOn: context.cycle.startsOn,
+        today: context.today,
+        days: context.days,
+        trainedDayIds: trainedDayIds(context),
+      });
+      // Nothing skipped means nothing to offer, whatever else is running; the
+      // open workout only matters once there is a day it would hold back.
+      if (missed.length > 0 && hasActiveSession(context))
+        return fail("catch_up_workout_open");
+      return {
+        ok: true as const,
+        today: context.today,
+        expectedRevision: context.cycle.revision,
+        contextHash: context.contextHash,
+        missed,
       };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },

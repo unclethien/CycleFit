@@ -83,6 +83,8 @@ async function capturedStart(now = NOW) {
     now,
     timezone: "America/Chicago",
     exerciseNames: snapshot.exerciseNames,
+    // The same day is trained three times to watch the target advance.
+    repeat: true,
   });
   return workoutOperationSchema.options[0].parse({
     operationId: uuidv7(),

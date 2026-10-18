@@ -321,7 +321,7 @@ describe("finishing a workout", () => {
     await userEvent.click(await screen.findByTestId("finish-workout"));
 
     expect((await screen.findByTestId("finish-duration")).textContent).toMatch(
-      /^\d+:\d\d$/,
+      /^(\d+:\d\d|\d+ h \d+ m)$/,
     );
     expect(screen.getByTestId("finish-volume")).toBeDefined();
     // Nothing to beat: the fixture has no previous session for the exercise.
@@ -380,6 +380,114 @@ describe("finishing a workout", () => {
     expect(screen.getByTestId("finish-energy-2").getAttribute("aria-pressed")).toBe(
       "true",
     );
+  });
+});
+
+describe("what Finish says on the way out", () => {
+  it("confirms the finish and that it is waiting on this phone when there is no connection", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await cache(snapshot({ completedSets: 3 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("finish-workout"));
+    await userEvent.click(await screen.findByTestId("finish-session"));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/today"));
+    expect(screen.getByTestId("toast").textContent).toBe(
+      "Workout finished · saved on this phone, will sync when online",
+    );
+    vi.restoreAllMocks();
+  });
+});
+
+describe("ending a workout that sat idle", () => {
+  /** The same workout, begun an hour ago with its last set ten minutes ago. */
+  function recentSnapshot() {
+    const recent = snapshot({ completedSets: 3 });
+    const now = Date.now();
+    recent.activeSession.startedAt = new Date(now - 3_600_000).toISOString();
+    for (const log of recent.activeSession.exerciseLogs) {
+      for (const set of log.setLogs) {
+        if (set.completed) set.completedAt = new Date(now - 600_000).toISOString();
+      }
+    }
+    return recent;
+  }
+
+  it("offers to end at the last set, defaulting to now", async () => {
+    await cache(snapshot({ completedSets: 3 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("finish-workout"));
+
+    expect(await screen.findByTestId("finish-end-choice")).toBeDefined();
+    expect((screen.getByTestId("finish-end-now") as HTMLInputElement).checked).toBe(
+      true,
+    );
+    expect(
+      screen.getByTestId("finish-end-last-set").parentElement?.textContent,
+    ).toMatch(/End at last set \(/);
+  });
+
+  it("reads the last set's time in the profile's zone, not the zone the workout began in", async () => {
+    // Begun on a phone set to Chicago; the profile, like the rest of Today, is on Auckland time.
+    const recent = snapshot({ completedSets: 3 });
+    recent.activeSession.timezone = "America/Chicago";
+    for (const set of recent.activeSession.exerciseLogs[0]!.setLogs) {
+      if (set.completed) set.completedAt = "2026-09-01T15:20:00.000Z";
+    }
+    await cache({
+      ...recent,
+      preferences: { ...recent.preferences, timezone: "Pacific/Auckland" },
+    });
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("finish-workout"));
+
+    const expected = new Date("2026-09-01T15:20:00.000Z").toLocaleTimeString(
+      undefined,
+      { hour: "numeric", minute: "2-digit", timeZone: "Pacific/Auckland" },
+    );
+    expect(
+      (await screen.findByTestId("finish-end-last-set")).parentElement?.textContent,
+    ).toContain(`End at last set (${expected})`);
+  });
+
+  it("records the last set's instant when that is chosen", async () => {
+    await cache(snapshot({ completedSets: 3 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("finish-workout"));
+    await userEvent.click(await screen.findByTestId("finish-end-last-set"));
+    await userEvent.click(screen.getByTestId("finish-session"));
+    await waitFor(async () => expect(await endOperations()).toHaveLength(1));
+
+    const [finish] = await endOperations();
+    expect(finish?.payload).toMatchObject({ completedAt: "2026-09-01T15:20:00.000Z" });
+  });
+
+  it("records the moment of the tap when the default is left alone", async () => {
+    await cache(snapshot({ completedSets: 3 }));
+    renderLogger();
+    const before = Date.now();
+
+    await userEvent.click(await screen.findByTestId("finish-workout"));
+    await userEvent.click(await screen.findByTestId("finish-session"));
+    await waitFor(async () => expect(await endOperations()).toHaveLength(1));
+
+    const [finish] = await endOperations();
+    const at = Date.parse((finish?.payload as { completedAt: string }).completedAt);
+    expect(at).toBeGreaterThanOrEqual(before);
+  });
+
+  it("offers nothing when the workout is recent", async () => {
+    await cache(recentSnapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("finish-workout"));
+
+    expect(await screen.findByTestId("finish-session")).toBeDefined();
+    expect(screen.queryByTestId("finish-end-choice")).toBeNull();
   });
 });
 

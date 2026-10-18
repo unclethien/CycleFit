@@ -163,7 +163,16 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
   active cycle) **including per-planned-exercise previous performance**
   (latest relevant sets, server-embedded into the payload) so prefill works
   in an offline cold start, and `progress` (finished sessions in the cycle,
-  week streak) for the Today screen's cycle card. `progress` carries a Zod
+  week streak) for the Today screen's cycle card. Optional `completedToday`
+  (`{sessionId, endedAt} | null`) is the latest finished session of today's plan
+  day, whatever edits followed the finish, which is what lets Today say "Done
+  today" without the server; `completedSessionId` stays the separate statement
+  that the day was trained for another date and has since moved to this one. Optional `catchUp`
+  (`{missed: {date, name}[]} | null`) lists the skipped workouts the server would
+  bring to today, most recent first, from the same rule the catch-up preview
+  applies; it is only an offer, since moving the plan needs a connection and the
+  server decides again when asked, and a copy without it offers nothing.
+  `progress` carries a Zod
   `.default()` so a snapshot cached before it existed still reads. Optional
   `cycleDayCount` is the active cycle's length (a first cycle runs 13 to 19
   days, 11 to 17 for one stored earlier, PRODUCT_SPEC §12); a snapshot cached
@@ -231,6 +240,23 @@ restTimerDefaultSeconds, wakeLockEnabled, timezone}`. Profile-owned fields come 
   from home. Optional, like the plan revision: a snapshot cached before it
   existed cannot state a zone, and a default would invent one.
 
+  **The profile zone is the one clock for "today".** Every screen that asks what
+  day it is on the device (the plan card, the logger's Start tab, the check-in
+  date, the bodyweight date on Today and on Stats, a new plan's first day, the
+  ended-cycle test) derives it with
+  [`profileToday`](../src/lib/dates/profile-today.ts) from this zone, not from the
+  phone's. A phone and a profile on different sides of midnight therefore agree
+  with the server; the device's zone answers only when no usable zone is known.
+  A saved plan whose date is not today in that zone is shown as "Yesterday's
+  plan" with a Refresh, and Start waits for the refresh while the server can be
+  reached; offline it stays allowed and names the date it will be logged against.
+  A screen left open re-reads the clock at the profile's next midnight and when
+  the page returns to the foreground
+  ([`use-profile-day.ts`](../src/features/today/use-profile-day.ts)). Optional
+  `endedCycleEndsOn` carries the last day of a cycle that ran out with no review
+  yet, so an offline phone says the cycle ended and the review needs a
+  connection rather than "Nothing planned".
+
 Adding a key is not free: `readSnapshot` requires a row for every key in
 `SNAPSHOT_KEYS`, so a snapshot cached by an earlier build reads back as "no
 cached workout" until one online refresh rewrites it. Worth doing deliberately,
@@ -282,6 +308,63 @@ previous committed copy and every pending operation untouched. An account switch
 mid-request is checked separately, against the database's own name, because the
 generations of the previous account's database would still line up. Each commit
 notifies same-owner tabs over a `BroadcastChannel` named for the database.
+
+### A day trained twice
+
+A finished day is shown as done, and a second go at it is deliberate. Today
+resolves "done" from the queue and the snapshot together
+([`resolveCompletionToday`](../src/lib/workouts/active-session.ts)): a queued
+`finish_session` whose day is today's plan day is the newest statement and wins,
+so a workout finished offline reads as done before any server has heard of it
+(and links nowhere, since History is a server render); otherwise
+`todayPlan.completedToday` speaks. "Start another" sends an additive
+`repeat: true` on `start_session`; the server refuses a second start of a
+day finished for the same plan date that does not carry it, however many plan
+edits came after the finish, and a client that predates the flag never sends it.
+A day finished for another date and since moved here is refused with or without
+the flag. A repeated day counts once everywhere
+that counts days: the cycle's `sessionsDone` counts distinct plan days, and the
+progression history (`findExerciseHistory`, `findRowHistory`) keeps only the
+latest finished session of an exercise per plan day and training date (a later
+session displaces an earlier one only when it logged a completed working set of
+that exercise, so a repeat ended untouched leaves the real workout in place), while
+`findPreviousPerformance` was already latest-wins. The training date is the
+`original_planned_for` written when the session started, so a repeat that runs
+past local midnight is still one day; a session that predates that column falls
+back to its start date in its recorded zone, and an unrecognised zone name reads
+as UTC rather than failing the snapshot. Both sessions stay in History.
+
+**A refused repeat does not strand the workout.** An unflagged second start is a
+409 whose error code is `repeat_not_confirmed`, which `fetchJson` carries on
+`HttpError.code` and the engine stores on the parked row (`lastErrorCode`; not
+indexed, so no schema bump). That start parks its group like any other refusal,
+and the sets and finish behind it wait on it. The failed-change sheet recognises
+the code and offers **Keep as a second workout** in place of the original-schedule
+review (which has nothing to review: the plan did not change): it rewrites that
+one row's payload with `repeat: true`, clears the failure, keeps the operation id,
+session id and queue group, and drains. The same ids matter. The sets behind the
+start name the session, and the refusal wrote no ledger row, so the flagged start
+is a first delivery and the workout, its sets and its finish land together and
+count once. **Discard** stays the other way out. Any other refusal of a start
+keeps the schedule review.
+
+Today's own Start will not make this refusal on a fresh copy, because a day
+already finished shows "Done today". A copy cached before the server reported
+`completedToday` (the field absent, as distinct from null) cannot say, so Start
+waits for a refresh while the server is reachable and opens as usual offline or
+once a refresh fails; if that Start is then refused, the sheet above is the way
+through. A plan that is not today's refreshes on its own the first time the
+server is reachable, bounded at a few seconds so an unreachable server never
+leaves Start disabled, and the manual Refresh remains. A refresh the server
+answered is its word that the plan it sent is today's: when that plan still reads
+as another day's by this phone's clock, the phone's date is the one that is off,
+so Start opens (logged on the plan's own date) and the notice says so, until the
+phone's own midnight passes.
+
+When a drain's snapshot refresh fails, the engine's state carries
+`snapshotStale` and the Today status row says the plan may be out of date with a
+Refresh; the next drain retries even with nothing left to send, and any committed
+snapshot clears it.
 
 ### Local readiness
 
@@ -718,8 +801,10 @@ the whole workout; a set row carries no status of its own.
 
 The row speaks for one source at a time, most urgent first: a failed sync,
 then whether this device can open today's workout offline (§2 "Local
-readiness"), then the rest of the sync status above, then the install hint, then
-the notification prompt. A readiness problem that is spoken while changes are
+readiness"), then the rest of the sync status above, then a plan that could not
+be refreshed after syncing, then the offline line, then a waiting app update
+(`PWA.md` §2, offered only between workouts), then the install hint, then the
+notification prompt. A readiness problem that is spoken while changes are
 still waiting appends their count to its line ("… 3 changes waiting to sync."),
 so offline readiness never hides them. A less urgent source waits until the more
 urgent one clears. Online, only a lasting

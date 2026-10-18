@@ -9,6 +9,7 @@ import {
   type KnownPlanEditMode,
   type PlanEditChange,
   type ResetPreview,
+  type CatchUpPreview,
   type ReschedulePreview,
   type RestDayPreview,
   type SwapPreview,
@@ -140,6 +141,46 @@ export function ReschedulePreviewDetails({
           <li key={move.workoutDayId}>{moveLine(move, date)}</li>
         ))}
       </ul>
+      <p className="nx-moves-note">
+        Only the dates change. Every workout keeps its exercises.
+      </p>
+    </>
+  );
+}
+
+/**
+ * What bringing a skipped day to today would do.
+ *
+ * Every day that moves gets its line, in calendar order, so the slide reads as
+ * it will happen: the missed workout onto today, the days after it a day later,
+ * the rest day onto the missed date. When no rest day was left to take the
+ * missed date, the cycle's last workout does, where it cannot be trained; that
+ * is said on its own line, in plain words, because it is the one consequence of
+ * a catch-up that costs something. Dates and names are the preview's own.
+ */
+export function CatchUpPreviewDetails({
+  preview,
+  testId,
+}: {
+  preview: CatchUpPreview;
+  testId?: string;
+}) {
+  const date = (value: string) => formatMoveDate(value, preview.today);
+  const { dropped, missedDate } = preview.catchUp;
+  return (
+    <>
+      <ul className="nx-moves" data-testid={testId}>
+        {preview.moves.map((move) => (
+          <li key={move.workoutDayId}>{moveLine(move, date)}</li>
+        ))}
+      </ul>
+      {dropped === null ? null : (
+        <p className="nx-moves-warn" data-testid="catch-up-dropped">
+          There is no rest day left in this plan to take {date(missedDate)}, so{" "}
+          {dropped.name ?? "the last workout"} moves back to it and will not happen this
+          cycle.
+        </p>
+      )}
       <p className="nx-moves-note">
         Only the dates change. Every workout keeps its exercises.
       </p>

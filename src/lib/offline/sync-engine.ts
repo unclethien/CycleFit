@@ -4,7 +4,7 @@ import type { WorkoutOperation } from "@/lib/workouts/operations";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
 import { type OfflineDb, type PendingOp } from "./db";
-import { refreshSnapshot } from "./snapshot-refresh";
+import { refreshSnapshot, subscribeToSnapshotCommits } from "./snapshot-refresh";
 import {
   discardOperation,
   discardQueueGroup,
@@ -65,6 +65,18 @@ export function backoffDelayMs(failureCount: number): number {
  */
 const RETRYABLE_CLIENT_STATUSES = new Set([408, 429]);
 
+/** The operations that belong to a workout, as opposed to a check-in or a pain flag. */
+const SESSION_OPERATION_KINDS: ReadonlySet<string> = new Set([
+  "start_session",
+  "complete_set",
+  "edit_set",
+  "add_set",
+  "remove_set",
+  "substitute_exercise",
+  "finish_session",
+  "abandon_session",
+]);
+
 export type SyncEngineState = {
   /** False until IndexedDB has been read at least once. */
   initialized: boolean;
@@ -74,6 +86,12 @@ export type SyncEngineState = {
   /** A 401 or 403 halted the drain; a passkey re-login has to clear it. */
   reauthRequired: boolean;
   reachable: boolean;
+  /**
+   * The drain delivered work but the refresh that should follow it did not
+   * land, so the copy on this phone predates what the server now holds. Clears
+   * as soon as any refresh commits, whoever ran it.
+   */
+  snapshotStale: boolean;
 };
 
 export type DrainOutcome = {
@@ -147,6 +165,8 @@ export class SyncEngine {
   private reauthRequired = false;
   /** The other half of §8's Offline condition; a send or a trigger clears it. */
   private networkFailed = false;
+  /** See `SyncEngineState.snapshotStale`. */
+  private snapshotStale = false;
 
   private state: SyncEngineState = {
     initialized: false,
@@ -154,6 +174,7 @@ export class SyncEngine {
     pendingCount: 0,
     reauthRequired: false,
     reachable: true,
+    snapshotStale: false,
   };
 
   constructor(options: SyncEngineOptions) {
@@ -205,11 +226,20 @@ export class SyncEngine {
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisibility);
 
+    // Any committed refresh — the screen's own, another tab's, a retry here —
+    // makes the copy current, so a stale flag has nothing left to say.
+    const unsubscribe = subscribeToSnapshotCommits(this.db.name, () => {
+      if (!this.snapshotStale) return;
+      this.snapshotStale = false;
+      this.inBackground(this.notify());
+    });
+
     this.inBackground(this.triggerDrain());
 
     return () => {
       window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onVisibility);
+      unsubscribe();
       this.stop();
     };
   }
@@ -354,6 +384,33 @@ export class SyncEngine {
   }
 
   /**
+   * The refresh that follows a productive drain, with its outcome kept.
+   *
+   * A failure or an unreadable answer marks the copy stale; a commit clears it.
+   * Being overtaken says nothing either way, because the request that overtook
+   * it decides. Returns whether the copy is now known to be current.
+   */
+  private async refreshAfterDrain(): Promise<boolean> {
+    try {
+      const result = await refreshSnapshot({
+        db: this.db,
+        fetchSnapshot: this.fetchSnapshot,
+        now: this.now,
+      });
+
+      if (result.status === "invalid") {
+        this.snapshotStale = true;
+        return false;
+      }
+      if (result.status === "committed") this.snapshotStale = false;
+      return result.status === "committed";
+    } catch {
+      this.snapshotStale = true;
+      return false;
+    }
+  }
+
+  /**
    * Whether a drain is unwinding right now.
    *
    * Published for the manual refresh on Today and for nothing else: that
@@ -414,18 +471,27 @@ export class SyncEngine {
     const failedGroups: string[] = [];
     const retryGroups: string[] = [];
     let sent = 0;
+    // A refresh that failed in an earlier pass; this pass owes it another try.
+    const owedRefresh = this.snapshotStale;
+    let attempted = false;
+
+    // An earlier group parked or backing off while it still holds a session the
+    // server has open. Only one session per person can be active, so a later
+    // group that begins another would be refused for it and parked, and then
+    // need a person to retry once the earlier one clears.
+    let sessionHeldOpen = false;
 
     for (const group of await listQueueGroups(this.db)) {
+      if (sessionHeldOpen && (await this.beginsSession(group))) continue;
+
       const result = await this.drainGroup(group);
       sent += result.sent;
 
       if (result.sent > 0 && result.halt === null) {
-        try {
-          await this.refreshSnapshot();
-        } catch {
-          // A stale cache is not a drain failure — the group reached the
-          // server, and an independent group must still get its turn.
-        }
+        // A stale cache is not a drain failure — the group reached the
+        // server, and an independent group must still get its turn.
+        attempted = true;
+        await this.refreshAfterDrain();
       }
 
       if (result.halt === "reauth") {
@@ -434,6 +500,17 @@ export class SyncEngine {
       }
       if (result.halt === "failed") failedGroups.push(group);
       if (result.halt === "retry") retryGroups.push(group);
+      if (result.halt !== null && (await this.holdsSession(group)))
+        sessionHeldOpen = true;
+    }
+
+    // A refresh that failed after an earlier drain is retried by the next
+    // trigger of any kind, not only by one that happens to send something:
+    // nothing else would ever ask again, and the phone would keep a plan the
+    // server has since moved past. Once per pass, so a failing server is asked
+    // at the pace of the triggers rather than in a loop.
+    if (owedRefresh && !attempted && this.isOnline()) {
+      await this.refreshAfterDrain();
     }
 
     this.armBackoff(retryGroups);
@@ -441,6 +518,18 @@ export class SyncEngine {
     await this.notify();
 
     return { sent, reauthRequired: this.reauthRequired, failedGroups, retryGroups };
+  }
+
+  /** The group's next operation opens a workout, so it needs no session open. */
+  private async beginsSession(queueGroup: string): Promise<boolean> {
+    const [next] = await listGroupOps(this.db, queueGroup);
+    return next?.kind === "start_session";
+  }
+
+  /** The group still carries work for a workout, so the server may hold it open. */
+  private async holdsSession(queueGroup: string): Promise<boolean> {
+    const ops = await listGroupOps(this.db, queueGroup);
+    return ops.some((op) => SESSION_OPERATION_KINDS.has(op.kind));
   }
 
   /**
@@ -537,7 +626,7 @@ export class SyncEngine {
       }
 
       if (error.status >= 400) {
-        await markFailed(this.db, op.seq, { error: message, now });
+        await markFailed(this.db, op.seq, { error: message, now, code: error.code });
         return "failed";
       }
 
@@ -633,6 +722,7 @@ export class SyncEngine {
       pendingCount: ops.length,
       reauthRequired: this.reauthRequired,
       reachable,
+      snapshotStale: this.snapshotStale,
     };
 
     for (const listener of this.listeners) listener(this.state);

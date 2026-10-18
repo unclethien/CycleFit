@@ -76,6 +76,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
       date: "2026-08-29",
       dayOffset: 5,
       workoutDayId: newOperationId(),
+      completedToday: null,
       name: "Lower A",
       isRest: false,
       estimatedMinutes: 55,

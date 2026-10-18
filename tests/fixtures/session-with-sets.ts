@@ -18,6 +18,9 @@ export async function seedSessionWithSets(input: {
   status: "active" | "completed" | "abandoned";
   completedSets: number;
   startedAt?: Date;
+  /** The plan date written at start; absent on sessions that predate it. */
+  originalPlannedFor?: string;
+  timezone?: string;
 }): Promise<string> {
   const startedAt = input.startedAt ?? new Date();
   const [session] = await db
@@ -29,7 +32,10 @@ export async function seedSessionWithSets(input: {
       status: input.status,
       startedAt,
       completedAt: input.status === "active" ? null : startedAt,
-      timezone: "America/Chicago",
+      timezone: input.timezone ?? "America/Chicago",
+      ...(input.originalPlannedFor
+        ? { originalPlannedFor: input.originalPlannedFor }
+        : {}),
     })
     .returning({ id: workoutSessions.id });
   const exerciseLogId = uuidv7();

@@ -208,6 +208,7 @@ describe("coach capabilities", () => {
     expect([...COACH_CAPABILITIES]).toEqual([
       "swap_days",
       "reschedule_days",
+      "catch_up_day",
       "reset_starts_on",
       "reset_start_with",
       "end_plan",
@@ -222,6 +223,7 @@ describe("coach capabilities", () => {
     expect([...COACH_CLIENT_CAPABILITIES]).toEqual([
       "swap_days",
       "reschedule_days",
+      "catch_up_day",
       "reset_starts_on",
       "reset_start_with",
       "end_plan",

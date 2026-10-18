@@ -40,6 +40,77 @@ export function resolveActiveSession(
   return projectPendingOps(base, pendingOps);
 }
 
+/** A finished workout on today's plan day, and when it ended. */
+export type TodayCompletion = {
+  sessionId: string;
+  endedAt: string;
+  /**
+   * Still only on this phone. The server has no copy of it yet, so a link into
+   * History (a server render) would land on a page that does not exist.
+   */
+  queued: boolean;
+};
+
+/**
+ * Whether today's plan day has already been trained, from the queue and the
+ * snapshot read together.
+ *
+ * The snapshot's own `completedToday` is the server's word, and it is only as
+ * new as the last refresh: a workout finished a second ago is on this phone and
+ * nowhere else, and the cached snapshot still says the day is open. A queued
+ * `finish_session` is the newer statement, so it is asked first. Its day comes
+ * from the queued `start_session` when the workout began on this device and from
+ * the server's active session when it began earlier, which are the only two
+ * places the day of a session being finished can still be read.
+ *
+ * Abandoned workouts do not count: abandoning is the way out of a workout that
+ * was not finished, and the day stays open. Neither does a finish the server has
+ * refused and parked.
+ */
+export function resolveCompletionToday(
+  snapshot: WorkoutSnapshotPayload | null,
+  pendingOps: PendingOp[],
+): TodayCompletion | null {
+  const plan = snapshot?.todayPlan ?? null;
+  if (plan === null) return null;
+
+  let newest: PendingOp | null = null;
+  for (const op of pendingOps) {
+    if (op.kind !== "finish_session") continue;
+    // A finish the server refused is parked for a person to deal with, and
+    // "saved on this phone, syncing" would be untrue of it: the day is no more
+    // done than the server's own word says.
+    if (op.status === "failed") continue;
+    if (dayOfSession(op.entityId, snapshot, pendingOps) !== plan.workoutDayId) continue;
+    if (newest === null || op.seq > newest.seq) newest = op;
+  }
+
+  if (newest !== null) {
+    const payload = newest.payload as OperationOf<"finish_session">["payload"];
+    return { sessionId: newest.entityId, endedAt: payload.completedAt, queued: true };
+  }
+
+  return plan.completedToday ? { ...plan.completedToday, queued: false } : null;
+}
+
+/** The plan day a session belongs to, from a queued start or the server's active session. */
+function dayOfSession(
+  sessionId: string,
+  snapshot: WorkoutSnapshotPayload | null,
+  pendingOps: PendingOp[],
+): string | null {
+  const start = pendingOps.find(
+    (op) => op.kind === "start_session" && op.entityId === sessionId,
+  );
+  if (start !== undefined) {
+    const payload = start.payload as OperationOf<"start_session">["payload"];
+    return payload.workoutDayId ?? null;
+  }
+
+  const active = snapshot?.activeSession ?? null;
+  return active !== null && active.id === sessionId ? active.workoutDayId : null;
+}
+
 /** Newest queued measured check-in wins; otherwise use the cached server value. */
 export function resolveKnownBodyweightKg(
   snapshot: WorkoutSnapshotPayload | null,

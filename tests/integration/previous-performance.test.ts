@@ -79,6 +79,8 @@ async function logDay(input: {
     plan,
     dayOffset: input.dayOffset,
     startedAt: input.startedAt,
+    // Several sessions of one day is how the ranking gets its history.
+    repeat: true,
   });
 
   const started = await applyWorkoutOperation({ userId, operation });

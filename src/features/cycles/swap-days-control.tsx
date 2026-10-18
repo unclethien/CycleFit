@@ -1,8 +1,7 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import {
   Button,
@@ -13,26 +12,18 @@ import {
 } from "@/components/nx";
 import { formatMoveDate } from "@/features/cycles/move-date";
 import { SwapPreviewDetails } from "@/features/cycles/plan-change-preview";
-import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { usePlanChangeRun } from "@/features/cycles/use-plan-change-run";
 import { toast } from "@/features/ui/sheet-store";
-import { refreshWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
-import {
-  activeAccount,
-  assertAccountCurrent,
-  type AccountSnapshot,
-} from "@/lib/auth/active-account";
 import { dayDate } from "@/lib/cycles/describe";
 import {
   approvePlanChange,
   PLAN_CONTROL_UNAVAILABLE,
-  planControlAvailability,
   previewSwapDays,
   recordPlanChange,
   type SwapPreview,
 } from "@/lib/cycles/plan-change-client";
 import { newOperationId } from "@/lib/offline/uuid";
-import { isStaleAccountError } from "@/lib/query/account-fetch";
-import { cycleKeys, workoutKeys } from "@/lib/query/keys";
+import { cycleKeys } from "@/lib/query/keys";
 
 /**
  * "Swap two days": exchange the whole contents of two exact dates in the active
@@ -87,8 +78,19 @@ export function SwapDaysControl({
   onBusyChange?: (busy: boolean) => void;
 }) {
   const router = useRouter();
-  const queryClient = useQueryClient();
-  const { db, engine, state, queueOwnerId } = useSyncEngine();
+  const {
+    availability,
+    ready,
+    busy,
+    error,
+    setError,
+    staleOfflineCopy,
+    setStaleOfflineCopy,
+    guarded,
+    requireDrained,
+    persistSnapshot,
+    queryClient,
+  } = usePlanChangeRun(onBusyChange);
   const [first, setFirst] = useState<string>(NONE);
   const [second, setSecond] = useState<string>(NONE);
   const [review, setReview] = useState<SwapPreview | null>(null);
@@ -96,27 +98,7 @@ export function SwapDaysControl({
   // Minted once per review, so a retried approval replays rather than recording
   // a second request for the same reviewed pair.
   const [requestId, setRequestId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => onBusyChange?.(busy), [busy, onBusyChange]);
-  const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  /**
-   * The swap is applied on the server but this device's offline copy still
-   * shows the old plan. Kept apart from `error`, which means the opposite.
-   */
-  const [staleOfflineCopy, setStaleOfflineCopy] = useState(false);
-
-  /**
-   * One operation at a time, decided synchronously.
-   *
-   * `busy` dims the buttons, but only from the render after the first tap. Two
-   * taps dispatched before React re-renders both read an enabled button, and on
-   * this screen that is two recorded requests for one reviewed swap.
-   */
-  const inFlight = useRef(false);
-
-  const availability = planControlAvailability(state);
-  const ready = availability === "ready" && engine !== null;
 
   const eligible = days.filter((day) => !day.trained);
   const trained = days.filter((day) => day.trained);
@@ -127,98 +109,15 @@ export function SwapDaysControl({
       .map((day) => ({
         value: day.date,
         label: optionLabel(day, startsOn),
-        ...(day.inPast ? { subtitle: "Already passed" } : {}),
+        ...(day.inPast
+          ? {
+              // A workout nobody trained is still there to be moved; a past
+              // rest day is just a day that went by.
+              subtitle: day.isRest ? "Already passed" : "Missed · can still move",
+            }
+          : {}),
       })),
   ];
-
-  /**
-   * One step, for the account signed in when it was pressed. A step abandoned
-   * because that account left says nothing: whatever it would have said was
-   * about somebody else's plan.
-   */
-  async function guarded(
-    action: (account: AccountSnapshot | null) => Promise<void>,
-  ): Promise<void> {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    const account = activeAccount();
-    setBusy(true);
-    setError(null);
-    try {
-      await action(account);
-    } catch (caught) {
-      if (isStaleAccountError(caught)) return;
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : "The change could not be applied. Your plan is unchanged.",
-      );
-    } finally {
-      inFlight.current = false;
-      setBusy(false);
-    }
-  }
-
-  /** A set logged while this was open is a reason to stop, not to move the plan. */
-  async function requireDrained(account: AccountSnapshot | null): Promise<void> {
-    const fresh = await engine!.refreshState();
-    // A local read: the request after it must still be for the same account.
-    assertAccountCurrent(account);
-    const now = planControlAvailability(fresh);
-    if (now !== "ready") throw new Error(PLAN_CONTROL_UNAVAILABLE[now]);
-  }
-
-  /**
-   * Writes the swapped plan into this device's offline copy.
-   *
-   * This screen is not Today, and the snapshot query lives on Today — so
-   * invalidating it here reaches an unmounted query and nothing is fetched or
-   * written. Without this, a plan visited directly could swap two days, go
-   * offline, and open Today onto the plan as it was before the swap.
-   *
-   * The same fenced refresh every other origin uses, so a drain running
-   * alongside it cannot be overwritten by this one or the other way round, and
-   * a commit is announced to the other tabs that hold the same database.
-   *
-   * Deliberately NOT part of the approval: the swap is committed on the server
-   * before this runs, so a failure here is a stale cache and not a failed
-   * change. Reporting it as a failure is what would make someone swap the same
-   * two days a second time.
-   */
-  async function persistSnapshot(): Promise<void> {
-    if (db === null || queueOwnerId === null) return;
-    try {
-      const result = await refreshWorkoutSnapshot(db, queueOwnerId);
-      if (result.status === "committed") {
-        queryClient.setQueryData(
-          workoutKeys.liveSnapshot(queueOwnerId),
-          result.snapshot,
-        );
-        setStaleOfflineCopy(false);
-        return;
-      }
-      if (result.status === "superseded" && result.reason === "owner_changed") {
-        // Somebody else is signed in now. The rows this would have written
-        // describe an account that has left, and the account here has no plan
-        // on this screen to be stale about. Warning them would be about
-        // somebody else's data — and the next account's database is untouched
-        // either way, which is the point of the fence.
-        setStaleOfflineCopy(false);
-        return;
-      }
-      // Everything else leaves this device unconfirmed. `overtaken` is the
-      // subtle one: a newer request for this same account holds the turn, but
-      // it may still be in flight, may fail, and may have asked the server
-      // BEFORE this swap committed — the fence orders writes, it does not
-      // promise the winner saw the swap. Treating that as "downloaded" is how
-      // a phone goes offline showing the days it had before.
-      setStaleOfflineCopy(true);
-    } catch {
-      // The network, or storage refusing the write. The plan is changed; this
-      // device just has not caught up.
-      setStaleOfflineCopy(true);
-    }
-  }
 
   /** A new pair is a new decision: the old preview and its consent go. */
   function choose(which: "first" | "second", date: string): void {
@@ -287,6 +186,11 @@ export function SwapDaysControl({
     setRequestId(null);
     setAcknowledged(false);
   }
+
+  // Confirm waits on the tick when a workout lands on a day the profile does not
+  // train on; the hint beside it says so, since a dimmed button alone does not.
+  const needsConsent =
+    review?.requiresAvailabilityConfirmation === true && !acknowledged;
 
   /*
    * The two pickers stay on screen through the review.
@@ -380,9 +284,7 @@ export function SwapDaysControl({
               <Button
                 variant="primary"
                 size="sm"
-                disabled={
-                  busy || (review.requiresAvailabilityConfirmation && !acknowledged)
-                }
+                disabled={needsConsent || busy}
                 onClick={() => void confirm()}
                 data-testid="swap-days-confirm"
               >
@@ -397,6 +299,12 @@ export function SwapDaysControl({
                 Keep the plan as it is
               </Button>
             </div>
+            {needsConsent ? (
+              <p className="text-nx-muted" data-testid="swap-days-confirm-hint">
+                Tick the box above to confirm a workout on a day you do not usually
+                train, then Confirm swap.
+              </p>
+            ) : null}
           </div>
         )}
       </fieldset>

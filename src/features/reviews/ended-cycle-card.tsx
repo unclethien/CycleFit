@@ -5,7 +5,7 @@ import Link from "next/link";
 import { z } from "zod";
 
 import { Icon } from "@/components/icon";
-import { todayLocalDate } from "@/lib/dates/local-date";
+import { profileToday } from "@/lib/dates/profile-today";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { cycleKeys } from "@/lib/query/keys";
 
@@ -56,7 +56,11 @@ export function findEndedCycle(
  * Its own hook, apart from the card, because Today gives the card the workout's
  * place and so needs to know before it draws either.
  */
-export function useEndedCycle(enabled: boolean): ListedCycle | null {
+export function useEndedCycle(
+  enabled: boolean,
+  /** The profile's zone, so "ended" is judged on the day the server uses. */
+  zone: string | null = null,
+): ListedCycle | null {
   const cycles = useQuery({
     queryKey: cycleKeys.list(),
     queryFn: async ({ signal }) =>
@@ -68,13 +72,14 @@ export function useEndedCycle(enabled: boolean): ListedCycle | null {
   });
 
   /*
-   * The device's date, read only once there is a list to compare it against.
+   * Today in the profile's zone (the device's when none is known), read only once
+   * there is a list to compare it against.
    * `/today` is a static shell, so a clock read whose result reached the markup
    * would stamp the build machine's date into HTML hydrated on another day.
    */
   return cycles.data === undefined
     ? null
-    : findEndedCycle(cycles.data, todayLocalDate());
+    : findEndedCycle(cycles.data, profileToday(zone));
 }
 
 export function EndedCycleCard({ cycle: ended }: { cycle: ListedCycle }) {

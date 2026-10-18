@@ -10,6 +10,8 @@ import { activeAccount } from "@/lib/auth/active-account";
 import type { OfflineDb, PendingOp } from "@/lib/offline/db";
 import {
   discardOperation,
+  isUnconfirmedRepeat,
+  keepAsSecondWorkout,
   listAllOps,
   retryFailedOperations,
 } from "@/lib/offline/queue";
@@ -287,7 +289,35 @@ function FailedOperationsSheet({
               </pre>
             </details>
 
-            {isRecoverablePlannedStart(op) ? (
+            {isUnconfirmedRepeat(op) ? (
+              /*
+                Recovery would find nothing to review here: the plan has not
+                changed, the day was simply already finished. The only way to
+                keep this workout is to say it is a second one, and the sets
+                logged behind it are waiting on exactly that.
+              */
+              <div className="grid gap-2" data-testid={`repeat-${op.opId}`}>
+                <p className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted">
+                  This day was already finished, so the server did not take this start.
+                  Keep it as a second workout and it saves with everything you logged;
+                  the day still counts once.
+                </p>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={recovering}
+                  data-testid={`keep-second-${op.opId}`}
+                  onClick={() =>
+                    void run(async (store) => {
+                      if (await keepAsSecondWorkout(store, op.opId))
+                        toast("Saving it as a second workout.");
+                    })
+                  }
+                >
+                  Keep as a second workout
+                </Button>
+              </div>
+            ) : isRecoverablePlannedStart(op) ? (
               <WorkoutRecovery
                 key={JSON.stringify([op.opId, op.payload])}
                 op={op}

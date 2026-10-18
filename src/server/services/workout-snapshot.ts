@@ -4,7 +4,16 @@ import "server-only";
 import { and, desc, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 
 import { db, type Database, type TransactionRunner } from "@/server/db/client";
-import { bodyweightEntries, exercises, workoutSessions } from "@/server/db/schema";
+import {
+  bodyweightEntries,
+  exercises,
+  userProfiles,
+  workoutDays,
+  workoutSessions,
+} from "@/server/db/schema";
+import { missedDaysFor } from "@/domain/planning/catch-up-missed-day";
+import { countsAsTrained } from "@/domain/workouts/trained-session";
+import { findCycleSessionStates } from "@/server/repositories/trained-sessions";
 import {
   findActiveCycle,
   hasEarlierCycle,
@@ -109,8 +118,24 @@ export type SnapshotTodayPlan = {
   date: string;
   dayOffset: number;
   workoutDayId: string;
-  /** A recovered workout remains completed when its day identity moves. */
+  /**
+   * A workout finished for another date remains completed when its day moves
+   * here. A finish for this very date is `completedToday`, edited plan or not.
+   */
   completedSessionId?: string | null | undefined;
+  /**
+   * The newest finished session on this very plan day, whatever revision it
+   * ran under, so Today can say "Done today" after a finish on the current
+   * plan. Null when the day has not been trained; absent only in a snapshot
+   * cached before it existed.
+   */
+  completedToday?: { sessionId: string; endedAt: string } | null | undefined;
+  /**
+   * Skipped workouts a catch-up could bring to today, most recent first; null
+   * when there are none or something holds the offer. See the schema in
+   * `snapshot.ts`.
+   */
+  catchUp?: { missed: { date: string; name: string | null }[] } | null | undefined;
   /** Signed slot/group/pattern facts a shorter version may be chosen from. */
   preparation?: string | null | undefined;
   name: string | null;
@@ -182,6 +207,13 @@ export type SnapshotPreferences = {
    * `upcomingCycleStartsOn` is null.
    */
   upcomingCycleHasEarlierPlan: boolean;
+  /**
+   * The last day of an active cycle whose days are all behind the user, when
+   * nobody has reviewed it yet. Offline there is no cycle list to ask, so this
+   * is what lets Today say the cycle ended instead of "nothing planned".
+   * Null whenever there is a plan for today or no such cycle.
+   */
+  endedCycleEndsOn: string | null;
 };
 
 export type WorkoutSnapshot = {
@@ -204,6 +236,7 @@ const DEFAULT_PREFERENCES: SnapshotPreferences = {
   timezone: null,
   upcomingCycleStartsOn: null,
   upcomingCycleHasEarlierPlan: false,
+  endedCycleEndsOn: null,
 };
 
 /** How far back the week streak looks: a year of weeks is as long as it shows. */
@@ -256,6 +289,7 @@ async function buildWorkoutSnapshot(
   const upcoming = todayPlan === null ? await findActiveCycle(userId, tx) : null;
   const upcomingCycleStartsOn =
     upcoming && upcoming.startsOn > today ? upcoming.startsOn : null;
+  const endedCycleEndsOn = upcoming && upcoming.endsOn < today ? upcoming.endsOn : null;
   const upcomingCycleHasEarlierPlan =
     upcoming && upcomingCycleStartsOn !== null
       ? await hasEarlierCycle(userId, upcoming.id, tx)
@@ -292,6 +326,7 @@ async function buildWorkoutSnapshot(
           timezone,
           upcomingCycleStartsOn,
           upcomingCycleHasEarlierPlan,
+          endedCycleEndsOn,
         }
       : {
           ...DEFAULT_PREFERENCES,
@@ -300,6 +335,7 @@ async function buildWorkoutSnapshot(
           timezone,
           upcomingCycleStartsOn,
           upcomingCycleHasEarlierPlan,
+          endedCycleEndsOn,
         },
   };
 }
@@ -409,6 +445,28 @@ async function buildTodayPlan(
         eq(workoutSessions.workoutDayId, day.id),
         eq(workoutSessions.status, "completed"),
         ne(workoutSessions.originalPlanRevision, cycle.revision),
+        // Only a finish for another date is a moved workout. One for this date
+        // under an older revision is today's own, done before a plan edit.
+        sql`${workoutSessions.originalPlannedFor} is distinct from ${today}::date`,
+      ),
+    )
+    .orderBy(desc(workoutSessions.completedAt), desc(workoutSessions.id))
+    .limit(1);
+  // The same match without the revision filter: a finish on the plan as it
+  // stands is "done today", which the moved-workout lookup above cannot say.
+  const [finishedToday] = await tx
+    .select({
+      id: workoutSessions.id,
+      completedAt: workoutSessions.completedAt,
+      startedAt: workoutSessions.startedAt,
+    })
+    .from(workoutSessions)
+    .where(
+      and(
+        eq(workoutSessions.userId, userId),
+        eq(workoutSessions.cycleId, cycle.id),
+        eq(workoutSessions.workoutDayId, day.id),
+        eq(workoutSessions.status, "completed"),
       ),
     )
     .orderBy(desc(workoutSessions.completedAt), desc(workoutSessions.id))
@@ -426,6 +484,13 @@ async function buildTodayPlan(
     dayOffset,
     workoutDayId: day.id,
     ...(completed ? { completedSessionId: completed.id } : {}),
+    catchUp: await buildCatchUp(userId, cycle, today, tx),
+    completedToday: finishedToday
+      ? {
+          sessionId: finishedToday.id,
+          endedAt: (finishedToday.completedAt ?? finishedToday.startedAt).toISOString(),
+        }
+      : null,
     preparation: buildPreparationProof({
       userId,
       cycle,
@@ -457,6 +522,54 @@ async function buildTodayPlan(
     })),
     progress,
   };
+}
+
+/**
+ * The skipped workouts the server would let the user bring to today.
+ *
+ * The same rule the catch-up preview applies, through the same domain function,
+ * so Today never offers a day the preview then refuses: a day trained today, a
+ * workout left open anywhere on the plan, a plan with no available days, and a
+ * missed day already trained all empty it. Two small reads beside the plan's own
+ * days; the plan's exercises are not touched.
+ */
+async function buildCatchUp(
+  userId: string,
+  cycle: { id: string; startsOn: string },
+  today: string,
+  tx: SnapshotReader,
+): Promise<SnapshotTodayPlan["catchUp"]> {
+  if (daysBetween(cycle.startsOn, today) < 1) return null;
+
+  const [profile] = await tx
+    .select({ availableDays: userProfiles.availableDays })
+    .from(userProfiles)
+    .where(eq(userProfiles.userId, userId));
+  if (!profile?.availableDays?.length) return null;
+
+  const sessions = await findCycleSessionStates(tx, userId, cycle.id);
+  if (sessions.some((session) => session.status === "active")) return null;
+
+  const days = await tx
+    .select({
+      id: workoutDays.id,
+      dayOffset: workoutDays.dayOffset,
+      name: workoutDays.name,
+      isRest: workoutDays.isRest,
+    })
+    .from(workoutDays)
+    .where(eq(workoutDays.cycleId, cycle.id));
+  const missed = missedDaysFor({
+    startsOn: cycle.startsOn,
+    today,
+    days,
+    trainedDayIds: sessions.flatMap((session) =>
+      session.workoutDayId && countsAsTrained(session) ? [session.workoutDayId] : [],
+    ),
+  });
+  return missed.length === 0
+    ? null
+    : { missed: missed.map(({ date, name }) => ({ date, name })) };
 }
 
 /**

@@ -73,6 +73,26 @@ describe("materializeSession", () => {
     expect(parsed.payload).toMatchObject({ planRevision: 7, plannedFor: "2026-08-29" });
   });
 
+  it("marks the start as a repeat only when asked, and the schema keeps the mark", () => {
+    const cached = plan([plannedExercise()]);
+    const ordinary = materializeSession(cached, { now: NOW, timezone: "UTC" });
+    const another = materializeSession(cached, {
+      now: NOW,
+      timezone: "UTC",
+      repeat: true,
+    });
+
+    expect(ordinary.payload).not.toHaveProperty("repeat");
+    expect(another.payload.repeat).toBe(true);
+    const parsed = workoutOperationSchema.parse({
+      operationId: newOperationId(),
+      kind: "start_session",
+      entityId: another.sessionId,
+      payload: another.payload,
+    });
+    expect(parsed.payload).toMatchObject({ repeat: true });
+  });
+
   it("does not infer baseline zero from a legacy cached plan", () => {
     const session = materializeSession(plan([]), { now: NOW, timezone: "UTC" });
     expect(session.payload).not.toHaveProperty("planRevision");

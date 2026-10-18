@@ -10,7 +10,7 @@ import { requirePageUser } from "@/server/auth/middleware";
 import { env } from "@/server/env";
 import { findEditableCycle } from "@/server/repositories/cycle-editor";
 import { findOnboardingStatus } from "@/server/repositories/profile";
-import { readSwapDayOptions } from "@/server/services/plan-controls";
+import { readCatchUpOffer, readSwapDayOptions } from "@/server/services/plan-controls";
 import { readRewriteOffer } from "@/server/services/plan-rewrite";
 import { hasLoggedWorkouts } from "@/server/services/plan-ending";
 
@@ -45,6 +45,13 @@ export default async function CyclePage({
   const swap =
     cycle.status === "active"
       ? await readSwapDayOptions(user.id, cycle.id, cycle.revision)
+      : null;
+
+  // Skipped workouts that could be brought to today, from the predicate the
+  // preview and the approval use, so the menu never offers one they refuse.
+  const catchUp =
+    cycle.status === "active"
+      ? await readCatchUpOffer(user.id, cycle.id, cycle.revision)
       : null;
 
   // Whether any day ahead is left for a rewrite to replace, from the predicate
@@ -101,6 +108,14 @@ export default async function CyclePage({
                       trained: option.trained,
                       inPast: option.inPast,
                     })),
+                  }
+                : null
+            }
+            catchUp={
+              catchUp?.ok && catchUp.missed.length > 0
+                ? {
+                    revision: catchUp.expectedRevision,
+                    missed: catchUp.missed.map(({ date, name }) => ({ date, name })),
                   }
                 : null
             }

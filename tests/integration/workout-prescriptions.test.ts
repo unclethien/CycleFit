@@ -127,6 +127,7 @@ async function performSession(input: {
     plan: input.plan,
     dayOffset: input.target.dayOffset,
     startedAt: input.startedAt,
+    repeat: true,
   });
   await applyWorkoutOperation({ userId, operation: start });
 

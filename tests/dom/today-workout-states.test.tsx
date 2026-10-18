@@ -1,0 +1,771 @@
+import "fake-indexeddb/auto";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  resetSyncEngine,
+  SyncEngineProvider,
+} from "@/features/offline/sync-engine-provider";
+import { WorkoutCard } from "@/features/today/workout-card";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
+import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
+import { enqueueOperation, listAllOps } from "@/lib/offline/queue";
+import { newOperationId } from "@/lib/offline/uuid";
+import { profileToday } from "@/lib/dates/profile-today";
+import { materializeSession } from "@/lib/workouts/materialize-session";
+import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
+
+/**
+ * What Today's workout box says once a day has been trained, left open, cut for
+ * another day or run out.
+ *
+ * The states are the ones the box used to get wrong by showing the same Start
+ * button for all of them: a finished workout offered as if untouched, a
+ * workout left open overnight shown as live, and yesterday's plan offered as
+ * today's. Each case reads what the device holds, since that is all a phone
+ * has in a gym with no signal.
+ */
+
+const router = { replace: vi.fn(), push: vi.fn(), refresh: vi.fn() };
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/today",
+}));
+
+const EXERCISE_ID = "01936b3c-0000-7000-8000-0000000000e3";
+
+let userId: string;
+
+type Snapshot = WorkoutSnapshotPayload;
+type Plan = NonNullable<Snapshot["todayPlan"]>;
+
+function plannedExercise(): Plan["plannedExercises"][number] {
+  return {
+    id: newOperationId(),
+    exerciseId: EXERCISE_ID,
+    position: 0,
+    groupId: null,
+    groupPosition: null,
+    sets: 3,
+    repMin: 5,
+    repMax: 8,
+    targetLoadKg: null,
+    targetRir: null,
+    targetRpe: null,
+    targetDurationSeconds: null,
+    targetDistanceM: null,
+    targetAssistedLoadKg: null,
+    restSeconds: 120,
+    progressionStrategy: "linear",
+    note: null,
+    previousPerformance: null,
+    prescription: null,
+  };
+}
+
+function plan(overrides: Partial<Plan> = {}): Plan {
+  return {
+    cycleId: newOperationId(),
+    cycleStartsOn: "2026-08-24",
+    progress: { sessionsDone: 0, streakWeeks: 0 },
+    date: "2026-08-29",
+    dayOffset: 5,
+    workoutDayId: newOperationId(),
+    // What a current server always sends; absent means the copy cannot say.
+    completedToday: null,
+    name: "Lower A",
+    isRest: false,
+    estimatedMinutes: 55,
+    notes: null,
+    groups: [],
+    plannedExercises: [plannedExercise()],
+    ...overrides,
+  };
+}
+
+function snapshot(
+  todayPlan: Plan | null,
+  extra: Partial<Snapshot> = {},
+  preferences: Partial<Snapshot["preferences"]> = {},
+): Snapshot {
+  return {
+    activeSession: null,
+    todayPlan,
+    exerciseNames: [{ id: EXERCISE_ID, name: "Back Squat", modality: "strength" }],
+    preferences: {
+      unitSystem: "imperial",
+      effortScale: "rir",
+      bodyweightKg: null,
+      bodyweightRecordedOn: null,
+      restTimerDefaultSeconds: 120,
+      wakeLockEnabled: true,
+      ...preferences,
+    },
+    ...extra,
+  } as Snapshot;
+}
+
+/** The snapshot answers; the operations endpoint does not, as in a gym. */
+function stubServer(body: Snapshot): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      if (url.startsWith("/api/workouts/ops")) {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }),
+  );
+}
+
+/**
+ * A snapshot endpoint for the window between a saved copy being drawn and the
+ * server's word arriving. It refuses (no signal) until `hold()`, then keeps
+ * every request waiting until `answerWith` or `failWith`, which settle the
+ * waiting ones and every later one the same way.
+ */
+function stubSlowServer() {
+  type Waiting = {
+    resolve: (response: Response) => void;
+    reject: (error: Error) => void;
+  };
+  const waiting: Waiting[] = [];
+  let holding = false;
+  let answer: { body: Snapshot } | { failure: Error } | null = null;
+
+  const settle = (target: Waiting) => {
+    if (answer === null) return;
+    if ("failure" in answer) target.reject(answer.failure);
+    else
+      target.resolve(
+        new Response(JSON.stringify(answer.body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      if (url.startsWith("/api/workouts/ops") || !holding) {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      return new Promise<Response>((resolve, reject) => {
+        const target = { resolve, reject };
+        if (answer === null) waiting.push(target);
+        else settle(target);
+      });
+    }),
+  );
+
+  return {
+    hold() {
+      holding = true;
+    },
+    answerWith(body: Snapshot) {
+      answer = { body };
+      for (const target of waiting.splice(0)) settle(target);
+    },
+    failWith(error: Error) {
+      answer = { failure: error };
+      for (const target of waiting.splice(0)) settle(target);
+    },
+  };
+}
+
+/** The phone gets its signal back: the browser says so and the engine hears it. */
+function regainSignal(): void {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  act(() => {
+    window.dispatchEvent(new Event("online"));
+  });
+}
+
+/** The phone starts with no signal, as in a gym. */
+function loseSignal(): void {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+}
+
+function renderCard(): void {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <SyncEngineProvider userId={userId}>
+        <WorkoutCard />
+        <Sheets />
+      </SyncEngineProvider>
+    </QueryClientProvider>,
+  );
+}
+
+/** A queued start of `today`, and optionally its finish, as a phone with no signal holds them. */
+async function queueWorkout(
+  today: Plan,
+  end: "finish_session" | "abandon_session" | null,
+): Promise<string> {
+  const db = getOfflineDb(userId);
+  const session = materializeSession(today, {
+    now: new Date("2026-08-29T15:00:00.000Z"),
+    timezone: "America/Chicago",
+  });
+  const queueGroup = `session:${session.sessionId}`;
+  await enqueueOperation(db, {
+    queueGroup,
+    operation: {
+      operationId: newOperationId(),
+      kind: "start_session",
+      entityId: session.sessionId,
+      payload: session.payload,
+    },
+  });
+  if (end !== null) {
+    await enqueueOperation(db, {
+      queueGroup,
+      operation: {
+        operationId: newOperationId(),
+        kind: end,
+        entityId: session.sessionId,
+        payload: { completedAt: "2026-08-29T16:00:00.000Z" },
+      },
+    });
+  }
+  return session.sessionId;
+}
+
+function openSession(startedAt: string): NonNullable<Snapshot["activeSession"]> {
+  return {
+    id: newOperationId(),
+    cycleId: null,
+    workoutDayId: null,
+    startedAt,
+    timezone: "America/Chicago",
+    energy: null,
+    soreness: null,
+    notes: null,
+    exerciseLogs: [],
+  };
+}
+
+beforeEach(() => {
+  router.push.mockClear();
+  userId = newOperationId();
+});
+
+afterEach(() => {
+  resetUi();
+  resetSyncEngine();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("a day already trained", () => {
+  const finished = {
+    sessionId: "01936b3c-0000-7000-8000-0000000000aa",
+    endedAt: "2026-08-29T16:00:00.000Z",
+  };
+
+  it("says done and links the workout, with Start another instead of Start", async () => {
+    stubServer(snapshot(plan({ completedToday: finished })));
+    renderCard();
+
+    const done = await screen.findByTestId("today-workout-done");
+
+    expect(within(done).getByText("Done today")).toBeDefined();
+    expect(screen.getByTestId("today-done-view").getAttribute("href")).toBe(
+      `/history/${finished.sessionId}`,
+    );
+    expect(screen.getByTestId("start-another")).toBeDefined();
+    expect(screen.queryByTestId("start-workout")).toBeNull();
+  });
+
+  it("starts the day again only through Start another, which says it is a repeat", async () => {
+    const today = plan({ completedToday: finished });
+    stubServer(snapshot(today));
+    renderCard();
+
+    await userEvent.click(await screen.findByTestId("start-another"));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/workout"));
+    const [queued] = await listAllOps(getOfflineDb(userId));
+    expect(queued?.kind).toBe("start_session");
+    expect(queued?.payload).toMatchObject({
+      workoutDayId: today.workoutDayId,
+      repeat: true,
+    });
+  });
+
+  it("leaves the repeat off an ordinary start", async () => {
+    stubServer(snapshot(plan()));
+    renderCard();
+
+    await userEvent.click(await screen.findByTestId("start-workout"));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/workout"));
+    const [queued] = await listAllOps(getOfflineDb(userId));
+    expect(queued?.payload).not.toHaveProperty("repeat");
+  });
+
+  it("shows the day done from a finish still queued on this phone", async () => {
+    const today = plan();
+    // The server has not seen the workout, so its copy says the day is open.
+    stubServer(snapshot(today));
+    await queueWorkout(today, "finish_session");
+    renderCard();
+
+    const done = await screen.findByTestId("today-workout-done");
+
+    expect(done.textContent).toMatch(/Saved on this phone/);
+    // A link into History would land on a page the server cannot render yet.
+    expect(screen.queryByTestId("today-done-view")).toBeNull();
+    expect(screen.queryByTestId("start-workout")).toBeNull();
+  });
+
+  it("keeps the day open after a workout that was abandoned", async () => {
+    const today = plan();
+    stubServer(snapshot(today));
+    await queueWorkout(today, "abandon_session");
+    renderCard();
+
+    expect(await screen.findByTestId("start-workout")).toBeDefined();
+    expect(screen.queryByTestId("today-workout-done")).toBeNull();
+  });
+});
+
+describe("a copy cached before the server said whether the day was done", () => {
+  const finished = {
+    sessionId: "01936b3c-0000-7000-8000-0000000000bb",
+    endedAt: "2026-08-29T16:00:00.000Z",
+  };
+
+  /** The plan as a build that never sent `completedToday` cached it. */
+  function oldCopy(): Snapshot {
+    const today = plan();
+    delete today.completedToday;
+    return snapshot(today);
+  }
+
+  /** Opened with no signal on an old copy; the signal then comes back. */
+  async function reconnectOnOldCopy() {
+    loseSignal();
+    const server = stubSlowServer();
+    await writeSnapshot(getOfflineDb(userId), oldCopy());
+    renderCard();
+    // Nothing can be asked, so the saved plan is all there is and it is usable.
+    await waitFor(() =>
+      expect((screen.getByTestId("start-workout") as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+    server.hold();
+    regainSignal();
+    return server;
+  }
+
+  it("does not offer a plain Start while it asks, because the day may be finished", async () => {
+    const server = await reconnectOnOldCopy();
+
+    await waitFor(() => {
+      const start = screen.getByTestId("start-workout") as HTMLButtonElement;
+      expect(start.disabled).toBe(true);
+      expect(start.textContent).toMatch(/Checking today.s plan/);
+    });
+    server.answerWith(snapshot(plan({ completedToday: finished })));
+    expect(await screen.findByTestId("today-workout-done")).toBeDefined();
+    expect(screen.queryByTestId("start-workout")).toBeNull();
+  });
+
+  it("opens Start once the server says the day is not done", async () => {
+    const server = await reconnectOnOldCopy();
+    await waitFor(() =>
+      expect((screen.getByTestId("start-workout") as HTMLButtonElement).disabled).toBe(
+        true,
+      ),
+    );
+
+    server.answerWith(snapshot(plan()));
+
+    await waitFor(() => {
+      const start = screen.getByTestId("start-workout") as HTMLButtonElement;
+      expect(start.disabled).toBe(false);
+      expect(start.textContent).toBe("Start workout");
+    });
+  });
+
+  it("lets Start through when the server cannot be asked after all", async () => {
+    const server = await reconnectOnOldCopy();
+    await waitFor(() =>
+      expect((screen.getByTestId("start-workout") as HTMLButtonElement).disabled).toBe(
+        true,
+      ),
+    );
+
+    server.failWith(new TypeError("Failed to fetch"));
+
+    await waitFor(() =>
+      expect((screen.getByTestId("start-workout") as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+  });
+
+  it("does not wait at all with no connection", async () => {
+    loseSignal();
+    stubSlowServer();
+    await writeSnapshot(getOfflineDb(userId), oldCopy());
+    renderCard();
+
+    const start = (await screen.findByTestId("start-workout")) as HTMLButtonElement;
+
+    expect(start.disabled).toBe(false);
+    expect(start.textContent).toBe("Start workout");
+  });
+
+  it("does not hold back Start another, which already knows the day is done", async () => {
+    stubServer(snapshot(plan({ completedToday: finished })));
+    renderCard();
+
+    const another = (await screen.findByTestId("start-another")) as HTMLButtonElement;
+
+    expect(another.disabled).toBe(false);
+  });
+});
+
+describe("a workout left open", () => {
+  it("is shown as in progress, with the day it began, when it is recent", async () => {
+    const startedAt = new Date(Date.now() - 3_600_000).toISOString();
+    stubServer(snapshot(plan(), { activeSession: openSession(startedAt) }));
+    renderCard();
+
+    const active = await screen.findByTestId("today-workout-active");
+
+    expect(active.getAttribute("data-forgotten")).toBe("false");
+    expect(within(active).getByText("Workout in progress")).toBeDefined();
+    expect(screen.queryByTestId("today-forgotten-note")).toBeNull();
+    expect(screen.queryByTestId("end-forgotten-workout")).toBeNull();
+  });
+
+  it("is called unfinished past twelve hours, with a way to end or discard it", async () => {
+    stubServer(
+      snapshot(plan(), { activeSession: openSession("2026-08-27T23:10:00.000Z") }),
+    );
+    renderCard();
+
+    const active = await screen.findByTestId("today-workout-active");
+
+    expect(active.getAttribute("data-forgotten")).toBe("true");
+    expect(within(active).getByText("Unfinished workout")).toBeDefined();
+    expect(screen.getByTestId("today-forgotten-note").textContent).toMatch(/\d+ h/);
+    expect(screen.getByTestId("resume-workout")).toBeDefined();
+    expect(screen.getByTestId("end-forgotten-workout")).toBeDefined();
+    expect(screen.getByTestId("discard-forgotten-workout")).toBeDefined();
+  });
+
+  it("opens the finish sheet from End, so ending is one tap from Today", async () => {
+    stubServer(
+      snapshot(plan(), { activeSession: openSession("2026-08-27T23:10:00.000Z") }),
+    );
+    renderCard();
+
+    await userEvent.click(await screen.findByTestId("end-forgotten-workout"));
+
+    expect(await screen.findByTestId("finish-session")).toBeDefined();
+  });
+});
+
+describe("a plan cut for another day", () => {
+  it("waits for a refresh while the server can be reached, instead of starting yesterday's day", async () => {
+    loseSignal();
+    const server = stubSlowServer();
+    await writeSnapshot(
+      getOfflineDb(userId),
+      snapshot(plan({ date: "2020-01-01" }), {}, { timezone: "America/Chicago" }),
+    );
+    renderCard();
+    await screen.findByTestId("today-stale-day");
+
+    server.hold();
+    regainSignal();
+
+    await waitFor(() => {
+      const notice = screen.getByTestId("today-stale-day");
+      expect(notice.textContent).toMatch(/Refresh to get today/);
+    });
+    expect(screen.getByTestId("refresh-plan")).toBeDefined();
+    expect((screen.getByTestId("start-workout") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it("trusts the server's date once it has just sent the plan, when the phone's clock says otherwise", async () => {
+    loseSignal();
+    const server = stubSlowServer();
+    const sent = snapshot(
+      plan({ date: "2020-01-01" }),
+      {},
+      { timezone: "America/Chicago" },
+    );
+    await writeSnapshot(getOfflineDb(userId), sent);
+    renderCard();
+    await screen.findByTestId("today-stale-day");
+
+    server.hold();
+    regainSignal();
+    // The server's plan for today is still dated 2020: this phone's clock is the one off.
+    server.answerWith(sent);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("today-stale-day").textContent).toMatch(
+        /server says this is today.s plan/,
+      );
+      expect((screen.getByTestId("start-workout") as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+  });
+
+  it("does not trust the server's date when it could not be asked", async () => {
+    loseSignal();
+    const server = stubSlowServer();
+    await writeSnapshot(
+      getOfflineDb(userId),
+      snapshot(plan({ date: "2020-01-01" }), {}, { timezone: "America/Chicago" }),
+    );
+    renderCard();
+    await screen.findByTestId("today-stale-day");
+
+    server.hold();
+    regainSignal();
+    server.failWith(new TypeError("Failed to fetch"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("today-stale-day").textContent).toMatch(
+        /Can.t reach the server/,
+      ),
+    );
+    expect(screen.getByTestId("today-stale-day").textContent).not.toMatch(
+      /phone.s date looks off/,
+    );
+  });
+
+  it("fetches today's plan on its own once the signal is back, and Start opens without a tap", async () => {
+    loseSignal();
+    const server = stubSlowServer();
+    await writeSnapshot(
+      getOfflineDb(userId),
+      snapshot(plan({ date: "2020-01-01" }), {}, { timezone: "America/Chicago" }),
+    );
+    renderCard();
+    expect((await screen.findByTestId("today-stale-day")).textContent).toMatch(
+      /Can.t reach the server/,
+    );
+
+    server.hold();
+    regainSignal();
+    // Said while it asks: the plan is not today's and Start waits for the answer.
+    await waitFor(() =>
+      expect((screen.getByTestId("start-workout") as HTMLButtonElement).disabled).toBe(
+        true,
+      ),
+    );
+    server.answerWith(
+      snapshot(
+        plan({ date: profileToday("America/Chicago") }),
+        {},
+        { timezone: "America/Chicago" },
+      ),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("today-stale-day")).toBeNull();
+      expect((screen.getByTestId("start-workout") as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+  });
+
+  it("does the same for an old rest day, with nothing to start", async () => {
+    loseSignal();
+    const server = stubSlowServer();
+    await writeSnapshot(
+      getOfflineDb(userId),
+      snapshot(
+        plan({ date: "2020-01-01", isRest: true, plannedExercises: [] }),
+        {},
+        { timezone: "America/Chicago" },
+      ),
+    );
+    renderCard();
+    expect(await screen.findByTestId("today-workout-stale")).toBeDefined();
+
+    server.hold();
+    regainSignal();
+    server.answerWith(
+      snapshot(
+        plan({ date: profileToday("America/Chicago") }),
+        {},
+        { timezone: "America/Chicago" },
+      ),
+    );
+
+    expect(await screen.findByTestId("start-workout")).toBeDefined();
+    expect(screen.queryByTestId("today-workout-stale")).toBeNull();
+  });
+
+  it("lets Start through offline and names the date it will log against", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    await writeSnapshot(
+      getOfflineDb(userId),
+      snapshot(plan({ date: "2020-01-01" }), {}, { timezone: "America/Chicago" }),
+    );
+    renderCard();
+
+    const notice = await screen.findByTestId("today-stale-day");
+
+    expect(notice.textContent).toMatch(/Can.t reach the server, so Start will log/);
+    expect((screen.getByTestId("start-workout") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
+  it("does not call a plan stale when the snapshot names no zone to judge it by", async () => {
+    stubServer(snapshot(plan({ date: "2020-01-01" })));
+    renderCard();
+
+    expect(await screen.findByTestId("start-workout")).toBeDefined();
+    expect(screen.queryByTestId("today-stale-day")).toBeNull();
+  });
+});
+
+describe("a cycle that has run out", () => {
+  it("says it ended and that the review needs a connection when offline", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    await writeSnapshot(
+      getOfflineDb(userId),
+      snapshot(null, {}, { endedCycleEndsOn: "2026-08-23" }),
+    );
+    renderCard();
+
+    const note = await screen.findByTestId("today-workout-ended-cycle");
+
+    expect(within(note).getByText("Your cycle has ended")).toBeDefined();
+    expect(note.textContent).toMatch(/needs a connection/);
+    expect(screen.queryByTestId("today-ended-cycle-link")).toBeNull();
+    expect(screen.queryByText(/Nothing planned/i)).toBeNull();
+  });
+
+  it("links to the review when online", async () => {
+    stubServer(snapshot(null, {}, { endedCycleEndsOn: "2026-08-23" }));
+    renderCard();
+
+    expect(await screen.findByTestId("today-ended-cycle-link")).toBeDefined();
+  });
+});
+
+describe("a skipped workout on offer", () => {
+  const missed = [{ date: "2026-08-28", name: "Pull" }];
+
+  it("sits above today's own day, which stays startable", async () => {
+    stubServer(snapshot(plan({ planRevision: 2, catchUp: { missed } })));
+    renderCard();
+
+    const card = await screen.findByTestId("today-catch-up");
+
+    expect(card.textContent).toContain("Pull");
+    expect(screen.getByTestId("catch-up-open")).toBeDefined();
+    // An offer, not a gate: today's workout is still one tap away.
+    expect(
+      ((await screen.findByTestId("start-workout")) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("says the slide when today is a workout, and the trade when today is a rest day", async () => {
+    stubServer(snapshot(plan({ planRevision: 2, catchUp: { missed } })));
+    renderCard();
+    const slide = (await screen.findByTestId("today-catch-up")).textContent ?? "";
+    expect(slide).toContain("move one day later");
+    expect(slide).not.toContain("rest day takes its place");
+  });
+
+  it("says the trade, not a slide, when today is a rest day", async () => {
+    stubServer(
+      snapshot(
+        plan({
+          planRevision: 2,
+          isRest: true,
+          plannedExercises: [],
+          catchUp: { missed },
+        }),
+      ),
+    );
+    renderCard();
+
+    const trade = (await screen.findByTestId("today-catch-up")).textContent ?? "";
+
+    expect(trade).toContain("rest day takes its place");
+    expect(trade).not.toContain("move one day later");
+  });
+
+  it("says it needs a connection before the sheet is opened", async () => {
+    loseSignal();
+    await writeSnapshot(
+      getOfflineDb(userId),
+      snapshot(plan({ planRevision: 2, catchUp: { missed } })),
+    );
+    renderCard();
+
+    expect((await screen.findByTestId("catch-up-gate-hint")).textContent).toContain(
+      "need a connection",
+    );
+  });
+
+  it("opens the catch-up flow from the card", async () => {
+    stubServer(snapshot(plan({ planRevision: 2, catchUp: { missed } })));
+    renderCard();
+
+    await userEvent.click(await screen.findByTestId("catch-up-open"));
+
+    expect(await screen.findByTestId("catch-up")).toBeDefined();
+  });
+
+  it("is not offered once the day is done", async () => {
+    stubServer(
+      snapshot(
+        plan({
+          planRevision: 2,
+          catchUp: { missed },
+          completedToday: {
+            sessionId: "01936b3c-0000-7000-8000-0000000000aa",
+            endedAt: "2026-08-29T16:00:00.000Z",
+          },
+        }),
+      ),
+    );
+    renderCard();
+
+    await screen.findByTestId("today-workout-done");
+
+    expect(screen.queryByTestId("today-catch-up")).toBeNull();
+  });
+});

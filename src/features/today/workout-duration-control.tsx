@@ -1,15 +1,10 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
 import { Button, FieldError, NumberField } from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
-import { NO_DEVICE_STORAGE_MESSAGE } from "@/features/today/use-start-today";
-import {
-  startWorkout,
-  TimeBudgetPreflightError,
-} from "@/features/workouts/start-workout";
+import type { StartToday } from "@/features/today/use-start-today";
 import {
   selectTimeBudgetVariant,
   TIME_BUDGET_MAX_MINUTES,
@@ -40,6 +35,10 @@ import type {
  * Normal Start is untouched and stays primary. Nothing here writes anything
  * until "Accept and start", and cancelling leaves the plan, the queue and the
  * cache exactly as they were.
+ *
+ * Accepting starts through the same `StartToday` the Start button uses, so the
+ * guards on a start (a plan for another day, a day not yet known to be done, no
+ * device database) are one set of rules rather than two that can drift.
  */
 
 /** The plan identity a preview was made against (contract §5 stale guard). */
@@ -61,17 +60,19 @@ type Preview = {
 export function WorkoutDurationControl({
   plan,
   exerciseNames,
+  startToday,
 }: {
   plan: SnapshotTodayPlanPayload;
   exerciseNames: WorkoutSnapshotPayload["exerciseNames"];
+  /** The screen's own start, so this and the Start button share one gate. */
+  startToday: Pick<StartToday, "start" | "starting" | "gateMessage">;
 }) {
-  const router = useRouter();
-  const { engine, db, queueOwnerId } = useSyncEngine();
+  const { queueOwnerId } = useSyncEngine();
+  const { starting, gateMessage } = startToday;
   const [open, setOpen] = useState(false);
   const [minutes, setMinutes] = useState<number | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [starting, setStarting] = useState(false);
 
   const panelId = useId();
   const errorId = useId();
@@ -163,11 +164,6 @@ export function WorkoutDurationControl({
     if (preview === null || preview.selection.status !== "variant" || proof === null)
       return;
 
-    if (db === null) {
-      setError(NO_DEVICE_STORAGE_MESSAGE);
-      return;
-    }
-
     /**
      * The plan the preview described has to be the plan being started.
      *
@@ -189,37 +185,15 @@ export function WorkoutDurationControl({
       return;
     }
 
-    setStarting(true);
     setError(null);
-
-    try {
-      await startWorkout(db, plan, {
-        exerciseNames,
-        timeBudget: {
-          selection: preview.selection,
-          budgetMinutes: preview.budgetMinutes,
-          proof,
-        },
-      });
-    } catch (caught) {
-      setStarting(false);
-      // The pre-flight rerun refused before anything was queued, so the honest
-      // answer is the full workout rather than a retry of the shorter one.
-      setError(
-        caught instanceof TimeBudgetPreflightError
-          ? caught.message
-          : "This device could not start the workout. Nothing was recorded.",
-      );
-      return;
-    }
-
-    // The same order Start uses: the write is already durable, so the engine's
-    // view is refreshed before anything claims a state and the drain is nudged
-    // rather than waited on.
-    await engine?.refreshState();
-    void engine?.triggerDrain();
-
-    router.push("/workout");
+    const refusal = await startToday.start({
+      timeBudget: {
+        selection: preview.selection,
+        budgetMinutes: preview.budgetMinutes,
+        proof,
+      },
+    });
+    if (refusal !== null) setError(refusal);
   }
 
   return (
@@ -316,12 +290,18 @@ export function WorkoutDurationControl({
             <FieldError message={error ?? undefined} testId="workout-duration-error" />
           </div>
 
+          {gateMessage === null ? null : (
+            <p className="nx-alt-text" data-testid="workout-duration-waiting">
+              {gateMessage}
+            </p>
+          )}
+
           <div className="nx-alt-acts">
             {preview?.selection.status === "variant" ? (
               <Button
                 variant="tinted"
                 size="sm"
-                disabled={starting}
+                disabled={starting || gateMessage !== null}
                 onClick={() => void accept()}
                 data-testid="workout-duration-accept"
               >

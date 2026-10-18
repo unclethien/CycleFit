@@ -51,3 +51,26 @@ export function workoutSyncMessage({
     ? { message: `${SYNC_STATUS_LABELS.saving} · ${changes(queued)}`, tone: "now" }
     : { message: `${SYNC_STATUS_LABELS.pending} · ${changes(queued)}`, tone: "warn" };
 }
+
+/**
+ * What finishing a workout says in the toast, in the queue's own words.
+ *
+ * The finish is written to this phone before anything else happens, so the line
+ * is always true of the phone; what varies is whether the server has it. It
+ * never claims "Saved" for a finish still on its way (PRODUCT_SPEC §14): on a
+ * connected phone the drain is already running and the line says so, and with
+ * no connection it says plainly that the workout is on this phone and will go
+ * when the phone is back online.
+ */
+export function finishedMessage(
+  state: { status: SyncStatus; reachable: boolean } | null | undefined,
+): string {
+  if (!state || state.status === "saved") return "Workout finished";
+  if (state.status === "failed") {
+    return "Workout finished · saved on this phone, sync needs a look";
+  }
+  if (!state.reachable) {
+    return "Workout finished · saved on this phone, will sync when online";
+  }
+  return "Workout finished · syncing now";
+}

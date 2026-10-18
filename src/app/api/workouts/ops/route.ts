@@ -53,7 +53,7 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   if (outcome.status === "rejected") {
     return apiError(
-      outcome.reason === "conflict" ? "conflict" : "not_found",
+      outcome.code ?? (outcome.reason === "conflict" ? "conflict" : "not_found"),
       outcome.message,
     );
   }

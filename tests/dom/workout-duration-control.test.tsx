@@ -13,6 +13,7 @@ import {
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { SessionDetailScreen } from "@/features/history/session-detail";
+import { useStartToday } from "@/features/today/use-start-today";
 import { WorkoutDurationControl } from "@/features/today/workout-duration-control";
 import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { TimeBudgetPreflightError } from "@/features/workouts/start-workout";
@@ -205,7 +206,28 @@ function goOffline(): void {
   );
 }
 
-function renderControl(today: SnapshotTodayPlanPayload = plan()) {
+/** The control as a screen mounts it: beside the Start button's own gate. */
+function Harness({
+  plan: current,
+  zone = null,
+}: {
+  plan: SnapshotTodayPlanPayload;
+  zone?: string | null;
+}) {
+  const startToday = useStartToday(current, exerciseNames(), { zone });
+  return (
+    <WorkoutDurationControl
+      plan={current}
+      exerciseNames={exerciseNames()}
+      startToday={startToday}
+    />
+  );
+}
+
+function renderControl(
+  today: SnapshotTodayPlanPayload = plan(),
+  zone: string | null = null,
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -213,13 +235,21 @@ function renderControl(today: SnapshotTodayPlanPayload = plan()) {
   const tree = (current: SnapshotTodayPlanPayload) => (
     <QueryClientProvider client={queryClient}>
       <SyncEngineProvider userId={userId}>
-        <WorkoutDurationControl plan={current} exerciseNames={exerciseNames()} />
+        <Harness plan={current} zone={zone} />
       </SyncEngineProvider>
     </QueryClientProvider>
   );
 
   const view = render(tree(today));
   return { rerender: (next: SnapshotTodayPlanPayload) => view.rerender(tree(next)) };
+}
+
+/** The server is reachable and has not answered yet, as in the first moments after a wake. */
+function serverNotAnswering(): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise<Response>(() => {})),
+  );
 }
 
 async function open(): Promise<void> {
@@ -489,6 +519,39 @@ describe("the duration chooser", () => {
         "Nothing was recorded",
       ),
     );
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("waits like Start does while the day is not yet known to be done", async () => {
+    serverNotAnswering();
+    renderControl(plan({ completedToday: undefined }));
+    await previewFor("12");
+
+    const accept = (await screen.findByTestId(
+      "workout-duration-accept",
+    )) as HTMLButtonElement;
+    expect(accept.disabled).toBe(true);
+    expect(screen.getByTestId("workout-duration-waiting").textContent).toMatch(
+      /checking today.s plan/i,
+    );
+    expect(await queued()).toHaveLength(0);
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("waits like Start does while the saved plan is for another day", async () => {
+    serverNotAnswering();
+    // Dated 2026-09-13 and judged in a zone, so it is yesterday's plan, not today's.
+    renderControl(plan({ completedToday: null }), "America/Chicago");
+    await previewFor("12");
+
+    const accept = (await screen.findByTestId(
+      "workout-duration-accept",
+    )) as HTMLButtonElement;
+    expect(accept.disabled).toBe(true);
+    expect(screen.getByTestId("workout-duration-waiting").textContent).toMatch(
+      /plan is for another day/i,
+    );
+    expect(await queued()).toHaveLength(0);
     expect(router.push).not.toHaveBeenCalled();
   });
 

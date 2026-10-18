@@ -8,6 +8,8 @@ import {
   discardOperation,
   discardQueueGroup,
   enqueueOperation,
+  isUnconfirmedRepeat,
+  keepAsSecondWorkout,
   listGroupOps,
   listQueueGroups,
   markFailed,
@@ -30,6 +32,7 @@ import {
   completeSet,
   editSet,
   overweightSet,
+  startSession,
 } from "../fixtures/offline-operations";
 
 /**
@@ -427,6 +430,101 @@ describe("manual retry", () => {
 
     expect(await db.pendingOps.get(a.seq)).toMatchObject({ status: "pending" });
     expect(await db.pendingOps.get(b.seq)).toMatchObject({ status: "failed" });
+  });
+});
+
+describe("a start refused only because its day was already finished", () => {
+  const REPEAT = "repeat_not_confirmed";
+
+  async function parkedStart(db: OfflineDb, code: string | null = REPEAT) {
+    const start = startSession();
+    const queued = await enqueueOperation(db, {
+      operation: start,
+      queueGroup: start.entityId,
+    });
+    const behind = await enqueueOperation(db, {
+      operation: completeSet({
+        setLogId: start.payload.exerciseLogs[0]!.setLogs[0]!.id,
+      }),
+      queueGroup: start.entityId,
+    });
+    await markFailed(db, queued.seq, {
+      error: "refused",
+      now: 1,
+      ...(code === null ? {} : { code }),
+    });
+    return { start, queued, behind };
+  }
+
+  it("remembers the code the server gave, and only on the row it parked", async () => {
+    const db = freshDb();
+    const { queued, behind } = await parkedStart(db);
+
+    expect(await db.pendingOps.get(queued.seq)).toMatchObject({
+      status: "failed",
+      lastErrorCode: REPEAT,
+    });
+    expect(await db.pendingOps.get(behind.seq)).toMatchObject({ status: "pending" });
+    expect(isUnconfirmedRepeat((await db.pendingOps.get(queued.seq))!)).toBe(true);
+  });
+
+  it("does not take any other refusal of a start for one", async () => {
+    const db = freshDb();
+    const { queued } = await parkedStart(db, null);
+
+    expect(isUnconfirmedRepeat((await db.pendingOps.get(queued.seq))!)).toBe(false);
+    expect(await keepAsSecondWorkout(db, queued.opId)).toBeNull();
+    expect(
+      (await db.pendingOps.get(queued.seq))!.payload as Record<string, unknown>,
+    ).not.toHaveProperty("repeat");
+  });
+
+  it("re-queues the same start flagged as a repeat under the same ids", async () => {
+    const db = freshDb();
+    const { start, queued, behind } = await parkedStart(db);
+
+    const kept = await keepAsSecondWorkout(db, queued.opId);
+
+    expect(kept).toMatchObject({
+      seq: queued.seq,
+      opId: start.operationId,
+      entityId: start.entityId,
+      queueGroup: start.entityId,
+      status: "pending",
+      lastError: null,
+      lastErrorCode: null,
+    });
+    expect(toOperation(kept!)).toEqual({
+      ...start,
+      payload: { ...start.payload, repeat: true },
+    });
+    // The sets behind it are untouched and now unblocked: same group, still in order.
+    expect(await db.pendingOps.get(behind.seq)).toEqual(behind);
+    expect((await listGroupOps(db, start.entityId)).map((op) => op.status)).toEqual([
+      "pending",
+      "pending",
+    ]);
+  });
+
+  it("will not flag a start that is no longer parked", async () => {
+    const db = freshDb();
+    const { queued } = await parkedStart(db);
+    await retryFailedOperations(db);
+
+    expect(await keepAsSecondWorkout(db, queued.opId)).toBeNull();
+    expect(await keepAsSecondWorkout(db, "gone")).toBeNull();
+  });
+
+  it("forgets the code when the row is retried as it was", async () => {
+    const db = freshDb();
+    const { queued } = await parkedStart(db);
+
+    await retryFailedOperations(db);
+
+    expect(await db.pendingOps.get(queued.seq)).toMatchObject({
+      status: "pending",
+      lastErrorCode: null,
+    });
   });
 });
 

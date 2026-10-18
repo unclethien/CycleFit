@@ -17,7 +17,9 @@ import { TodayGraph } from "@/features/today/today-graph";
 import { TodayStatusRow } from "@/features/today/today-status-row";
 import { WorkoutCard } from "@/features/today/workout-card";
 import { useActiveSession } from "@/features/workouts/use-active-session";
-import { todayLocalDate } from "@/lib/dates/local-date";
+import { useCachedSnapshot } from "@/features/workouts/use-workout-snapshot";
+import { profileToday } from "@/lib/dates/profile-today";
+import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { onboardingKeys } from "@/lib/query/keys";
 import { greetingFor, greetingParts } from "@/lib/today/greeting";
@@ -64,8 +66,28 @@ export function TodayScreen() {
     retry: false,
   });
   const needsOnboarding = onboarding.data?.onboarded === false;
-  const endedCycle = useEndedCycle(onboarding.data?.onboarded === true);
+  // The profile's zone as the saved snapshot carries it, so the screen and the
+  // server agree on which day it is; the device's own zone answers only when no
+  // snapshot has been saved yet. A disk read and not the live snapshot: this
+  // runs before a new user has a plan, and a fetch made now would be cached as
+  // "no plan" until the screen is next mounted.
+  const saved = useCachedSnapshot();
+  const zone = readProfileTimeZone(saved);
+  const endedCycle = useEndedCycle(onboarding.data?.onboarded === true, zone);
 
+  const showCards = (onboarding.data?.onboarded ?? offline) && userId !== null;
+  // The workout needs only to know whose it is. A status read that failed says
+  // nothing about the workout on this device, so only a read still in flight
+  // holds it back — long enough for a person who has not onboarded to be sent
+  // on, not long enough to hide a workout behind an error. The check-in below
+  // does need the answer, because the profile's unit comes with it.
+  const showWorkout = userId !== null && (showCards || onboarding.isError);
+
+  // Whether a workout is open, as the workout card will say it: the saved copy
+  // with this phone's queue laid over it, so a start nobody has delivered yet
+  // counts, and the gap between a delivered start and the refresh that learns of
+  // it does not read as "no workout". Asks the server only once the card does.
+  const workoutOpen = useActiveSession({ live: showWorkout }).session !== null;
   useEffect(() => {
     if (needsOnboarding) router.replace("/onboarding");
   }, [needsOnboarding, router]);
@@ -94,8 +116,6 @@ export function TodayScreen() {
 
   const greeting =
     hour === null ? null : greetingParts(greetingFor(hour), user?.displayName ?? null);
-  const showCards = (onboarding.data?.onboarded ?? offline) && userId !== null;
-
   return (
     <main className="nx-page">
       <header className="nx-todayhdr">
@@ -149,9 +169,10 @@ export function TodayScreen() {
           </section>
         ) : null}
 
+        {showWorkout ? <WorkoutSlot ended={endedCycle} /> : null}
+
         {showCards ? (
           <>
-            <WorkoutSlot ended={endedCycle} />
             {/*
               The unit comes from the profile, so the check-in waits for the
               status read rather than guessing one: offline that read has not
@@ -159,7 +180,7 @@ export function TodayScreen() {
             */}
             {onboarding.data ? (
               <CheckinSection
-                date={todayLocalDate()}
+                date={profileToday(zone)}
                 unitSystem={onboarding.data.unitSystem}
               />
             ) : null}
@@ -168,7 +189,7 @@ export function TodayScreen() {
         ) : null}
 
         {/* Outside the signed-in cards: someone in a browser tab is told how to install before they sign in. */}
-        <TodayStatusRow offline={offline} />
+        <TodayStatusRow offline={offline} workoutOpen={workoutOpen} />
       </div>
     </main>
   );

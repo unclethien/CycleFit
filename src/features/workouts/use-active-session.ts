@@ -9,7 +9,9 @@ import { workoutKeys } from "@/lib/query/keys";
 import { listAllOps } from "@/lib/offline/queue";
 import {
   resolveActiveSession,
+  resolveCompletionToday,
   unsyncedEndedSessionIds,
+  type TodayCompletion,
 } from "@/lib/workouts/active-session";
 import type { PendingOp } from "@/lib/offline/db";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
@@ -33,12 +35,26 @@ export type ActiveSessionResult = {
    * a slice that was not its own.
    */
   ops: PendingOp[];
+  /**
+   * Whether today's plan day has already been trained: a finish still on this
+   * phone or the server's `completedToday`, whichever is newer. Held across the
+   * gap between the drain and the refresh, so a workout that was just finished
+   * does not flash its Start button back for the length of one request.
+   */
+  completion: TodayCompletion | null;
   isPending: boolean;
 };
 
-export function useActiveSession(): ActiveSessionResult {
+/**
+ * `live: false` is for a screen that needs to know whether a workout is open
+ * before it has any reason to ask the server for the plan; see
+ * `useWorkoutSnapshot`. The projection is the same either way.
+ */
+export function useActiveSession(
+  options: { live?: boolean } = {},
+): ActiveSessionResult {
   const { engine, db, queueOwnerId } = useSyncEngine();
-  const { snapshot, isPending, isRefreshing } = useWorkoutSnapshot();
+  const { snapshot, isPending, isRefreshing } = useWorkoutSnapshot(options);
   const queryClient = useQueryClient();
 
   /**
@@ -124,6 +140,30 @@ export function useActiveSession(): ActiveSessionResult {
     });
   }
 
+  const completion = resolveCompletionToday(snapshot, pendingOps);
+  const planDayId = snapshot?.todayPlan?.workoutDayId ?? null;
+
+  /**
+   * The finish that just happened, remembered until the refresh that follows
+   * its drain lands. Same shape and same reason as the held session above: once
+   * the end operation has left the queue and before the snapshot has learned of
+   * it, both sources say "not done", and the Start button would come back for
+   * the length of a request.
+   */
+  const [heldCompletion, setHeldCompletion] = useState<HeldCompletion>(() => ({
+    from: [snapshot, ops.data],
+    completion,
+    planDayId,
+  }));
+
+  if (heldCompletion.from[0] !== snapshot || heldCompletion.from[1] !== ops.data) {
+    setHeldCompletion({
+      from: [snapshot, ops.data],
+      completion: completion ?? heldCompletion.completion,
+      planDayId: completion === null ? heldCompletion.planDayId : planDayId,
+    });
+  }
+
   return {
     session: sessionToShow({
       resolved,
@@ -133,9 +173,21 @@ export function useActiveSession(): ActiveSessionResult {
     }),
     snapshot,
     ops: pendingOps,
+    completion:
+      completion ??
+      (isRefreshing && planDayId !== null && heldCompletion.planDayId === planDayId
+        ? heldCompletion.completion
+        : null),
     isPending: isPending || ops.isPending,
   };
 }
+
+/** The remembered completion, beside the inputs that produced it. */
+type HeldCompletion = {
+  from: readonly [WorkoutSnapshotPayload | null, PendingOp[] | undefined];
+  completion: TodayCompletion | null;
+  planDayId: string | null;
+};
 
 /** The remembered session, beside the inputs that produced it. */
 type HeldSession = {

@@ -6,7 +6,12 @@ import {
   type StatusRowTone,
 } from "@/components/ui/status-row";
 import { useInstallGuidance } from "@/features/pwa/install-guidance";
+import {
+  applyServiceWorkerUpdate,
+  useServiceWorkerUpdateReady,
+} from "@/features/pwa/service-worker-registrar";
 import { useOfflineReadiness } from "@/features/today/offline-readiness";
+import { usePlanRefresh } from "@/features/today/use-plan-refresh";
 import { useTodayPush } from "@/features/today/push-triggers";
 import { useTodaySync } from "@/features/today/use-today-sync";
 import type { SyncStatus } from "@/lib/offline/sync-status";
@@ -27,10 +32,17 @@ export type TodayStatusInputs = {
   install: "ios" | "other" | null;
   /** This phone has a reminder on but has not agreed to show it. */
   push: { failed: boolean } | null;
+  /** The refresh after the last sync did not land: the saved plan may be behind. */
+  planStale?: boolean;
+  /**
+   * A new build is installed and it is safe to switch to it: no workout is
+   * open and nothing is waiting to sync. False while either holds it back.
+   */
+  update?: boolean;
 };
 
 export type TodayStatus = {
-  kind: "sync" | "offline" | "install" | "push";
+  kind: "sync" | "offline" | "install" | "push" | "plan" | "update";
   message: string;
   tone: StatusRowTone;
 };
@@ -73,7 +85,9 @@ export function pickTodayStatus(inputs: TodayStatusInputs): TodayStatus | null {
   return (
     readinessStatus(inputs.offline, inputs.readiness, inputs.sync) ??
     syncStatus(inputs.sync) ??
+    planStaleStatus(inputs.planStale === true) ??
     offlineLine(inputs.offline, inputs.readiness) ??
+    updateStatus(inputs.update === true) ??
     installStatus(inputs.install) ??
     pushStatus(inputs.push)
   );
@@ -144,6 +158,20 @@ function readinessStatus(
   };
 }
 
+/**
+ * The sync went through but the plan read afterwards did not, so what Today
+ * shows was last fetched before the server changed. Said plainly with the one
+ * thing that fixes it, rather than left to be noticed as a wrong workout.
+ */
+function planStaleStatus(stale: boolean): TodayStatus | null {
+  if (!stale) return null;
+  return {
+    kind: "plan",
+    message: "Couldn't refresh today's plan after syncing. It may be out of date.",
+    tone: "warn",
+  };
+}
+
 function offlineLine(
   offline: boolean,
   readiness: WorkoutReadinessStatus | null,
@@ -156,6 +184,16 @@ function offlineLine(
         ? "Offline. Today's workout is on this phone."
         : "Offline. Showing what this phone last saved.",
     tone: "warn",
+  };
+}
+
+/** A new build is ready and nothing is in the way of switching to it. */
+function updateStatus(ready: boolean): TodayStatus | null {
+  if (!ready) return null;
+  return {
+    kind: "update",
+    message: "Update ready. Reload to switch to the new version.",
+    tone: "now",
   };
 }
 
@@ -195,8 +233,17 @@ function pushStatus(push: TodayStatusInputs["push"]): TodayStatus | null {
  * without there being a word on screen to read: the line is silent when
  * everything is saved.
  */
-export function TodayStatusRow({ offline }: { offline: boolean }) {
-  const { sync, review } = useTodaySync();
+export function TodayStatusRow({
+  offline,
+  workoutOpen = false,
+}: {
+  offline: boolean;
+  /** A workout is under way, which holds a waiting update back. */
+  workoutOpen?: boolean;
+}) {
+  const { sync, planStale, review } = useTodaySync();
+  const planRefresh = usePlanRefresh();
+  const updateWaiting = useServiceWorkerUpdateReady();
   const device = useOfflineReadiness();
   const install = useInstallGuidance();
   const push = useTodayPush();
@@ -207,6 +254,15 @@ export function TodayStatusRow({ offline }: { offline: boolean }) {
     readiness: device.status,
     install: install.platform,
     push: push.prompt,
+    planStale,
+    // Offered only between workouts: with one open or changes still on this
+    // phone, swapping builds is the very thing the waiting worker is for.
+    update:
+      updateWaiting &&
+      !workoutOpen &&
+      sync !== null &&
+      sync.status === "saved" &&
+      sync.pendingCount === 0,
   });
 
   return (
@@ -225,6 +281,10 @@ export function TodayStatusRow({ offline }: { offline: boolean }) {
               device,
               dismissInstall: install.dismiss,
               enablePush: push.enable,
+              refreshPlan: () => {
+                void planRefresh.refresh();
+              },
+              refreshingPlan: planRefresh.refreshing,
             }))}
       />
     </div>
@@ -240,6 +300,8 @@ function rowFor(
     device,
     dismissInstall,
     enablePush,
+    refreshPlan,
+    refreshingPlan,
   }: {
     sync: TodayStatusInputs["sync"];
     offline: boolean;
@@ -247,6 +309,8 @@ function rowFor(
     device: ReturnType<typeof useOfflineReadiness>;
     dismissInstall: () => void;
     enablePush: () => void;
+    refreshPlan: () => void;
+    refreshingPlan: boolean;
   },
 ): StatusRowProps {
   const { message, tone } = status;
@@ -289,6 +353,30 @@ function rowFor(
           : {}),
       };
     }
+    case "update":
+      return {
+        message,
+        tone,
+        testId: "today-update-ready",
+        action: {
+          label: "Update",
+          onSelect: applyServiceWorkerUpdate,
+          testId: "today-update-apply",
+        },
+      };
+    case "plan":
+      return {
+        message,
+        tone,
+        testId: "today-plan-stale",
+        action: {
+          label: refreshingPlan ? "Refreshing…" : "Refresh",
+          onSelect: () => {
+            if (!refreshingPlan) refreshPlan();
+          },
+          testId: "today-plan-refresh",
+        },
+      };
     case "install":
       return {
         message,

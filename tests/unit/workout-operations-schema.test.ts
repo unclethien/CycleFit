@@ -32,6 +32,36 @@ const SET_LOG_ID = "01936b3c-0000-7000-8000-000000000003";
 const EXERCISE_ID = "01936b3c-0000-7000-8000-000000000004";
 const EXERCISE_LOG_ID = "01936b3c-0000-7000-8000-000000000005";
 
+describe("the zone a started workout names", () => {
+  const withZone = (timezone: unknown) => {
+    const operation = operationFor("start_session") as {
+      payload: Record<string, unknown>;
+    };
+    return { ...operation, payload: { ...operation.payload, timezone } };
+  };
+  const zoneOf = (timezone: unknown): unknown => {
+    const parsed = workoutOperationSchema.safeParse(withZone(timezone));
+    expect(parsed.success).toBe(true);
+    return parsed.success && parsed.data.kind === "start_session"
+      ? parsed.data.payload.timezone
+      : "unreachable";
+  };
+
+  it("keeps a zone this runtime can read", () => {
+    expect(zoneOf("Pacific/Auckland")).toBe("Pacific/Auckland");
+    expect(zoneOf("  America/Chicago ")).toBe("America/Chicago");
+  });
+
+  it("drops one it cannot, so the queued start is still accepted", () => {
+    expect(zoneOf("Not/A_Zone")).toBeUndefined();
+    expect(zoneOf("")).toBeUndefined();
+  });
+
+  it("still refuses something that is not text at all", () => {
+    expect(workoutOperationSchema.safeParse(withZone(42)).success).toBe(false);
+  });
+});
+
 describe("enum tuples pinned against the Postgres enums", () => {
   it("carries exactly the ten operation kinds the ledger accepts", () => {
     expect([...OPERATION_KINDS]).toEqual([...clientOperationKind.enumValues]);
@@ -79,6 +109,24 @@ describe("bounds that match the column precisions", () => {
     expect(parsed.payload).not.toHaveProperty("planRevision");
     expect(parsed.payload).not.toHaveProperty("plannedFor");
   });
+  it("accepts a start that says it repeats a finished day, and leaves it absent otherwise", () => {
+    const start = (extra: Record<string, unknown>) =>
+      workoutOperationSchema.safeParse({
+        operationId: OPERATION_ID,
+        kind: "start_session",
+        entityId: SESSION_ID,
+        payload: { startedAt: "2026-08-25T18:00:00Z", exerciseLogs: [], ...extra },
+      });
+
+    const flagged = start({ repeat: true });
+    expect(flagged.success).toBe(true);
+    expect(flagged.data?.payload).toMatchObject({ repeat: true });
+    expect(start({}).data?.payload).not.toHaveProperty("repeat");
+    // Only the flag's presence means something; "false" would be a second
+    // spelling of the absent case for the server to keep straight.
+    expect(start({ repeat: false }).success).toBe(false);
+  });
+
   it("rejects a load a numeric(6,2) column could not hold", () => {
     const result = workoutOperationSchema.safeParse({
       operationId: OPERATION_ID,

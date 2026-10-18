@@ -146,6 +146,7 @@ describe("the snapshot's shape", () => {
       // There is a plan for today, so no cycle is waiting to begin.
       upcomingCycleStartsOn: null,
       upcomingCycleHasEarlierPlan: false,
+      endedCycleEndsOn: null,
     });
   });
 
@@ -207,6 +208,7 @@ describe("the snapshot's shape", () => {
       timezone: "America/Chicago",
       upcomingCycleStartsOn: null,
       upcomingCycleHasEarlierPlan: false,
+      endedCycleEndsOn: null,
     });
   });
 

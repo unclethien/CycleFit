@@ -260,6 +260,22 @@ describe("today screen", () => {
     expect(screen.queryByTestId("checkin")).toBeNull();
   });
 
+  it("asks the server for no plan before the user has onboarded, so the one it fetches later is fresh", async () => {
+    renderScreen(false);
+
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/onboarding"));
+
+    // A plan-less answer fetched now would be what the screen is still showing
+    // when the user comes back from activating their first cycle. The device's
+    // database opens a beat after the first render, which is when an early
+    // request would go out, so give it that beat.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const fetched = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    expect(fetched.filter((url) => url.startsWith("/api/workouts/snapshot"))).toEqual(
+      [],
+    );
+  });
+
   it("keeps a user who has onboarded, and offers the check-in", async () => {
     renderScreen(true);
 
@@ -574,6 +590,19 @@ describe("today in four blocks", () => {
       "today-graph",
       "today-status",
     ]);
+  });
+
+  it("still shows the workout when the onboarding status cannot be read, and holds back the check-in", async () => {
+    renderScreen("error", null, newUser(false), [], { plan: plan() });
+
+    // The plan is on the phone and the owner is known: a status call that
+    // failed says nothing about whether there is a workout to do.
+    expect(await screen.findByTestId("today-workout")).toBeDefined();
+    expect(screen.getByTestId("start-workout")).toBeDefined();
+    // The check-in is the one thing that does wait on the answer.
+    expect(screen.queryByTestId("checkin-prompt")).toBeNull();
+    expect(screen.queryByTestId("checkin")).toBeNull();
+    expect(router.replace).not.toHaveBeenCalled();
   });
 
   it("renders at most four blocks on a rest day", async () => {

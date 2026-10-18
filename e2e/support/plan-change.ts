@@ -3,6 +3,7 @@ import { expect, type Page } from "@playwright/test";
 /** The items of a live plan's "Change plan" menu, by test id. */
 export type PlanChangeItem =
   | "plan-change-swap"
+  | "plan-change-catch-up"
   | "plan-change-rewrite"
   | "plan-change-reset"
   | "plan-end-begin"

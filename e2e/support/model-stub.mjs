@@ -60,7 +60,9 @@
  * names one, the `startsOn` day and the `startWith` session. A `week_plan`
  * that carries `names` writes the plan itself: its trainable days take those
  * names in turn, and the wish renames nothing, so the order the app ends up
- * with is the server's own doing. `propose_end`
+ * with is the server's own doing. `propose_catch_up` proposes doing the most recent
+ * skipped workout today, a date the catch-up offer lists whenever one can be
+ * brought to today. `propose_end`
  * proposes ending the plan, which the server offers whenever the plan is active
  * and no workout is running. `propose_extend` proposes adding the scenario's
  * `weeks` (one by default) to the end of the plan, a count the extend offer lists
@@ -88,6 +90,7 @@ import { createServer } from "node:http";
 
 import {
   offeredAddition,
+  offeredCatchUpDate,
   offeredRescheduleDates,
   offeredTargetOptionId,
 } from "./coach-offers.mjs";
@@ -657,6 +660,19 @@ function answerFor(prompt, schemaName) {
         ),
       };
     }
+    case "propose_catch_up":
+      // Throws when the prompt offers no catch-up or lists no skipped day. The
+      // model names the date and never the slide; the server arranges it.
+      return {
+        status: 200,
+        body: completion(
+          reply({
+            reply: scenario.reply,
+            proposal: { kind: "catch_up_day", missedDate: offeredCatchUpDate(prompt) },
+            proposalReason: "You skipped a workout and asked to do it today.",
+          }),
+        ),
+      };
     case "propose_reset":
       // The reset the server offered, carrying the user's schedule wish. The
       // scenario states the wish verbatim, as the model would copy it.

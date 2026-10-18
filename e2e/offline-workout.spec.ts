@@ -424,7 +424,11 @@ test.describe("logging a workout offline and reading it back", () => {
         ),
         reopened.goto("/today"),
       ]);
-      await reopened.getByTestId("start-workout").click();
+      // The day is finished, so Today offers a deliberate second go instead of
+      // Start; the prescription below is read from the session just finished.
+      await expect(reopened.getByTestId("today-workout-done")).toBeVisible();
+      await expect(reopened.getByTestId("start-workout")).toHaveCount(0);
+      await reopened.getByTestId("start-another").click();
       await expect(reopened).toHaveURL(/\/workout/, { timeout: 20_000 });
 
       const prescribedRow = reopened.getByTestId(/^set-row-/).first();

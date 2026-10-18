@@ -86,3 +86,34 @@ export function overweightSet(): WorkoutOperation {
     payload: { completedAt: "2026-08-25T17:05:00.000Z", loadKg: 100_000 },
   };
 }
+
+/** A planned start with one exercise and one set, as a phone queues it. */
+export function startSession(input?: {
+  operationId?: string;
+  sessionId?: string;
+  startedAt?: string;
+  repeat?: boolean;
+}): OperationOf<"start_session"> {
+  return {
+    operationId: input?.operationId ?? uuidv7(),
+    kind: "start_session",
+    entityId: input?.sessionId ?? uuidv7(),
+    payload: {
+      cycleId: uuidv7(),
+      workoutDayId: uuidv7(),
+      planRevision: 1,
+      plannedFor: "2026-08-25",
+      startedAt: input?.startedAt ?? "2026-08-25T17:00:00.000Z",
+      ...(input?.repeat ? { repeat: true as const } : {}),
+      exerciseLogs: [
+        {
+          id: uuidv7(),
+          plannedExerciseId: uuidv7(),
+          exerciseId: uuidv7(),
+          position: 0,
+          setLogs: [{ id: uuidv7(), setNumber: 1 }],
+        },
+      ],
+    },
+  };
+}

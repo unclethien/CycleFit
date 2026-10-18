@@ -462,3 +462,206 @@ describe("previewWorkoutDayReschedule", () => {
     });
   });
 });
+
+describe("a catch-up", () => {
+  // Today is offset 2 (Saturday the 17th), so offsets 0 and 1 have passed.
+  const TODAY_OFFSET = 2;
+  const names = ["Push", "Pull", "Legs", null, "Push", null, null] as const;
+  const plan = (
+    overrides: Partial<Parameters<typeof previewWorkoutDayReschedule>[0]> = {},
+  ) =>
+    input(
+      put([
+        [2, 1],
+        [3, 2],
+        [1, 3],
+      ]),
+      {
+        today: dateAt(TODAY_OFFSET),
+        days: days([...names, ...names]),
+        ...overrides,
+      },
+    );
+
+  it("refuses the same arrangement without saying it is a catch-up", () => {
+    expect(previewWorkoutDayReschedule(plan())).toEqual({
+      ok: false,
+      reason: "in_past",
+    });
+  });
+
+  it("lets the missed day arrive on today and a later day land on the missed date", () => {
+    const result = previewWorkoutDayReschedule(plan({ catchUp: { missedOffset: 1 } }));
+    if (!result.ok) throw new Error(result.reason);
+
+    expect(
+      result.preview.moves.map((move) => [move.name, move.fromOffset, move.toOffset]),
+    ).toEqual([
+      [null, 3, 1],
+      ["Pull", 1, 2],
+      ["Legs", 2, 3],
+    ]);
+    expect(result.preview.moves.some((move) => move.landsInPast)).toBe(false);
+  });
+
+  it("flags the workout that is sent back to the missed date when no rest day absorbed it", () => {
+    const noRest = [
+      "Push",
+      "Pull",
+      "Legs",
+      "Push",
+      "Pull",
+      "Legs",
+      "Push",
+      "Pull",
+      "Legs",
+      "Push",
+      "Pull",
+    ];
+    const result = previewWorkoutDayReschedule({
+      startsOn: START,
+      today: dateAt(9),
+      days: days(noRest),
+      availableWeekdays: EVERY_WEEKDAY,
+      trainedDayIds: [],
+      assignments: put([
+        [9, 7],
+        [10, 9],
+        [7, 10],
+      ]),
+      catchUp: { missedOffset: 7 },
+    });
+    if (!result.ok) throw new Error(result.reason);
+
+    expect(result.preview.moves.filter((move) => move.landsInPast)).toHaveLength(1);
+    expect(result.preview.moves.find((move) => move.landsInPast)?.toDate).toBe(
+      dateAt(7),
+    );
+  });
+
+  it("does not ask for consent to train on today, or for a workout sent into the past", () => {
+    // Only Mondays are training days; today (offset 2) is a Saturday.
+    const result = previewWorkoutDayReschedule(
+      plan({
+        availableWeekdays: [1],
+        catchUp: { missedOffset: 1 },
+      }),
+    );
+    if (!result.ok) throw new Error(result.reason);
+
+    // Legs lands on offset 3, a Sunday, so it still needs consent; the missed
+    // day on today does not.
+    expect(result.preview.unavailableDates).toEqual([dateAt(3)]);
+  });
+
+  it("still refuses any other move into or out of the past", () => {
+    // The catch-up legs plus one more past date moved onto the missed date's neighbour.
+    const extra = previewWorkoutDayReschedule(
+      plan({
+        assignments: put([
+          [2, 1],
+          [3, 2],
+          [1, 3],
+          [0, 0],
+        ]),
+        catchUp: { missedOffset: 1 },
+      }),
+    );
+    expect(extra).toEqual({ ok: false, reason: "in_past" });
+
+    const otherPast = previewWorkoutDayReschedule(
+      plan({
+        assignments: put([
+          [0, 1],
+          [1, 0],
+        ]),
+        catchUp: { missedOffset: 1 },
+      }),
+    );
+    expect(otherPast).toEqual({ ok: false, reason: "invalid_schedule" });
+
+    // A later day sent to a past date that is not the missed one.
+    const wrongDate = previewWorkoutDayReschedule(
+      plan({
+        assignments: put([
+          [2, 1],
+          [3, 2],
+          [1, 4],
+          [0, 3],
+          [4, 0],
+        ]),
+        catchUp: { missedOffset: 1 },
+      }),
+    );
+    expect(wrongDate).toEqual({ ok: false, reason: "in_past" });
+  });
+
+  it("refuses a catch-up where the missed date is claimed twice, or by a day from the past", () => {
+    // Two days both landing on the missed date.
+    expect(
+      previewWorkoutDayReschedule(
+        plan({
+          assignments: put([
+            [2, 1],
+            [1, 3],
+            [1, 4],
+            [3, 2],
+            [4, 2],
+          ]),
+          catchUp: { missedOffset: 1 },
+        }),
+      ),
+    ).toEqual({ ok: false, reason: "invalid_schedule" });
+
+    // The missed date filled by an earlier skipped day instead of a later one.
+    expect(
+      previewWorkoutDayReschedule(
+        plan({
+          assignments: put([
+            [2, 1],
+            [1, 0],
+            [0, 3],
+            [3, 2],
+          ]),
+          catchUp: { missedOffset: 1 },
+        }),
+      ),
+    ).toEqual({ ok: false, reason: "invalid_schedule" });
+  });
+
+  it("refuses a catch-up whose arrangement does not bring the missed day to today", () => {
+    expect(
+      previewWorkoutDayReschedule(
+        plan({
+          assignments: put([
+            [3, 4],
+            [4, 3],
+          ]),
+          catchUp: { missedOffset: 1 },
+        }),
+      ),
+    ).toEqual({ ok: false, reason: "invalid_schedule" });
+  });
+
+  it("refuses a missed date that is today or later", () => {
+    expect(
+      previewWorkoutDayReschedule(
+        plan({
+          assignments: put([
+            [3, 4],
+            [4, 3],
+          ]),
+          catchUp: { missedOffset: 2 },
+        }),
+      ),
+    ).toEqual({ ok: false, reason: "invalid_schedule" });
+  });
+
+  it("still refuses when a day it moves has been trained", () => {
+    expect(
+      previewWorkoutDayReschedule(
+        plan({ trainedDayIds: ["day-2"], catchUp: { missedOffset: 1 } }),
+      ),
+    ).toEqual({ ok: false, reason: "started_workout" });
+  });
+});

@@ -66,11 +66,15 @@ type LegacyCompatibleSnapshot = Omit<
     | null;
   preferences: Omit<
     WorkoutSnapshot["preferences"],
-    "timezone" | "upcomingCycleStartsOn" | "upcomingCycleHasEarlierPlan"
+    | "timezone"
+    | "upcomingCycleStartsOn"
+    | "upcomingCycleHasEarlierPlan"
+    | "endedCycleEndsOn"
   > & {
     timezone?: string | null | undefined;
     upcomingCycleStartsOn?: string | null | undefined;
     upcomingCycleHasEarlierPlan?: boolean | undefined;
+    endedCycleEndsOn?: string | null | undefined;
   };
 };
 const clientFitsServer: Extends<WorkoutSnapshotPayload, LegacyCompatibleSnapshot> =
@@ -237,6 +241,9 @@ const populated: WorkoutSnapshot = {
     // cycle's start date would be worth naming.
     upcomingCycleStartsOn: null,
     upcomingCycleHasEarlierPlan: false,
+    // Null for the same reason: there is a plan for today, so no cycle has
+    // run out.
+    endedCycleEndsOn: null,
   },
 };
 
