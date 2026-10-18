@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 
@@ -97,6 +97,20 @@ function useWorkoutUnderWay(): boolean {
   return resolveActiveSession(snapshot.data ?? null, outbox.data ?? []) !== null;
 }
 
+/**
+ * A thin mark across the top of the tab that was tapped while its screen is on
+ * the way. The screens render on the server and the route groups carry no
+ * loading file, so this is how a slow move says the tap registered. It always
+ * occupies its place and only changes opacity, so nothing shifts, and it waits a
+ * moment before showing so a quick move never flashes it.
+ */
+function TabPending() {
+  const { pending } = useLinkStatus();
+  return (
+    <span aria-hidden className="nx-tab-pending" data-pending={pending || undefined} />
+  );
+}
+
 function TabLink({ tab, pathname }: { tab: Tab; pathname: string }) {
   const current = owns(pathname, tab);
   return (
@@ -108,6 +122,7 @@ function TabLink({ tab, pathname }: { tab: Tab; pathname: string }) {
     >
       <Icon name={tab.icon} />
       <span>{tab.label}</span>
+      <TabPending />
     </Link>
   );
 }
@@ -138,6 +153,7 @@ export function BottomNav() {
             <Icon name={underWay ? "play" : "dumbbell"} />
           </span>
           <span>{underWay ? "Resume" : "Start"}</span>
+          <TabPending />
         </Link>
         {TABS_AFTER.map((tab) => (
           <TabLink key={tab.href} tab={tab} pathname={pathname} />

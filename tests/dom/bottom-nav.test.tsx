@@ -16,12 +16,14 @@ import { TestAccountProvider } from "../fixtures/account-provider";
 let pathname = "/today";
 let cookieUserId: string | null = "user-1";
 let activeSession: object | null = null;
+let linkPending = false;
 
 vi.mock("next/navigation", () => ({
   usePathname: () => pathname,
 }));
 
 vi.mock("next/link", () => ({
+  useLinkStatus: () => ({ pending: linkPending }),
   default: ({
     href,
     children,
@@ -77,6 +79,7 @@ beforeEach(() => {
   pathname = "/today";
   cookieUserId = "user-1";
   activeSession = null;
+  linkPending = false;
 });
 
 describe("bottom nav", () => {
@@ -96,6 +99,26 @@ describe("bottom nav", () => {
     expect(screen.getByTestId("nav-stats").getAttribute("href")).toBe("/stats");
     expect(screen.getByTestId("library-link").getAttribute("href")).toBe("/library");
     expect(screen.queryByTestId("history-link")).toBeNull();
+  });
+
+  it("marks a tab while its screen is on the way, without announcing anything", () => {
+    linkPending = true;
+    renderNav();
+
+    const marks = document.querySelectorAll(".nx-tab-pending");
+    expect(marks).toHaveLength(5);
+    for (const mark of marks) {
+      expect(mark.getAttribute("aria-hidden")).toBe("true");
+      expect(mark.hasAttribute("data-pending")).toBe(true);
+    }
+  });
+
+  it("keeps the mark clear when nothing is pending", () => {
+    renderNav();
+
+    for (const mark of document.querySelectorAll(".nx-tab-pending")) {
+      expect(mark.hasAttribute("data-pending")).toBe(false);
+    }
   });
 
   it("marks exactly the current tab", () => {

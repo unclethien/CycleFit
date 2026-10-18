@@ -29,6 +29,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/features/offline/sync-engine-provider", () => ({
   resetSyncEngine: vi.fn(),
+  useSyncEngine: () => ({ state: { pendingCount: 1 } }),
 }));
 
 vi.mock("next/link", () => ({
@@ -692,6 +693,21 @@ describe("preferences screen", () => {
       "CycleFit is derived from openGym.",
     );
     await user.click(screen.getByTestId("close-licence"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks before signing out and names the change still waiting on the device", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click(screen.getByTestId("sign-out"));
+    const dialog = await screen.findByRole("dialog", { name: "Sign out?" });
+    expect(dialog.textContent).toContain("One change has not synced yet");
+    // Staying is the focused answer, and nothing was sent by asking.
+    expect(document.activeElement).toBe(screen.getByTestId("sign-out-sheet-cancel"));
+    expect(sent).toEqual([]);
+
+    await user.click(screen.getByTestId("sign-out-sheet-cancel"));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

@@ -226,6 +226,7 @@ test.describe("password and passkey authentication", () => {
     // --- sign out from Settings, reached from Today ------------------------
     await page.getByTestId("settings-link").click();
     await page.getByTestId("sign-out").click();
+    await page.getByTestId("sign-out-sheet-confirm").click();
     await expect(page).toHaveURL(/\/login/, { timeout: 20_000 });
 
     // --- and straight back in as the invited account -----------------------

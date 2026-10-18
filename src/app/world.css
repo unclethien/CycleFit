@@ -552,6 +552,23 @@
     color: var(--nx-muted);
     border-radius: var(--nx-r);
     transition: color var(--nx-fast) var(--nx-ease);
+    position: relative;
+  }
+  /* Shown while the tab's screen is on the way; see TabPending. */
+  .nx-tab-pending {
+    position: absolute;
+    top: 0;
+    left: 24%;
+    right: 24%;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--nx-now);
+    opacity: 0;
+    transition: opacity var(--nx-fast) var(--nx-ease);
+  }
+  .nx-tab-pending[data-pending] {
+    opacity: 1;
+    transition-delay: 120ms;
   }
   .nx-tab .icn {
     font-size: var(--nx-icon-xl);

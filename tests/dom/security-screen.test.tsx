@@ -53,8 +53,11 @@ vi.mock("@/features/auth/use-passkey-ceremony", () => ({
   usePasskeyCeremony: () => ceremony,
 }));
 
+const sync = vi.hoisted(() => ({ pendingCount: 0 }));
+
 vi.mock("@/features/offline/sync-engine-provider", () => ({
   resetSyncEngine: vi.fn(),
+  useSyncEngine: () => ({ state: { pendingCount: sync.pendingCount } }),
 }));
 
 const deviceData = vi.hoisted(() => ({
@@ -178,6 +181,7 @@ function renderScreen(isAdmin = true, hasPassword = true) {
 
 beforeEach(() => {
   resetUi();
+  sync.pendingCount = 0;
   sent = [];
   passkeyPayload = PASSKEYS;
   deviceData.count.mockReset();
@@ -301,6 +305,53 @@ describe("security screen", () => {
     expect(screen.queryByTestId("invite-row")).toBeNull();
   });
 
+  it("revokes an invite only after the confirm sheet", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click(await screen.findByRole("button", { name: "Revoke invite" }));
+    // Asked, not sent: the link keeps working until the answer is yes.
+    const dialog = await screen.findByRole("dialog", { name: "Revoke this invite?" });
+    expect(sent).toHaveLength(0);
+    expect(document.activeElement).toBe(
+      within(dialog).getByTestId("revoke-invite-inv1-cancel"),
+    );
+
+    await user.click(within(dialog).getByTestId("revoke-invite-inv1-cancel"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sent).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Revoke invite" }));
+    await user.click(await screen.findByTestId("revoke-invite-inv1-confirm"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      method: "DELETE",
+      url: "/api/settings/invites/inv1",
+    });
+  });
+
+  it("asks before signing out and says how many changes are still on the device", async () => {
+    sync.pendingCount = 3;
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click(await screen.findByTestId("sign-out"));
+    const dialog = await screen.findByRole("dialog", { name: "Sign out?" });
+    expect(dialog.textContent).toContain("3 changes have not synced yet");
+    // Nothing has left the device until the answer is yes.
+    expect(sent.some((request) => request.url === "/api/auth/logout")).toBe(false);
+
+    await user.click(within(dialog).getByTestId("sign-out-sheet-cancel"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sent.some((request) => request.url === "/api/auth/logout")).toBe(false);
+
+    await user.click(screen.getByTestId("sign-out"));
+    await user.click(await screen.findByTestId("sign-out-sheet-confirm"));
+    await waitFor(() =>
+      expect(sent.some((request) => request.url === "/api/auth/logout")).toBe(true),
+    );
+  });
+
   it("shows the sign-in name, the password state and opens the password sheet", async () => {
     const user = userEvent.setup();
     renderScreen(false, false);
@@ -327,6 +378,7 @@ describe("security screen", () => {
     // What the session endpoint says once the logout has landed.
     answerSession({ kind: "session", user: null });
     await user.click(button);
+    await user.click(await screen.findByTestId("sign-out-sheet-confirm"));
 
     // A fresh document, not a soft navigation: nothing rendered for this
     // account survives it.

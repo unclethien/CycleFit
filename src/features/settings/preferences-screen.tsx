@@ -18,7 +18,8 @@ import {
   TextField,
 } from "@/components/nx";
 import { withCoachDefaults } from "@/lib/coach/preferences";
-import { signOut } from "@/features/auth/sign-out";
+import { confirmSignOut } from "@/features/auth/confirm-sign-out";
+import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
 import { HeightFields } from "@/features/onboarding/height-fields";
 import { TrainingScheduleFields } from "@/features/onboarding/training-schedule-fields";
@@ -136,6 +137,7 @@ export function PreferencesScreen({
   pushEnabled?: boolean;
 }) {
   const router = useRouter();
+  const { state: syncState } = useSyncEngine();
   const query = useQuery({
     queryKey: settingsKeys.preferences(),
     queryFn: () => fetchJson<PreferencesPayload>("/api/settings/preferences"),
@@ -173,7 +175,7 @@ export function PreferencesScreen({
             icon="signOut"
             title="Sign out"
             danger
-            onClick={() => void signOut(router)}
+            onClick={() => confirmSignOut(router, syncState.pendingCount)}
             testId="sign-out"
           />
         </Section>

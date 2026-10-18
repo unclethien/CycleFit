@@ -5,7 +5,7 @@ import { uuidv7 } from "uuidv7";
 
 import { Icon } from "@/components/icon";
 import { Button, FieldError, Row, Switch, TextField } from "@/components/nx";
-import type { SheetHandle } from "@/features/ui/sheet-store";
+import { toast, type SheetHandle } from "@/features/ui/sheet-store";
 import { dayDate, exerciseLine, groupTitle } from "@/lib/cycles/describe";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import { bucketForSlug } from "@/domain/planning/pattern-slugs";
@@ -153,16 +153,70 @@ export function DayCard({
    * attached to a day the user is not looking at.
    */
   function removeGroup(groupIndex: number): void {
-    const removedId = form.getValues(`days.${dayIndex}.groups.${groupIndex}.id`);
+    const removed = form.getValues(`days.${dayIndex}.groups.${groupIndex}`);
+    if (removed === undefined) return;
     const current = form.getValues(`days.${dayIndex}.exercises`) ?? [];
+    const members: string[] = [];
 
     current.forEach((exercise, index) => {
-      if (exercise.groupId === removedId) {
+      if (exercise.groupId === removed.id) {
+        members.push(exercise.id);
         form.setValue(`days.${dayIndex}.exercises.${index}.groupId`, null, write);
       }
     });
 
     groups.remove(groupIndex);
+
+    // Nothing is lost for good: Undo puts the group back where it was and gives
+    // it the exercises it had, as long as they are still on the day and still
+    // ungrouped.
+    toast("Group removed.", {
+      label: "Undo",
+      run: () => {
+        const now = form.getValues(`days.${dayIndex}.groups`) ?? [];
+        groups.insert(Math.min(groupIndex, now.length), removed, {
+          shouldFocus: false,
+        });
+        (form.getValues(`days.${dayIndex}.exercises`) ?? []).forEach(
+          (exercise, index) => {
+            if (members.includes(exercise.id) && (exercise.groupId ?? null) === null) {
+              form.setValue(
+                `days.${dayIndex}.exercises.${index}.groupId`,
+                removed.id,
+                write,
+              );
+            }
+          },
+        );
+      },
+    });
+  }
+
+  /**
+   * Takes an exercise off the day, with a way back. The restored row keeps its
+   * place, and drops a group it belonged to only if that group has gone since.
+   */
+  function removeExercise(exerciseIndex: number): void {
+    const removed = form.getValues(`days.${dayIndex}.exercises.${exerciseIndex}`);
+    if (removed === undefined) return;
+    exercises.remove(exerciseIndex);
+
+    toast("Exercise removed from this day.", {
+      label: "Undo",
+      run: () => {
+        const now = form.getValues(`days.${dayIndex}.exercises`) ?? [];
+        const groupIds = (form.getValues(`days.${dayIndex}.groups`) ?? []).map(
+          (group) => group.id,
+        );
+        exercises.insert(
+          Math.min(exerciseIndex, now.length),
+          removed.groupId != null && !groupIds.includes(removed.groupId)
+            ? { ...removed, groupId: null }
+            : removed,
+          { shouldFocus: false },
+        );
+      },
+    });
   }
 
   function openGroup(groupIndex: number): void {
@@ -204,7 +258,7 @@ export function DayCard({
         name,
         modality,
         unitSystem,
-        onRemove: () => exercises.remove(exerciseIndex),
+        onRemove: () => removeExercise(exerciseIndex),
         // Its rule, group and share selectors each open a sheet of their own
         // on top of this one, and closing this one would leave them standing.
         onOpenSheet,

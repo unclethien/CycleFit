@@ -291,6 +291,60 @@ test.describe("onboarding and planning", () => {
     }
   });
 
+  test("leaving a draft with unsaved edits asks first, whichever way out is taken", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Guarded");
+      await onboard(page);
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 30_000 });
+      await expect(page.getByTestId("cycle-form")).toBeVisible();
+      const editorUrl = page.url();
+
+      const goal = page.getByTestId("cycle-goal-input");
+      await goal.fill("Base building");
+
+      const guard = page.getByTestId("unsaved-guard");
+      const keepEditing = page.getByTestId("unsaved-guard-cancel");
+
+      // --- the tab bar ------------------------------------------------------
+      await page.getByTestId("nav-stats").click();
+      await expect(guard).toBeVisible();
+      // Keeping the edits is the focused answer, and nothing has moved.
+      await expect(keepEditing).toBeFocused();
+      await keepEditing.click();
+      await expect(guard).toHaveCount(0);
+      await expect(page).toHaveURL(editorUrl);
+      await expect(goal).toHaveValue("Base building");
+
+      // --- the header's back link -------------------------------------------
+      await page.getByRole("link", { name: "Back to plan" }).click();
+      await expect(guard).toBeVisible();
+      await keepEditing.click();
+      await expect(page).toHaveURL(editorUrl);
+
+      // --- the browser's Back button, which cannot be cancelled -------------
+      await page.goBack();
+      await expect(guard).toBeVisible();
+      await expect(page).toHaveURL(editorUrl);
+      await keepEditing.click();
+      await expect(goal).toHaveValue("Base building");
+
+      // Asked again every time, not once: the entry Back used is put back.
+      await page.goBack();
+      await expect(guard).toBeVisible();
+      await expect(page).toHaveURL(editorUrl);
+
+      // --- and discarding goes where Back was headed -------------------------
+      await page.getByTestId("unsaved-guard-confirm").click();
+      await expect(page).not.toHaveURL(editorUrl, { timeout: 20_000 });
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
   test("a discarded proposal leaves the manual builder as the way through", async ({
     page,
   }) => {

@@ -8,9 +8,12 @@ import { useEffect, useState } from "react";
 import { Button, Row, Section, TextField } from "@/components/nx";
 import { Icon } from "@/components/icon";
 import { confirmIdentity } from "@/features/auth/confirm-identity";
+import { confirmSignOut } from "@/features/auth/confirm-sign-out";
 import { signOut } from "@/features/auth/sign-out";
 import { usePasskeyCeremony } from "@/features/auth/use-passkey-ceremony";
+import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { openPasswordSheet } from "@/features/settings/password-sheet";
+import { openConfirm } from "@/features/ui/confirm-sheet";
 import { openSheet, toast } from "@/features/ui/sheet-store";
 import { activeAccount } from "@/lib/auth/active-account";
 import { accountStillCurrent, isStaleAccountError } from "@/lib/query/account-fetch";
@@ -77,6 +80,7 @@ export function SecurityScreen({
   isAdmin: boolean;
 }) {
   const router = useRouter();
+  const { state: syncState } = useSyncEngine();
   const queryClient = useQueryClient();
   const ceremony = usePasskeyCeremony();
 
@@ -326,7 +330,17 @@ export function SecurityScreen({
                     <Button
                       variant="danger"
                       size="sm"
-                      onClick={() => revokeInvite.mutate(invite.id)}
+                      onClick={() =>
+                        openConfirm({
+                          title: "Revoke this invite?",
+                          body: "The link stops working at once. Anyone who has not used it yet will not be able to register with it.",
+                          confirmLabel: "Revoke invite",
+                          cancelLabel: "Keep invite",
+                          testId: `revoke-invite-${invite.id}`,
+                          danger: true,
+                          onConfirm: () => revokeInvite.mutate(invite.id),
+                        })
+                      }
                       disabled={
                         revokeInvite.isPending && revokeInvite.variables === invite.id
                       }
@@ -390,7 +404,7 @@ export function SecurityScreen({
             icon="signOut"
             title="Sign out"
             danger
-            onClick={() => void signOut(router)}
+            onClick={() => confirmSignOut(router, syncState.pendingCount)}
             testId="sign-out"
           />
           <Row

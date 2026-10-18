@@ -1267,9 +1267,10 @@ describe("an operation the server refused", () => {
 
     await userEvent.click(await screen.findByTestId("failed-operations-review"));
     const sheet = await screen.findByTestId("failed-operations-sheet");
-    expect(sheet.textContent).toContain("complete set");
+    expect(sheet.textContent).toContain("A set you logged");
     // The engine records the status rather than the body's own message; what
-    // matters here is that the failure reached the screen at all.
+    // matters here is that the failure reached the screen at all. The status
+    // line itself is kept behind the details toggle.
     expect(sheet.textContent).toContain("400");
   });
 

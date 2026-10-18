@@ -22,6 +22,7 @@ import { AppSyncProvider } from "@/features/offline/app-sync-provider";
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
 import { PreferencesScreen } from "@/features/settings/preferences-screen";
 import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
 import { replaceDocumentLocation } from "@/lib/auth/document-navigation";
 import { EXPECTED_OWNER_HEADER } from "@/lib/auth/expected-owner";
 import { forgetOfflineDb, getOfflineDb } from "@/lib/offline/db";
@@ -410,6 +411,7 @@ function SettingsDocument({ person }: { person: Person }) {
         <StatsCard />
         <InspirationCard />
         <QuickUnitSave goal={person.goal} />
+        <Sheets />
       </AppSyncProvider>
     </Providers>
   );
@@ -625,6 +627,7 @@ describe("one browser, another account", () => {
 
     const user = userEvent.setup();
     await user.click(screen.getByTestId("sign-out"));
+    await user.click(await screen.findByTestId("sign-out-sheet-confirm"));
 
     // A fresh login document, and nothing of Ann's on the way to it.
     expect(await replacement()).toBe("/login");

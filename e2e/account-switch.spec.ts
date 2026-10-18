@@ -131,6 +131,7 @@ test("Bob signs in where Ann signed out, and sees nothing of hers", async ({
     timeout: 20_000,
   });
   await page.getByTestId("sign-out").click();
+  await page.getByTestId("sign-out-sheet-confirm").click();
 
   await expect(page).toHaveURL(/\/login/, { timeout: 20_000 });
   await expectNothingOfAnn(page);
