@@ -1,10 +1,22 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CycleEditor } from "@/features/cycles/cycle-editor";
-import { openSheet, resetUi } from "@/features/ui/sheet-store";
+import {
+  getUiState,
+  openSheet,
+  resetUi,
+  runToastAction,
+} from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { CYCLE_DAY_COUNT, cyclePlanSchema } from "@/lib/cycles/plan-input";
 import type { EditableCycle } from "@/server/repositories/cycle-editor";
@@ -143,6 +155,13 @@ async function addExercise(
   await user.click(screen.getByTestId(`add-exercise-${dayIndex}`));
   await user.type(screen.getByTestId("exercise-search-input"), exercise.name);
   await user.click(await screen.findByTestId(`pick-exercise-${exercise.id}`));
+}
+
+/** The header's way back; the test's Link renders a bare anchor. */
+function backLink(): HTMLElement {
+  const link = document.querySelector<HTMLElement>('a[href="/plan"]');
+  if (link === null) throw new Error("the editor has no way back to the plan list");
+  return link;
 }
 
 beforeEach(() => {
@@ -453,6 +472,105 @@ describe("cycle editor", () => {
       days: { exercises: { groupId: string | null }[] }[];
     };
     expect(body.days[0]?.exercises[0]?.groupId).toBeNull();
+  });
+
+  it("offers Undo for a removed exercise and puts it back where it was", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 0, SQUAT);
+    await addExercise(user, 0, ROW);
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    await user.click(screen.getByTestId("remove-exercise-0-0"));
+
+    expect(screen.queryByText(SQUAT.name)).toBeNull();
+    expect(getUiState().toastMessage).toBe("Exercise removed from this day.");
+    expect(getUiState().toastAction?.label).toBe("Undo");
+
+    act(() => runToastAction());
+
+    // Back in first place, ahead of the row that moved up behind it.
+    await waitFor(() =>
+      expect(screen.getByTestId("exercise-name-0-0").textContent).toBe(SQUAT.name),
+    );
+    expect(screen.getByTestId("exercise-name-0-1").textContent).toBe(ROW.name);
+  });
+
+  it("offers Undo for a removed group and gives it back its exercises", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("add-group-0"));
+    await user.click(screen.getByTestId("group-done-0-0"));
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    await user.click(screen.getByTestId("group-0-0"));
+    await user.click(screen.getByTestId(`pick-group-0-0-${offeredGroupId(0, 0)}`));
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    await user.click(screen.getByTestId("edit-group-0-0"));
+    await user.click(screen.getByTestId("remove-group-0-0"));
+    expect(screen.queryByTestId("edit-group-0-0")).toBeNull();
+    expect(getUiState().toastAction?.label).toBe("Undo");
+
+    act(() => runToastAction());
+    await waitFor(() => expect(screen.getByTestId("edit-group-0-0")).toBeDefined());
+
+    // The restored plan saves: the exercise points at a group that exists again.
+    await user.click(screen.getByTestId("save-cycle"));
+    await waitFor(() =>
+      expect(sent.some((request) => request.url === "/api/cycles")).toBe(true),
+    );
+    const body = sent.find((request) => request.url === "/api/cycles")?.body as {
+      days: {
+        groups: { id: string }[];
+        exercises: { groupId: string | null }[];
+      }[];
+    };
+    expect(body.days[0]?.groups).toHaveLength(1);
+    expect(body.days[0]?.exercises[0]?.groupId).toBe(body.days[0]?.groups[0]?.id);
+  });
+
+  it("asks before leaving with unsaved changes, by the back link", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 0, SQUAT);
+    await user.click(backLink());
+
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(router.push).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(
+      within(dialog).getByTestId("unsaved-guard-cancel"),
+    );
+
+    // Keeping the edits stays on the screen with them.
+    await user.click(within(dialog).getByTestId("unsaved-guard-cancel"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(router.push).not.toHaveBeenCalled();
+    expect(screen.getByTestId("exercise-name-0-0").textContent).toBe(SQUAT.name);
+
+    await user.click(backLink());
+    await user.click(await screen.findByTestId("unsaved-guard-confirm"));
+    expect(router.push).toHaveBeenCalledWith("/plan");
+  });
+
+  it("lets a clean editor's links through without asking", () => {
+    renderEditor();
+
+    // The guard acts in the capture phase at the document; this listener sits
+    // beside it, runs after it, and then stops jsdom trying to navigate.
+    let heldByGuard: boolean | null = null;
+    const observe = (event: MouseEvent) => {
+      heldByGuard = event.defaultPrevented;
+      event.preventDefault();
+    };
+    document.addEventListener("click", observe, true);
+    fireEvent.click(backLink());
+    document.removeEventListener("click", observe, true);
+
+    expect(heldByGuard).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("PUTs when editing an existing draft", async () => {

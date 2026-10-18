@@ -43,10 +43,45 @@ import { isRecoverablePlannedStart, WorkoutRecovery } from "./workout-recovery";
  * queue the engine has re-read, never from a list captured before the tap.
  */
 
-function describe(op: PendingOp): string {
-  // Said as what it means for the person, not as the server's refusal.
+/** What each queued change is, in the words a person would use for it. */
+const OPERATION_LABELS: Record<PendingOp["kind"], string> = {
+  start_session: "Starting a workout",
+  complete_set: "A set you logged",
+  edit_set: "A change to a logged set",
+  add_set: "A set you added",
+  remove_set: "A set you removed",
+  substitute_exercise: "An exercise you swapped",
+  finish_session: "Finishing a workout",
+  abandon_session: "Ending a workout early",
+  checkin: "A check-in",
+  flag_pain: "A pain flag",
+};
+
+const REFUSED = "The server did not accept this change.";
+
+function operationLabel(op: PendingOp): string {
+  if (op.kind === "edit_set" && isRatingOnly(op.payload)) return "How a set felt";
+  return OPERATION_LABELS[op.kind];
+}
+
+/**
+ * Why the change is parked, said as what it means for the person.
+ *
+ * The server's own sentence is kept when it has one, since the refusals are
+ * written to be read; a bare status line ("Request failed (400)") is not, and
+ * reads as the plain refusal it is. The raw text stays in the sheet's details.
+ */
+function operationMessage(op: PendingOp): string {
   if (isStartBlockedByOpenSession(op)) return "Another workout is already open";
-  return `${op.kind.replace(/_/g, " ")}${op.lastError ? ` — ${op.lastError}` : ""}`;
+  if (isUnconfirmedRepeat(op)) return "This day was already finished";
+  const error = op.lastError?.trim() ?? "";
+  if (error === "" || /^Request failed \(\d+\)$/.test(error)) return REFUSED;
+  return error;
+}
+
+function describe(op: PendingOp): string {
+  if (isStartBlockedByOpenSession(op)) return operationMessage(op);
+  return `${operationLabel(op)} — ${operationMessage(op)}`;
 }
 
 /**
@@ -343,10 +378,8 @@ function FailedOperationsSheet({
         {failed.map((op) => (
           <li key={op.opId} className="nx-failed">
             <p className="text-[length:var(--nx-fs-secondary)] leading-snug">
-              <b className="font-semibold">{op.kind.replace(/_/g, " ")}</b>
-              {op.lastError ? (
-                <span className="text-nx-muted"> — {op.lastError}</span>
-              ) : null}
+              <b className="font-semibold">{operationLabel(op)}</b>
+              <span className="text-nx-muted"> — {operationMessage(op)}</span>
             </p>
 
             {/*
@@ -358,6 +391,13 @@ function FailedOperationsSheet({
               <summary className="nx-failed-summary">
                 Show what would be discarded
               </summary>
+              <p
+                className="py-1.5 text-[length:var(--nx-fs-caption)] break-words text-nx-muted"
+                data-testid={`failed-reason-${op.opId}`}
+              >
+                {op.kind.replace(/_/g, " ")}
+                {op.lastError ? ` — ${op.lastError}` : ""}
+              </p>
               <pre
                 className="nx-failed-payload"
                 data-testid={`failed-payload-${op.opId}`}

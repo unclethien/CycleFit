@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button, TextField } from "@/components/nx";
 import { useAccount, useAccountCoordinator } from "@/features/auth/account-provider";
 import { PasswordField } from "@/features/auth/password-field";
 import { usePasskeyCeremony } from "@/features/auth/use-passkey-ceremony";
+import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 import { fetchJson } from "@/lib/query/fetch-json";
 import type { SyncEngine } from "@/lib/offline/sync-engine";
 
@@ -51,10 +53,84 @@ const MISMATCH: Record<Method, string> = {
     "That account is different. Nothing was synced. Sign in with the account that created these changes.",
 };
 
+/**
+ * On the logger the form would sit above the sets being logged and push them
+ * down the screen, so there it is a one-line banner that opens the same form in
+ * a sheet. Everywhere else the full form is on the page, as it always was.
+ */
+const COMPACT_PATH = "/workout";
+
 export function ReauthenticationPrompt(props: ReauthenticationPromptProps) {
   if (!props.required) return null;
 
-  return <RequiredReauthenticationPrompt {...props} />;
+  return <PromptForRoute {...props} />;
+}
+
+function PromptForRoute(props: ReauthenticationPromptProps) {
+  const pathname = usePathname();
+  const compact =
+    pathname === COMPACT_PATH || (pathname?.startsWith(`${COMPACT_PATH}/`) ?? false);
+  return compact ? (
+    <CompactReauthenticationBanner {...props} />
+  ) : (
+    <RequiredReauthenticationPrompt {...props} />
+  );
+}
+
+function CompactReauthenticationBanner(props: ReauthenticationPromptProps) {
+  const sheet = useRef<SheetHandle | null>(null);
+  const { pendingCount } = props;
+  // A sign-in that is closed over half-way would authenticate and then never
+  // resume the queue, so the sheet stays until it has answered.
+  const lock = useCallback((busy: boolean) => sheet.current?.lock(busy), []);
+
+  // The sheet keeps the body it was opened with, so a count that moves while it
+  // is open is handed over again. A closed sheet ignores this.
+  useEffect(() => {
+    sheet.current?.update(() => (
+      <RequiredReauthenticationPrompt {...props} inSheet onBusyChange={lock} />
+    ));
+    // `props` is rebuilt every render; what it carries that can change while the
+    // sheet is open is the count and the engine.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.pendingCount, props.engine, props.queueOwnerId]);
+
+  // The banner goes when the queue is released or the person leaves the logger,
+  // and the sheet it opened goes with it.
+  useEffect(
+    () => () => {
+      sheet.current?.close();
+      sheet.current = null;
+    },
+    [],
+  );
+
+  return (
+    <div className="mx-auto max-w-[560px] px-4 pt-2">
+      <section
+        aria-label="Sign in to sync"
+        className="nx-box flex items-center justify-between gap-3 p-3"
+        data-testid="reauthentication-banner"
+      >
+        <p className="text-[length:var(--nx-fs-secondary)] leading-snug">
+          {pendingCount} {pendingCount === 1 ? "change is" : "changes are"} safe on this
+          device. Sign in to sync.
+        </p>
+        <Button
+          size="sm"
+          icon="key"
+          onClick={() => {
+            sheet.current = openSheet(() => (
+              <RequiredReauthenticationPrompt {...props} inSheet onBusyChange={lock} />
+            ));
+          }}
+          data-testid="reauthentication-open"
+        >
+          Sign in
+        </Button>
+      </section>
+    </div>
+  );
 }
 
 function RequiredReauthenticationPrompt({
@@ -63,7 +139,14 @@ function RequiredReauthenticationPrompt({
   pendingCount,
   onIdentityMismatch,
   onIdentityConfirmed,
-}: ReauthenticationPromptProps) {
+  inSheet = false,
+  onBusyChange,
+}: ReauthenticationPromptProps & {
+  /** Drawn inside a sheet, which is the frame, so no box of its own. */
+  inSheet?: boolean;
+  /** Told whether a sign-in is under way, so a sheet can refuse to close mid-way. */
+  onBusyChange?: (busy: boolean) => void;
+}) {
   const ceremony = usePasskeyCeremony();
   const coordinator = useAccountCoordinator();
   const account = useAccount();
@@ -207,6 +290,10 @@ function RequiredReauthenticationPrompt({
 
   const busy = signingIn || ceremony.pending || checking;
 
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+
   function onPasswordSubmit(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     if (busy) return;
@@ -216,10 +303,10 @@ function RequiredReauthenticationPrompt({
   return (
     <section
       aria-labelledby="sync-reauthentication-title"
-      className="nx-box"
+      className={inSheet ? "grid gap-3" : "nx-box"}
       data-testid="reauthentication-prompt"
     >
-      <div className="nx-box-head">
+      <div className={inSheet ? undefined : "nx-box-head"}>
         <h2
           id="sync-reauthentication-title"
           className="text-[length:var(--nx-fs-box-head)] font-semibold"
@@ -233,7 +320,7 @@ function RequiredReauthenticationPrompt({
         </p>
       </div>
 
-      <div className="grid gap-3 p-3">
+      <div className={inSheet ? "grid gap-3" : "grid gap-3 p-3"}>
         <form
           onSubmit={onPasswordSubmit}
           className="grid gap-3"

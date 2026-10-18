@@ -198,9 +198,21 @@ export function ReviewScreen({
       ) : null}
 
       {review.isError ? (
-        <p className="nx-review-note" data-testid="review-load-error">
-          Could not load this review. It needs a connection.
-        </p>
+        <div
+          className="nx-review-note grid justify-items-start gap-2"
+          data-testid="review-load-error"
+        >
+          <p role="alert">Could not load this review. It needs a connection.</p>
+          <Button
+            size="sm"
+            icon="reset"
+            disabled={review.isFetching}
+            onClick={() => void review.refetch()}
+            data-testid="review-load-retry"
+          >
+            Retry
+          </Button>
+        </div>
       ) : null}
 
       {eligibility?.status === "open" ? (

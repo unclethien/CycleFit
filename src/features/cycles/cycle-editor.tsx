@@ -36,6 +36,7 @@ import type { PlanDraftDigest } from "@/server/repositories/plan-drafts";
 import { DayCard } from "./day-card";
 import { GeneratedDraftBanner } from "./generated-draft-banner";
 import { PlanDiffPanel } from "./plan-diff-panel";
+import { useUnsavedGuard } from "./use-unsaved-guard";
 
 /**
  * The manual cycle builder (PRODUCT_SPEC §13).
@@ -513,6 +514,7 @@ export function CycleEditor({
 
   /** Whether the screen is showing something the server has not been told about. */
   const unsaved = form.formState.isDirty;
+  useUnsavedGuard(unsaved);
 
   /**
    * A start that stopped because the plan moved while it was being saved.

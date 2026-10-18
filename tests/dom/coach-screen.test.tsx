@@ -132,7 +132,11 @@ function json(body: unknown, status = 200): Response {
 }
 
 function stubNetwork(
-  handler: (url: string, method: string) => Response | Promise<Response>,
+  handler: (
+    url: string,
+    method: string,
+    init?: RequestInit,
+  ) => Response | Promise<Response>,
 ) {
   vi.stubGlobal(
     "fetch",
@@ -146,7 +150,7 @@ function stubNetwork(
             ? (JSON.parse(init.body) as Record<string, unknown>)
             : null,
       });
-      return Promise.resolve(handler(url, method));
+      return Promise.resolve(handler(url, method, init));
     }),
   );
 }
@@ -401,7 +405,7 @@ describe("CoachScreen", () => {
     });
   });
 
-  it("mentions stopping only once there is a reply to stop", async () => {
+  it("offers Stop from the moment a message is sent, before the server names a reply", async () => {
     stubNetwork((url, method) => {
       if (url === "/api/coach/threads" && method === "GET")
         return json({ threads: [thread()] });
@@ -419,10 +423,150 @@ describe("CoachScreen", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("coach-status").textContent).toBe(
-        "Kai is working on an answer.",
+        "Kai is working on an answer. You can stop waiting at any time.",
       ),
     );
-    expect(screen.queryByTestId("coach-stop")).toBeNull();
+    expect(screen.getByTestId("coach-stop")).toBeTruthy();
+  });
+
+  it("stops a request that has no server row yet, keeps the message, and cancels the row once it appears", async () => {
+    let claimed = false;
+    let cancelledRow = false;
+    let sendSignal: AbortSignal | undefined;
+    // The row the server claims belongs to the request the screen minted.
+    let sentRequest = REQUEST;
+    stubNetwork((url, method, init) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: [thread()] });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({
+          thread: thread(),
+          // The server claims the turn a moment after the request was given up on.
+          messages: claimed
+            ? [
+                { ...question("Long one?"), requestId: sentRequest },
+                { ...reply("", "pending"), requestId: sentRequest },
+              ]
+            : [],
+        });
+      if (url === `/api/coach/threads/${THREAD}/messages/${REPLY}/cancel`) {
+        cancelledRow = true;
+        return json({ message: reply("", "cancelled") });
+      }
+      if (url === `/api/coach/threads/${THREAD}/messages` && method === "POST") {
+        sendSignal = init?.signal ?? undefined;
+        sentRequest = (JSON.parse(String(init?.body)) as { requestId: string })
+          .requestId;
+        return new Promise<Response>((_resolve, reject) => {
+          const abort = () => {
+            claimed = true;
+            reject(new DOMException("aborted", "AbortError"));
+          };
+          // A real fetch refuses at once when the signal is already aborted.
+          if (init?.signal?.aborted) abort();
+          else init?.signal?.addEventListener("abort", abort);
+        });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const user = renderScreen();
+
+    await user.type(input(), "Long one?");
+    await user.click(send());
+    await user.click(await screen.findByTestId("coach-stop"));
+
+    expect(sendSignal?.aborted).toBe(true);
+    await waitFor(() => expect(cancelledRow).toBe(true));
+    const failure = await screen.findByTestId("coach-failure");
+    expect(failure.textContent).toContain("You stopped this reply");
+    // Nothing the person typed is thrown away, and a stopped reply is not retried for them.
+    expect(input().value).toBe("Long one?");
+    expect(screen.queryByTestId("coach-retry")).toBeNull();
+    await waitFor(() => expect(input().disabled).toBe(false));
+  });
+
+  it("asks nothing of the coach when Stop lands while the thread is still being made", async () => {
+    let created!: (response: Response) => void;
+    stubNetwork((url, method) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: [] });
+      if (url === "/api/coach/threads" && method === "POST")
+        return new Promise<Response>((resolve) => {
+          created = resolve;
+        });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({ thread: thread(), messages: [] });
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const user = renderScreen();
+
+    await user.type(input(), "Long one?");
+    await user.click(send());
+    await user.click(await screen.findByTestId("coach-stop"));
+    created(json({ thread: thread() }, 201));
+
+    expect((await screen.findByTestId("coach-failure")).textContent).toContain(
+      "You stopped this reply",
+    );
+    expect(calls.some((call) => call.url.endsWith("/messages"))).toBe(false);
+    expect(input().value).toBe("Long one?");
+  });
+
+  it("says the conversation list failed to load, offers Retry, and starts no second thread meanwhile", async () => {
+    let listFails = true;
+    stubNetwork((url, method) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return listFails
+          ? json({ error: { code: "internal", message: "down" } }, 500)
+          : json({ threads: [thread()] });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({ thread: thread(), messages: [question("What now?")] });
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const user = renderScreen();
+
+    const failure = await screen.findByTestId("coach-load-failure");
+    expect(failure.getAttribute("role")).toBe("alert");
+    expect(failure.textContent).toContain("could not be loaded");
+    expect(screen.queryByTestId("coach-empty")).toBeNull();
+
+    // With the list unread there is no way to know a conversation exists, so a
+    // send must not create one beside it.
+    await user.type(input(), "Hello");
+    expect((send() as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      calls.some((call) => call.url === "/api/coach/threads" && call.method === "POST"),
+    ).toBe(false);
+
+    listFails = false;
+    await user.click(screen.getByTestId("coach-load-retry"));
+    expect((await screen.findAllByTestId("coach-question")).length).toBe(1);
+    expect(screen.queryByTestId("coach-load-failure")).toBeNull();
+    await waitFor(() => expect((send() as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it("says the conversation could not be read, and retries the read", async () => {
+    let readFails = true;
+    stubNetwork((url, method) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: [thread()] });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return readFails
+          ? json({ error: { code: "internal", message: "down" } }, 500)
+          : json({ thread: thread(), messages: [question("What now?")] });
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const user = renderScreen();
+
+    expect((await screen.findByTestId("coach-load-failure")).textContent).toContain(
+      "could not be read",
+    );
+    expect(screen.queryByTestId("coach-empty")).toBeNull();
+
+    readFails = false;
+    await user.click(screen.getByTestId("coach-load-retry"));
+    expect((await screen.findAllByTestId("coach-question")).length).toBe(1);
+    expect(screen.queryByTestId("coach-load-failure")).toBeNull();
   });
 
   it("does not offer a retry for a deployment with no coach behind it", async () => {

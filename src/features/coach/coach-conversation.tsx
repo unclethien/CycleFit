@@ -62,6 +62,12 @@ import { coachKeys } from "@/lib/query/keys";
 const QUESTION_MARGIN = 12;
 /** How near the foot of the transcript still counts as following it. */
 const FOLLOW_DISTANCE = 48;
+/**
+ * Waits between looks for the row a stopped request may have left on the
+ * server: the request was already on its way, so the turn can be claimed a
+ * moment after the person gave up on it.
+ */
+const CLAIM_POLL_MS = [0, 250, 500, 1000, 2000] as const;
 
 const STARTERS = [
   "What should I focus on in today’s workout?",
@@ -131,6 +137,9 @@ export function CoachConversation({
   const [proposal, setProposal] = useState<CoachProposal | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  // Aborts the request in flight, so Stop works before the server has named a row.
+  const sendAbort = useRef<AbortController | null>(null);
+  const [stopping, setStopping] = useState(false);
 
   const threads = useQuery({
     queryKey: coachKeys.lists(userId),
@@ -139,6 +148,14 @@ export function CoachConversation({
     retry: false,
   });
   const threadId = selected ?? threads.data?.[0]?.id ?? null;
+  // With no thread list there is no way to know whether a conversation exists,
+  // and a send would start a second one beside it. So a send waits for the list,
+  // and a failed list is shown with its own Retry rather than skipped.
+  const listPending = aiEnabled && selected === null && threads.isPending;
+  // A background refresh that fails keeps the list already on screen, which is
+  // still the truth about what exists.
+  const listFailed =
+    aiEnabled && selected === null && threads.isError && threads.data === undefined;
 
   const conversation = useQuery({
     queryKey: coachKeys.thread(userId, threadId ?? "none"),
@@ -174,17 +191,26 @@ export function CoachConversation({
   const availability = planControlAvailability(state);
   const offline = availability === "offline" || availability === "reauth";
   const busy = sending !== null;
-  const canSend = aiEnabled && !offline && !busy && draft.trim().length > 0;
+  const canSend =
+    aiEnabled &&
+    !offline &&
+    !busy &&
+    !listPending &&
+    !listFailed &&
+    draft.trim().length > 0;
 
   async function send(text: string): Promise<void> {
     const trimmed = text.trim();
-    if (trimmed.length === 0 || busy) return;
+    if (trimmed.length === 0 || busy || listPending || listFailed) return;
     setFailure(null);
     setProposal(null);
     follow.current = true;
     const requestId = newOperationId();
+    const controller = new AbortController();
+    sendAbort.current = controller;
     setSending({ requestId, text: trimmed });
     let id = threadId;
+    let posted = false;
     try {
       if (id === null) {
         const thread = await createCoachThread(cycleId ?? undefined);
@@ -192,7 +218,14 @@ export function CoachConversation({
         setSelected(thread.id);
         void queryClient.invalidateQueries({ queryKey: coachKeys.lists(userId) });
       }
-      const reply = sendCoachMessage(id, { requestId, text: trimmed });
+      // Stopped while the thread was being made: the thread stays, nothing is asked.
+      controller.signal.throwIfAborted();
+      posted = true;
+      const reply = sendCoachMessage(
+        id,
+        { requestId, text: trimmed },
+        controller.signal,
+      );
       // The turn is claimed in the database before the model is called, so a
       // read now shows the question and names the row Stop would cancel.
       void queryClient.invalidateQueries({ queryKey: coachKeys.thread(userId, id) });
@@ -203,6 +236,23 @@ export function CoachConversation({
         queryKey: coachKeys.thread(userId, id),
       });
     } catch (caught) {
+      if (controller.signal.aborted) {
+        // The person gave up before a reply: say so, keep what they typed, and
+        // cancel whatever turn the server went on to claim.
+        setFailure({
+          message: "You stopped this reply. Your message is still here.",
+          reason: "cancelled",
+          messageId: null,
+          retryable: false,
+          text: trimmed,
+        });
+        if (id !== null && posted) await cancelClaimedTurn(id, requestId);
+        if (id !== null)
+          void queryClient.invalidateQueries({
+            queryKey: coachKeys.thread(userId, id),
+          });
+        return;
+      }
       const refusal = caught instanceof CoachError ? caught : null;
       const named = refusal?.reason ? NAMED_FAILURES[refusal.reason] : undefined;
       setFailure({
@@ -220,7 +270,32 @@ export function CoachConversation({
           queryKey: coachKeys.thread(userId, id),
         });
     } finally {
+      if (sendAbort.current === controller) sendAbort.current = null;
+      setStopping(false);
       setSending(null);
+    }
+  }
+
+  /**
+   * Cancels the reply row a stopped request left behind, once it exists. A row
+   * that never appears means the request never reached the server, and one that
+   * already settled has nothing left to cancel.
+   */
+  async function cancelClaimedTurn(thread: string, requestId: string): Promise<void> {
+    for (const wait of CLAIM_POLL_MS) {
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      try {
+        const read = await readCoachThread(thread);
+        const row = read.messages.find(
+          (m) => m.role === "assistant" && m.requestId === requestId,
+        );
+        if (row === undefined) continue;
+        if (row.status === "pending") await cancelCoachReply(thread, row.id);
+        return;
+      } catch {
+        // The thread read says what happened; nothing here is worth a second error.
+        return;
+      }
     }
   }
 
@@ -247,7 +322,14 @@ export function CoachConversation({
   }
 
   async function stop(): Promise<void> {
-    if (pending === null || threadId === null) return;
+    if (pending === null || threadId === null) {
+      // No row to cancel yet: give up on the request itself.
+      if (sendAbort.current !== null) {
+        setStopping(true);
+        sendAbort.current.abort();
+      }
+      return;
+    }
     try {
       await cancelCoachReply(threadId, pending.id);
     } catch {
@@ -288,7 +370,19 @@ export function CoachConversation({
     composer.current?.focus();
   }
 
-  const status = statusLine({ coachName, sending, pending, offline, aiEnabled });
+  const status = statusLine({
+    coachName,
+    sending,
+    pending,
+    offline,
+    aiEnabled,
+    stopping,
+  });
+  const readFailed =
+    aiEnabled &&
+    threadId !== null &&
+    conversation.isError &&
+    conversation.data === undefined;
   const reportedId =
     failure !== null && (failure.reason === "failed" || failure.reason === "timeout")
       ? failure.messageId
@@ -385,14 +479,50 @@ export function CoachConversation({
             aria-label={`Conversation with ${coachName}`}
             data-testid="coach-messages"
           >
-            {conversation.isPending && threadId !== null ? (
+            {(conversation.isPending && threadId !== null) || listPending ? (
               <p className="nx-thread-event">
                 <i />
                 Loading your conversation…
               </p>
             ) : null}
 
-            {messages.length === 0 && localQuestion === null ? (
+            {listFailed || readFailed ? (
+              <div
+                className="nx-box nx-coach-failure"
+                data-state="error"
+                role="alert"
+                data-testid="coach-load-failure"
+              >
+                <div className="nx-merge-status" data-state="error">
+                  <span className="nx-merge-icon" aria-hidden="true">
+                    <Icon name="xmark" />
+                  </span>
+                  <p className="nx-merge-title">
+                    {listFailed
+                      ? "Your conversation could not be loaded."
+                      : "This conversation could not be read."}
+                  </p>
+                </div>
+                <div className="nx-coach-acts">
+                  <Button
+                    size="sm"
+                    icon="reset"
+                    onClick={() =>
+                      void (listFailed ? threads.refetch() : conversation.refetch())
+                    }
+                    data-testid="coach-load-retry"
+                  >
+                    Retry
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            {messages.length === 0 &&
+            localQuestion === null &&
+            !listPending &&
+            !listFailed &&
+            !readFailed ? (
               <p className="nx-thread-event" data-testid="coach-empty">
                 <i />
                 Nothing asked yet. Only you can see this conversation.
@@ -417,7 +547,7 @@ export function CoachConversation({
               <div className="nx-thread-event" data-tone="now">
                 <i />
                 <span aria-busy="true">{coachName} is thinking…</span>
-                {pending !== null ? (
+                {stopping ? null : (
                   <Button
                     size="xs"
                     onClick={() => void stop()}
@@ -425,7 +555,7 @@ export function CoachConversation({
                   >
                     Stop
                   </Button>
-                ) : null}
+                )}
               </div>
             ) : null}
 
@@ -630,8 +760,10 @@ function statusLine({
   pending,
   offline,
   aiEnabled,
+  stopping,
 }: {
   coachName: string;
+  stopping: boolean;
   sending: { text: string } | null;
   pending: CoachMessage | null;
   offline: boolean;
@@ -639,9 +771,8 @@ function statusLine({
 }): string {
   if (!aiEnabled) return "The coach is off on this deployment.";
   if (offline) return "Offline — the coach cannot be reached.";
-  // Stop exists only once the server has named the reply it would cancel.
-  if (pending !== null)
+  if (stopping) return `Stopping ${coachName}’s reply…`;
+  if (pending !== null || sending !== null)
     return `${coachName} is working on an answer. You can stop waiting at any time.`;
-  if (sending !== null) return `${coachName} is working on an answer.`;
   return "";
 }

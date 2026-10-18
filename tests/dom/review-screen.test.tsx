@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ReviewScreen } from "@/features/reviews/review-screen";
@@ -273,6 +273,41 @@ afterEach(() => {
 });
 
 describe("review screen", () => {
+  it("says the review could not be loaded and reloads it on Retry", async () => {
+    let failing = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          failing
+            ? new Response(
+                JSON.stringify({ error: { code: "internal", message: "down" } }),
+                { status: 503, headers: { "content-type": "application/json" } },
+              )
+            : json({ eligibility: { status: "archived" }, review: null }),
+        ),
+      ),
+    );
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ReviewScreen cycleId={CYCLE_ID} unitSystem="metric" />
+      </QueryClientProvider>,
+    );
+
+    const failure = await screen.findByTestId("review-load-error");
+    expect(within(failure).getByRole("alert").textContent).toContain(
+      "Could not load this review",
+    );
+
+    failing = false;
+    fireEvent.click(screen.getByTestId("review-load-retry"));
+
+    expect(await screen.findByTestId("review-archived")).toBeDefined();
+    expect(screen.queryByTestId("review-load-error")).toBeNull();
+  });
+
   it("says when the window closes and offers nothing to compute", async () => {
     renderScreen({
       eligibility: { status: "open", endsOn: "2026-09-20", today: "2026-09-08" },
