@@ -17,7 +17,7 @@ import {
  */
 
 type FakeContext = {
-  state: "running" | "suspended";
+  state: "running" | "suspended" | "interrupted";
   currentTime: number;
   destination: object;
   resume: ReturnType<typeof vi.fn>;
@@ -147,6 +147,34 @@ describe("playing the cue", () => {
     expect(notes).toBe(0);
   });
 
+  it("resumes a context WebKit parked as interrupted, and plays once it runs", async () => {
+    installAudio("interrupted");
+    unlockRestCue();
+    // A lock or an app switch parks it again between the tap and the cue.
+    contexts[0]!.state = "interrupted";
+    contexts[0]!.resume.mockClear();
+
+    playRestCue();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(contexts[0]?.resume).toHaveBeenCalledTimes(1);
+    expect(notes).toBe(2);
+  });
+
+  it("plays nothing, and does not throw, when the browser refuses to resume", async () => {
+    installAudio();
+    unlockRestCue();
+    contexts[0]!.state = "interrupted";
+    contexts[0]!.resume.mockImplementation(() => Promise.reject(new Error("refused")));
+
+    expect(() => playRestCue()).not.toThrow();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(notes).toBe(0);
+  });
+
   it("never throws, whatever the browser does", () => {
     installAudio();
     unlockRestCue();
@@ -179,6 +207,17 @@ describe("unlocking", () => {
 
     expect(contexts).toHaveLength(1);
     expect(contexts[0]?.resume).toHaveBeenCalled();
+  });
+
+  it("resumes an interrupted context when the page comes back to the front", () => {
+    installAudio();
+    unlockRestCue();
+    contexts[0]!.state = "interrupted";
+    contexts[0]!.resume.mockClear();
+
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    expect(contexts[0]?.resume).toHaveBeenCalledTimes(1);
   });
 
   it("makes nothing while the cue is off", () => {

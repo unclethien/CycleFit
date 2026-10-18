@@ -166,6 +166,19 @@ export function toast(message: string, action?: ToastAction): void {
   );
 }
 
+/**
+ * Takes down a toast that offers to take a change back, and leaves any other
+ * line alone. For a screen that is closing the door on the change: an Undo
+ * left up after a workout finished would queue a set behind its finish, which
+ * the server refuses.
+ */
+export function dismissActionToast(): void {
+  if (state.toastAction === null) return;
+  if (toastTimer !== null) clearTimeout(toastTimer);
+  toastTimer = null;
+  setState({ toastMessage: "", toastAction: null });
+}
+
 /** Runs the toast's action once and takes the toast down with it. */
 export function runToastAction(): void {
   const action = state.toastAction;

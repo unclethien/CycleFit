@@ -115,12 +115,18 @@ const conflict = (message: string): ApplyFailure => ({
 });
 
 /**
- * How far past the server's clock a start may claim to have begun. A phone's
- * clock can run a little ahead, and a workout started offline days ago is far
- * in the past and always valid; only a start dated in the future is refused,
- * because the start time decides where the workout ranks in history.
+ * A moment the server can stand behind: never later than now.
+ *
+ * A phone's clock can run ahead, by minutes or by a wrong time zone, and a
+ * workout started offline days ago is far in the past and always true. Only a
+ * time in the future is pulled back, because start and tick times decide where
+ * a workout and its sets rank in history. Refusing instead would park the
+ * whole queue behind the start, and the stamp is frozen in the queued payload,
+ * so nothing on the phone could repair it.
  */
-const MAX_START_CLOCK_SKEW_MS = 15 * 60 * 1000;
+export function notAfter(requested: Date, now: Date = new Date()): Date {
+  return requested.getTime() > now.getTime() ? now : requested;
+}
 
 /** The partial unique index that holds a person to one open workout. */
 const ONE_ACTIVE_SESSION_INDEX = "workout_sessions_one_active_per_user_idx";
@@ -454,11 +460,6 @@ async function validateStartSession(
   historical?: CycleRevisionSnapshot,
 ): Promise<ApplyFailure | null> {
   const { payload } = operation;
-  if (new Date(payload.startedAt).getTime() > Date.now() + MAX_START_CLOCK_SKEW_MS) {
-    return conflict(
-      "This workout's start time is in the future. Check this device's clock and date.",
-    );
-  }
   if (
     historical &&
     (historical.cycle.status !== "active" ||
@@ -1212,7 +1213,7 @@ async function materializeSession(
       originalPlannedFor: originalDay?.plannedFor ?? payload.plannedFor ?? null,
       startContext: payload.startContext,
       status: "active",
-      startedAt: new Date(payload.startedAt),
+      startedAt: notAfter(new Date(payload.startedAt)),
       timezone,
       energy: payload.energy,
       soreness: payload.soreness,
@@ -1299,7 +1300,8 @@ async function materializeSession(
         isWarmup: set.isWarmup ?? false,
         side: set.side ?? "both",
         completed: set.completed ?? false,
-        completedAt: set.completedAt === undefined ? null : new Date(set.completedAt),
+        completedAt:
+          set.completedAt === undefined ? null : notAfter(new Date(set.completedAt)),
         ...measurementValues(set),
       });
     }
@@ -1347,7 +1349,7 @@ export async function completeSet(
     .update(setLogs)
     .set({
       completed: true,
-      completedAt: new Date(operation.payload.completedAt),
+      completedAt: notAfter(new Date(operation.payload.completedAt)),
       ...(operation.payload.isWarmup === undefined
         ? {}
         : { isWarmup: operation.payload.isWarmup }),
@@ -1411,7 +1413,7 @@ export async function editSet(
       ...(payload.completed === false ? { completed: false, completedAt: null } : {}),
       ...(payload.completedAt === undefined
         ? {}
-        : { completedAt: new Date(payload.completedAt) }),
+        : { completedAt: notAfter(new Date(payload.completedAt)) }),
       ...opposingEffortValue(payload),
       ...measurementValues(payload),
     })
@@ -1501,7 +1503,9 @@ export async function addSet(
       side,
       completed: payload.completed ?? false,
       completedAt:
-        payload.completedAt === undefined ? null : new Date(payload.completedAt),
+        payload.completedAt === undefined
+          ? null
+          : notAfter(new Date(payload.completedAt)),
       ...measurementValues(payload),
     });
   } catch (error) {

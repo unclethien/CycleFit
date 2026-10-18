@@ -6,8 +6,10 @@ import {
   type AccountSnapshot,
 } from "@/lib/auth/active-account";
 import {
+  CANCEL_REST_NOTIFICATION_MESSAGE,
   PUSH_TOPICS,
   REST_NOTIFICATION_MESSAGE,
+  type CancelRestNotificationMessage,
   type NotificationPreferences,
   type PushSubscriptionInput,
   type PushTopic,
@@ -301,6 +303,23 @@ export function scheduleRestNotification(at: number, title: string): void {
     type: REST_NOTIFICATION_MESSAGE,
     at,
     title,
+  };
+  worker.postMessage(message);
+}
+
+/**
+ * Withdraws the announcement `scheduleRestNotification` asked for. Said whenever
+ * no rest is due, since a worker holds its timer across page loads: a set
+ * unticked after a reload must still silence the one scheduled before it.
+ */
+export function cancelRestNotification(): void {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+
+  const worker = navigator.serviceWorker.controller;
+  if (worker === null) return;
+
+  const message: CancelRestNotificationMessage = {
+    type: CANCEL_REST_NOTIFICATION_MESSAGE,
   };
   worker.postMessage(message);
 }

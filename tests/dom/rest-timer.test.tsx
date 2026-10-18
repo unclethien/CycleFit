@@ -14,6 +14,11 @@ import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
+import {
+  cancelRestNotification,
+  scheduleRestNotification,
+  topicRemembered,
+} from "@/lib/push/client";
 import { playRestCue } from "@/lib/workouts/rest-cue";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 import { TestAccountProvider } from "../fixtures/account-provider";
@@ -38,6 +43,14 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/workouts/rest-cue", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   playRestCue: vi.fn(),
+}));
+
+// What the worker is asked is the thing under test; the postMessage is not.
+vi.mock("@/lib/push/client", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  scheduleRestNotification: vi.fn(),
+  cancelRestNotification: vi.fn(),
+  topicRemembered: vi.fn(),
 }));
 
 vi.mock("next/link", () => ({
@@ -766,6 +779,48 @@ describe("the cue when a rest ends", () => {
     await screen.findByTestId("rest-timer");
     await waitFor(() => expect(screen.getByText("Rest over")).toBeTruthy());
     expect(playRestCue).not.toHaveBeenCalled();
+  });
+});
+
+describe("the rest notification", () => {
+  beforeEach(() => {
+    vi.mocked(topicRemembered).mockReturnValue(true);
+    vi.mocked(scheduleRestNotification).mockClear();
+    vi.mocked(cancelRestNotification).mockClear();
+  });
+
+  it("is scheduled when a set is ticked and withdrawn when that set is unticked", async () => {
+    await cache(snapshot({ restSeconds: 120 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+    await waitFor(() => expect(scheduleRestNotification).toHaveBeenCalledTimes(1));
+    vi.mocked(cancelRestNotification).mockClear();
+
+    // Past the moment a second tap is read as the first one bouncing.
+    const ticked = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(ticked + 2000);
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+
+    await waitFor(() => expect(screen.queryByTestId("rest-timer")).toBeNull());
+    expect(cancelRestNotification).toHaveBeenCalled();
+    expect(scheduleRestNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it("is withdrawn when the rest is skipped", async () => {
+    await cache(snapshot({ restSeconds: 120 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+    await waitFor(() => expect(scheduleRestNotification).toHaveBeenCalledTimes(1));
+    vi.mocked(cancelRestNotification).mockClear();
+
+    await openRestActions();
+    await userEvent.click(screen.getByTestId("rest-skip"));
+
+    await waitFor(() => expect(cancelRestNotification).toHaveBeenCalled());
   });
 });
 

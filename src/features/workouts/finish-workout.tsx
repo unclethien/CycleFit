@@ -8,7 +8,7 @@ import { useController, useForm } from "react-hook-form";
 import { Icon } from "@/components/icon";
 import { Button, FieldError, TextField } from "@/components/nx";
 import { FivePointScaleField, SCALE_COPY } from "@/features/forms/five-point-scale";
-import { toast } from "@/features/ui/sheet-store";
+import { dismissActionToast, toast } from "@/features/ui/sheet-store";
 import { abandonWorkout, finishWorkout } from "@/features/workouts/session-operations";
 import {
   deferredSlotIdsOf,
@@ -96,6 +96,10 @@ async function endWorkout(input: {
 
   // The order chosen for this workout goes with it.
   clearWalkChoice(input.sessionId);
+
+  // An Undo or a Tick again still on screen would queue a set behind the end of
+  // its workout, which the server refuses once the session is closed.
+  dismissActionToast();
 
   const state = await input.engine?.refreshState();
   void input.engine?.triggerDrain();

@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import type { PlanDraftPayload } from "@/domain/planning/contract";
@@ -683,25 +683,30 @@ describe("a new plan from the template", () => {
   }
 
   async function rowsOf(cycleId: string) {
-    return db
-      .select({
-        id: plannedExercises.id,
-        workoutDayId: workoutDays.id,
-        dayOffset: workoutDays.dayOffset,
-        dayName: workoutDays.name,
-        exerciseId: plannedExercises.exerciseId,
-        modality: exercises.modality,
-        strategy: plannedExercises.progressionStrategy,
-        plannedSets: plannedExercises.plannedSets,
-        sets: plannedExercises.sets,
-        repMax: plannedExercises.repMax,
-        targetLoadKg: plannedExercises.targetLoadKg,
-        targetLoadSource: plannedExercises.targetLoadSource,
-      })
-      .from(plannedExercises)
-      .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
-      .innerJoin(exercises, eq(exercises.id, plannedExercises.exerciseId))
-      .where(eq(workoutDays.cycleId, cycleId));
+    return (
+      db
+        .select({
+          id: plannedExercises.id,
+          workoutDayId: workoutDays.id,
+          dayOffset: workoutDays.dayOffset,
+          dayName: workoutDays.name,
+          exerciseId: plannedExercises.exerciseId,
+          modality: exercises.modality,
+          strategy: plannedExercises.progressionStrategy,
+          plannedSets: plannedExercises.plannedSets,
+          sets: plannedExercises.sets,
+          repMax: plannedExercises.repMax,
+          targetLoadKg: plannedExercises.targetLoadKg,
+          targetLoadSource: plannedExercises.targetLoadSource,
+        })
+        .from(plannedExercises)
+        .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
+        .innerJoin(exercises, eq(exercises.id, plannedExercises.exerciseId))
+        .where(eq(workoutDays.cycleId, cycleId))
+        // Heap order shifts after a regeneration; the lift chosen and the row read
+        // back must not depend on it.
+        .orderBy(asc(workoutDays.dayOffset), asc(plannedExercises.position))
+    );
   }
 
   async function generate(options: { regenerate?: boolean } = {}): Promise<string> {
@@ -789,10 +794,14 @@ describe("a new plan from the template", () => {
       }),
     );
 
-    const editable = await findEditableCycle(userId, second);
-    const note = editable?.days
-      .flatMap((day) => day.exercises)
-      .find((exercise) => exercise.exerciseId === lift.exerciseId)?.loadSourceNote;
+    // Looked up on the day the seed was read for: the same lift can sit on a
+    // second day, whose row is seeded by its own history or not at all.
+    const noteOn = async (dayOffset: number) =>
+      (await findEditableCycle(userId, second))?.days
+        .filter((day) => day.dayOffset === dayOffset)
+        .flatMap((day) => day.exercises)
+        .find((exercise) => exercise.exerciseId === lift.exerciseId)?.loadSourceNote;
+    const note = await noteOn(row!.dayOffset);
     expect(note?.text).toBe(`From your last 3 ${lift.dayName} days`);
 
     // Once the row no longer says it was seeded, the review stops saying so.
@@ -800,12 +809,7 @@ describe("a new plan from the template", () => {
       .update(plannedExercises)
       .set({ targetLoadSource: null })
       .where(eq(plannedExercises.exerciseId, lift.exerciseId));
-    const unmarked = await findEditableCycle(userId, second);
-    expect(
-      unmarked?.days
-        .flatMap((day) => day.exercises)
-        .find((exercise) => exercise.exerciseId === lift.exerciseId)?.loadSourceNote,
-    ).toBeNull();
+    expect(await noteOn(row!.dayOffset)).toBeNull();
 
     // Approval re-asks the gates of the seeded rows and still passes.
     expect(await activateCycle(userId, second)).toMatchObject({ ok: true });

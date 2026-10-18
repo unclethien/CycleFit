@@ -1,13 +1,13 @@
 import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppSyncProvider } from "@/features/offline/app-sync-provider";
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
-import { resetUi } from "@/features/ui/sheet-store";
+import { resetUi, toast } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { Toast } from "@/features/ui/toast";
 import * as sessionOperations from "@/features/workouts/session-operations";
@@ -397,6 +397,42 @@ describe("what Finish says on the way out", () => {
       "Workout finished · saved on this phone, will sync when online",
     );
     vi.restoreAllMocks();
+  });
+});
+
+describe("an Undo still on screen when the workout ends", () => {
+  it("is taken down by a finish, so it cannot queue a set behind it", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await cache(snapshot({ completedSets: 3 }));
+    renderLogger();
+
+    await screen.findByTestId("finish-workout");
+    const undo = vi.fn();
+    act(() => toast("Set removed.", { label: "Undo", run: undo }));
+    expect(screen.getByTestId("toast-action")).toBeDefined();
+
+    await userEvent.click(screen.getByTestId("finish-workout"));
+    await userEvent.click(await screen.findByTestId("finish-session"));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/today"));
+    expect(screen.queryByTestId("toast-action")).toBeNull();
+    expect(undo).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it("is taken down by an abandon", async () => {
+    await cache(snapshot({ completedSets: 2 }));
+    renderLogger();
+
+    await screen.findByTestId("abandon-workout");
+    act(() => toast("Set removed.", { label: "Undo", run: vi.fn() }));
+    expect(screen.getByTestId("toast-action")).toBeDefined();
+
+    await userEvent.click(screen.getByTestId("abandon-workout"));
+    await userEvent.click(screen.getByTestId("abandon-session"));
+
+    await waitFor(async () => expect(await endOperations()).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId("toast-action")).toBeNull());
   });
 });
 
