@@ -23,23 +23,24 @@ export async function fetchJson<T>(input: string, init?: RequestInit): Promise<T
 
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
+    let code: string | undefined;
     try {
       const body: unknown = await response.json();
-      if (
-        typeof body === "object" &&
-        body !== null &&
-        "error" in body &&
-        typeof body.error === "object" &&
-        body.error !== null &&
-        "message" in body.error &&
-        typeof body.error.message === "string"
-      ) {
-        message = body.error.message;
+      if (typeof body === "object" && body !== null && "error" in body) {
+        const error = body.error;
+        if (typeof error === "object" && error !== null) {
+          if ("message" in error && typeof error.message === "string") {
+            message = error.message;
+          }
+          if ("code" in error && typeof error.code === "string") {
+            code = error.code;
+          }
+        }
       }
     } catch {
       // Non-JSON error body (a proxy's HTML 502, say) — the status is enough.
     }
-    throw new HttpError(response.status, message);
+    throw new HttpError(response.status, message, code);
   }
 
   return (await response.json()) as T;

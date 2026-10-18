@@ -8,8 +8,13 @@ import {
   bestLoadKg,
   completedSetCount,
   elapsedSeconds,
+  endAtLastSetOffer,
+  formatElapsed,
+  isForgotten,
+  lastSetCompletedAt,
   personalRecords,
   recordThresholdKg,
+  startedLabel,
   volumeKg,
 } from "@/lib/workouts/workout-summary";
 
@@ -252,5 +257,98 @@ describe("personalRecords", () => {
         previousLoadKg: 100,
       },
     ]);
+  });
+});
+
+describe("formatElapsed", () => {
+  it("reads minutes and seconds for an ordinary workout", () => {
+    expect(formatElapsed(0)).toBe("0:00");
+    expect(formatElapsed(65)).toBe("1:05");
+    expect(formatElapsed(98 * 60 + 59)).toBe("98:59");
+  });
+
+  it("switches to hours and minutes from 99 minutes", () => {
+    expect(formatElapsed(99 * 60)).toBe("1 h 39 m");
+    expect(formatElapsed(14 * 3600 + 2 * 60 + 10)).toBe("14 h 2 m");
+  });
+
+  it("never goes negative", () => {
+    expect(formatElapsed(-30)).toBe("0:00");
+  });
+});
+
+describe("a forgotten workout", () => {
+  const startedAt = "2026-08-29T15:00:00.000Z";
+  const at = (hours: number) => Date.parse(startedAt) + hours * 3_600_000;
+
+  it("is one open for twelve hours or more", () => {
+    expect(isForgotten(startedAt, at(11.9))).toBe(false);
+    expect(isForgotten(startedAt, at(12))).toBe(true);
+  });
+
+  it("finds the last completed set, ignoring unticked ones and clocks that moved back", () => {
+    const s = session(
+      [
+        {
+          sets: [
+            set({ completedAt: "2026-08-29T15:10:00.000Z" }),
+            set({ completedAt: "2026-08-29T15:40:00.000Z" }),
+            set({ completed: false, completedAt: "2026-08-29T16:30:00.000Z" }),
+            set({ completedAt: "2026-08-29T14:00:00.000Z" }),
+          ],
+        },
+      ],
+      startedAt,
+    );
+
+    expect(lastSetCompletedAt(s)).toBe("2026-08-29T15:40:00.000Z");
+  });
+
+  it("has no last set when nothing was ticked", () => {
+    expect(
+      lastSetCompletedAt(session([{ sets: [set({ completed: false })] }])),
+    ).toBeNull();
+  });
+
+  it("offers ending at the last set only after more than three idle hours", () => {
+    const s = session(
+      [{ sets: [set({ completedAt: "2026-08-29T15:40:00.000Z" })] }],
+      startedAt,
+    );
+    const lastSet = Date.parse("2026-08-29T15:40:00.000Z");
+
+    expect(endAtLastSetOffer(s, lastSet + 3 * 3_600_000)).toBeNull();
+    expect(endAtLastSetOffer(s, lastSet + 3 * 3_600_000 + 1000)).toEqual({
+      at: "2026-08-29T15:40:00.000Z",
+    });
+  });
+
+  it("offers nothing when no set was ever logged, however long it sat", () => {
+    const s = session([{ sets: [set({ completed: false })] }], startedAt);
+    expect(endAtLastSetOffer(s, at(30))).toBeNull();
+  });
+});
+
+describe("startedLabel", () => {
+  const zone = "America/Chicago";
+  // 23:10 Chicago on the 28th.
+  const startedAt = "2026-08-29T04:10:00.000Z";
+
+  it("names no day when the workout began today in the profile's zone", () => {
+    const label = startedLabel(startedAt, new Date("2026-08-29T04:50:00.000Z"), zone);
+    expect(label).toMatch(/^Started \d/);
+    expect(label).not.toMatch(/yesterday/);
+  });
+
+  it("says yesterday by the profile's clock, not the phone's", () => {
+    // 00:50 Chicago on the 29th: a different date, an hour and forty minutes on.
+    const label = startedLabel(startedAt, new Date("2026-08-29T05:50:00.000Z"), zone);
+    expect(label).toMatch(/^Started yesterday /);
+  });
+
+  it("names the date for anything older", () => {
+    const label = startedLabel(startedAt, new Date("2026-09-02T17:00:00.000Z"), zone);
+    expect(label).toMatch(/^Started .*\b(Aug|28)\b/);
+    expect(label).not.toMatch(/yesterday/);
   });
 });

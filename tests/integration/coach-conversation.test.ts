@@ -1560,6 +1560,182 @@ describe("proposals", () => {
     });
   });
 
+  describe("catching up a skipped day", () => {
+    const dateAt = (offset: number) => addDays(START, offset);
+    const CATCH_UP_BUILD = ["swap_days", "reschedule_days", "catch_up_day"];
+
+    async function dayRows() {
+      return db
+        .select({ id: workoutDays.id, dayOffset: workoutDays.dayOffset })
+        .from(workoutDays)
+        .where(eq(workoutDays.cycleId, cycleId))
+        .orderBy(workoutDays.dayOffset);
+    }
+    async function requests() {
+      return db
+        .select()
+        .from(planChangeRequests)
+        .where(eq(planChangeRequests.userId, ownerId));
+    }
+    function offerSeen(capture: { seen: () => CoachReplyInput }) {
+      return capture.seen().offers.find((entry) => entry.kind === "catch_up_day");
+    }
+
+    it("lists yesterday's workout to a build that can show a catch-up", async () => {
+      const capture = captureInput();
+      const threadId = await openThread();
+      await send(threadId, "I skipped yesterday", uuidv7(), CATCH_UP_BUILD);
+
+      const offer = offerSeen(capture);
+      if (offer?.kind !== "catch_up_day") throw new Error("no catch-up offer");
+      expect(offer.available).toBe(true);
+      expect(offer.missed).toEqual([{ date: dateAt(0), name: "Day 0" }]);
+    });
+
+    it("is never offered to a build that did not say it can show one", async () => {
+      const capture = captureInput();
+      const threadId = await openThread();
+      await send(threadId, "I skipped yesterday", uuidv7(), CURRENT_BUILD);
+
+      expect(offerSeen(capture)).toBeUndefined();
+      const prompt = buildCoachMessages(capture.seen())
+        .map((message) => message.content)
+        .join("\n");
+      expect(prompt).not.toContain("catch_up_day");
+    });
+
+    it("offers nothing when nothing was skipped, even with a workout open", async () => {
+      const rows = await dayRows();
+      await seedSessionWithSets({
+        userId: ownerId,
+        cycleId,
+        workoutDayId: rows[0]!.id,
+        exerciseId,
+        status: "completed",
+        completedSets: 2,
+      });
+      const capture = captureInput();
+      const first = await openThread();
+      await send(first, "What is my plan?", uuidv7(), CATCH_UP_BUILD);
+      expect(offerSeen(capture)).toBeUndefined();
+
+      await db
+        .update(workoutSessions)
+        .set({ status: "active", completedAt: null })
+        .where(eq(workoutSessions.userId, ownerId));
+      const second = await openThread();
+      await send(second, "What is my plan?", uuidv7(), CATCH_UP_BUILD);
+      expect(offerSeen(capture)).toBeUndefined();
+    });
+
+    it("gives the reason when a skipped day is held back by a workout left open", async () => {
+      const rows = await dayRows();
+      // A workout left open on another day, and yesterday's was never done.
+      await seedSessionWithSets({
+        userId: ownerId,
+        cycleId,
+        workoutDayId: rows[3]!.id,
+        exerciseId,
+        status: "active",
+        completedSets: 0,
+      });
+      const capture = captureInput();
+      const threadId = await openThread();
+      await send(threadId, "What is my plan?", uuidv7(), CATCH_UP_BUILD);
+      const offer = offerSeen(capture);
+      if (offer?.kind !== "catch_up_day") throw new Error("no catch-up offer");
+      expect(offer).toMatchObject({ available: false, missed: [] });
+      expect(offer.reason).toMatch(/workout in progress/i);
+    });
+
+    it("records the server's own slide for the named day, and applies it on approval", async () => {
+      answerWithProposal(
+        { kind: "catch_up_day", missedDate: dateAt(0) },
+        "Doing yesterday's workout today.",
+      );
+      const before = await dayRows();
+      const threadId = await openThread();
+      const { response, json } = await send(
+        threadId,
+        "I skipped yesterday, can I do it today?",
+        uuidv7(),
+        CATCH_UP_BUILD,
+      );
+
+      expect(response.status).toBe(200);
+      const proposal = json["proposal"] as Record<string, unknown>;
+      expect(proposal).toMatchObject({ kind: "reschedule", cycleId });
+      const preview = proposal["preview"] as {
+        catchUp: { missedDate: string };
+        moves: { workoutDayId: string; toDate: string }[];
+      };
+      expect(preview.catchUp.missedDate).toBe(dateAt(0));
+      expect(preview.moves.map((move) => [move.workoutDayId, move.toDate])).toEqual([
+        [before[2]!.id, dateAt(0)],
+        [before[0]!.id, dateAt(1)],
+        [before[1]!.id, dateAt(2)],
+      ]);
+
+      const [recorded] = await db
+        .select()
+        .from(planChangeRequests)
+        .where(eq(planChangeRequests.id, proposal["proposalId"] as string));
+      expect(recorded).toMatchObject({ kind: "reschedule", status: "pending" });
+      expect(recorded!.payload).toMatchObject({
+        kind: "reschedule",
+        catchUpFrom: dateAt(0),
+        assignments: [
+          { date: dateAt(1), from: dateAt(0) },
+          { date: dateAt(2), from: dateAt(1) },
+          { date: dateAt(0), from: dateAt(2) },
+        ],
+      });
+      // Intent only: nothing has moved until the user approves.
+      expect(await dayRows()).toEqual(before);
+
+      const applied = await applyPlanChange(
+        ownerId,
+        cycleId,
+        {
+          requestId: recorded!.requestId,
+          expectedRevision: recorded!.baseRevision,
+          contextHash: recorded!.contextHash,
+          acknowledgeAvailabilityException: true,
+        },
+        NOW,
+      );
+      expect(applied.ok).toBe(true);
+      const after = await dayRows();
+      expect(after[1]!.id).toBe(before[0]!.id);
+      expect(after[2]!.id).toBe(before[1]!.id);
+      expect(after[0]!.id).toBe(before[2]!.id);
+    });
+
+    it("fails the turn for a date the offer never listed", async () => {
+      // Day 3 has not passed: it is a real workout day, but not one this turn offered.
+      answerWithProposal({ kind: "catch_up_day", missedDate: dateAt(3) });
+      const threadId = await openThread();
+      const { response } = await send(
+        threadId,
+        "Catch up day 3",
+        uuidv7(),
+        CATCH_UP_BUILD,
+      );
+
+      expect(response.status).toBe(503);
+      expect(await requests()).toHaveLength(0);
+    });
+
+    it("fails the turn when a build that never offered it receives one anyway", async () => {
+      answerWithProposal({ kind: "catch_up_day", missedDate: dateAt(0) });
+      const threadId = await openThread();
+      const { response } = await send(threadId, "Catch up", uuidv7(), CURRENT_BUILD);
+
+      expect(response.status).toBe(503);
+      expect(await requests()).toHaveLength(0);
+    });
+  });
+
   /**
    * Recorded kinds that a newer build can display and an older one cannot.
    *

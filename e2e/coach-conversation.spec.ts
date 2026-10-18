@@ -767,6 +767,122 @@ test.describe("asking the coach in a browser", () => {
     }
   });
 
+  test("brings a skipped workout to today on approval, with the slide the app worked out", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Catching up");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      // Moved a day back: yesterday's workout is skipped and today is the rest day.
+      await withPool((pool) =>
+        pool.query(
+          "update training_cycles set starts_on = starts_on - 1, ends_on = ends_on - 1 where id = $1",
+          [cycleId],
+        ),
+      );
+      const activated = (await planState(cycleId)).revision;
+      const order = () =>
+        withPool(async (pool) =>
+          (
+            await pool.query<{ is_rest: boolean }>(
+              "select is_rest from workout_days where cycle_id = $1 and day_offset < 3 order by day_offset",
+              [cycleId],
+            )
+          ).rows.map((row) => row.is_rest),
+        );
+      expect(await order()).toEqual([false, true, false]);
+      await useScenario({
+        kind: "propose_catch_up",
+        reply: "Yesterday's workout can be today's. Here is what moves.",
+      });
+
+      await askFromPlan(page, "I skipped yesterday, can I do it today?");
+
+      const proposal = page.getByTestId("coach-proposal");
+      await expect(proposal).toBeVisible({ timeout: 60_000 });
+      // The model was told it may name a skipped day, from the server's own list.
+      expect(await lastPrompt()).toContain("propose kind catch_up_day");
+
+      // Recorded as intent: the review lists the moves and nothing has moved.
+      await expect(page.getByTestId("coach-proposal-reschedule")).toContainText("→");
+      // A rest day was left to take the skipped date, so nothing is lost and the
+      // review carries no warning.
+      await expect(page.getByTestId("catch-up-dropped")).toHaveCount(0);
+      // The recorded request names the skipped date: this is the catch-up, not a
+      // hand-written rearrangement.
+      const named = await withPool(async (pool) =>
+        (
+          await pool.query<{ from: string | null }>(
+            "select payload->>'catchUpFrom' as \"from\" from plan_change_requests where cycle_id = $1",
+            [cycleId],
+          )
+        ).rows.map((row) => row.from),
+      );
+      expect(named).toHaveLength(1);
+      expect(named[0]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      const reviewed = await planState(cycleId);
+      expect(reviewed.revision).toBe(activated);
+      expect(reviewed.requests).toEqual([{ status: "pending", kind: "reschedule" }]);
+      expect(await order()).toEqual([false, true, false]);
+
+      await page.getByTestId("coach-proposal-approve").click();
+      await expect(page.getByText("Schedule updated.")).toBeVisible({
+        timeout: 30_000,
+      });
+
+      // The rest day took the skipped date and the workout is on today.
+      expect(await order()).toEqual([true, false, false]);
+      const applied = await planState(cycleId);
+      expect(applied.revision).toBe(activated + 1);
+      expect(applied.requests).toEqual([{ status: "applied", kind: "reschedule" }]);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("says so in the review when no rest day is left to take the skipped date", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Nothing left");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      // Yesterday's workout is skipped, and every day after it is a workout too.
+      await withPool(async (pool) => {
+        await pool.query(
+          "update training_cycles set starts_on = starts_on - 1, ends_on = ends_on - 1 where id = $1",
+          [cycleId],
+        );
+        await pool.query(
+          "update workout_days set is_rest = false where cycle_id = $1",
+          [cycleId],
+        );
+      });
+      const activated = (await planState(cycleId)).revision;
+      await useScenario({
+        kind: "propose_catch_up",
+        reply: "Yesterday's workout can be today's, at a cost.",
+      });
+
+      await askFromPlan(page, "I skipped yesterday, can I do it today?");
+
+      await expect(page.getByTestId("coach-proposal")).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId("coach-proposal-reschedule")).toContainText("→");
+      // The one thing a catch-up can cost is said in the review, before approval.
+      await expect(page.getByTestId("catch-up-dropped")).toContainText(
+        "will not happen this cycle",
+      );
+      const reviewed = await planState(cycleId);
+      expect(reviewed.revision).toBe(activated);
+      expect(reviewed.requests).toEqual([{ status: "pending", kind: "reschedule" }]);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
   test("a reset carries the schedule wish to the planner, and the review says what was asked", async ({
     page,
   }) => {

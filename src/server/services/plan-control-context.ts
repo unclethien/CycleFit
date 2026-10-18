@@ -9,14 +9,13 @@ import {
   userEquipment,
   userProfiles,
   workoutDays,
-  workoutSessions,
 } from "@/server/db/schema";
 import { readPercentOfMax } from "@/domain/progression/from-cyclefit";
 import { cyclePlanSchema } from "@/lib/cycles/plan-input";
 import { hashPayload } from "@/server/workouts/payload-hash";
 import { localDate, resolveTimeZone } from "@/server/time/zone";
 import { countsAsTrained } from "@/domain/workouts/trained-session";
-import { completedSetCount } from "@/server/repositories/trained-sessions";
+import { findCycleSessionStates } from "@/server/repositories/trained-sessions";
 
 /**
  * The state a plan control is computed against, and its fingerprint.
@@ -116,18 +115,7 @@ export async function loadPlanControlContext(
     .from(workoutDays)
     .where(eq(workoutDays.cycleId, cycleId))
     .orderBy(asc(workoutDays.dayOffset));
-  const sessions = await tx
-    .select({
-      id: workoutSessions.id,
-      workoutDayId: workoutSessions.workoutDayId,
-      status: workoutSessions.status,
-      completedSets: completedSetCount(),
-    })
-    .from(workoutSessions)
-    .where(
-      and(eq(workoutSessions.cycleId, cycleId), eq(workoutSessions.userId, userId)),
-    )
-    .orderBy(asc(workoutSessions.id));
+  const sessions = await findCycleSessionStates(tx, userId, cycleId);
 
   const dayIds = days.map((day) => day.id);
   const planned = dayIds.length

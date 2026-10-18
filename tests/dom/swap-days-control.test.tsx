@@ -492,6 +492,58 @@ describe("SwapDaysControl", () => {
     expect(screen.getByTestId(`pick-swap-first-${dateAt(3)}`)).toBeTruthy();
   });
 
+  it("reads a past workout nobody trained as missed and still movable, not as passed", async () => {
+    const user = userEvent.setup();
+    // Offsets 0 and 1 are workouts that went by; 2 is a rest day that went by.
+    renderControl(days([]).map((day, offset) => ({ ...day, inPast: offset < 3 })));
+
+    await user.click(screen.getByTestId("swap-first"));
+
+    const missed = screen.getByTestId(`pick-swap-first-${dateAt(1)}`);
+    expect(missed.textContent).toContain("Missed · can still move");
+    expect(missed.textContent).not.toContain("Already passed");
+    expect(screen.getByTestId(`pick-swap-first-${dateAt(2)}`).textContent).toContain(
+      "Already passed",
+    );
+    // A day still ahead says nothing of the kind.
+    expect(screen.getByTestId(`pick-swap-first-${dateAt(3)}`).textContent).not.toMatch(
+      /Missed|Already passed/,
+    );
+  });
+
+  it("says why Confirm is dimmed until the unusual-day box is ticked", async () => {
+    const user = userEvent.setup();
+    stubNetwork({
+      "/preview": () => json({ preview: preview({ unavailableDates: [dateAt(8)] }) }),
+    });
+    renderControl();
+
+    await pick(user, "first", 1);
+    await pick(user, "second", 8);
+    await user.click(screen.getByTestId("swap-days-preview"));
+
+    const hint = await screen.findByTestId("swap-days-confirm-hint");
+    expect(hint.textContent).toContain("Tick the box");
+    expect(
+      (screen.getByTestId("swap-days-confirm") as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    await user.click(screen.getByRole("checkbox", { name: /usually do not/ }));
+    expect(screen.queryByTestId("swap-days-confirm-hint")).toBeNull();
+  });
+
+  it("gives no reason beside Confirm when nothing needs ticking", async () => {
+    const user = userEvent.setup();
+    renderControl();
+
+    await pick(user, "first", 1);
+    await pick(user, "second", 8);
+    await user.click(screen.getByTestId("swap-days-preview"));
+
+    await screen.findByTestId("swap-days-confirm");
+    expect(screen.queryByTestId("swap-days-confirm-hint")).toBeNull();
+  });
+
   it("does not offer the same date on both sides", async () => {
     const user = userEvent.setup();
     renderControl();

@@ -10,16 +10,18 @@ import {
   type SheetRender,
 } from "@/features/ui/sheet-store";
 
+import { CatchUpControl } from "./catch-up-sheet";
 import { PlanExitControls } from "./plan-exit-controls";
 import { ResetPlanControl } from "./reset-plan-control";
 import { RewriteRemainingControl } from "./rewrite-remaining-control";
 import { SwapDaysControl } from "./swap-days-control";
 
-type Flow = "swap" | "rewrite" | "reset" | "end" | "delete";
+type Flow = "swap" | "catchUp" | "rewrite" | "reset" | "end" | "delete";
 
 /** The sheet's name, which is also what the menu item says. */
 const FLOW_TITLES: Record<Flow, string> = {
   swap: "Swap two days",
+  catchUp: "Catch up a missed day",
   rewrite: "Rewrite days ahead",
   reset: "Reset plan",
   end: "End plan",
@@ -30,6 +32,8 @@ export type PlanChangeMenuProps = {
   cycleId: string;
   /** Absent when the plan cannot offer a swap at all. */
   swap: Omit<ComponentProps<typeof SwapDaysControl>, "cycleId"> | null;
+  /** Absent when no skipped workout could be brought to today. */
+  catchUp: Omit<ComponentProps<typeof CatchUpControl>, "cycleId"> | null;
   /** Absent when no day is left ahead for a rewrite to replace. */
   rewrite: Omit<ComponentProps<typeof RewriteRemainingControl>, "cycleId"> | null;
   reset: Omit<ComponentProps<typeof ResetPlanControl>, "cycleId"> | null;
@@ -56,6 +60,7 @@ export type PlanChangeMenuProps = {
 export function PlanChangeMenu({
   cycleId,
   swap,
+  catchUp,
   rewrite,
   reset,
   canEnd,
@@ -84,6 +89,18 @@ export function PlanChangeMenu({
                 <SwapDaysControl
                   cycleId={cycleId}
                   {...swap}
+                  onBusyChange={lockWhileBusy}
+                />
+              </div>
+            );
+      case "catchUp":
+        return catchUp === null
+          ? null
+          : () => (
+              <div className="nx-plan-flow">
+                <CatchUpControl
+                  cycleId={cycleId}
+                  {...catchUp}
                   onBusyChange={lockWhileBusy}
                 />
               </div>
@@ -161,6 +178,12 @@ export function PlanChangeMenu({
   /** The flows the page offers, in the order a lifter reaches for them. */
   const offered: { flow: Flow; icon: IconName; testId: string; on: boolean }[] = [
     { flow: "swap", icon: "shuffle", testId: "plan-change-swap", on: swap !== null },
+    {
+      flow: "catchUp",
+      icon: "calendar",
+      testId: "plan-change-catch-up",
+      on: catchUp !== null,
+    },
     {
       flow: "rewrite",
       icon: "pencil",

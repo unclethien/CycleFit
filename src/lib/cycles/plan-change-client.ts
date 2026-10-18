@@ -86,15 +86,34 @@ export const swapPreviewSchema = z.object({
 });
 export type SwapPreview = z.infer<typeof swapPreviewSchema>;
 
-/** Putting the remaining days into a new arrangement: only the days that change date. */
+/**
+ * A skipped day brought to today: the date, the arrangement the server worked
+ * out for it (recorded beside the date, never composed on the device), and the
+ * workout that will not happen this cycle when no rest day was left ahead.
+ */
+export const catchUpDetailsSchema = z.object({
+  missedDate: localDate,
+  assignments: z.array(z.object({ date: localDate, from: localDate })).min(2),
+  dropped: z.object({ workoutDayId: z.uuid(), name: z.string().nullable() }).nullable(),
+});
+export type CatchUpDetails = z.infer<typeof catchUpDetailsSchema>;
+
+/**
+ * Putting the remaining days into a new arrangement: only the days that change
+ * date. A catch-up is the same preview with the details above; a build that
+ * does not know them reads it as the arrangement it is.
+ */
 export const reschedulePreviewSchema = z.object({
   ...previewBase,
   kind: z.literal("reschedule"),
   moves: z.array(dayMoveSchema),
   unavailableDates: z.array(localDate),
   requiresAvailabilityConfirmation: z.boolean(),
+  catchUp: catchUpDetailsSchema.optional(),
 });
 export type ReschedulePreview = z.infer<typeof reschedulePreviewSchema>;
+/** A reschedule preview that is a catch-up. */
+export type CatchUpPreview = ReschedulePreview & { catchUp: CatchUpDetails };
 
 export const resetPreviewSchema = z.object({
   ...previewBase,
@@ -443,6 +462,23 @@ export async function previewSwapDays(
   if (preview.kind !== "swap")
     throw new Error("The server previewed a different change.");
   return preview;
+}
+
+/**
+ * Previews bringing a skipped day to today. The server arranges it, so only the
+ * date goes up; what comes back is the arrangement to review and then record.
+ */
+export async function previewCatchUp(
+  cycleId: string,
+  input: { expectedRevision: number; catchUpFrom: string },
+  signal?: AbortSignal,
+): Promise<CatchUpPreview> {
+  const { preview } = previewResponseSchema.parse(
+    await post(changes(cycleId, "/preview"), { kind: "reschedule", ...input }, signal),
+  );
+  if (preview.kind !== "reschedule" || preview.catchUp === undefined)
+    throw new Error("The server previewed a different change.");
+  return { ...preview, catchUp: preview.catchUp };
 }
 
 export async function previewReset(

@@ -5,10 +5,15 @@ import { uuidv7 } from "uuidv7";
 import { eq } from "drizzle-orm";
 
 import { createOfflineDb, readSnapshot, type OfflineDb } from "@/lib/offline/db";
-import { countPendingOps, enqueueOperation } from "@/lib/offline/queue";
+import {
+  countPendingOps,
+  enqueueOperation,
+  keepAsSecondWorkout,
+} from "@/lib/offline/queue";
 import { createSyncEngine, type SyncEngine } from "@/lib/offline/sync-engine";
 import { db, pool } from "@/server/db/client";
 import { clientOperations, setLogs, users, workoutSessions } from "@/server/db/schema";
+import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
 import { apiError } from "@/server/http/request";
 
 import {
@@ -458,6 +463,99 @@ describe("what the real endpoint refuses", () => {
     expect(await offline.pendingOps.get(queued.seq)).toMatchObject({
       status: "failed",
     });
+  });
+});
+
+describe("a second workout of a finished day from a client that did not ask for one", () => {
+  /** A finished first workout on the server, then a second queued without the flag. */
+  async function queueSecondWorkout() {
+    const first = buildStartSession({ plan, dayOffset: 0 });
+    await enqueueOperation(offline, { operation: first, queueGroup: first.entityId });
+    await enqueueOperation(offline, {
+      operation: {
+        operationId: uuidv7(),
+        kind: "finish_session",
+        entityId: first.entityId,
+        payload: { completedAt: "2026-08-25T17:30:00.000Z" },
+      },
+      queueGroup: first.entityId,
+    });
+    expect((await engine().drain()).sent).toBe(2);
+
+    const second = buildStartSession({
+      plan,
+      dayOffset: 0,
+      startedAt: "2026-08-25T18:00:00Z",
+    });
+    const setId = second.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    const start = await enqueueOperation(offline, {
+      operation: second,
+      queueGroup: second.entityId,
+    });
+    await enqueueOperation(offline, {
+      operation: {
+        operationId: uuidv7(),
+        kind: "complete_set",
+        entityId: setId!,
+        payload: { completedAt: "2026-08-25T18:05:00.000Z", reps: 9, loadKg: 62.5 },
+      },
+      queueGroup: second.entityId,
+    });
+    await enqueueOperation(offline, {
+      operation: {
+        operationId: uuidv7(),
+        kind: "finish_session",
+        entityId: second.entityId,
+        payload: { completedAt: "2026-08-25T18:40:00.000Z" },
+      },
+      queueGroup: second.entityId,
+    });
+    return { second, setId: setId!, start };
+  }
+
+  it("parks the start with a code the phone can act on, holding the sets behind it", async () => {
+    const { second, start } = await queueSecondWorkout();
+
+    const outcome = await engine().drain();
+
+    expect(outcome.failedGroups).toEqual([second.entityId]);
+    expect(await offline.pendingOps.get(start.seq)).toMatchObject({
+      status: "failed",
+      lastErrorCode: "repeat_not_confirmed",
+    });
+    expect(await countPendingOps(offline)).toBe(3);
+  });
+
+  it("lands the workout and its sets once the person keeps it as a second one, counted once", async () => {
+    const { second, setId, start } = await queueSecondWorkout();
+    await engine().drain();
+
+    await keepAsSecondWorkout(offline, start.opId);
+    const outcome = await engine().drain();
+
+    expect(outcome.sent).toBe(3);
+    expect(outcome.failedGroups).toEqual([]);
+    expect(await countPendingOps(offline)).toBe(0);
+
+    const sessions = await db
+      .select({ id: workoutSessions.id, status: workoutSessions.status })
+      .from(workoutSessions)
+      .where(eq(workoutSessions.userId, signedInUser.id));
+    expect(sessions).toHaveLength(2);
+    expect(sessions.every((session) => session.status === "completed")).toBe(true);
+    expect(sessions.map((session) => session.id)).toContain(second.entityId);
+
+    const [logged] = await db
+      .select({ completed: setLogs.completed, reps: setLogs.reps })
+      .from(setLogs)
+      .where(eq(setLogs.id, setId));
+    expect(logged).toEqual({ completed: true, reps: 9 });
+
+    const snapshot = await getWorkoutSnapshot(
+      signedInUser.id,
+      new Date("2026-08-25T19:00:00Z"),
+    );
+    expect(snapshot.todayPlan?.progress.sessionsDone).toBe(1);
   });
 });
 

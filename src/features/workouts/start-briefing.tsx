@@ -13,14 +13,18 @@ import {
   openExercisePreview,
   orderedExercises,
   setsAndReps,
+  StaleDayNotice,
+  startLabel,
   targetLoad,
 } from "@/features/today/workout-card";
+import { useProfileNow } from "@/features/today/use-profile-day";
 import { WorkoutDurationControl } from "@/features/today/workout-duration-control";
 import { CycleStrip } from "@/features/workouts/cycle-strip";
 import { CHIP_CLASS } from "@/features/workouts/exercise-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
 import type { PrescriptionKind } from "@/domain/progression/next-prescription";
 import type { PendingOp } from "@/lib/offline/db";
+import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
 import {
   chipOf,
   isFeelDrop,
@@ -58,7 +62,20 @@ export function StartBriefing({
   ops: PendingOp[];
 }) {
   const exerciseNames = useMemo(() => snapshot?.exerciseNames ?? [], [snapshot]);
-  const { start, starting, error } = useStartToday(plan, exerciseNames);
+  const zone = readProfileTimeZone(snapshot);
+  const now = useProfileNow(zone);
+  const startToday = useStartToday(plan, exerciseNames, { zone });
+  const {
+    start,
+    starting,
+    error,
+    stalePlan,
+    refreshing,
+    refresh,
+    gated,
+    checking,
+    clockDisagrees,
+  } = startToday;
   const unit = entryUnitFor(snapshot?.preferences.unitSystem ?? "imperial");
 
   const rows = useMemo(() => {
@@ -205,6 +222,18 @@ export function StartBriefing({
               {plan.notes ? <p className="nx-day-note">{plan.notes}</p> : null}
             </div>
 
+            {stalePlan === null ? null : (
+              <StaleDayNotice
+                planDate={stalePlan}
+                now={now}
+                zone={zone}
+                refreshing={refreshing}
+                refresh={refresh}
+                gated={gated}
+                clockDisagrees={clockDisagrees}
+              />
+            )}
+
             {/*
               In the page rather than the dock, so a two-line message cannot
               grow the dock over the rows the page padded itself to clear.
@@ -227,17 +256,21 @@ export function StartBriefing({
                   variant="primary"
                   className="nx-go"
                   icon="play"
-                  disabled={starting}
+                  disabled={starting || gated}
                   data-testid="start-workout"
                   onClick={() => void start()}
                 >
-                  {starting ? "Starting…" : "Start workout"}
+                  {starting ? "Starting…" : startLabel(stalePlan, gated, checking)}
                 </Button>
               </div>
             </div>
 
             <div className="nx-day-alt">
-              <WorkoutDurationControl plan={plan} exerciseNames={exerciseNames} />
+              <WorkoutDurationControl
+                plan={plan}
+                exerciseNames={exerciseNames}
+                startToday={startToday}
+              />
               <RestTodayControl plan={plan} />
             </div>
           </section>

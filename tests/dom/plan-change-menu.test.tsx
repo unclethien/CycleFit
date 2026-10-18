@@ -74,6 +74,7 @@ function props(overrides: Partial<PlanChangeMenuProps> = {}): PlanChangeMenuProp
         },
       ],
     },
+    catchUp: null,
     rewrite: { revision: 3, today: "2026-10-15", unitSystem: "imperial" },
     reset: { revision: 3, aiEnabled: false },
     canEnd: true,
@@ -163,6 +164,34 @@ describe("PlanChangeMenu", () => {
       "End plan",
       "Delete plan",
     ]);
+  });
+
+  it("offers to catch up a missed day only when the page found one", async () => {
+    const user = userEvent.setup();
+    renderMenu(
+      props({
+        catchUp: { revision: 3, missed: [{ date: "2026-10-14", name: "Pull" }] },
+      }),
+    );
+    await openMenu(user);
+
+    expect(
+      within(screen.getByRole("dialog"))
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual([
+      "Swap two days",
+      "Catch up a missed day",
+      "Rewrite days ahead",
+      "Reset plan",
+      "End plan",
+      "Delete plan",
+    ]);
+
+    await user.click(screen.getByTestId("plan-change-catch-up"));
+    const sheet = screen.getByRole("dialog");
+    expect(sheet.getAttribute("aria-label")).toBe("Catch up a missed day");
+    expect(within(sheet).getByTestId("catch-up")).toBeDefined();
   });
 
   it("leaves out the changes the plan cannot offer", async () => {

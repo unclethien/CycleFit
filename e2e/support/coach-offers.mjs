@@ -82,6 +82,26 @@ export function offeredRescheduleDates(prompt) {
   return listed.filter((date) => date >= today && !blocked.has(date)).sort();
 }
 
+/**
+ * The skipped workout a catch-up offer lists first (the most recent), as the
+ * date the coach names.
+ *
+ * Throws when the prompt offers no catch-up, when it is not available, or when
+ * it lists no day, so a client that never claimed the capability fails on the
+ * stub instead of waiting for a card.
+ */
+export function offeredCatchUpDate(prompt) {
+  const catchUp = offeredActions(prompt).catchUp;
+  if (catchUp === undefined || catchUp === null || typeof catchUp !== "object")
+    throw new Error("coach offers: the prompt offered no catch-up");
+  if (catchUp.available !== true)
+    throw new Error("coach offers: the catch-up was offered as unavailable");
+  const first = Array.isArray(catchUp.missed) ? catchUp.missed[0] : undefined;
+  if (!Array.isArray(first) || typeof first[0] !== "string")
+    throw new Error("coach offers: the catch-up lists no skipped day");
+  return first[0];
+}
+
 /** The `rows` of the offers object; throws when the object is absent or malformed. */
 function offeredRows(prompt) {
   const offers = offeredActions(prompt);

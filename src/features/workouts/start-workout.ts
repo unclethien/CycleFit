@@ -63,6 +63,8 @@ export async function startWorkout(
     timezone?: string;
     /** Read only for `laterality`, which decides one row per set or a left/right pair. */
     exerciseNames?: WorkoutSnapshotPayload["exerciseNames"];
+    /** The day was already finished and this is a deliberate second go at it. */
+    repeat?: boolean;
     /** An accepted shorter version of this same plan; absent starts the whole day. */
     timeBudget?: {
       selection: TimeBudgetVariant;
@@ -81,6 +83,7 @@ export async function startWorkout(
     // was performed.
     timezone: options.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     ...(options.timeBudget ? { timeBudget: options.timeBudget } : {}),
+    ...(options.repeat ? { repeat: true } : {}),
   });
 
   if (options.timeBudget) assertVariantSurvivesMaterialization(session.payload);

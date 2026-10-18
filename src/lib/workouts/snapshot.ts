@@ -214,6 +214,30 @@ const snapshotTodayPlan = z.object({
   /** Absent on old caches; a recovered moved workout must not be offered twice. */
   completedSessionId: z.uuid().nullable().optional(),
   /**
+   * The newest finished session on this plan day under any revision: what
+   * Today needs to say "Done today" after a finish on the plan as it stands.
+   * Absent on old caches, which read as "not known", never as "not done".
+   */
+  completedToday: z
+    .object({ sessionId: z.uuid(), endedAt: instant })
+    .nullable()
+    .optional(),
+  /**
+   * Workouts of this plan that were skipped and could be brought to today, most
+   * recent first, from the server's own rule for a catch-up. Null when there is
+   * none, or when something holds one (today trained, a workout left open);
+   * absent on old caches, which offer nothing. Only an offer: moving the plan
+   * needs a connection and the server decides again when it is asked.
+   */
+  catchUp: z
+    .object({
+      missed: z
+        .array(z.object({ date: localDate, name: z.string().nullable() }))
+        .min(1),
+    })
+    .nullable()
+    .optional(),
+  /**
    * The server's signed statement of this day's slots, groups and movement
    * patterns, so a shorter version of the workout can be chosen with no network
    * (`workout-preparation.ts`).
@@ -383,6 +407,12 @@ const snapshotPreferences = z.object({
    * before it existed reads as the first cycle's wording it always showed.
    */
   upcomingCycleHasEarlierPlan: z.boolean().optional(),
+  /**
+   * The last day of an active cycle that has run out and not been reviewed, so
+   * Today can say so with no connection to read the cycle list from. Optional
+   * for the usual reason: a copy cached before it existed names no ended cycle.
+   */
+  endedCycleEndsOn: localDate.nullable().optional(),
 });
 
 export const workoutSnapshotSchema = z.object({

@@ -31,6 +31,12 @@ import type {
  * name, the exercise names the offers point at — is fenced as data
  * (docs/AI_SAFETY.md, "Prompt injection").
  *
+ * Version fifteen adds catching up a skipped workout: when the server lists the
+ * workouts that could still be done today, the coach may propose doing one, by
+ * naming one listed date. It never writes the arrangement; the server slides the
+ * days after it and the card shows every move. Rule 6 says the action is offered
+ * when listed, and the legend line is written only then.
+ *
  * Version thirteen is a voice pass. A short Voice section asks for one message
  * that answers first, speaks of days as a person would, and neither introduces
  * itself nor repeats what the review card shows. Rule 1 no longer has the coach
@@ -90,7 +96,7 @@ import type {
  * days are in the history block, as what was logged.
  */
 
-export const COACH_PROMPT_VERSION = "coach-v14";
+export const COACH_PROMPT_VERSION = "coach-v15";
 
 const PERSONALITY: Record<CoachPreferences["coachPersonality"], string> = {
   supportive:
@@ -173,7 +179,7 @@ function systemMessage(preferences: CoachPreferences): string {
     "3. The plan block is the user's actual current plan: today and the days left in it; earlier days are in the history block, as what was logged. The next two weeks are in full; a day further out is one line in later, with its date, name and exercise count only. Explain what is there; do not describe exercises, days or targets that are not in it.",
     '4. You may propose exactly one action per reply, and only from the offered actions, by their exact ids and only when marked available. You cannot change a plan yourself; a proposal is reviewed and approved by the user in the app before anything happens. Never say a change has been made, and never write "Done" about a proposal. When you propose one, say in one clause that it is waiting for their approval below, and nothing more about it.',
     "5. Target changes are offered options the app computed from the log; pick an option id. The one exception is edit_days, when the offered actions list it: you write sets, reps and weight there, inside the limits its legend states, and the app checks every number. Otherwise never write a weight, rep or set count as a change. If the user names an exact target and no edit_days is offered, tell them the app will show it for confirmation and set no proposal for it.",
-    "6. Anything the user asks for that no offered action covers — changing weekly frequency, moving a day outside this plan's dates, repeating a change every week, editing a workout already started or more than a week away (other than what a listed edit_days offers for the days it names), adding equipment — is a boundary. Say so inside reply, woven into your answer, with what is possible instead (often: reset and plan again), and also state the boundary in one sentence in unsupportedRequest, which the user never sees. Do not pretend to do it. Exchanging two exact dates inside this plan IS offered when the swap action is listed below, including a pair with one date in each plan week; that is a one-time swap of those two dates and never a recurring change. Rearranging the days still ahead IS offered when the reschedule action is listed, as a one-time change, never a recurring one.",
+    "6. Anything the user asks for that no offered action covers — changing weekly frequency, moving a day outside this plan's dates, repeating a change every week, editing a workout already started or more than a week away (other than what a listed edit_days offers for the days it names), adding equipment — is a boundary. Say so inside reply, woven into your answer, with what is possible instead (often: reset and plan again), and also state the boundary in one sentence in unsupportedRequest, which the user never sees. Do not pretend to do it. Exchanging two exact dates inside this plan IS offered when the swap action is listed below, including a pair with one date in each plan week; that is a one-time swap of those two dates and never a recurring change. Rearranging the days still ahead IS offered when the reschedule action is listed, as a one-time change, never a recurring one. Doing a skipped workout today IS offered when catchUp is listed.",
     '7. A statement about preferences ("I want to train four days") is information, not a setting. Do not treat it as saved.',
     "8. You have no reviewed training knowledge base and no citations. Give general, widely agreed guidance in plain words and say when something is general rather than specific to this user's data. Never cite a source.",
     "9. Write plain text. No markdown, no links, no HTML.",
@@ -407,6 +413,17 @@ type RescheduleOffer = {
   why?: string;
 };
 
+/**
+ * The skipped workouts that could be brought to today, most recent first, each
+ * as [date, name key]. Their names are not in the plan block (it starts at
+ * today), so they ride here, keyed like every other name.
+ */
+type CatchUpOffer = {
+  available: boolean;
+  missed: [string, string][];
+  why?: string;
+};
+
 type OfferedActions = {
   controls: ControlOffer[];
   /** The days a fresh plan may start on, when the reset offer lists them. */
@@ -420,6 +437,7 @@ type OfferedActions = {
   rows: OfferRow[];
   swap?: SwapOffer;
   reschedule?: RescheduleOffer;
+  catchUp?: CatchUpOffer;
   pools?: Record<string, CandidatePool>;
   text?: Record<string, string>;
 };
@@ -536,6 +554,7 @@ function offeredActions(
   const candidatesByRow = new Map<string, CandidatePool>();
   let swap: SwapOffer | undefined;
   let reschedule: Extract<CoachActionOffer, { kind: "reschedule_days" }> | undefined;
+  let catchUp: CatchUpOffer | undefined;
   let resetStarts: string[] | undefined;
   let resetStartWith: string[] | undefined;
   let extend: { weeks: number; endsOn: string }[] | undefined;
@@ -624,6 +643,16 @@ function offeredActions(
       case "reschedule_days":
         reschedule = offer;
         break;
+      case "catch_up_day":
+        catchUp = {
+          available: offer.available,
+          missed: offer.missed.map((day) => [
+            day.date,
+            names.keyFor(day.name ?? "Workout"),
+          ]),
+          ...(offer.reason === null ? {} : { why: offer.reason }),
+        };
+        break;
       case "substitute": {
         rowFor(offer);
         const key = rowKey(offer);
@@ -673,6 +702,7 @@ function offeredActions(
             ...(reschedule.reason === null ? {} : { why: reschedule.reason }),
           },
         }),
+    ...(catchUp === undefined ? {} : { catchUp }),
     ...(Object.keys(poolEntries).length === 0 ? {} : { pools: poolEntries }),
     ...(Object.keys(textEntries).length === 0 ? {} : { text: textEntries }),
   };
@@ -683,6 +713,7 @@ function offerLegend(
   hasLimits: boolean,
   hasSwap: boolean,
   hasReschedule: boolean,
+  hasCatchUp: boolean,
   controlKinds: ReadonlySet<string>,
   hasResetStarts: boolean,
   hasResetStartWith: boolean,
@@ -752,6 +783,11 @@ function offerLegend(
           `reschedule: available permits a proposal. Movable dates: ${hasSwap ? "the swap dates from today on, not blocked" : "those in dates, not blocked"}. Propose reschedule_days with assignments [{date, from}]: the day on from goes onto date. List every changed date once as date and once as from, so no day is lost or doubled. For "start with X", "move X to <day>", "shift the rest"; for exactly two days use swap_days. Explain the new order. Ambiguous weekday: ask, propose nothing.`,
         ]
       : []),
+    ...(hasCatchUp
+      ? [
+          "catchUp: missed lists the skipped workouts that can still be done today, most recent first, as [date, name key in exercise-names]; available says whether one may be proposed, why explains it. When the user says they missed or skipped a workout and wants to do it today, propose kind catch_up_day with that exact date as missedDate (the most recent unless they name another; if unsure which, ask and propose nothing). Say that it moves that workout to today and slides the days after it one day later, up to the next rest day, and that the card shows every move before they approve. Never use swap_days or reschedule_days for this, and never write the arrangement yourself.",
+        ]
+      : []),
     ...(hasLimits
       ? [
           "w: a key in text holding Why some exercises have no target option, in the app's own words — relay these reasons; do not invent another.",
@@ -776,7 +812,8 @@ function offerSection(input: CoachReplyInput): string[] {
     actions.rows.length === 0 &&
     actions.add === undefined &&
     actions.swap === undefined &&
-    actions.reschedule === undefined
+    actions.reschedule === undefined &&
+    actions.catchUp === undefined
   )
     return ["Offered actions: none.", ""];
 
@@ -785,6 +822,7 @@ function offerSection(input: CoachReplyInput): string[] {
       actions.rows.some((row) => row.w !== undefined),
       actions.swap !== undefined,
       actions.reschedule !== undefined,
+      actions.catchUp !== undefined,
       new Set(actions.controls.map(([kind]) => kind)),
       actions.resetStarts !== undefined,
       actions.resetStartWith !== undefined,

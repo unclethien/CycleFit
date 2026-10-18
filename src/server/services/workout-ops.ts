@@ -46,13 +46,19 @@ import {
 export type ApplyOutcome =
   | { status: "applied"; result: OperationResult }
   | { status: "replayed"; result: OperationResult }
-  | { status: "rejected"; reason: ApplyFailure["reason"]; message: string };
+  | {
+      status: "rejected";
+      reason: ApplyFailure["reason"];
+      message: string;
+      code?: ApplyFailure["code"];
+    };
 
 /** Rolls the ledger claim back with the rejected write. */
 class OperationRejected extends Error {
   constructor(
     readonly reason: ApplyFailure["reason"],
     message: string,
+    readonly code?: ApplyFailure["code"],
   ) {
     super(message);
     this.name = "OperationRejected";
@@ -81,7 +87,8 @@ export async function applyWorkoutOperation(input: {
       const appliedAt = new Date();
       const applied = await dispatch(tx, userId, operation);
 
-      if (!applied.ok) throw new OperationRejected(applied.reason, applied.message);
+      if (!applied.ok)
+        throw new OperationRejected(applied.reason, applied.message, applied.code);
 
       const result: OperationResult = {
         kind: operation.kind,
@@ -96,7 +103,12 @@ export async function applyWorkoutOperation(input: {
     });
   } catch (error) {
     if (error instanceof OperationRejected) {
-      return { status: "rejected", reason: error.reason, message: error.message };
+      return {
+        status: "rejected",
+        reason: error.reason,
+        message: error.message,
+        ...(error.code ? { code: error.code } : {}),
+      };
     }
     throw error;
   }

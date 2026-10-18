@@ -21,7 +21,20 @@ import {
 } from "@/domain/workouts/time-budget-variant";
 import { verifyPreparationProof } from "@/server/workouts/preparation-token";
 import "server-only";
-import { and, asc, count, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
+import {
+  type AnyColumn,
+  and,
+  asc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lte,
+  notExists,
+  or,
+  sql,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 
 import { db, type TransactionRunner } from "@/server/db/client";
 import { isUniqueViolation } from "@/server/db/errors";
@@ -34,10 +47,15 @@ import {
   plannedExercises,
   setLogs,
   trainingCycles,
+  userProfiles,
   workoutDays,
   workoutSessions,
 } from "@/server/db/schema";
-import type { OperationOf, SetMeasurements } from "@/lib/workouts/operations";
+import {
+  REPEAT_NOT_CONFIRMED_CODE,
+  type OperationOf,
+  type SetMeasurements,
+} from "@/lib/workouts/operations";
 import {
   activeBaselineRevision,
   plannedDate,
@@ -76,6 +94,8 @@ export type ApplyFailure = {
   /** Maps to 404 and 409 respectively at the Route Handler boundary. */
   reason: "not_found" | "conflict";
   message: string;
+  /** A conflict the client can act on, named so it need not read the message. */
+  code?: typeof REPEAT_NOT_CONFIRMED_CODE;
 };
 
 export type Applied<T> = { ok: true; detail: T } | ApplyFailure;
@@ -667,6 +687,11 @@ async function validateStartSession(
       "The original workout plan has changed. Keep this workout on this phone for reconciliation.",
     );
   }
+  // A finish under an older revision of the plan means the day moved since,
+  // and this date is not the one it was trained for. A finish on this very
+  // plan date is a repeat however many edits followed it: a swap or a coach
+  // change the same afternoon does not make the day another one, so it is asked
+  // about below like any other repeat.
   const [alreadyCompleted] = await tx
     .select({ id: workoutSessions.id })
     .from(workoutSessions)
@@ -678,12 +703,38 @@ async function validateStartSession(
         eq(workoutSessions.status, "completed"),
         historical
           ? undefined
-          : sql`${workoutSessions.originalPlanRevision} is not null and ${workoutSessions.originalPlanRevision} <> ${cycle.revision}`,
+          : sql`${workoutSessions.originalPlanRevision} is not null
+              and ${workoutSessions.originalPlanRevision} <> ${cycle.revision}
+              and ${workoutSessions.originalPlannedFor} is distinct from ${effectiveDate}::date`,
       ),
     )
     .limit(1);
   if (alreadyCompleted)
     return conflict("This workout was already completed on its original schedule.");
+
+  // A second start of a day already finished on the plan as it stands has to
+  // be asked for. Today offers it as "Start another", which says `repeat`; a
+  // screen that never learned the day was done (a stale snapshot, another
+  // phone) does not, and is refused rather than quietly doubling the day.
+  if (!historical && payload.repeat !== true) {
+    const [finishedAlready] = await tx
+      .select({ id: workoutSessions.id })
+      .from(workoutSessions)
+      .where(
+        and(
+          eq(workoutSessions.userId, userId),
+          eq(workoutSessions.cycleId, cycle.id),
+          eq(workoutSessions.workoutDayId, day.id),
+          eq(workoutSessions.status, "completed"),
+        ),
+      )
+      .limit(1);
+    if (finishedAlready)
+      return {
+        ...conflict("This workout day was already completed."),
+        code: REPEAT_NOT_CONFIRMED_CODE,
+      };
+  }
 
   const historicalRows = historical
     ? await resolveHistoricalPlannedRows(tx, userId, historical, day.id)
@@ -1110,6 +1161,20 @@ async function materializeSession(
           .where(eq(workoutDays.id, payload.workoutDayId))
           .limit(1);
 
+  // A start that named no usable zone (the schema drops one this runtime cannot
+  // read) is dated in the profile's zone, or UTC without one, so it is never
+  // stranded and no reader meets a zone it cannot use.
+  const timezone =
+    payload.timezone ??
+    (
+      await tx
+        .select({ timezone: userProfiles.timezone })
+        .from(userProfiles)
+        .where(eq(userProfiles.userId, userId))
+        .limit(1)
+    )[0]?.timezone ??
+    "UTC";
+
   try {
     await tx.insert(workoutSessions).values({
       id: operation.entityId,
@@ -1121,7 +1186,7 @@ async function materializeSession(
       startContext: payload.startContext,
       status: "active",
       startedAt: new Date(payload.startedAt),
-      timezone: payload.timezone,
+      timezone,
       energy: payload.energy,
       soreness: payload.soreness,
       notes: payload.notes,
@@ -1455,6 +1520,28 @@ export async function substituteExercise(
   };
 }
 
+/**
+ * An end time that can be true: never before the session began, never after
+ * now.
+ *
+ * The finish sheet can name an earlier moment (the last set, for a workout
+ * left open for hours), and a phone's clock may run ahead of the server's. A
+ * refused finish would strand a logged workout, so an impossible time is
+ * pulled to the nearest possible one instead: duration and ordering stay
+ * sane and nothing is lost.
+ */
+export function boundedEndTime(
+  requested: Date,
+  startedAt: Date | null,
+  now: Date,
+): Date {
+  const earliest = startedAt ?? requested;
+  const bounded = requested.getTime() < earliest.getTime() ? earliest : requested;
+  return bounded.getTime() > now.getTime() && earliest.getTime() <= now.getTime()
+    ? now
+    : bounded;
+}
+
 /** Closes a session, releasing the one-active-session constraint. */
 export async function finishSession(
   tx: TransactionRunner,
@@ -1466,11 +1553,22 @@ export async function finishSession(
   const locked = await lockOwnedActiveSession(tx, userId, operation.entityId);
   if (!locked.ok) return locked;
 
+  const [started] = await tx
+    .select({ startedAt: workoutSessions.startedAt })
+    .from(workoutSessions)
+    .where(eq(workoutSessions.id, operation.entityId))
+    .limit(1);
+  const completedAt = boundedEndTime(
+    new Date(payload.completedAt),
+    started?.startedAt ?? null,
+    new Date(),
+  );
+
   const updated = await tx
     .update(workoutSessions)
     .set({
       status: "completed",
-      completedAt: new Date(payload.completedAt),
+      completedAt,
       ...stripUndefined({
         notes: payload.notes,
         energy: payload.energy,
@@ -1507,7 +1605,7 @@ export async function finishSession(
   await upsertPerformed(tx, {
     userId,
     exerciseIds: await performedExerciseIds(tx, operation.entityId),
-    performedAt: new Date(payload.completedAt),
+    performedAt: completedAt,
   });
 
   return { ok: true, detail: { sessionId: operation.entityId, status: "completed" } };
@@ -1840,6 +1938,7 @@ export async function findExerciseHistory(
         eq(workoutSessions.userId, userId),
         eq(workoutSessions.status, "completed"),
         inArray(exerciseLogs.exerciseId, exerciseIds),
+        latestOfRepeatedDay(tx),
       ),
     )
     .as("ranked");
@@ -1864,6 +1963,84 @@ export async function findExerciseHistory(
     isWarmup: row.isWarmup ?? false,
     completed: row.completed ?? false,
   }));
+}
+
+/**
+ * Keeps one session per exercise, plan day and local date: when a day was
+ * trained more than once on one date, only the latest finished session speaks
+ * for it in the progression engine's history.
+ *
+ * "Start another" makes a same-day repeat a normal thing, and the engine reads
+ * history as "the last N sessions". Without this a repeat would fill two of
+ * three deload or miss slots with one day's work, and could set Kai's anchor to
+ * a second, tired attempt. Both history queries share this one predicate so the
+ * prescription and the coach cannot disagree about which session counts.
+ *
+ * The date is the plan date written when the session started, so a repeat that
+ * runs past local midnight is still the same day of training, and a plan day
+ * trained again on a later date once a plan edit moved it is another one. A
+ * session that predates that column falls back to the date in the zone it
+ * recorded. A session with no plan day (an ad-hoc workout) is its own day and
+ * is never folded. Rank is by start time with the id as the tiebreak, the order
+ * every other history sort here uses, and the later session must have
+ * performed the same exercise to displace this one: a completed working set of
+ * it, since every planned exercise gets a log row the moment a session starts.
+ * A repeat that was ended with that exercise untouched is not a second go at
+ * the day, and must not erase the real one.
+ */
+function latestOfRepeatedDay(tx: TransactionRunner) {
+  const later = alias(workoutSessions, "later_session");
+  const laterLog = alias(exerciseLogs, "later_exercise_log");
+  const laterSet = alias(setLogs, "later_set_log");
+
+  return or(
+    isNull(workoutSessions.workoutDayId),
+    notExists(
+      tx
+        .select({ one: sql`1` })
+        .from(later)
+        .innerJoin(laterLog, eq(laterLog.sessionId, later.id))
+        .innerJoin(laterSet, eq(laterSet.exerciseLogId, laterLog.id))
+        .where(
+          and(
+            eq(later.userId, workoutSessions.userId),
+            eq(laterSet.completed, true),
+            eq(laterSet.isWarmup, false),
+            eq(later.workoutDayId, workoutSessions.workoutDayId),
+            eq(later.status, "completed"),
+            eq(laterLog.exerciseId, exerciseLogs.exerciseId),
+            sql`(${later.startedAt}, ${later.id}) > (${workoutSessions.startedAt}, ${workoutSessions.id})`,
+            sql`${trainedOn(later)} = ${trainedOn(workoutSessions)}`,
+          ),
+        ),
+    ),
+  );
+}
+
+/**
+ * The calendar day a session counts as, for deciding whether two sessions of a
+ * plan day are one training day.
+ *
+ * `coalesce` evaluates left to right and stops at the first value, so the zone
+ * is only read for a session with no recorded plan date. There the zone is free
+ * text from the device, and `at time zone` raises on a name Postgres does not
+ * know, which would take the whole snapshot down with it; an unrecognised name
+ * reads as UTC instead. The list of known names is an uncorrelated subquery,
+ * built when first needed and not at all while every session has a plan date.
+ */
+function trainedOn(session: {
+  originalPlannedFor: AnyColumn;
+  startedAt: AnyColumn;
+  timezone: AnyColumn;
+}) {
+  return sql`coalesce(
+    ${session.originalPlannedFor},
+    (${session.startedAt} at time zone case
+      when ${session.timezone} = any(array(select name from pg_timezone_names))
+      then ${session.timezone}
+      else 'UTC'
+    end)::date
+  )`;
 }
 
 /**
@@ -1955,6 +2132,7 @@ export async function findRowHistory(
         eq(workoutSessions.status, "completed"),
         gte(workoutSessions.startedAt, window.since),
         inArray(exerciseLogs.exerciseId, exerciseIds),
+        latestOfRepeatedDay(tx),
       ),
     )
     .as("ranked");
@@ -2037,14 +2215,20 @@ export type SessionSetLogRow = {
   completedAt: Date | null;
 };
 
-/** The user's live session, or undefined when no workout is in progress. */
-/** Sessions of one cycle that were brought to an end rather than abandoned. */
+/**
+ * Days of one cycle that were trained and brought to an end rather than
+ * abandoned. A day done twice counts once: "sessions done" is how much of the
+ * plan is behind the person, and a repeat is the same slice of it again. A
+ * session with no day left (a plan edit removed it) still counts on its own.
+ */
 export async function countCompletedSessions(
   cycleId: string,
   tx: TransactionRunner = db,
 ): Promise<number> {
   const [row] = await tx
-    .select({ count: count() })
+    .select({
+      count: sql<number>`count(distinct coalesce(${workoutSessions.workoutDayId}::text, ${workoutSessions.id}::text))::int`,
+    })
     .from(workoutSessions)
     .where(
       and(

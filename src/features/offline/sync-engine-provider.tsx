@@ -43,6 +43,7 @@ const INITIAL_STATE: SyncEngineState = {
   pendingCount: 0,
   reauthRequired: false,
   reachable: true,
+  snapshotStale: false,
 };
 
 let engine: SyncEngine | null = null;

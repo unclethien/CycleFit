@@ -8,13 +8,14 @@ import { useController, useForm } from "react-hook-form";
 import { Icon } from "@/components/icon";
 import { Button, FieldError, TextField } from "@/components/nx";
 import { FivePointScaleField, SCALE_COPY } from "@/features/forms/five-point-scale";
+import { toast } from "@/features/ui/sheet-store";
 import { abandonWorkout, finishWorkout } from "@/features/workouts/session-operations";
 import {
   deferredSlotIdsOf,
   timeBudgetOf,
 } from "@/domain/workouts/session-start-context";
 import type { OfflineDb } from "@/lib/offline/db";
-import type { SyncEngine } from "@/lib/offline/sync-engine";
+import type { SyncEngine, SyncEngineState } from "@/lib/offline/sync-engine";
 import {
   finishFormSchema,
   MAX_SESSION_NOTE_LENGTH,
@@ -23,12 +24,15 @@ import {
   type FinishFormInput,
 } from "@/lib/workouts/finish-form";
 import { formatLoad, fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
-import { formatRest } from "@/lib/workouts/rest-timer";
+import { finishedMessage } from "@/lib/workouts/sync-message";
 import { clearWalkChoice } from "@/lib/workouts/walk-order-storage";
 import type { SnapshotActiveSessionPayload } from "@/lib/workouts/snapshot";
 import {
+  clockLabel,
   completedSetCount,
   elapsedSeconds,
+  endAtLastSetOffer,
+  formatElapsed,
   volumeKg,
   type PersonalRecord,
 } from "@/lib/workouts/workout-summary";
@@ -62,7 +66,9 @@ type EndProps = {
 /**
  * What both endings share: write, refresh, close, leave. The engine re-reads
  * the queue before the sheet closes so `/today` cannot paint "Saved" for a
- * workout that has not left the phone; the drain is only nudged.
+ * workout that has not left the phone; the drain is only nudged. A finish also
+ * says so on the way out, because landing on Today with no word is
+ * indistinguishable from the tap not having registered.
  */
 async function endWorkout(input: {
   sessionId: string;
@@ -71,6 +77,8 @@ async function endWorkout(input: {
   write: (store: OfflineDb) => Promise<void>;
   onError: (message: string) => void;
   failure: string;
+  /** Said once the end is safely written, from the queue's state at that moment. */
+  confirmation?: (state: SyncEngineState | undefined) => string;
   close: () => void;
   push: (href: string) => void;
 }): Promise<void> {
@@ -89,10 +97,11 @@ async function endWorkout(input: {
   // The order chosen for this workout goes with it.
   clearWalkChoice(input.sessionId);
 
-  await input.engine?.refreshState();
+  const state = await input.engine?.refreshState();
   void input.engine?.triggerDrain();
 
   input.close();
+  if (input.confirmation) toast(input.confirmation(state));
   input.push("/today");
 }
 
@@ -100,6 +109,7 @@ export function FinishSheet({
   session,
   records,
   unit,
+  zone = null,
   engine,
   db,
   close,
@@ -107,6 +117,8 @@ export function FinishSheet({
   /** Every exercise whose best load beat the previous session. */
   records: readonly PersonalRecord[];
   unit: EntryUnit;
+  /** The profile's zone, in which every other time on Today and the logger is read. */
+  zone?: string | null;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -127,8 +139,20 @@ export function FinishSheet({
    */
   const completedSets = completedSetCount(session);
   const volume = fromKilograms(volumeKg(session), unit);
-  const elapsed = elapsedSeconds(session.startedAt, openedAtMs);
   const deferred = deferredWork(session);
+
+  /*
+   * A workout left open for hours would record that whole gap as training time.
+   * When the last set is long past, ending there is offered beside ending now;
+   * "now" stays the default because it is what every ordinary finish means.
+   */
+  const lastSet = endAtLastSetOffer(session, openedAtMs);
+  const [endAt, setEndAt] = useState<"now" | "last-set">("now");
+  const endedAtLastSet = lastSet !== null && endAt === "last-set";
+  const elapsed = elapsedSeconds(
+    session.startedAt,
+    endedAtLastSet ? Date.parse(lastSet.at) : openedAtMs,
+  );
 
   async function finish(values: FinishForm): Promise<void> {
     if (busy) return;
@@ -142,13 +166,17 @@ export function FinishSheet({
       write: (store) =>
         finishWorkout(store, {
           sessionId: session.id,
-          payload: toFinishPayload(values, new Date().toISOString()),
+          payload: toFinishPayload(
+            values,
+            endedAtLastSet ? lastSet.at : new Date().toISOString(),
+          ),
         }),
       onError: (message) => {
         form.setError("root", { message });
         setBusy(false);
       },
       failure: "This device could not record the finish. The workout is still open.",
+      confirmation: finishedMessage,
       close,
       push: (href) => router.push(href),
     });
@@ -184,10 +212,38 @@ export function FinishSheet({
         </p>
       </div>
 
+      {lastSet === null ? null : (
+        <fieldset className="grid gap-1" data-testid="finish-end-choice">
+          <legend className="nx-stepper-label">
+            This workout has been open a long time
+          </legend>
+          <label className="nx-row">
+            <input
+              type="radio"
+              name="finish-end-at"
+              checked={endAt === "now"}
+              onChange={() => setEndAt("now")}
+              data-testid="finish-end-now"
+            />
+            <span>End now</span>
+          </label>
+          <label className="nx-row">
+            <input
+              type="radio"
+              name="finish-end-at"
+              checked={endAt === "last-set"}
+              onChange={() => setEndAt("last-set")}
+              data-testid="finish-end-last-set"
+            />
+            <span>End at last set ({clockLabel(lastSet.at, zone)})</span>
+          </label>
+        </fieldset>
+      )}
+
       <dl className="nx-box nx-tally">
         <div>
           <dt>Duration</dt>
-          <dd data-testid="finish-duration">{formatRest(elapsed)}</dd>
+          <dd data-testid="finish-duration">{formatElapsed(elapsed)}</dd>
         </div>
         <div>
           <dt>Volume</dt>

@@ -1,3 +1,6 @@
+import { profileToday } from "@/lib/dates/profile-today";
+import { shiftDate } from "@/lib/cycles/start-date";
+import { isValidTimeZone } from "@/lib/profile/timezone";
 import type {
   SnapshotActiveSessionPayload,
   SnapshotTodayPlanPayload,
@@ -79,6 +82,120 @@ function effectiveLoadKg(set: SetLog): number | null {
 /** Whole seconds since the workout started, never negative. */
 export function elapsedSeconds(startedAt: string, nowMs: number): number {
   return Math.max(0, Math.floor((nowMs - Date.parse(startedAt)) / 1000));
+}
+
+/**
+ * A running time for a workout, which can be far longer than anyone meant it to be.
+ *
+ * `m:ss` reads well up to the length of a long session and badly past it: a
+ * workout left open overnight read "872:10". From 99 minutes on it is hours and
+ * minutes, which is how a forgotten session is recognised at a glance.
+ */
+export function formatElapsed(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  if (whole < 99 * 60) {
+    return `${String(Math.floor(whole / 60))}:${String(whole % 60).padStart(2, "0")}`;
+  }
+
+  const minutes = Math.floor(whole / 60);
+  return `${String(Math.floor(minutes / 60))} h ${String(minutes % 60)} m`;
+}
+
+/** How long a workout can sit open before Today stops treating it as live. */
+export const FORGOTTEN_AFTER_SECONDS = 12 * 3600;
+
+/**
+ * Idle time since the last logged set past which ending the workout offers to
+ * end it at that set. Short enough that a forgotten session qualifies, long
+ * enough that a long rest or a coffee never does.
+ */
+export const IDLE_END_OFFER_SECONDS = 3 * 3600;
+
+/** Whether a workout has been open so long it was almost certainly forgotten. */
+export function isForgotten(startedAt: string, nowMs: number): boolean {
+  return elapsedSeconds(startedAt, nowMs) >= FORGOTTEN_AFTER_SECONDS;
+}
+
+/**
+ * When the last completed set was logged, or null with none to point at.
+ *
+ * Never before the session started: a set stamped earlier than its own workout
+ * is a clock that moved, not a time worth ending the workout at.
+ */
+export function lastSetCompletedAt(
+  session: SnapshotActiveSessionPayload,
+): string | null {
+  const startedMs = Date.parse(session.startedAt);
+  let latest: number | null = null;
+
+  for (const log of session.exerciseLogs) {
+    for (const set of log.setLogs) {
+      if (!set.completed || set.completedAt === null) continue;
+
+      const at = Date.parse(set.completedAt);
+      if (Number.isNaN(at) || at < startedMs) continue;
+      if (latest === null || at > latest) latest = at;
+    }
+  }
+
+  return latest === null ? null : new Date(latest).toISOString();
+}
+
+/**
+ * The moment ending "at the last set" would record, offered only when the gap
+ * since that set is long enough that "now" would be a lie about the workout's
+ * length. Null otherwise, and the default stays "now".
+ */
+export function endAtLastSetOffer(
+  session: SnapshotActiveSessionPayload,
+  nowMs: number,
+): { at: string } | null {
+  const at = lastSetCompletedAt(session);
+  if (at === null) return null;
+
+  return (nowMs - Date.parse(at)) / 1000 > IDLE_END_OFFER_SECONDS ? { at } : null;
+}
+
+/** "6:10 PM": the time of an instant, in the profile's zone when it has one. */
+export function clockLabel(instant: string, zone: string | null | undefined): string {
+  const usable = zone !== null && zone !== undefined && isValidTimeZone(zone);
+  return new Date(instant).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+    ...(usable ? { timeZone: zone } : {}),
+  });
+}
+
+/**
+ * "Started 6:10 PM", "Started yesterday 6:10 PM" or "Started Mon, Oct 12 6:10 PM":
+ * when a workout began, with the day named when it is not today.
+ *
+ * Days are the profile's, the same ones Today's plan is cut in, so a workout
+ * begun at 11 PM does not read as "yesterday" at 1 AM by a different clock.
+ */
+export function startedLabel(
+  startedAt: string,
+  now: Date,
+  zone: string | null | undefined,
+): string {
+  const usable = zone !== null && zone !== undefined && isValidTimeZone(zone);
+  const at = new Date(startedAt);
+  const zoned = usable ? { timeZone: zone } : {};
+
+  const time = clockLabel(startedAt, zone);
+
+  const today = profileToday(zone, now);
+  const day = profileToday(zone, at);
+  if (day === today) return `Started ${time}`;
+  if (day === shiftDate(today, -1)) return `Started yesterday ${time}`;
+
+  const date = at.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...zoned,
+  });
+  return `Started ${date} ${time}`;
 }
 
 /** The heaviest working-set load among these sets, or null when none carried one. */

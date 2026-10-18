@@ -341,6 +341,16 @@ against newly contracted columns while an expand/contract migration is being
 applied. `docker compose up -d` then starts only the newly built compatible
 writer.
 
+**Installed apps need one full close after a service-worker change.** A new
+service worker waits behind the running one instead of taking over mid-workout
+(docs/PWA.md "Updating a running app"). A phone still running the build from
+before that behaviour shipped cannot ask the waiting worker to take over, so the
+update row never appears there. After a deploy that changes the service worker,
+fully close and reopen the installed app once on each device (swipe it away; a
+resume from the background is not enough). Later deploys offer **Update** on
+Today instead. Until then such a phone keeps running the previous build, which
+is safe but can show a stale Today.
+
 ### Rotating `AUTH_SECRET`
 
 `AUTH_SECRET` hashes session tokens and invite tokens and signs workout

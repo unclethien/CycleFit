@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { workoutSyncMessage } from "@/lib/workouts/sync-message";
+import { finishedMessage, workoutSyncMessage } from "@/lib/workouts/sync-message";
 
 /**
  * What the logger header says about sync. One line, in the five sync words,
@@ -51,5 +51,35 @@ describe("the logger header's sync line", () => {
       message: "Sync failed · 3 changes · Offline · 2 changes on this phone",
       tone: "failed",
     });
+  });
+});
+
+describe("the confirmation after Finish", () => {
+  it("says only that the workout finished once everything is saved", () => {
+    expect(finishedMessage({ status: "saved", reachable: true })).toBe(
+      "Workout finished",
+    );
+    expect(finishedMessage(null)).toBe("Workout finished");
+  });
+
+  it("says it is syncing when connected with changes on their way", () => {
+    expect(finishedMessage({ status: "saving", reachable: true })).toBe(
+      "Workout finished · syncing now",
+    );
+    expect(finishedMessage({ status: "pending", reachable: true })).toBe(
+      "Workout finished · syncing now",
+    );
+  });
+
+  it("says it is on the phone when offline", () => {
+    expect(finishedMessage({ status: "offline", reachable: false })).toBe(
+      "Workout finished · saved on this phone, will sync when online",
+    );
+  });
+
+  it("never hides a failure behind being offline", () => {
+    expect(finishedMessage({ status: "failed", reachable: false })).toBe(
+      "Workout finished · saved on this phone, sync needs a look",
+    );
   });
 });

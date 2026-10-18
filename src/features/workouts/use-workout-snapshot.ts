@@ -101,7 +101,50 @@ async function fetchLiveSnapshot(
   return result.snapshot;
 }
 
-export function useWorkoutSnapshot(): WorkoutSnapshotResult {
+/**
+ * The copy on this device's disk, and nothing else: no request is made.
+ *
+ * For a screen that only needs a fact the snapshot carries (the profile's zone,
+ * whether a session was open) and is mounted before it has any reason to ask the
+ * server. `useWorkoutSnapshot` also fetches, and a fetch made too early is not
+ * harmless: Today mounts before a new user has a plan, and the answer it would
+ * cache is "no plan" for as long as that query stays fresh, which is exactly
+ * when the user comes back from activating one. Shares its query with
+ * `useWorkoutSnapshot`, so a commit it hears about updates this too.
+ */
+export function useCachedSnapshot(): WorkoutSnapshotPayload | null {
+  return useCachedSnapshotQuery().data ?? null;
+}
+
+/** The disk read behind both hooks: one query, whoever mounts it first. */
+function useCachedSnapshotQuery() {
+  const { db, queueOwnerId } = useSyncEngine();
+
+  return useQuery({
+    queryKey: workoutKeys.cachedSnapshot(queueOwnerId ?? "unavailable"),
+    queryFn: () => (db ? readSnapshot(db) : null),
+    enabled: db !== null,
+    // Every writer of the disk copy announces its commit, and the subscription
+    // in `useWorkoutSnapshot` re-reads on one, so there is nothing a refetch on
+    // focus would find that this query has not already been told about.
+    staleTime: Infinity,
+    // A Dexie read, so being offline must not pause it — see the same note on
+    // the queue read in `useActiveSession`. This is the query an offline cold
+    // start renders the whole workout from.
+    networkMode: "always",
+  });
+}
+
+/**
+ * `live: false` reads the disk copy and listens, and asks the server for
+ * nothing; see `useCachedSnapshot` for why a screen would want that. It is a
+ * switch rather than a second hook so a screen can flip it on once it has a
+ * reason to ask, without changing what it calls.
+ */
+export function useWorkoutSnapshot(
+  options: { live?: boolean } = {},
+): WorkoutSnapshotResult {
+  const live = options.live ?? true;
   const { db, state, queueOwnerId } = useSyncEngine();
   const queryClient = useQueryClient();
 
@@ -173,43 +216,35 @@ export function useWorkoutSnapshot(): WorkoutSnapshotResult {
     });
   }, [db, queueOwnerId, queryClient]);
 
-  const cached = useQuery({
-    queryKey: workoutKeys.cachedSnapshot(queueOwnerId ?? "unavailable"),
-    queryFn: () => (db ? readSnapshot(db) : null),
-    enabled: db !== null,
-    // Every writer of the disk copy announces its commit, and the subscription
-    // above re-reads on one, so there is nothing a refetch on focus would find
-    // that this query has not already been told about.
-    staleTime: Infinity,
-    // A Dexie read, so being offline must not pause it — see the same note on
-    // the queue read in `useActiveSession`. This is the query an offline cold
-    // start renders the whole workout from.
-    networkMode: "always",
-  });
+  const cached = useCachedSnapshotQuery();
 
-  const live = useQuery({
+  const fetched = useQuery({
     queryKey: workoutKeys.liveSnapshot(queueOwnerId ?? "unavailable"),
     queryFn: () => (db && queueOwnerId ? fetchLiveSnapshot(db, queueOwnerId) : null),
-    enabled: db !== null && queueOwnerId !== null,
+    enabled: live && db !== null && queueOwnerId !== null,
     // Offline this rejects, and that is the expected state rather than an error
     // worth retrying into — the cached copy below is what the screen shows.
     retry: false,
   });
 
-  if (live.data) {
-    return { snapshot: live.data, isPending: false, isRefreshing: live.isFetching };
+  if (fetched.data) {
+    return {
+      snapshot: fetched.data,
+      isPending: false,
+      isRefreshing: fetched.isFetching,
+    };
   }
   if (cached.data) {
     return {
       snapshot: cached.data,
-      isPending: live.isPending,
-      isRefreshing: live.isFetching,
+      isPending: live && fetched.isPending,
+      isRefreshing: fetched.isFetching,
     };
   }
 
   return {
     snapshot: null,
-    isPending: cached.isPending || live.isPending,
-    isRefreshing: live.isFetching,
+    isPending: cached.isPending || (live && fetched.isPending),
+    isRefreshing: fetched.isFetching,
   };
 }

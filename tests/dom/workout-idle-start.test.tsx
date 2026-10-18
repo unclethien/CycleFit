@@ -75,6 +75,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
       date: "2026-08-29",
       dayOffset: 5,
       workoutDayId: newOperationId(),
+      completedToday: null,
       name: "Lower A",
       isRest: false,
       estimatedMinutes: 55,
@@ -443,6 +444,18 @@ describe("the Start tab's briefing", () => {
     expect(screen.getByTestId("start-kinds").textContent).toBe(
       "1 deload · 1 step down",
     );
+  });
+
+  it("says it is checking the day while the server has not said whether it is done", async () => {
+    const copy = longDay();
+    // A copy cached before the server reported completion says nothing either way.
+    const { completedToday: _unsaid, ...todayPlan } = copy.todayPlan;
+    renderLogger({ ...copy, todayPlan });
+
+    const dock = await screen.findByTestId("start-dock");
+    const start = within(dock).getByTestId("start-workout") as HTMLButtonElement;
+    expect(start.textContent).toBe("Checking today’s plan…");
+    expect(start.disabled).toBe(true);
   });
 
   it("pins Start in the dock, ahead of the alternatives", async () => {

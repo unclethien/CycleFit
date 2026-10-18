@@ -10,6 +10,7 @@ import {
 } from "@/server/ai/schemas/plan-draft";
 import type {
   AiResult,
+  CoachActionOffer,
   MediaAnalysisInput,
   PlanCandidate,
   PlanGenerationInput,
@@ -876,6 +877,37 @@ describe("FakeGateway.coachReply", () => {
         coachReplyInput({ message: "Swap 2026-09-07 and 2026-09-08", offers: [] }),
       ),
     );
+    expect(never.proposal).toBeNull();
+  });
+
+  it("brings the most recent skipped workout to today only when the offer lists one", async () => {
+    const gateway = new FakeGateway();
+    const ask = async (offers: CoachActionOffer[], message: string) =>
+      dataOf(await gateway.coachReply(coachReplyInput({ message, offers })));
+    const offer = (
+      overrides: Partial<Extract<CoachActionOffer, { kind: "catch_up_day" }>> = {},
+    ): CoachActionOffer => ({
+      kind: "catch_up_day",
+      available: true,
+      reason: null,
+      missed: [
+        { date: "2026-09-06", name: "Pull" },
+        { date: "2026-09-05", name: "Push" },
+      ],
+      ...overrides,
+    });
+
+    const listed = await ask([offer()], "I skipped yesterday, can I do it today?");
+    expect(listed.proposal).toEqual({ kind: "catch_up_day", missedDate: "2026-09-06" });
+
+    const closed = await ask(
+      [offer({ available: false, reason: "A workout is open.", missed: [] })],
+      "I missed yesterday",
+    );
+    expect(closed.proposal).toBeNull();
+    expect(closed.unsupportedRequest).toBe("A workout is open.");
+
+    const never = await ask([], "I skipped yesterday, can I do it today?");
     expect(never.proposal).toBeNull();
   });
 

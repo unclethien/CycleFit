@@ -57,6 +57,7 @@ import {
 } from "@/server/services/coach-plan-proposal";
 import {
   previewPlanControl,
+  readCatchUpOffer,
   readSwapDayOptions,
   type PlanControlPreview,
 } from "@/server/services/plan-controls";
@@ -481,7 +482,7 @@ async function offersFor(
   // A kind the client cannot show is not even previewed: an offer nobody can
   // display is budget spent on a proposal the model must be told not to make.
   const exitRequest = { expectedRevision: cycle.revision } as const;
-  const [rest, resetNow, resetLater, edits, swap, end, rewrite, ...extended] =
+  const [rest, resetNow, resetLater, edits, swap, catchUp, end, rewrite, ...extended] =
     await Promise.all([
       previewPlanControl(
         userId,
@@ -526,6 +527,11 @@ async function offersFor(
       // dates from today on, so one read serves both.
       canSwap || canReschedule
         ? readSwapDayOptions(userId, cycle.id, cycle.revision, now)
+        : null,
+      // The skipped workouts the Today card and the Plan menu offer, from the
+      // same read, so Kai never proposes a day those would refuse.
+      capabilities.has("catch_up_day")
+        ? readCatchUpOffer(userId, cycle.id, cycle.revision, now)
         : null,
       clientCanShow("end", capabilities)
         ? previewPlanControl(userId, cycle.id, { kind: "end", ...exitRequest }, now)
@@ -590,6 +596,7 @@ async function offersFor(
           ]),
       ...(swap === null || !canSwap ? [] : [swapOffer(swap)]),
       ...(swap === null || !canReschedule ? [] : [rescheduleOffer(swap)]),
+      ...(catchUp === null ? [] : catchUpOffer(catchUp)),
       // Edit offers carry their whole bundle in the option id; the draft records them.
       ...window.offers.map((offer) => ({ offer, preview: null })),
       ...(dayEdits === null ? [] : [{ offer: dayEdits, preview: null }]),
@@ -857,6 +864,48 @@ function rescheduleOffer(
 }
 
 /**
+ * The skipped workouts a catch-up could bring to today, as one offer.
+ *
+ * Listed only when there is something to say: a day to propose, or the one
+ * reason worth explaining (a workout left open, which the user can end). A plan
+ * with nothing skipped, or one already trained today, has no offer rather than
+ * an unavailable one, so an ordinary turn carries no extra words. Like the swap
+ * it carries no preview: the preview is a fact about the day the model names,
+ * and `recordProposal` runs it before anything is recorded.
+ */
+function catchUpOffer(
+  catchUp: Awaited<ReturnType<typeof readCatchUpOffer>>,
+): OfferWithPreview[] {
+  if (!catchUp.ok) {
+    return catchUp.reason === "catch_up_workout_open"
+      ? [
+          {
+            offer: {
+              kind: "catch_up_day",
+              available: false,
+              reason: catchUp.message,
+              missed: [],
+            },
+            preview: null,
+          },
+        ]
+      : [];
+  }
+  if (catchUp.missed.length === 0) return [];
+  return [
+    {
+      offer: {
+        kind: "catch_up_day",
+        available: true,
+        reason: null,
+        missed: catchUp.missed.map(({ date, name }) => ({ date, name })),
+      },
+      preview: null,
+    },
+  ];
+}
+
+/**
  * A proposal is accepted only when it names an offer that was made and is
  * available. Anything else — a kind nobody offered, an id that matches nothing,
  * an unavailable swap, reschedule or rest day — is a forged or stale action and
@@ -924,6 +973,14 @@ function acceptProposal(
           offered.has(proposal.secondDate)
         );
       }
+      case "catch_up_day":
+        // One of the dates this turn listed; whether the slide fits is the
+        // preview's question, asked against the plan the server reads.
+        return (
+          offer.kind === "catch_up_day" &&
+          offer.available &&
+          offer.missed.some((day) => day.date === proposal.missedDate)
+        );
       case "reschedule_days": {
         if (offer.kind !== "reschedule_days" || !offer.available) return false;
         // Every date on either side must be one this turn showed the model:
@@ -1216,6 +1273,46 @@ async function recordProposal(
       id: recordedReschedule.request.id,
       request: rescheduleRequest,
       preview: reschedulePreview,
+    };
+  }
+
+  /*
+   * A catch-up is previewed here because the day is the model's choice among
+   * the listed ones and the slide it implies is the server's to work out. The
+   * recorded request carries the date and the arrangement the preview computed,
+   * which approval works out again under the lock.
+   */
+  if (proposal.kind === "catch_up_day") {
+    const previewed = await previewPlanControl(
+      userId,
+      cycleId,
+      {
+        kind: "reschedule",
+        expectedRevision: cycle.revision,
+        catchUpFrom: proposal.missedDate,
+      },
+      now,
+    );
+    if (!previewed.ok || previewed.preview.kind !== "reschedule")
+      throw new CoachRepositoryError("conflict");
+    const catchUpPreview = previewed.preview;
+    const catchUpDetails = catchUpPreview.catchUp;
+    if (catchUpDetails === undefined) throw new CoachRepositoryError("conflict");
+    const catchUpRequest: PlanChangeRequest = {
+      schemaVersion: 1,
+      requestId: uuidv7(),
+      cycleId,
+      kind: "reschedule",
+      expectedRevision: catchUpPreview.expectedRevision,
+      contextHash: catchUpPreview.contextHash,
+      assignments: catchUpDetails.assignments,
+      catchUpFrom: catchUpDetails.missedDate,
+    };
+    const recordedCatchUp = await recordPlanChangeRequest(userId, catchUpRequest);
+    return {
+      id: recordedCatchUp.request.id,
+      request: catchUpRequest,
+      preview: catchUpPreview,
     };
   }
 

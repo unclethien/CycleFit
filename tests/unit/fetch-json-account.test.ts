@@ -358,3 +358,41 @@ describe("waiting for a written cycle", () => {
     expect(reads).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("what a refusal carries", () => {
+  it("keeps the server's error code beside the message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json(
+          { error: { code: "repeat_not_confirmed", message: "Already done." } },
+          409,
+        ),
+      ),
+    );
+
+    const failure = await fetchJson("/api/workouts/ops").catch(
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(HttpError);
+    expect(failure).toMatchObject({
+      status: 409,
+      message: "Already done.",
+      code: "repeat_not_confirmed",
+    });
+  });
+
+  it("has no code when the body is not the server's error shape", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("<html>bad gateway</html>", { status: 502 })),
+    );
+
+    const failure = await fetchJson("/api/workouts/ops").catch(
+      (error: unknown) => error,
+    );
+
+    expect(failure).toMatchObject({ status: 502, code: undefined });
+  });
+});

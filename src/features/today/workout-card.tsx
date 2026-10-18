@@ -6,15 +6,34 @@ import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
+import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { CatchUpCard } from "@/features/today/catch-up-card";
 import { RestTodayControl } from "@/features/today/rest-today-control";
 import { ExercisePreview } from "@/features/today/exercise-preview";
+import { usePlanRefresh } from "@/features/today/use-plan-refresh";
+import { useProfileNow } from "@/features/today/use-profile-day";
 import { useStartToday } from "@/features/today/use-start-today";
 import { WorkoutDurationControl } from "@/features/today/workout-duration-control";
 import { openSheet } from "@/features/ui/sheet-store";
+import { AbandonConfirm, FinishSheet } from "@/features/workouts/finish-workout";
 import { useActiveSession } from "@/features/workouts/use-active-session";
+import { shiftDate } from "@/lib/cycles/start-date";
 import { dayDate } from "@/lib/cycles/describe";
+import { profileToday } from "@/lib/dates/profile-today";
+import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
+import type { TodayCompletion } from "@/lib/workouts/active-session";
 import { entryUnitFor, formatLoad, fromKilograms } from "@/lib/workouts/load-units";
+import { todayCardFor, type TodayCard } from "@/lib/workouts/today-card";
+import {
+  clockLabel,
+  completedSetCount,
+  elapsedSeconds,
+  formatElapsed,
+  isForgotten,
+  startedLabel,
+} from "@/lib/workouts/workout-summary";
 import type {
+  SnapshotActiveSessionPayload,
   SnapshotTodayPlanPayload,
   WorkoutSnapshotPayload,
 } from "@/lib/workouts/snapshot";
@@ -31,8 +50,7 @@ type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
  * reads the offline snapshot, so the box draws the same in airplane mode.
  */
 export function WorkoutCard() {
-  const router = useRouter();
-  const { session, snapshot, isPending } = useActiveSession();
+  const { session, snapshot, completion, isPending } = useActiveSession();
 
   if (isPending) {
     return (
@@ -45,108 +63,246 @@ export function WorkoutCard() {
     );
   }
 
-  if (session !== null) {
-    return (
-      <section className="grid gap-2" data-testid="today-workout-active">
-        <div className="nx-box">
-          <DayHead
-            title="Workout in progress"
-            meta={`Started ${startedAt(session.startedAt)}`}
-          />
-        </div>
-        <Button
-          variant="primary"
-          className="nx-go"
-          icon="play"
-          data-testid="resume-workout"
-          onClick={() => router.push("/workout")}
-        >
-          Resume workout
-        </Button>
-      </section>
+  if (session !== null) return <ActiveToday session={session} snapshot={snapshot} />;
+
+  return <PlannedToday snapshot={snapshot} completion={completion} />;
+}
+
+/**
+ * The way back into a workout under way, and the way out of one that was
+ * forgotten.
+ *
+ * A session left open overnight is not "in progress": Today says when it began
+ * (with the day when that is not today), how long it has been open, and past
+ * twelve hours offers to end or discard it beside Resume. Ending it is the same
+ * finish sheet the logger uses, and a discard is the same confirmation, so
+ * there is one way to close a workout however it is reached.
+ */
+function ActiveToday({
+  session,
+  snapshot,
+}: {
+  session: SnapshotActiveSessionPayload;
+  snapshot: WorkoutSnapshotPayload | null;
+}) {
+  const router = useRouter();
+  const { engine, db } = useSyncEngine();
+  const zone = readProfileTimeZone(snapshot);
+  // Ticks each minute: the open time printed below and the twelve-hour mark that
+  // turns a workout into an unfinished one both move with the clock, not with
+  // midnight.
+  const now = useProfileNow(zone, { everyMs: 60_000 });
+
+  const forgotten = isForgotten(session.startedAt, now.getTime());
+  const open = formatElapsed(elapsedSeconds(session.startedAt, now.getTime()));
+  const unit = entryUnitFor(snapshot?.preferences.unitSystem ?? "imperial");
+  const nothingLogged = completedSetCount(session) === 0;
+
+  function end(): void {
+    openSheet(
+      (close) => (
+        <FinishSheet
+          session={session}
+          records={[]}
+          unit={unit}
+          zone={zone}
+          engine={engine}
+          db={db}
+          close={close}
+        />
+      ),
+      { kind: "center" },
     );
   }
 
-  return <PlannedToday snapshot={snapshot} />;
+  function discard(): void {
+    openSheet(
+      (close) => (
+        <AbandonConfirm
+          session={session}
+          engine={engine}
+          db={db}
+          close={close}
+          discard={nothingLogged}
+        />
+      ),
+      { kind: "center" },
+    );
+  }
+
+  return (
+    <section
+      className="grid gap-2"
+      data-testid="today-workout-active"
+      data-forgotten={forgotten}
+    >
+      <div className="nx-box">
+        <DayHead
+          title={forgotten ? "Unfinished workout" : "Workout in progress"}
+          meta={startedLabel(session.startedAt, now, zone)}
+        />
+        {forgotten ? (
+          <div className="nx-day-body">
+            <p data-testid="today-forgotten-note">
+              This workout has been open for {open}. Resume it, or end it so today is
+              free.
+            </p>
+          </div>
+        ) : null}
+      </div>
+      <Button
+        variant="primary"
+        className="nx-go"
+        icon="play"
+        data-testid="resume-workout"
+        onClick={() => router.push("/workout")}
+      >
+        Resume workout
+      </Button>
+      {forgotten ? (
+        <div className="nx-day-alt">
+          <Button icon="flag" data-testid="end-forgotten-workout" onClick={end}>
+            End workout
+          </Button>
+          <Button
+            variant="ghost"
+            data-testid="discard-forgotten-workout"
+            onClick={discard}
+          >
+            {nothingLogged ? "Discard" : "Abandon"}
+          </Button>
+        </div>
+      ) : null}
+    </section>
+  );
 }
 
 /**
  * The planned day, whatever it holds: a workout to start, a rest day, one
  * already done, or nothing yet. Also drawn by the logger when no session is
  * open, so both screens offer the same day the same way.
+ *
+ * Which of those is `todayCardFor`'s call; this only draws the answer.
  */
 export function PlannedToday({
   snapshot,
+  completion = null,
 }: {
   snapshot: WorkoutSnapshotPayload | null;
+  /** From `useActiveSession`: a finish on this phone or the server's word. */
+  completion?: TodayCompletion | null;
 }) {
-  const plan = snapshot?.todayPlan ?? null;
-  const upcoming = snapshot?.preferences.upcomingCycleStartsOn ?? null;
-  const followsEarlier = snapshot?.preferences.upcomingCycleHasEarlierPlan === true;
+  const zone = readProfileTimeZone(snapshot);
+  const now = useProfileNow(zone);
+  const card = todayCardFor({ snapshot, completion, now });
 
-  if (plan === null && upcoming !== null) {
-    return (
-      <section className="nx-box" data-testid="today-workout-upcoming">
-        <DayHead
-          title={`Your ${followsEarlier ? "new plan" : "first cycle"} starts ${dayDate(upcoming, 0)}`}
+  switch (card.kind) {
+    case "upcoming":
+      return (
+        <section className="nx-box" data-testid="today-workout-upcoming">
+          <DayHead
+            title={`Your ${card.followsEarlier ? "new plan" : "first cycle"} starts ${dayDate(card.startsOn, 0)}`}
+          />
+          <div className="nx-day-body">
+            <p>
+              {card.followsEarlier
+                ? "No planned workout until then. Your new plan is ready to look over."
+                : "Nothing to log until then. Your plan is ready to look over."}
+            </p>
+            <Link href="/plan" className="nx-link" data-testid="today-plan-link">
+              View your plan
+            </Link>
+          </div>
+        </section>
+      );
+
+    case "ended-cycle":
+      return <EndedCycleNote endsOn={card.endsOn} />;
+
+    case "none":
+      return (
+        <section className="nx-box" data-testid="today-workout-none">
+          <DayHead title="Nothing planned today" />
+          <div className="nx-day-body">
+            <p>Build a cycle and today’s workout shows up here.</p>
+            <Link href="/plan" className="nx-link" data-testid="today-plan-link">
+              Plan a cycle
+            </Link>
+          </div>
+        </section>
+      );
+
+    case "stale-day":
+      return card.startable ? (
+        <PlannedDay today={card.plan} snapshot={snapshot} now={now} />
+      ) : (
+        <StaleDayOnly card={card} now={now} zone={zone} />
+      );
+
+    case "moved-done":
+      return (
+        <section className="nx-box" data-testid="today-workout-completed">
+          <DayHead title={`${card.plan.name ?? "Workout"} completed`} />
+          <div className="nx-day-body">
+            <p>
+              Your recovered workout is saved. You do not need to repeat it on its moved
+              date.
+            </p>
+            <Link
+              href={`/history/${card.plan.completedSessionId ?? ""}`}
+              className="nx-link"
+            >
+              View workout
+            </Link>
+          </div>
+        </section>
+      );
+
+    case "done":
+      return (
+        <DoneToday
+          plan={card.plan}
+          completion={card.completion}
+          snapshot={snapshot}
+          zone={zone}
         />
-        <div className="nx-day-body">
-          <p>
-            {followsEarlier
-              ? "No planned workout until then. Your new plan is ready to look over."
-              : "Nothing to log until then. Your plan is ready to look over."}
-          </p>
-          <Link href="/plan" className="nx-link" data-testid="today-plan-link">
-            View your plan
-          </Link>
-        </div>
-      </section>
-    );
-  }
+      );
 
-  if (plan === null) {
-    return (
-      <section className="nx-box" data-testid="today-workout-none">
-        <DayHead title="Nothing planned today" />
-        <div className="nx-day-body">
-          <p>Build a cycle and today’s workout shows up here.</p>
-          <Link href="/plan" className="nx-link" data-testid="today-plan-link">
-            Plan a cycle
-          </Link>
+    case "catch-up":
+      return (
+        <div className="grid gap-2">
+          <CatchUpCard
+            cycleId={card.plan.cycleId}
+            revision={card.plan.planRevision ?? 0}
+            missed={card.missed}
+            todayIsRest={card.plan.isRest}
+          />
+          {card.plan.isRest ? (
+            <RestDay />
+          ) : (
+            <PlannedDay today={card.plan} snapshot={snapshot} now={now} />
+          )}
         </div>
-      </section>
-    );
-  }
+      );
 
-  if (plan.completedSessionId) {
-    return (
-      <section className="nx-box" data-testid="today-workout-completed">
-        <DayHead title={`${plan.name ?? "Workout"} completed`} />
-        <div className="nx-day-body">
-          <p>
-            Your recovered workout is saved. You do not need to repeat it on its moved
-            date.
-          </p>
-          <Link href={`/history/${plan.completedSessionId}`} className="nx-link">
-            View workout
-          </Link>
-        </div>
-      </section>
-    );
-  }
+    case "rest":
+      return <RestDay />;
 
-  if (plan.isRest) {
-    return (
-      <section className="nx-box" data-testid="today-workout-rest">
-        <DayHead title="Rest day" />
-        <div className="nx-day-body">
-          <p>Nothing to log. Recovery is part of the cycle.</p>
-        </div>
-      </section>
-    );
+    case "start":
+      return <PlannedDay today={card.plan} snapshot={snapshot} now={now} />;
   }
+}
 
-  return <PlannedDay today={plan} snapshot={snapshot} />;
+/** Today when it is a rest day. */
+function RestDay() {
+  return (
+    <section className="nx-box" data-testid="today-workout-rest">
+      <DayHead title="Rest day" />
+      <div className="nx-day-body">
+        <p>Nothing to log. Recovery is part of the cycle.</p>
+      </div>
+    </section>
+  );
 }
 
 /**
@@ -154,25 +310,228 @@ export function PlannedToday({
  * nothing planned, a cycle not begun, a day already done, a rest day. The
  * logger's Start tab asks this before drawing its own layout of the day, so
  * both screens agree on which days are startable.
+ *
+ * A plan saved for another day is still startable — offline it is all there
+ * is — and the screen that starts it says which date it will be logged
+ * against.
  */
 export function startablePlan(
   snapshot: WorkoutSnapshotPayload | null,
+  completion: TodayCompletion | null = null,
+  now: Date = new Date(),
 ): SnapshotTodayPlanPayload | null {
-  const plan = snapshot?.todayPlan ?? null;
-  if (plan === null || plan.completedSessionId || plan.isRest) return null;
-  return plan;
+  const card: TodayCard = todayCardFor({ snapshot, completion, now });
+  if (card.kind === "start") return card.plan;
+  if (card.kind === "catch-up") return card.plan.isRest ? null : card.plan;
+  if (card.kind === "stale-day" && card.startable) return card.plan;
+  return null;
+}
+
+/**
+ * The day is done: the workout is finished and saved, and a second go at it is
+ * a deliberate choice rather than the first button on the screen. "Start
+ * another" says so to the server, which refuses an unasked-for repeat.
+ */
+function DoneToday({
+  plan,
+  completion,
+  snapshot,
+  zone,
+}: {
+  plan: SnapshotTodayPlanPayload;
+  completion: TodayCompletion;
+  snapshot: WorkoutSnapshotPayload | null;
+  zone: string | null;
+}) {
+  const { start, starting, error } = useStartToday(
+    plan,
+    snapshot?.exerciseNames ?? [],
+    { repeat: true, zone },
+  );
+
+  return (
+    <section className="grid gap-2" data-testid="today-workout-done">
+      <div className="nx-box">
+        <DayHead title="Done today" meta={plan.name ?? "Workout"} />
+        <div className="nx-day-body">
+          <p>
+            Finished at {clockLabel(completion.endedAt, zone)}.
+            {completion.queued
+              ? " Saved on this phone; it appears in History once it syncs."
+              : ""}
+          </p>
+          {completion.queued ? null : (
+            <Link
+              href={`/history/${completion.sessionId}`}
+              className="nx-link"
+              data-testid="today-done-view"
+            >
+              View workout
+            </Link>
+          )}
+        </div>
+      </div>
+      <Button
+        icon="play"
+        disabled={starting}
+        data-testid="start-another"
+        onClick={() => void start()}
+      >
+        {starting ? "Starting…" : "Start another"}
+      </Button>
+      {error === null ? null : (
+        <p className="nx-field-error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The cycle ran out and nobody has reviewed it. Online, Today's own card
+ * (`EndedCycleCard`) takes this slot with the review; this is what remains
+ * when the cycle list cannot be read, which is exactly when the plain "nothing
+ * planned" would be wrong.
+ */
+function EndedCycleNote({ endsOn }: { endsOn: string }) {
+  const { state } = useSyncEngine();
+  const offline = state.reachable === false;
+
+  return (
+    <section className="nx-box" data-testid="today-workout-ended-cycle">
+      <DayHead title="Your cycle has ended" meta={`Last day ${dayDate(endsOn, 0)}`} />
+      <div className="nx-day-body">
+        <p>
+          {offline
+            ? "Reviewing it needs a connection. Open the app online to review it and plan the next one."
+            : "Review it to plan the next one."}
+        </p>
+        {offline ? null : (
+          <Link href="/today" className="nx-link" data-testid="today-ended-cycle-link">
+            Review the cycle
+          </Link>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * A saved plan for another day that is not a workout to start: a rest day, or
+ * a day already done, claimed for a date that is not today. Nothing on it
+ * describes today, so it says so and offers the refresh that fixes it.
+ */
+function StaleDayOnly({
+  card,
+  now,
+  zone,
+}: {
+  card: Extract<TodayCard, { kind: "stale-day" }>;
+  now: Date;
+  zone: string | null;
+}) {
+  const { refresh, refreshing, confirmed } = usePlanRefresh({ auto: true, zone });
+  return (
+    <section className="nx-box" data-testid="today-workout-stale">
+      <DayHead title="Old plan" />
+      <div className="nx-day-body">
+        <StaleDayNotice
+          planDate={card.planDate}
+          now={now}
+          zone={zone}
+          refreshing={refreshing}
+          refresh={refresh}
+          gated={!confirmed}
+          clockDisagrees={confirmed}
+        />
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Says the plan on screen is for another day, and what Start will do about
+ * it: wait for a refresh while the server is reachable, or log against that
+ * date when it is not.
+ */
+export function StaleDayNotice({
+  planDate,
+  now,
+  zone,
+  refreshing,
+  refresh,
+  gated,
+  clockDisagrees = false,
+}: {
+  planDate: string;
+  now: Date;
+  zone: string | null;
+  refreshing: boolean;
+  refresh: () => Promise<void>;
+  gated: boolean;
+  /** The server confirmed this plan as today's; this phone's date is the one off. */
+  clockDisagrees?: boolean;
+}) {
+  const yesterday = planDate === shiftDate(profileToday(zone, now), -1);
+  const label = planDateLabel(planDate);
+
+  return (
+    <div className="nx-day-note" role="status" data-testid="today-stale-day">
+      <p>
+        <b>{yesterday ? "Yesterday’s plan" : `Plan for ${label}`}.</b>{" "}
+        {clockDisagrees
+          ? `The server says this is today’s plan, so this phone’s date looks off. Start will log this workout on ${label}.`
+          : gated
+            ? "Refresh to get today’s workout."
+            : `Can’t reach the server, so Start will log this workout on ${label}.`}
+      </p>
+      <Button
+        size="sm"
+        disabled={refreshing}
+        data-testid="refresh-plan"
+        onClick={() => void refresh()}
+      >
+        {refreshing ? "Refreshing…" : "Refresh"}
+      </Button>
+    </div>
+  );
+}
+
+/** "Fri, Oct 16": a plan's date, which is a calendar date and no instant. */
+function planDateLabel(planDate: string): string {
+  return new Date(`${planDate}T12:00:00Z`).toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
 }
 
 /** A day to start, as Today's compact box: folded when long, Start under it. */
 function PlannedDay({
   today,
   snapshot,
+  now,
 }: {
   today: SnapshotTodayPlanPayload;
   snapshot: WorkoutSnapshotPayload | null;
+  now: Date;
 }) {
   const exerciseNames = snapshot?.exerciseNames ?? [];
-  const { start, starting, error } = useStartToday(today, exerciseNames);
+  const zone = readProfileTimeZone(snapshot);
+  const startToday = useStartToday(today, exerciseNames, { zone });
+  const {
+    start,
+    starting,
+    error,
+    stalePlan,
+    refreshing,
+    refresh,
+    gated,
+    checking,
+    clockDisagrees,
+  } = startToday;
   const [listOpen, setListOpen] = useState(false);
   const firstRevealed = useRef<HTMLButtonElement>(null);
 
@@ -248,21 +607,36 @@ function PlannedDay({
           ) : null}
         </ul>
         {today.notes ? <p className="nx-day-note">{today.notes}</p> : null}
+        {stalePlan === null ? null : (
+          <StaleDayNotice
+            planDate={stalePlan}
+            now={now}
+            zone={zone}
+            refreshing={refreshing}
+            refresh={refresh}
+            gated={gated}
+            clockDisagrees={clockDisagrees}
+          />
+        )}
       </div>
 
       <Button
         variant="primary"
         className="nx-go"
         icon="play"
-        disabled={starting}
+        disabled={starting || gated}
         data-testid="start-workout"
         onClick={() => void start()}
       >
-        {starting ? "Starting…" : "Start workout"}
+        {starting ? "Starting…" : startLabel(stalePlan, gated, checking)}
       </Button>
 
       <div className="nx-day-alt">
-        <WorkoutDurationControl plan={today} exerciseNames={exerciseNames} />
+        <WorkoutDurationControl
+          plan={today}
+          exerciseNames={exerciseNames}
+          startToday={startToday}
+        />
         <RestTodayControl plan={today} />
       </div>
 
@@ -273,6 +647,20 @@ function PlannedDay({
       )}
     </section>
   );
+}
+
+/**
+ * The start button's words: plain, waiting on the server's word about the day,
+ * or naming the date a stale plan will log on.
+ */
+export function startLabel(
+  stalePlan: string | null,
+  gated: boolean,
+  checking = false,
+): string {
+  if (checking) return "Checking today’s plan…";
+  if (stalePlan === null || gated) return "Start workout";
+  return `Start workout (${planDateLabel(stalePlan)})`;
 }
 
 /** Rows a long day shows before folding the rest into one "N more" row. */
@@ -373,11 +761,4 @@ export function targetLoad(
   const kg = Number(exercise.targetLoadKg);
   if (!Number.isFinite(kg) || kg <= 0) return null;
   return `${formatLoad(fromKilograms(kg, unit))} ${unit}`;
-}
-
-function startedAt(instant: string): string {
-  return new Date(instant).toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
 }

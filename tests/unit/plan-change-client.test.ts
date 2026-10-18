@@ -15,6 +15,7 @@ const ready = {
   pendingCount: 0,
   reauthRequired: false,
   reachable: true,
+  snapshotStale: false,
 };
 
 describe("planControlAvailability", () => {

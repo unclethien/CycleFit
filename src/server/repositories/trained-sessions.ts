@@ -1,5 +1,7 @@
 import "server-only";
-import { sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
+import type { TransactionRunner } from "@/server/db/client";
+import { workoutSessions } from "@/server/db/schema";
 
 /**
  * The completed sets a session holds, as a correlated subquery over the
@@ -19,4 +21,30 @@ export function completedSetCount(): SQL<number> {
     join "exercise_logs" el on el."id" = sl."exercise_log_id"
     where el."session_id" = "workout_sessions"."id" and sl."completed"
   )`;
+}
+
+/**
+ * Every session of a cycle, with the sets it completed, in id order: what the
+ * plan controls fingerprint and what the missed-day offer reads to tell a day
+ * the user trained from one they did not. The order is part of the fingerprint.
+ */
+export async function findCycleSessionStates(
+  tx: TransactionRunner,
+  userId: string,
+  cycleId: string,
+): Promise<
+  { id: string; workoutDayId: string | null; status: string; completedSets: number }[]
+> {
+  return tx
+    .select({
+      id: workoutSessions.id,
+      workoutDayId: workoutSessions.workoutDayId,
+      status: workoutSessions.status,
+      completedSets: completedSetCount(),
+    })
+    .from(workoutSessions)
+    .where(
+      and(eq(workoutSessions.cycleId, cycleId), eq(workoutSessions.userId, userId)),
+    )
+    .orderBy(asc(workoutSessions.id));
 }

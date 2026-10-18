@@ -30,6 +30,15 @@ vi.mock("@/features/ui/sheet-store", () => ({
   openSheet: vi.fn(),
 }));
 
+/** The copy of the snapshot this phone holds, which names the profile's zone. */
+const cached = vi.hoisted(() => ({
+  snapshot: null as { preferences: { timezone?: string } } | null,
+}));
+
+vi.mock("@/features/workouts/use-workout-snapshot", () => ({
+  useCachedSnapshot: () => cached.snapshot,
+}));
+
 const sync = vi.hoisted(() => {
   const listeners = new Set<(state: { pendingCount: number }) => void>();
   let pendingCount = 0;
@@ -116,6 +125,7 @@ const text = (testId: string): string => screen.getByTestId(testId).textContent 
 
 beforeEach(() => {
   sync.reset();
+  cached.snapshot = null;
 });
 
 afterEach(() => {
@@ -218,6 +228,42 @@ describe("<BodyweightTrend />", () => {
     // on the number, and there is no set to keep the old weight for.
     expect(text("bodyweight-sheet")).toContain("Record what you weigh today.");
     expect(text("bodyweight-skip")).toBe("Cancel");
+  });
+
+  it("dates the weigh-in in the profile's zone, not the phone's", async () => {
+    // 09:00 in Chicago on the 8th, already the 9th in Auckland.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-09-08T14:00:00Z") });
+    try {
+      cached.snapshot = { preferences: { timezone: "Pacific/Auckland" } };
+      stubSeries(body([{ measuredOn: "2026-09-01", weightKg: 81.2 }]));
+      renderTrend();
+
+      await screen.findByTestId("bodyweight-current");
+      await userEvent.click(screen.getByTestId("bodyweight-log"));
+
+      const [renderSheet] = vi.mocked(openSheet).mock.calls[0]!;
+      const sheet = renderSheet(() => undefined) as { props: { date: string } };
+      expect(sheet.props.date).toBe("2026-09-09");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("falls back to the phone's date when no zone is known", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-09-08T14:00:00Z") });
+    try {
+      stubSeries(body([{ measuredOn: "2026-09-01", weightKg: 81.2 }]));
+      renderTrend();
+
+      await screen.findByTestId("bodyweight-current");
+      await userEvent.click(screen.getByTestId("bodyweight-log"));
+
+      const [renderSheet] = vi.mocked(openSheet).mock.calls[0]!;
+      const sheet = renderSheet(() => undefined) as { props: { date: string } };
+      expect(sheet.props.date).toBe("2026-09-08");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("re-reads the series when the queue drains, and not before", async () => {

@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { z } from "zod";
 
 import { env } from "@/server/env";
+import type { REPEAT_NOT_CONFIRMED_CODE } from "@/lib/workouts/operations";
 
 import {
   declaredLengthExceeds,
@@ -36,6 +37,12 @@ export type ApiErrorCode =
   | "forbidden"
   | "not_found"
   | "conflict"
+  /**
+   * A conflict with one specific way out, so a client can offer it: the start
+   * of an already-finished plan day that did not say it meant a repeat. Still a
+   * 409 on the wire.
+   */
+  | typeof REPEAT_NOT_CONFIRMED_CODE
   | "payload_too_large"
   | "rate_limited"
   | "internal_error"
@@ -53,6 +60,7 @@ const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
   forbidden: 403,
   not_found: 404,
   conflict: 409,
+  repeat_not_confirmed: 409,
   payload_too_large: 413,
   rate_limited: 429,
   internal_error: 500,

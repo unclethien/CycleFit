@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   hasBodyweightForDate,
   resolveActiveSession,
+  resolveCompletionToday,
   resolveKnownBodyweightKg,
   unsyncedEndedSessionIds,
 } from "@/lib/workouts/active-session";
@@ -867,5 +868,133 @@ describe("unsyncedEndedSessionIds", () => {
 
     expect(ids).toHaveLength(2);
     expect(new Set(ids)).toEqual(new Set([first.entityId, second.entityId]));
+  });
+});
+
+describe("resolveCompletionToday", () => {
+  const SERVER_FINISH = {
+    sessionId: newOperationId(),
+    endedAt: "2026-08-29T14:00:00.000Z",
+  };
+
+  function snapshotWith(
+    completedToday: { sessionId: string; endedAt: string } | null,
+  ): WorkoutSnapshotPayload {
+    return { ...emptySnapshot(), todayPlan: { ...PLAN, completedToday } };
+  }
+
+  it("is null with no plan, no finish and nothing queued", () => {
+    expect(resolveCompletionToday(null, [])).toBeNull();
+    expect(
+      resolveCompletionToday({ ...emptySnapshot(), todayPlan: null }, []),
+    ).toBeNull();
+    expect(resolveCompletionToday(snapshotWith(null), [])).toBeNull();
+  });
+
+  it("takes the server's finish when nothing newer is queued", () => {
+    expect(resolveCompletionToday(snapshotWith(SERVER_FINISH), [])).toEqual({
+      ...SERVER_FINISH,
+      queued: false,
+    });
+  });
+
+  it("reads a finish queued for a workout begun on this phone, ahead of the server's", () => {
+    const start = startOp(1);
+    const finish = op(2, "finish_session", start.entityId, {
+      completedAt: "2026-08-29T16:00:00.000Z",
+    });
+
+    expect(
+      resolveCompletionToday(snapshotWith(SERVER_FINISH), [start, finish]),
+    ).toEqual({
+      sessionId: start.entityId,
+      endedAt: "2026-08-29T16:00:00.000Z",
+      queued: true,
+    });
+  });
+
+  it("reads a finish queued for a workout the server already had, by its day", () => {
+    const active = { ...serverSession(), workoutDayId: PLAN.workoutDayId };
+    const finish = op(1, "finish_session", active.id, {
+      completedAt: "2026-08-29T16:00:00.000Z",
+    });
+
+    const result = resolveCompletionToday(
+      { ...snapshotWith(null), activeSession: active },
+      [finish],
+    );
+
+    expect(result).toEqual({
+      sessionId: active.id,
+      endedAt: "2026-08-29T16:00:00.000Z",
+      queued: true,
+    });
+  });
+
+  it("takes the newest of two queued finishes", () => {
+    const first = startOp(1);
+    const second = startOp(3);
+    const ops = [
+      first,
+      op(2, "finish_session", first.entityId, {
+        completedAt: "2026-08-29T15:30:00.000Z",
+      }),
+      second,
+      op(4, "finish_session", second.entityId, {
+        completedAt: "2026-08-29T17:00:00.000Z",
+      }),
+    ];
+
+    expect(resolveCompletionToday(snapshotWith(null), ops)?.sessionId).toBe(
+      second.entityId,
+    );
+  });
+
+  it("does not read a finish the server refused as saved, and falls back to its word", () => {
+    const start = startOp(1);
+    const parked = {
+      ...op(2, "finish_session", start.entityId, {
+        completedAt: "2026-08-29T16:00:00.000Z",
+      }),
+      status: "failed" as const,
+      lastError: "That workout can't be finished.",
+    } as PendingOp;
+
+    expect(resolveCompletionToday(snapshotWith(null), [start, parked])).toBeNull();
+    expect(
+      resolveCompletionToday(snapshotWith(SERVER_FINISH), [start, parked]),
+    ).toEqual({ ...SERVER_FINISH, queued: false });
+  });
+
+  it("still reads a finish that is only waiting to be retried as saved", () => {
+    const start = startOp(1);
+    const retrying = {
+      ...op(2, "finish_session", start.entityId, {
+        completedAt: "2026-08-29T16:00:00.000Z",
+      }),
+      status: "pending" as const,
+      attempts: 3,
+    } as PendingOp;
+
+    expect(resolveCompletionToday(snapshotWith(null), [start, retrying])?.queued).toBe(
+      true,
+    );
+  });
+
+  it("does not count an abandon, a finish of another day, or a finish it cannot place", () => {
+    const start = startOp(1);
+    const otherDay = op(3, "start_session", newOperationId(), {
+      ...(startOp(3).payload as object),
+      workoutDayId: newOperationId(),
+    });
+    const ops = [
+      start,
+      op(2, "abandon_session", start.entityId, { completedAt: COMPLETED_AT }),
+      otherDay,
+      op(4, "finish_session", otherDay.entityId, { completedAt: COMPLETED_AT }),
+      op(5, "finish_session", newOperationId(), { completedAt: COMPLETED_AT }),
+    ];
+
+    expect(resolveCompletionToday(snapshotWith(null), ops)).toBeNull();
   });
 });

@@ -30,6 +30,7 @@ export default async function NewCyclePage() {
     <CycleEditor
       firstCycle={firstCycle}
       unitSystem={status?.unitSystem ?? "imperial"}
+      timeZone={status?.timezone ?? null}
     />
   );
 }

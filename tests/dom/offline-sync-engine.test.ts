@@ -7,6 +7,7 @@ import {
   countPendingOps,
   discardOperation,
   enqueueOperation,
+  keepAsSecondWorkout,
   markFailed,
   markSending,
 } from "@/lib/offline/queue";
@@ -24,6 +25,7 @@ import {
   completeSet,
   editSet,
   finishSession,
+  startSession,
 } from "../fixtures/offline-operations";
 
 /**
@@ -224,6 +226,58 @@ describe("a queue the server accepts", () => {
     warn.mockRestore();
   });
 
+  it("keeps the code of a refusal on the row it parks", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(409, "Already completed.", "repeat_not_confirmed"));
+    const start = await enqueueOperation(db, {
+      operation: startSession(),
+      queueGroup: "session-a",
+    });
+
+    await engineFor(db, { postOperation: remote.postOperation }).drain();
+
+    expect(await db.pendingOps.get(start.seq)).toMatchObject({
+      status: "failed",
+      lastError: "Already completed.",
+      lastErrorCode: "repeat_not_confirmed",
+    });
+  });
+
+  it("sends a refused repeat again once it is flagged, and the sets behind it follow", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(409, "Already completed.", "repeat_not_confirmed"));
+    const start = startSession();
+    await enqueueOperation(db, { operation: start, queueGroup: start.entityId });
+    await enqueueOperation(db, {
+      operation: completeSet({
+        setLogId: start.payload.exerciseLogs[0]!.setLogs[0]!.id,
+      }),
+      queueGroup: start.entityId,
+    });
+    const engine = engineFor(db, { postOperation: remote.postOperation });
+    await engine.drain();
+    expect(remote.sent).toHaveLength(1);
+
+    await keepAsSecondWorkout(db, start.operationId);
+    const outcome = await engine.drain();
+
+    expect(outcome.sent).toBe(2);
+    expect(outcome.failedGroups).toEqual([]);
+    expect(remote.sent.map((operation) => operation.kind)).toEqual([
+      "start_session",
+      "start_session",
+      "complete_set",
+    ]);
+    expect(remote.sent[1]).toMatchObject({
+      operationId: start.operationId,
+      entityId: start.entityId,
+      payload: { repeat: true },
+    });
+    expect(await countPendingOps(db)).toBe(0);
+  });
+
   it("refreshes a fully drained group before a later group fails", async () => {
     const db = freshDb();
     const remote = server();
@@ -291,6 +345,159 @@ describe("a queue the server accepts", () => {
     expect(outcome.retryGroups).toEqual([]);
     expect(fetchSnapshot).toHaveBeenCalledTimes(2);
     expect(await countPendingOps(db)).toBe(0);
+  });
+});
+
+describe("a snapshot that could not be refreshed after a drain", () => {
+  it("is reported as stale, so Today does not pass the old plan off as current", async () => {
+    const db = freshDb();
+    const engine = engineFor(db, {
+      fetchSnapshot: vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    });
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+
+    expect(engine.getState().snapshotStale).toBe(false);
+    await engine.drain();
+    await engine.refreshState();
+
+    expect(engine.getState().snapshotStale).toBe(true);
+  });
+
+  it("is reported stale when the refresh answered with something unreadable", async () => {
+    const db = freshDb();
+    const engine = engineFor(db, {
+      fetchSnapshot: vi.fn(() => Promise.resolve({ not: "a snapshot" })),
+    });
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+
+    await engine.drain();
+    await engine.refreshState();
+
+    expect(engine.getState().snapshotStale).toBe(true);
+  });
+
+  it("tries again on the next drain even with nothing left to send, and clears once it lands", async () => {
+    const db = freshDb();
+    const fetchSnapshot = vi
+      .fn<() => Promise<unknown>>()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue(snapshotPayload(90));
+    const engine = engineFor(db, { fetchSnapshot });
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+
+    await engine.drain();
+    await engine.refreshState();
+    expect(engine.getState().snapshotStale).toBe(true);
+
+    // The queue is empty now; the only thing owed is the read.
+    await engine.drain();
+    await engine.refreshState();
+
+    expect(fetchSnapshot).toHaveBeenCalledTimes(2);
+    expect(engine.getState().snapshotStale).toBe(false);
+    expect(await readSnapshot(db)).toEqual(snapshotPayload(90));
+  });
+
+  it("stays clear when every refresh lands", async () => {
+    const db = freshDb();
+    const engine = engineFor(db);
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+
+    await engine.drain();
+    await engine.refreshState();
+
+    expect(engine.getState().snapshotStale).toBe(false);
+  });
+});
+
+describe("a workout begun while an earlier one is stuck", () => {
+  /** The earlier workout's start is long delivered; only its finish is waiting. */
+  async function stuckEarlierWorkout(db: OfflineDb) {
+    const earlier = await enqueueOperation(db, {
+      operation: finishSession(),
+      queueGroup: "session-earlier",
+    });
+    const later = await enqueueOperation(db, {
+      operation: startSession(),
+      queueGroup: "session-later",
+    });
+    return { earlier, later };
+  }
+
+  it("keeps the later start waiting while the earlier finish is backing off, then sends both in order", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(503, "Unavailable."));
+    const { earlier, later } = await stuckEarlierWorkout(db);
+    const engine = engineFor(db, remote);
+
+    const first = await engine.drain();
+
+    // The server would refuse a second active workout, so it was never asked.
+    expect(first.retryGroups).toEqual(["session-earlier"]);
+    expect(first.failedGroups).toEqual([]);
+    expect(remote.ids()).toEqual([earlier.opId]);
+    expect(await db.pendingOps.get(later.seq)).toMatchObject({ status: "pending" });
+
+    const second = await engine.drain();
+
+    expect(second.sent).toBe(2);
+    expect(remote.ids()).toEqual([earlier.opId, earlier.opId, later.opId]);
+    expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("keeps it waiting while the earlier workout is parked, and releases it once that is cleared", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(409, "Conflict."));
+    const { earlier, later } = await stuckEarlierWorkout(db);
+    const engine = engineFor(db, remote);
+
+    const first = await engine.drain();
+
+    expect(first.failedGroups).toEqual(["session-earlier"]);
+    expect(remote.ids()).toEqual([earlier.opId]);
+    expect(await db.pendingOps.get(later.seq)).toMatchObject({ status: "pending" });
+
+    await engine.discard(earlier.opId);
+    await engine.drain();
+
+    expect(remote.ids()).toEqual([earlier.opId, later.opId]);
+    expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("holds a later workout's start but not the rest of the later workout once it has begun", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(503, "Unavailable."));
+    await enqueueOperation(db, {
+      operation: finishSession(),
+      queueGroup: "session-earlier",
+    });
+    // A session whose start landed on an earlier drain: only its sets remain.
+    const laterSet = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-later",
+    });
+
+    await engineFor(db, remote).drain();
+
+    expect(remote.ids()).toContain(laterSet.opId);
+  });
+
+  it("does not hold a start behind a stuck check-in, which opens no workout", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(503, "Unavailable."));
+    await enqueueOperation(db, { operation: checkin(), queueGroup: "checkin" });
+    const start = await enqueueOperation(db, {
+      operation: startSession(),
+      queueGroup: "session-later",
+    });
+
+    await engineFor(db, remote).drain();
+
+    expect(remote.ids()).toContain(start.opId);
   });
 });
 

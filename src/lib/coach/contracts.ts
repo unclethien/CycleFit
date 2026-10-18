@@ -46,6 +46,7 @@ export const coachSendSchema = z.strictObject({
 export const COACH_CAPABILITIES = [
   "swap_days",
   "reschedule_days",
+  "catch_up_day",
   "reset_starts_on",
   "reset_start_with",
   "end_plan",
@@ -66,6 +67,7 @@ export type CoachClientCapability = (typeof COACH_CAPABILITIES)[number];
 export const COACH_CLIENT_CAPABILITIES = [
   "swap_days",
   "reschedule_days",
+  "catch_up_day",
   "reset_starts_on",
   "reset_start_with",
   "end_plan",

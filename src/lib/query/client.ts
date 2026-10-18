@@ -128,11 +128,14 @@ function makeQueryClient(): QueryClient {
 /** Thrown by the fetch helper so retry logic can see the status code. */
 export class HttpError extends Error {
   readonly status: number;
+  /** The server's machine-readable `error.code`, when it sent one. */
+  readonly code: string | undefined;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = "HttpError";
     this.status = status;
+    this.code = code;
   }
 }
 

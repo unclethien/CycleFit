@@ -115,6 +115,7 @@ async function trainDay(input: {
     plan,
     dayOffset: input.dayOffset,
     startedAt: input.at,
+    repeat: true,
   });
 
   const started = await applyWorkoutOperation({ userId, operation });

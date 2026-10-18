@@ -270,7 +270,7 @@ What the model may and may not do:
   are all offered by the server first; the reply may name one by its exact id.
   The one exception is `edit_days` (see "Deterministic edit permissions"), whose
   sets, reps and weights the model writes but the server holds to fixed limits.
-  A swap is the one proposal that names dates, and it
+  A swap and a catch-up are the proposals that name dates, and a swap
   may name only two of the dates the server listed for this turn: the pair is
   re-checked against that list before anything is recorded, so a date the model
   invented, repeated or read off the plan elsewhere is refused. A proposal
@@ -284,6 +284,17 @@ What the model may and may not do:
   card and no request row is written. A kind that was never offered to this
   client (no capability, no such offer) and every unavailable swap, reschedule,
   rest-day, target or substitution proposal still fail the turn.
+- **A catch-up names one day and never the arrangement.** When the user says they
+  skipped a workout, the model may propose `catch_up_day` with one `missedDate`
+  from the skipped workouts the server listed this turn (the same list the Today
+  card and the Plan menu use). The slide itself (the workout onto today, the days
+  after it one date later up to the next rest day) is computed by the server,
+  shown on the card, recorded with the date, and computed again under the cycle's
+  lock at approval, which refuses if it no longer matches. The model writes no
+  date arrangement and no number; a date the offer did not list, or any catch-up
+  for a client that did not claim `catch_up_day`, fails the turn. The offer is
+  withheld while today has been trained, and listed as unavailable with its reason
+  while a workout is open.
 - **An ambiguous date is a question, not a guess.** A weekday names two or
   more dates in a plan. The prompt requires the reply to ask which one is
   meant and propose nothing that turn, because picking one silently would

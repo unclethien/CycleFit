@@ -10,6 +10,7 @@ import { buildCoachMessages } from "@/server/ai/prompts/coach-v1";
 import {
   OFFER_LEGEND_START,
   offeredAddition,
+  offeredCatchUpDate,
   offeredRescheduleDates,
   offeredTargetOptionId,
 } from "../../e2e/support/coach-offers.mjs";
@@ -184,6 +185,39 @@ describe("offeredRescheduleDates", () => {
         promptFor([reschedule([], { available: false, reason: "Nothing to move." })]),
       ),
     ).toThrow(/unavailable/);
+  });
+});
+
+describe("offeredCatchUpDate", () => {
+  const catchUp = (
+    overrides: Partial<Extract<CoachActionOffer, { kind: "catch_up_day" }>> = {},
+  ): CoachActionOffer => ({
+    kind: "catch_up_day",
+    available: true,
+    reason: null,
+    missed: [
+      { date: addDays(COACH_TODAY, -1), name: "Pull" },
+      { date: addDays(COACH_TODAY, -2), name: "Push" },
+    ],
+    ...overrides,
+  });
+
+  it("reads the most recent skipped day the prompt lists", () => {
+    expect(offeredCatchUpDate(promptFor([catchUp()]))).toBe(addDays(COACH_TODAY, -1));
+  });
+
+  it("throws when there is no catch-up, it is closed, or it lists no day", () => {
+    expect(() =>
+      offeredCatchUpDate(promptFor([targetOption("a", "b", "keep")])),
+    ).toThrow(/offered no catch-up/);
+    expect(() =>
+      offeredCatchUpDate(
+        promptFor([catchUp({ available: false, reason: "Workout open.", missed: [] })]),
+      ),
+    ).toThrow(/unavailable/);
+    expect(() => offeredCatchUpDate(promptFor([catchUp({ missed: [] })]))).toThrow(
+      /lists no skipped day/,
+    );
   });
 });
 

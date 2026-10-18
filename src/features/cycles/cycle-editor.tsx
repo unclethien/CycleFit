@@ -24,7 +24,7 @@ import {
   type TrainingCycleStatus,
 } from "@/lib/cycles/plan-input";
 import { relayWeekByWeekday } from "@/lib/cycles/relay-week";
-import { todayLocalDate } from "@/lib/dates/local-date";
+import { profileToday } from "@/lib/dates/profile-today";
 import { useGenerateFirstCycle } from "@/lib/cycles/generate";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { cycleKeys } from "@/lib/query/keys";
@@ -224,8 +224,15 @@ export function CycleEditor({
   exitControl = null,
   coachEntry = null,
   firstCycle = cycle?.firstCycle ?? false,
+  timeZone = null,
 }: {
   cycle?: EditableCycle;
+  /**
+   * The profile's zone, which decides what "today" is for a new plan's first
+   * day: the server dates the plan and the Today screen in it. Without one the
+   * device's own date stands in.
+   */
+  timeZone?: string | null;
   /**
    * Whether a new plan is sized as a first cycle, through the first Sunday at
    * least 13 days out. A saved cycle carries its own answer; only `/plan/new` passes this.
@@ -279,8 +286,8 @@ export function CycleEditor({
     defaultValues:
       cycle === undefined
         ? (emptyCyclePlan(
-            todayLocalDate(),
-            cycleDayCount(todayLocalDate(), { first: firstCycle }),
+            profileToday(timeZone),
+            cycleDayCount(profileToday(timeZone), { first: firstCycle }),
           ) as CyclePlanInput)
         : toFormValues(cycle),
   });

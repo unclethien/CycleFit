@@ -259,6 +259,15 @@ export const coachProposalSchema = z.discriminatedUnion("kind", [
           message: "At least one day has to move to a different date.",
         });
     }),
+  z.strictObject({
+    kind: z.literal("catch_up_day"),
+    /**
+     * The skipped workout to bring to today, one of the dates the `catch_up_day`
+     * offer lists. The model names the day and never the arrangement: the server
+     * slides the days after it and shows every move before anything is approved.
+     */
+    missedDate: planDate,
+  }),
 ]);
 
 export const coachResponseSchema = z.strictObject({

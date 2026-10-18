@@ -233,6 +233,8 @@ export function buildStartSession(input: {
   operationId?: string;
   sessionId?: string;
   startedAt?: string;
+  /** A deliberate second session of a day already finished, as Start another sends. */
+  repeat?: boolean;
 }): {
   operationId: string;
   kind: "start_session";
@@ -242,6 +244,7 @@ export function buildStartSession(input: {
     workoutDayId: string;
     startedAt: string;
     timezone: string;
+    repeat?: true;
     exerciseLogs: {
       id: string;
       plannedExerciseId: string;
@@ -269,6 +272,7 @@ export function buildStartSession(input: {
       workoutDayId,
       startedAt: input.startedAt ?? "2026-08-25T17:00:00Z",
       timezone: "America/Chicago",
+      ...(input.repeat ? { repeat: true as const } : {}),
       exerciseLogs: plannedForDay(input.plan, input.dayOffset).map((planned) => ({
         id: uuidv7(),
         plannedExerciseId: planned.id,

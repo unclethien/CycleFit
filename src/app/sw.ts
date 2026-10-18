@@ -159,8 +159,12 @@ const precacheManifest: (PrecacheEntry | string)[] = self.__SW_MANIFEST ?? [];
 const serwist = new Serwist({
   precacheEntries: precacheManifest,
   // A half-updated app — new shell, old chunks — is worse than a brief reload,
-  // so a new worker takes over immediately rather than waiting for every tab.
-  skipWaiting: true,
+  // but a reload in the middle of a workout is worse than either. A new worker
+  // therefore waits, and the page tells it to take over (the "SKIP_WAITING"
+  // message below) once no workout is open and the queue is empty. Closing every
+  // tab lets it activate by itself, so an update is never stuck for good. A
+  // first install has nothing to wait behind and activates at once.
+  skipWaiting: false,
   clientsClaim: true,
   navigationPreload: true,
   runtimeCaching: [
@@ -742,6 +746,13 @@ async function answerShellProbe(id: string, port: MessagePort): Promise<void> {
 self.addEventListener("message", (event) => {
   const data: unknown = event.data;
   if (typeof data !== "object" || data === null) return;
+
+  // Sent by the page when it is safe to swap builds. Handled here as well as by
+  // Serwist's own listener so the update applies whichever of the two answers.
+  if ((data as { type?: unknown }).type === "SKIP_WAITING") {
+    void self.skipWaiting();
+    return;
+  }
 
   if (isShellProbeRequest(data)) {
     const port = event.ports[0];

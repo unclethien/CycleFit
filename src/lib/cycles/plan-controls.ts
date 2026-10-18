@@ -56,6 +56,7 @@ export const startWithSchema = z.string().trim().min(1).max(MAX_DAY_NAME_LENGTH)
  * | `requestedDate`  | skip, rewrite                      |
  * | `requestedDates` | swap                               |
  * | `assignments`    | reschedule                         |
+ * | `catchUpFrom`    | reschedule                         |
  * | `wish`           | reset, rewrite (requests only)     |
  * | `startsOn`       | reset                              |
  * | `startWith`      | reset                              |
@@ -85,6 +86,13 @@ export const planControlPreviewSchema = z
     requestedDate: z.iso.date().optional(),
     requestedDates: swapDates.optional(),
     assignments: rescheduleAssignments.optional(),
+    /**
+     * The skipped day to bring to today, which the server arranges itself: the
+     * days from today slide one date later up to the first rest day, and that
+     * rest day takes the missed date. Stands in for the assignments, and any
+     * sent beside it are ignored.
+     */
+    catchUpFrom: z.iso.date().optional(),
     /** The day a reset's replacement opens on; today when absent. */
     startsOn: z.iso.date().optional(),
     /** The training day a reset's replacement opens on; the plan's own order when absent. */
@@ -149,7 +157,11 @@ export const planControlPreviewSchema = z
         message: "A swap names its dates as a pair, not as a single date.",
       });
     }
-    if (input.kind === "reschedule" && input.assignments === undefined) {
+    if (
+      input.kind === "reschedule" &&
+      input.assignments === undefined &&
+      input.catchUpFrom === undefined
+    ) {
       ctx.addIssue({
         code: "custom",
         message: "A reschedule names the date each day moves to.",
@@ -159,6 +171,12 @@ export const planControlPreviewSchema = z
       ctx.addIssue({
         code: "custom",
         message: "Only a reschedule accepts assignments.",
+      });
+    }
+    if (input.kind !== "reschedule" && input.catchUpFrom !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Only a reschedule accepts a day to catch up.",
       });
     }
     if (input.kind === "reschedule" && input.requestedDate !== undefined) {
@@ -205,6 +223,14 @@ export const planChangeRequestSchema = z
      * propose later.
      */
     assignments: rescheduleAssignments.optional(),
+    /**
+     * The skipped day a reschedule brings to today, recorded beside the
+     * assignments the server computed for it. Approval recomputes the
+     * arrangement from this date under the cycle's lock and refuses when it no
+     * longer matches the recorded assignments, so what is applied is what was
+     * reviewed and a hand-written list cannot stand in for it.
+     */
+    catchUpFrom: z.iso.date().optional(),
     /**
      * The wish a reset or a rewrite carries to the planner, recorded with the
      * intent so drafting, and drafting again, plans the same request the user
@@ -302,6 +328,12 @@ export const planChangeRequestSchema = z
       ctx.addIssue({
         code: "custom",
         message: "Only a reschedule accepts assignments.",
+      });
+    }
+    if (request.kind !== "reschedule" && request.catchUpFrom !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Only a reschedule accepts a day to catch up.",
       });
     }
     if (

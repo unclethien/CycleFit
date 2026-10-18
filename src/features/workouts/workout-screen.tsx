@@ -37,7 +37,7 @@ import {
   deferredSlotIdsOf,
   timeBudgetOf,
 } from "@/domain/workouts/session-start-context";
-import { todayLocalDate } from "@/lib/dates/local-date";
+import { profileToday } from "@/lib/dates/profile-today";
 import { deriveSyncStatus } from "@/lib/offline/sync-status";
 import {
   hasBodyweightForDate,
@@ -48,7 +48,7 @@ import { blocksFor, type WorkoutEntry } from "@/lib/workouts/exercise-groups";
 import { entryUnitFor } from "@/lib/workouts/load-units";
 import { setVariantFor } from "@/lib/workouts/modality";
 import { plannedExerciseFor, sessionPlanFor } from "@/lib/workouts/planned-exercise";
-import { formatRest, restAnchorFor } from "@/lib/workouts/rest-timer";
+import { restAnchorFor } from "@/lib/workouts/rest-timer";
 import { cycleDayCountOf } from "@/lib/workouts/snapshot";
 import { workoutSyncMessage } from "@/lib/workouts/sync-message";
 import { durationFrom } from "@/lib/workouts/work-timer";
@@ -64,6 +64,7 @@ import {
 import {
   completedSetCount,
   elapsedSeconds,
+  formatElapsed,
   personalRecords,
   volumeKg,
 } from "@/lib/workouts/workout-summary";
@@ -116,7 +117,7 @@ export function WorkoutScreen() {
 
 function ActiveWorkout() {
   const { engine, db, state: syncState, queueOwnerId } = useSyncEngine();
-  const { session: active, snapshot, ops, isPending } = useActiveSession();
+  const { session: active, snapshot, ops, completion, isPending } = useActiveSession();
 
   /**
    * Whether to hold the screen awake: the user's tap if they have made one, and
@@ -440,7 +441,7 @@ function ActiveWorkout() {
    * here rather than from the first such row so it comes before the first set,
    * not in the middle of it.
    */
-  const today = todayLocalDate();
+  const today = profileToday(snapshot?.preferences.timezone);
   const needsBodyweight =
     active !== null &&
     !hasBodyweightForDate(snapshot, ops, today) &&
@@ -515,6 +516,7 @@ function ActiveWorkout() {
           session={active}
           records={finishRecords}
           unit={unit}
+          zone={snapshot?.preferences.timezone ?? null}
           engine={engine}
           db={db}
           close={close}
@@ -563,7 +565,7 @@ function ActiveWorkout() {
   if (active === null) {
     // A day to start gets the whole screen as a briefing; every other day
     // (rest, done, nothing planned, a cycle not begun) is the shared chooser.
-    const startable = startablePlan(snapshot);
+    const startable = startablePlan(snapshot, completion);
     if (startable !== null) {
       return <StartBriefing plan={startable} snapshot={snapshot} ops={ops} />;
     }
@@ -595,7 +597,7 @@ function ActiveWorkout() {
           what this branch means.
         */}
         <div data-testid="workout-none">
-          <PlannedToday snapshot={snapshot} />
+          <PlannedToday snapshot={snapshot} completion={completion} />
         </div>
       </Shell>
     );
@@ -986,7 +988,7 @@ function Elapsed({ startedAt }: { startedAt: string }) {
 
   return (
     <span className="nx-workhdr-clock tabular-nums" data-testid="workout-elapsed">
-      {formatRest(elapsedSeconds(startedAt, now))}
+      {formatElapsed(elapsedSeconds(startedAt, now))}
     </span>
   );
 }

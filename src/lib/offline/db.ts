@@ -70,6 +70,11 @@ export type PendingOp = {
   status: PendingOpStatus;
   attempts: number;
   lastError: string | null;
+  /**
+   * The server's machine-readable code for the refusal that parked this row.
+   * Not indexed, so a row written before it existed simply reads as absent.
+   */
+  lastErrorCode?: string | null;
   lastAttemptAt: number | null;
 };
 

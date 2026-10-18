@@ -97,6 +97,12 @@ export function materializeSession(
       budgetMinutes: number;
       proof: string;
     };
+    /**
+     * This day was already finished and the person chose to do it again. Sent
+     * on the start so the server can tell a deliberate repeat from a screen
+     * that simply never learned the day was done.
+     */
+    repeat?: boolean;
   },
 ): MaterializedSession {
   const sessionId = newOperationId();
@@ -212,6 +218,7 @@ export function materializeSession(
       workoutDayId: plan.workoutDayId,
       ...(plan.planRevision === undefined ? {} : { planRevision: plan.planRevision }),
       plannedFor: plan.date,
+      ...(options.repeat ? { repeat: true as const } : {}),
       startedAt: options.now.toISOString(),
       timezone: options.timezone,
       startContext: options.timeBudget

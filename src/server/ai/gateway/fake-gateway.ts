@@ -835,6 +835,7 @@ function fakeCoachReply(input: CoachReplyInput, forge: boolean): CoachReply {
   const restOffer = offers.find((offer) => offer.kind === "rest_today");
   const resetOffer = offers.find((offer) => offer.kind === "reset_plan");
   const swapOffer = offers.find((offer) => offer.kind === "swap_days");
+  const catchUpOffer = offers.find((offer) => offer.kind === "catch_up_day");
   const optionMatch = /option ([a-z0-9-]+)/i.exec(input.message);
   /*
    * A swap is asked for by naming its two dates.
@@ -901,6 +902,20 @@ function fakeCoachReply(input: CoachReplyInput, forge: boolean): CoachReply {
     } else {
       proposal = { kind: "swap_days", firstDate, secondDate };
       proposalReason = `Exchanging ${firstDate} and ${secondDate}. Those two dates trade places and nothing else moves.`;
+    }
+  } else if (
+    /\b(skipped|missed)\b/.test(asked) &&
+    catchUpOffer?.kind === "catch_up_day"
+  ) {
+    // The most recent skipped workout, which is what "yesterday" means; the
+    // server then works the slide out and the user reviews it.
+    const missed = catchUpOffer.missed[0];
+    if (!catchUpOffer.available || missed === undefined) {
+      unsupportedRequest =
+        catchUpOffer.reason ?? "No skipped workout can be moved to today right now.";
+    } else {
+      proposal = { kind: "catch_up_day", missedDate: missed.date };
+      proposalReason = `Doing ${missed.date}'s workout today. The days after it move one day later, up to your next rest day.`;
     }
   } else if (/\b(days? a week|days? per week|frequency)\b/.test(asked)) {
     unsupportedRequest =

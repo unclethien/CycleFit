@@ -8,8 +8,10 @@ import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { LineChart, type ChartPoint } from "@/features/stats/line-chart";
 import { openSheet } from "@/features/ui/sheet-store";
 import { BodyweightSheet } from "@/features/workouts/bodyweight-sheet";
+import { useCachedSnapshot } from "@/features/workouts/use-workout-snapshot";
 import { dayDate } from "@/lib/cycles/describe";
-import { todayLocalDate } from "@/lib/dates/local-date";
+import { profileToday } from "@/lib/dates/profile-today";
+import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { statsKeys } from "@/lib/query/keys";
 import { formatLoad, fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
@@ -40,6 +42,7 @@ const RECENT_ROWS = 8;
  */
 export function BodyweightTrend({ unit }: { unit: EntryUnit }) {
   const { engine, db } = useSyncEngine();
+  const zone = readProfileTimeZone(useCachedSnapshot());
   const queryClient = useQueryClient();
 
   const series = useQuery({
@@ -89,10 +92,10 @@ export function BodyweightTrend({ unit }: { unit: EntryUnit }) {
         <BodyweightSheet
           knownKg={latest?.weightKg ?? null}
           unit={unit}
-          // The device's own calendar date, as every other client-side weigh-in
-          // keys it — the profile's zone here and the device's in the logger
-          // would let one person write two rows for one day.
-          date={todayLocalDate()}
+          // The profile's calendar date, as the logger's weigh-in and Today's
+          // check-in key it: a different zone here would let one person write
+          // two rows for one day.
+          date={profileToday(zone)}
           engine={engine}
           db={db}
           subtitle="Record what you weigh today."

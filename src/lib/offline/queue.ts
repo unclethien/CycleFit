@@ -1,4 +1,5 @@
 import {
+  REPEAT_NOT_CONFIRMED_CODE,
   workoutOperationSchema,
   type WorkoutOperation,
 } from "@/lib/workouts/operations";
@@ -177,11 +178,16 @@ export async function markRetryable(
   });
 }
 
-/** Parks an operation the server will never accept. Needs a person. */
+/**
+ * Parks an operation the server will never accept. Needs a person.
+ *
+ * `code` is the server's machine-readable name for the refusal, kept so the
+ * recovery sheet can offer the way out that refusal has instead of a generic one.
+ */
 export async function markFailed(
   db: OfflineDb,
   seq: number,
-  input: { error: string; now: number },
+  input: { error: string; now: number; code?: string | undefined },
 ): Promise<void> {
   const op = await db.pendingOps.get(seq);
   if (!op) return;
@@ -190,6 +196,7 @@ export async function markFailed(
     status: "failed",
     attempts: op.attempts + 1,
     lastError: input.error,
+    lastErrorCode: input.code ?? null,
     lastAttemptAt: input.now,
   });
 }
@@ -280,8 +287,64 @@ export async function retryFailedOperations(
   ).filter((op) => queueGroup === undefined || op.queueGroup === queueGroup);
 
   for (const op of failed) {
-    await db.pendingOps.update(op.seq, { status: "pending", lastError: null });
+    await db.pendingOps.update(op.seq, {
+      status: "pending",
+      lastError: null,
+      lastErrorCode: null,
+    });
   }
 
   return failed.length;
+}
+
+/**
+ * Whether a parked row is a start the server refused only because the plan day
+ * was already finished and the start did not say it meant a repeat.
+ */
+export function isUnconfirmedRepeat(op: PendingOp): boolean {
+  return (
+    op.status === "failed" &&
+    op.kind === "start_session" &&
+    op.lastErrorCode === REPEAT_NOT_CONFIRMED_CODE
+  );
+}
+
+/**
+ * Re-queues a refused repeat as a deliberate one: the same start, flagged
+ * `repeat`, under the same operation and session ids.
+ *
+ * The ids are the point. Every set and the finish queued behind this start
+ * names this session, so a fresh id would orphan them, and the server wrote no
+ * ledger row for the refusal, so the same operation id is a first delivery, not
+ * a replay. Only this row is touched: the rest of its group is already waiting
+ * behind it and drains as soon as it lands.
+ *
+ * Returns the updated row, or null when the row is gone or is not a refused
+ * repeat, so a stale tap cannot flag some other start.
+ */
+export async function keepAsSecondWorkout(
+  db: OfflineDb,
+  opId: string,
+): Promise<PendingOp | null> {
+  return db.transaction("rw", db.pendingOps, async () => {
+    const op = await db.pendingOps.where("opId").equals(opId).first();
+    if (!op || !isUnconfirmedRepeat(op)) return null;
+
+    const operation = toOperation(op);
+    if (operation.kind !== "start_session") return null;
+
+    const flagged = workoutOperationSchema.parse({
+      ...operation,
+      payload: { ...operation.payload, repeat: true },
+    });
+    assertWorkoutOperationSize(flagged);
+
+    await db.pendingOps.update(op.seq, {
+      payload: flagged.payload,
+      status: "pending",
+      lastError: null,
+      lastErrorCode: null,
+    });
+    return (await db.pendingOps.get(op.seq)) ?? null;
+  });
 }

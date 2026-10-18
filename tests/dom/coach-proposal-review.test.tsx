@@ -19,6 +19,7 @@ import {
   type OfflineDb,
 } from "@/lib/offline/db";
 import { refreshSnapshot } from "@/lib/offline/snapshot-refresh";
+import { reschedulePreviewSchema } from "@/lib/cycles/plan-change-client";
 import { workoutSnapshotSchema } from "@/lib/workouts/snapshot";
 
 /**
@@ -943,6 +944,55 @@ describe("CoachProposalReview", () => {
     expect(diff.textContent).toContain("Back Squat → Goblet Squat");
     expect(diff.textContent).toContain("Exercise swap");
     expect(screen.getByTestId("plan-edit-after-load").textContent).toBe("—");
+  });
+});
+
+/**
+ * Kai's catch-up: the same reschedule review with the server's catch-up details
+ * beside it. Read through the client's own preview schema, so the test also
+ * proves those details survive the parse that feeds the card.
+ */
+function catchUpProposal({ dropped = false }: { dropped?: boolean } = {}) {
+  const proposal = rescheduleProposal();
+  if (proposal.kind !== "reschedule") throw new Error("expected a reschedule");
+  const preview = reschedulePreviewSchema.parse({
+    ...proposal.preview,
+    catchUp: {
+      missedDate: "2026-09-06",
+      assignments: [
+        { date: "2026-09-06", from: "2026-09-08" },
+        { date: "2026-09-07", from: "2026-09-06" },
+      ],
+      dropped: dropped
+        ? { workoutDayId: "01936b3c-0000-7000-8000-0000000000d3", name: "Arms" }
+        : null,
+    },
+  });
+  return { ...proposal, preview } as KnownCoachProposal;
+}
+
+describe("CoachProposalReview for a catch-up", () => {
+  beforeEach(() => {
+    resetUi();
+    applied = appliedReschedule;
+    stubNetwork();
+  });
+
+  it("lists the moves and, when nothing is dropped, raises no warning", () => {
+    renderReview(catchUpProposal());
+
+    const review = screen.getByTestId("coach-proposal-reschedule");
+    expect(review.textContent).toContain("Pull: tomorrow → today");
+    expect(screen.queryByTestId("catch-up-dropped")).toBeNull();
+  });
+
+  it("says plainly that a workout will not happen this cycle when one is dropped", () => {
+    renderReview(catchUpProposal({ dropped: true }));
+
+    const warning = screen.getByTestId("catch-up-dropped");
+    expect(warning.textContent).toContain("no rest day left");
+    expect(warning.textContent).toContain("Arms moves back to it");
+    expect(warning.textContent).toContain("will not happen this cycle");
   });
 });
 

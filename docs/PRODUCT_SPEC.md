@@ -390,10 +390,11 @@ session of another day name still makes the lift hold, and a row on a
 maximum-based rule is neither seeded nor narrowed to its day name.
 
 **The plan page's one menu.** An active plan carries a single "Change plan" ⋯
-menu in its header: Swap two days, Rewrite days ahead, Reset plan, End plan and
-Delete plan, each opening its own sheet so one change is in progress at a time
-and the page stays the plan. An item appears only when the plan can offer it: a
-rewrite needs a day ahead to replace, and Delete is for a plan nobody trained on
+menu in its header: Swap two days, Catch up a missed day, Rewrite days ahead,
+Reset plan, End plan and Delete plan, each opening its own sheet so one change is
+in progress at a time and the page stays the plan. An item appears only when the plan can offer it: a
+catch-up needs a skipped workout it could still bring to today, a rewrite needs a
+day ahead to replace, and Delete is for a plan nobody trained on
 ([`plan-change-menu.tsx`](../src/features/cycles/plan-change-menu.tsx)). The
 loads and training max in an exercise's settings are typed and read in the
 user's own unit and stored as kilograms.
@@ -457,9 +458,9 @@ and the editor's week groups all read these weeks.
   session and never moves a trained day. When the move would land a workout
   on a weekday the user does not train, it needs an explicit one-off exception;
   when the plan week has no later rest day, it explains that instead of moving
-  anything. This, **Reset plan**, **Swap two days** and **Rewrite days ahead**
-  (§12) are online-only server operations applied against the plan revision the
-  user reviewed — a plan that changed in between is refused, not applied blind —
+  anything. This, **Reset plan**, **Swap two days**, **Catch up a missed day**
+  and **Rewrite days ahead** (§12) are online-only server operations applied
+  against the plan revision the user reviewed — a plan that changed in between is refused, not applied blind —
   and none is offered while the offline queue holds work. Offline logging is
   unaffected.
 - **Swap two days** (in the plan's "Change plan" menu): exchanges the whole
@@ -480,6 +481,29 @@ and the editor's week groups all read these weeks.
   not offered while this device's queue holds work. The coach can propose
   one the same way, naming two exact dates it was offered; approval is the
   user's.
+- **Catch up a missed day** (Today card and the Plan menu): a workout that was
+  skipped earlier in the active plan, and never started, can be done today. The
+  skipped workout moves to today, and today's day and each day after it move one
+  date later, up to the first rest day ahead, which takes the skipped date — so
+  the plan's own rest pays for it and no workout is lost. When today is itself a
+  rest day, the skipped workout and today's rest simply trade. When no rest day
+  is left in the plan, the plan's last day takes the skipped date, where it cannot
+  be trained, and the preview says in plain words that this workout will not
+  happen this cycle. The server works the arrangement out; the preview lists every
+  day that moves and nothing is written until the user approves. Today shows the
+  most recent skipped workout (usually yesterday) above its own day, which stays
+  startable; the sheet lets the user pick an earlier one. Only the current plan is
+  reached: a skipped date from a plan that has ended is not offered. It is held
+  back while today has been trained (finished, or abandoned with sets logged) and
+  while any workout of the plan is still open, even one forgotten from yesterday,
+  until that is ended. Every workout day keeps its identity and exercises; only the
+  dates change. Online-only, applied against the reviewed revision and not offered
+  while this device's queue holds work, like a swap; a set logged on the plan
+  after the preview closes it as out of date. The coach offers it when the user
+  mentions a skipped workout and proposes one date from the server's list; the
+  arrangement is always the server's. The swap picker also reads a past workout
+  nobody trained as "Missed · can still move" (not "Already passed"), and a dimmed
+  Confirm says to tick the box about training on an unusual day.
 - **Reschedule** (asked of the coach, not in the menu): puts the days still
   ahead into a new arrangement, one time — "start with Pull", "legs on Monday",
   "shift the rest". The coach names the date each moved day goes to; the plan
@@ -1192,8 +1216,12 @@ compact inline list gets renumbered by the formatter.
     Thursday's session lands on a date that has passed, approval exchanging
     exactly those two days — and the same swap asked of the coach by two exact
     dates, proposed once and approved from the bubble
+40. Catching up a skipped day: yesterday's workout offered on Today above
+    today's own, the preview listing every day that slides and the rest day taking
+    yesterday's date, approval putting the workout on today; the same from the
+    Plan menu, and the same proposed by the coach from the days it was offered
 
 Journeys 1-15, 22 and 30 land by Phase 4; 16 and 32 with the cycle-review
-slice of the same phase; 17-18 and 33 by Phase 5; 19-21 in Phase 6. 23-29, 31
-and 39 belong to the coach and plan-controls slice of Phase 3. 34-38 land with
+slice of the same phase; 17-18 and 33 by Phase 5; 19-21 in Phase 6. 23-29, 31,
+39 and 40 belong to the coach and plan-controls slice of Phase 3. 34-38 land with
 Phase 7.

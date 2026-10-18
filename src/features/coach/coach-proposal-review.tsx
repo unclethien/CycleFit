@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { Button, Check, FieldError } from "@/components/nx";
 import {
+  CatchUpPreviewDetails,
   EditPreviewDetails,
   EndPreviewDetails,
   ExtendPreviewDetails,
@@ -478,7 +479,12 @@ function KnownProposalReview({
           {preview.kind === "swap" ? (
             <SwapPreviewDetails preview={preview} testId="coach-proposal-swap" />
           ) : null}
-          {preview.kind === "reschedule" ? (
+          {preview.kind === "reschedule" && preview.catchUp !== undefined ? (
+            <CatchUpPreviewDetails
+              preview={{ ...preview, catchUp: preview.catchUp }}
+              testId="coach-proposal-reschedule"
+            />
+          ) : preview.kind === "reschedule" ? (
             <ReschedulePreviewDetails
               preview={preview}
               testId="coach-proposal-reschedule"

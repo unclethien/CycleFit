@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { exerciseTargetSnapshotSchema } from "@/domain/workouts/exercise-target-snapshot";
 import { sessionStartContextSchema } from "@/domain/workouts/session-start-context";
+import { isValidTimeZone } from "@/lib/profile/timezone";
 
 /**
  * The offline queue's wire contract (docs/OFFLINE_SYNC.md §2, §7).
@@ -47,6 +48,14 @@ export const ENTRY_UNITS = ["lb", "kg"] as const;
 
 /** Which effort scale was recorded — RIR and RPE are never conflated. */
 export const EFFORT_SCALES = ["rir", "rpe"] as const;
+
+/**
+ * The error code of the 409 a second start of a finished plan day gets when it
+ * did not say `repeat`. The phone keys its way out on this and not on the
+ * message: the only exit that keeps the workout is to send the same start again
+ * with the flag, and nothing else about a refused start allows that.
+ */
+export const REPEAT_NOT_CONFIRMED_CODE = "repeat_not_confirmed";
 
 /**
  * Bounds that match the column precisions in DATA_MODEL.md.
@@ -154,8 +163,25 @@ const startSessionPayload = z
     plannedFor: localDate.optional(),
     /** Null marks an ad-hoc workout that no planned day describes. */
     workoutDayId: uuid.nullish(),
+    /**
+     * Said by "Start another": this plan day was already finished on the
+     * current plan and the person means to do it again. Without it a second
+     * start of a finished day is refused, so an out-of-date screen cannot
+     * create a duplicate by accident. Additive: a client that predates it
+     * never sends it, and a server that predates it ignores it.
+     */
+    repeat: z.literal(true).optional(),
     startedAt: instant,
-    timezone: z.string().trim().max(64).optional(),
+    /**
+     * The zone the workout was performed in. A name this runtime cannot read is
+     * dropped rather than refused: a queued start must never be stranded over
+     * metadata, and the server dates the session in the profile's zone instead.
+     */
+    timezone: z.preprocess(
+      (zone) =>
+        typeof zone === "string" && !isValidTimeZone(zone.trim()) ? undefined : zone,
+      z.string().trim().max(64).optional(),
+    ),
     energy: fivePointScale.optional(),
     soreness: fivePointScale.optional(),
     notes: noteText.optional(),
