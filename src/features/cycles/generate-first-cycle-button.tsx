@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 
 import { Button, FieldError } from "@/components/nx";
+import { DraftingProgress, draftingStateOf } from "@/features/cycles/drafting-progress";
 import { useGenerateFirstCycle } from "@/lib/cycles/generate";
 import { isStaleAccountError } from "@/lib/query/account-fetch";
 
@@ -35,6 +36,8 @@ export function GenerateFirstCycleButton({
         }
         testId="generate-error"
       />
+
+      <DraftingProgress state={draftingStateOf(generate)} />
 
       <Button
         variant="primary"

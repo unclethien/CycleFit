@@ -5,7 +5,10 @@ import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
 import { WrongCycleLengthError } from "@/server/repositories/cycle-editor";
-import { generateFirstCycle } from "@/server/services/first-cycle-generation";
+import {
+  generateFirstCycle,
+  readFirstCycleDraft,
+} from "@/server/services/first-cycle-generation";
 
 /**
  * Generate the user's first cycle from their onboarding answers.
@@ -29,6 +32,12 @@ const requestSchema = z.object({
    * that zone loaded.
    */
   startsOn: z.iso.date().optional(),
+  /**
+   * Minted by the client for this request. A request that arrives again with an
+   * id a planner run already used is a replay of a call the connection dropped,
+   * and is answered with what that run wrote rather than planned a second time.
+   */
+  requestId: z.uuid().optional(),
 });
 
 /**
@@ -39,6 +48,14 @@ const requestSchema = z.object({
 const FAILURES = {
   not_onboarded: ["conflict", "Finish onboarding first."],
   already_active: ["conflict", "You already have an active cycle."],
+  planning_in_progress: [
+    "conflict",
+    "A plan is already being drafted. Give it a moment.",
+  ],
+  draft_changed: [
+    "conflict",
+    "The plan you were replacing changed in the meantime. Reload and look again.",
+  ],
 } as const;
 
 export async function POST(request: Request): Promise<NextResponse> {
@@ -56,6 +73,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     outcome = await generateFirstCycle(auth.user.id, {
       regenerate: body.data.regenerate,
       ...(body.data.startsOn === undefined ? {} : { startsOn: body.data.startsOn }),
+      ...(body.data.requestId === undefined ? {} : { requestId: body.data.requestId }),
     });
   } catch (error) {
     // The length is chosen before the write and checked again at it, so this
@@ -93,4 +111,24 @@ export async function POST(request: Request): Promise<NextResponse> {
     },
     { status: 201 },
   );
+}
+
+/**
+ * Whether a plan is still being drafted, and the draft waiting if there is one.
+ *
+ * Planning with the model outlasts what a tunnel waits for, so the screen whose
+ * POST was cut reads here until its draft appears instead of asking again,
+ * which would start a second plan. The screen knows which draft it was
+ * replacing and tells the old one from the new.
+ */
+export async function GET(request: Request): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "cycle-generate-read", MUTATION_RATE_LIMIT);
+  if (limited) return limited;
+
+  const auth = await requireApiUser();
+  if (!auth.ok) return auth.response;
+
+  return NextResponse.json(await readFirstCycleDraft(auth.user.id), {
+    headers: { "Cache-Control": "no-store" },
+  });
 }

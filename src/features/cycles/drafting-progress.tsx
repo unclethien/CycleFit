@@ -53,6 +53,14 @@ function spokenElapsed(seconds: number): string {
  */
 export type DraftingState = "idle" | "drafting" | "drafted";
 
+/** The bar's state for a request kept in a mutation: asked, or settled. */
+export function draftingStateOf(request: {
+  isPending: boolean;
+  isSuccess: boolean;
+}): DraftingState {
+  return request.isPending ? "drafting" : request.isSuccess ? "drafted" : "idle";
+}
+
 type Phase = "idle" | "running" | "finished";
 
 /**

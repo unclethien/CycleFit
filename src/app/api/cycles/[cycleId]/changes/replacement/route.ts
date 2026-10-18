@@ -32,6 +32,9 @@ const MESSAGES = {
     "The replacement changed since you reviewed it. Review the new one before approving.",
   replacement_invalid:
     "The replacement no longer passes its checks. Plan it again before approving.",
+  planning_in_progress: "A plan is already being drafted. Give it a moment.",
+  draft_changed:
+    "The plan you were replacing changed in the meantime. Reload and look again.",
 } as const;
 
 /**

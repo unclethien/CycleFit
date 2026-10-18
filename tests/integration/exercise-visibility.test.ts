@@ -476,13 +476,13 @@ describe("saving, activating and starting a plan", () => {
         ),
       );
 
-    expect(await activateCycle(userB, cycleId)).toEqual({
+    expect(await activateCycle(userB, cycleId, NOW)).toEqual({
       ok: false,
       reason: "invalid",
     });
 
     const own = await createCycle(userA, planWith(customId));
-    expect((await activateCycle(userA, own)).ok).toBe(true);
+    expect((await activateCycle(userA, own, NOW)).ok).toBe(true);
   });
 
   it("refuses to start a workout with another user's exercise", async () => {

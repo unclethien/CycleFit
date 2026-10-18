@@ -227,7 +227,10 @@ export function OnboardingForm({
 
     let cycleId: string;
     try {
-      cycleId = (await generate.mutateAsync({ startsOn: opensOn })).cycleId;
+      // The recovery below reads the list back with its own screen, so the
+      // hook's read-back stays off.
+      cycleId = (await generate.mutateAsync({ startsOn: opensOn, readBack: false }))
+        .cycleId;
     } catch (error) {
       // A proxy that gave up waiting answered before the server did, and the
       // server is most likely still writing. Reporting now would send the user

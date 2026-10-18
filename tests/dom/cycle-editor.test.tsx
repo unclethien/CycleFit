@@ -661,7 +661,33 @@ describe("cycle editor", () => {
       expect(router.push).toHaveBeenCalledWith("/plan/new-cycle-id");
     });
     const call = sent.find((request) => request.url === "/api/cycles/generate");
-    expect(call?.body).toEqual({ regenerate: true });
+    expect(call?.body).toEqual({
+      regenerate: true,
+      requestId: expect.any(String),
+    });
+  });
+
+  it("asks before regenerating a draft the user already changed", async () => {
+    const user = userEvent.setup();
+    renderEditor(
+      {
+        ...activeCycle(),
+        status: "draft",
+        source: "ai",
+        revision: 2,
+        draft: { summary: "Upper/lower split.", warnings: [] },
+      },
+      true,
+    );
+
+    await user.click(screen.getByTestId("regenerate-cycle"));
+
+    expect(sent.some((request) => request.url === "/api/cycles/generate")).toBe(false);
+    await user.click(screen.getByTestId("regenerate-confirmed"));
+
+    await waitFor(() => {
+      expect(sent.some((request) => request.url === "/api/cycles/generate")).toBe(true);
+    });
   });
 
   it("shows what a review-driven draft changes, above the editor", () => {
@@ -764,7 +790,10 @@ describe("cycle editor", () => {
     expect(sent.some((request) => request.url === "/api/cycles/generate")).toBe(false);
     const call = sent.find((request) => request.url.endsWith("/review/ai-plan"));
     expect(call?.url).toBe(`/api/cycles/${PREVIOUS_CYCLE}/review/ai-plan`);
-    expect(call?.body).toEqual({ regenerate: true });
+    expect(call?.body).toEqual({
+      regenerate: true,
+      requestId: expect.any(String),
+    });
   });
 
   it("is validated by the same schema the Route Handler re-validates with", () => {

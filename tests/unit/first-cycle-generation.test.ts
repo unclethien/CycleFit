@@ -11,6 +11,7 @@ import {
   generateFirstCycle,
   TemplateRejectedError,
 } from "@/server/services/first-cycle-generation";
+import { PlannerBusyError } from "@/server/repositories/ai-runs";
 import type { PlanningContext } from "@/server/services/planning-context";
 import type * as SeedModule from "@/server/services/seed-starting-loads";
 
@@ -25,6 +26,9 @@ const stubs = vi.hoisted(() => ({
   supersede: vi.fn(),
   transaction: vi.fn(),
   seed: vi.fn(),
+  earlier: vi.fn(),
+  lock: vi.fn(),
+  deleted: vi.fn(),
 }));
 vi.mock("@/server/env", () => ({ env: { DEFAULT_TIMEZONE: "UTC" } }));
 vi.mock("@/server/services/planning-context", () => ({
@@ -35,6 +39,11 @@ vi.mock("@/server/repositories/plan-drafts", () => ({
   findGeneratedDraftCycle: stubs.waiting,
   insertDraft: stubs.insert,
   supersede: stubs.supersede,
+}));
+vi.mock("@/server/repositories/ai-runs", () => ({
+  PlannerBusyError: class PlannerBusyError extends Error {},
+  findPlannerRunByRequestId: stubs.earlier,
+  lockPlanner: stubs.lock,
 }));
 vi.mock("@/server/repositories/cycle-editor", () => ({
   createCycle: stubs.create,
@@ -102,6 +111,17 @@ beforeEach(() => {
   stubs.waiting.mockResolvedValue(null);
   stubs.insert.mockResolvedValue("draft-id");
   stubs.create.mockResolvedValue("cycle-id");
+  stubs.earlier.mockResolvedValue(null);
+  stubs.lock.mockResolvedValue(undefined);
+  stubs.supersede.mockResolvedValue(true);
+  stubs.deleted.mockResolvedValue(undefined);
+  const tx = {
+    select: () => ({ from: () => ({ where: () => ({ limit: stubs.active }) }) }),
+    delete: () => ({ where: stubs.deleted }),
+  };
+  stubs.transaction.mockImplementation(async (run: (tx: unknown) => unknown) =>
+    run(tx),
+  );
   // Fourteen days whatever weekday the suite runs on; the first-cycle length
   // has its own tests below.
   stubs.first.mockResolvedValue(false);
@@ -575,5 +595,111 @@ describe("a plan that opens with the session the lifter named", () => {
 
     expect(outcome).not.toHaveProperty("startWithUnmet");
     expect(sessions(stored().days).slice(0, 3)).toEqual(["Push", "Pull", "Legs"]);
+  });
+});
+
+describe("planning that is cut, repeated or raced", () => {
+  it("falls back to the template when the gateway throws", async () => {
+    stubs.gateway.mockReturnValue({
+      generateWorkoutPlan: vi.fn().mockRejectedValue(new Error("connection reset")),
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    expect(await generateFirstCycle("user-id")).toMatchObject({
+      ok: true,
+      source: "deterministic",
+    });
+    expect(stubs.create).toHaveBeenCalledOnce();
+  });
+
+  it("says planning is in progress when the planner is claimed by another request", async () => {
+    stubs.gateway.mockReturnValue({
+      generateWorkoutPlan: vi.fn().mockRejectedValue(new PlannerBusyError()),
+    });
+
+    expect(await generateFirstCycle("user-id")).toEqual({
+      ok: false,
+      reason: "planning_in_progress",
+    });
+    expect(stubs.insert).not.toHaveBeenCalled();
+    expect(stubs.create).not.toHaveBeenCalled();
+  });
+
+  it("does not plan again for a request id whose run is still going", async () => {
+    stubs.earlier.mockResolvedValue({ inFlight: true });
+
+    expect(await generateFirstCycle("user-id", { requestId: "req-1" })).toEqual({
+      ok: false,
+      reason: "planning_in_progress",
+    });
+    expect(stubs.gateway).not.toHaveBeenCalled();
+    expect(stubs.insert).not.toHaveBeenCalled();
+  });
+
+  it("hands back the draft a finished request id already wrote instead of replacing it", async () => {
+    stubs.earlier.mockResolvedValue({ inFlight: false });
+    stubs.waiting.mockResolvedValue({
+      cycleId: "waiting-id",
+      planDraftId: "waiting-draft-id",
+    });
+
+    expect(
+      await generateFirstCycle("user-id", { regenerate: true, requestId: "req-1" }),
+    ).toEqual({ ok: true, existing: true, cycleId: "waiting-id" });
+    expect(stubs.supersede).not.toHaveBeenCalled();
+    expect(stubs.insert).not.toHaveBeenCalled();
+  });
+
+  it("keeps the previous draft when it was decided while the new plan was written", async () => {
+    stubs.waiting
+      .mockResolvedValueOnce({ cycleId: "waiting-id", planDraftId: "waiting-draft-id" })
+      .mockResolvedValueOnce(null);
+
+    expect(await generateFirstCycle("user-id", { regenerate: true })).toEqual({
+      ok: false,
+      reason: "draft_changed",
+    });
+    expect(stubs.supersede).not.toHaveBeenCalled();
+    expect(stubs.deleted).not.toHaveBeenCalled();
+    expect(stubs.insert).not.toHaveBeenCalled();
+  });
+
+  it("keeps the previous draft when it could no longer be superseded", async () => {
+    stubs.waiting.mockResolvedValue({
+      cycleId: "waiting-id",
+      planDraftId: "waiting-draft-id",
+    });
+    stubs.supersede.mockResolvedValue(false);
+
+    expect(await generateFirstCycle("user-id", { regenerate: true })).toEqual({
+      ok: false,
+      reason: "draft_changed",
+    });
+    expect(stubs.deleted).not.toHaveBeenCalled();
+    expect(stubs.create).not.toHaveBeenCalled();
+  });
+
+  it("returns the draft a concurrent request wrote first rather than adding a second", async () => {
+    stubs.waiting
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ cycleId: "other-id", planDraftId: "other-draft-id" });
+
+    expect(await generateFirstCycle("user-id")).toEqual({
+      ok: true,
+      existing: true,
+      cycleId: "other-id",
+    });
+    expect(stubs.insert).not.toHaveBeenCalled();
+    expect(stubs.create).not.toHaveBeenCalled();
+  });
+
+  it("stops when a live cycle appeared while the plan was written", async () => {
+    stubs.active.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "active-id" }]);
+
+    expect(await generateFirstCycle("user-id")).toEqual({
+      ok: false,
+      reason: "already_active",
+    });
+    expect(stubs.insert).not.toHaveBeenCalled();
   });
 });

@@ -624,6 +624,83 @@ describe("the model-written next cycle", () => {
     );
   });
 
+  it("plans without the model when the gateway throws instead of answering", async () => {
+    class ThrowingGateway extends FakeGateway {
+      override generateWorkoutPlan(): Promise<AiResult<PlanDraftPayload>> {
+        return Promise.reject(new Error("connection reset"));
+      }
+    }
+    await trainAndReview();
+    setAiGatewayForTests(new ThrowingGateway({ runs: aiRunWriter }));
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+
+    expect(outcome.source).toBe("deterministic");
+    expect(outcome.fallbackReason).toBe("model_unavailable");
+    expect(await draftCycles()).toEqual([{ id: outcome.cycleId }]);
+  });
+
+  it("turns a second request away while the first is planning, and never writes two plans", async () => {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let opened!: () => void;
+    const open = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    await trainAndReview();
+    setAiGatewayForTests(
+      new FakeGateway({
+        runs: {
+          async startRun(input) {
+            const id = await aiRunWriter.startRun(input);
+            opened();
+            return id;
+          },
+          async finishRun(runId, input) {
+            await released;
+            await aiRunWriter.finishRun(runId, input);
+          },
+        },
+      }),
+    );
+
+    const first = generateNextCycle(userId, previousCycleId, {
+      requestId: "request-1",
+    });
+    await open;
+    expect(
+      await generateNextCycle(userId, previousCycleId, { requestId: "request-2" }),
+    ).toEqual({ ok: false, reason: "planning_in_progress" });
+    release();
+
+    const written = await first;
+    if (!written.ok) throw new Error(`planning refused: ${written.reason}`);
+    expect(await draftCycles()).toEqual([{ id: written.cycleId }]);
+    expect(await runsOf()).toHaveLength(1);
+  });
+
+  it("does not plan again for a request id that already ran", async () => {
+    await trainAndReview();
+    bindGateway();
+
+    const first = await generateNextCycle(userId, previousCycleId, {
+      requestId: "request-1",
+    });
+    const replay = await generateNextCycle(userId, previousCycleId, {
+      requestId: "request-1",
+      regenerate: true,
+    });
+    if (!first.ok || !replay.ok) throw new Error("planning refused");
+
+    expect(replay.cycleId).toBe(first.cycleId);
+    expect(replay.existing).toBe(true);
+    expect(await runsOf()).toHaveLength(1);
+  });
+
   it("separates an answer that was not a plan from a model that never answered", async () => {
     await trainAndReview();
     bindGateway("zod");

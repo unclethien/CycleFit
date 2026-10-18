@@ -2,7 +2,7 @@ import "server-only";
 import { and, eq, ne } from "drizzle-orm";
 import type { PlanChangeApproval } from "@/lib/cycles/plan-controls";
 import type { TransactionRunner } from "@/server/db/client";
-import { planChangeRequests } from "@/server/db/schema";
+import { planChangeRequests, trainingCycles } from "@/server/db/schema";
 import { markDecided } from "@/server/repositories/plan-drafts";
 import {
   loadPlanControlContext,
@@ -31,6 +31,19 @@ export async function resolveApproval(
   cycleId: string,
   approval: PlanChangeApproval,
 ): Promise<ApprovalResolution> {
+  // The cycle first, the request second: applying a change locks the cycle, and
+  // closing the other requests on it touches their rows, so two approvals that
+  // took the locks in the opposite order would wait on each other.
+  const [cycle] = await tx
+    .select({ id: trainingCycles.id })
+    .from(trainingCycles)
+    .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)))
+    .for("update");
+  if (!cycle) return { kind: "refused", reason: "not_found" };
+
+  // Locked so a cancel, a stale mark or a second approval that got here first
+  // has finished before the status is read: the answer below is the row as it
+  // stands, not as it stood when this request began.
   const [recorded] = await tx
     .select()
     .from(planChangeRequests)
@@ -39,7 +52,8 @@ export async function resolveApproval(
         eq(planChangeRequests.userId, userId),
         eq(planChangeRequests.requestId, approval.requestId),
       ),
-    );
+    )
+    .for("update");
   if (!recorded) return { kind: "refused", reason: "not_found" };
   // The path names the cycle and the approval names the request; a mismatch is
   // a mis-addressed call, not an approval of whatever the request holds.
@@ -60,21 +74,42 @@ export async function resolveApproval(
 }
 
 /**
- * Retires the proposal envelope behind a closed edit or rewrite request.
+ * Retires what a closed request generated, and returns the draft cycle it threw
+ * away, if there was one.
  *
- * Only these drafts are retired here. An edit's or a rewrite's draft *is* the
- * proposal — it holds the items or the replacement days and nothing else points
- * at it — so a closed request leaves it with nothing that could ever approve
- * it. A reset's draft owns a generated draft cycle, which has to be deleted in
- * the same breath or it is orphaned; withdrawing one is `cancelPlanChange`'s
- * job, not this one's.
+ * An edit's or a rewrite's draft *is* the proposal — it holds the items or the
+ * replacement days and nothing else points at it — so a closed request leaves it
+ * with nothing that could ever approve it. A reset's draft owns a generated
+ * draft cycle, which is deleted in the same breath: left behind, it would block
+ * planning the next cycle with a draft nobody can approve. Only a draft cycle
+ * still waiting is deleted; a request that is closed never touches a plan that
+ * was decided.
  */
-async function retireEditDraft(
+export async function discardRequestDraft(
   tx: TransactionRunner,
-  row: { userId: string; kind: string; draftId: string | null },
-): Promise<void> {
-  if ((row.kind !== "edit" && row.kind !== "rewrite") || row.draftId === null) return;
-  await markDecided(tx, row.userId, row.draftId, "rejected");
+  userId: string,
+  row: Pick<RecordedPlanChange, "kind" | "draftId">,
+): Promise<string | null> {
+  if (row.draftId === null) return null;
+
+  let discardedCycleId: string | null = null;
+  const [discarded] = await tx
+    .delete(trainingCycles)
+    .where(
+      and(
+        eq(trainingCycles.planDraftId, row.draftId),
+        eq(trainingCycles.userId, userId),
+        eq(trainingCycles.status, "draft"),
+      ),
+    )
+    .returning({ id: trainingCycles.id });
+  if (discarded) {
+    discardedCycleId = discarded.id;
+    await markDecided(tx, userId, row.draftId, "rejected");
+  }
+  if (row.kind === "edit" || row.kind === "rewrite")
+    await markDecided(tx, userId, row.draftId, "rejected");
+  return discardedCycleId;
 }
 
 /** A request whose reviewed context no longer holds is closed, not retried. */
@@ -94,7 +129,7 @@ export async function markStale(
     )
     .returning({ id: planChangeRequests.id });
   // Nothing to retire when the row was already decided by someone else.
-  if (closed) await retireEditDraft(tx, recorded);
+  if (closed) await discardRequestDraft(tx, recorded.userId, recorded);
 }
 
 /**
@@ -169,7 +204,7 @@ export async function markOthersStale(
       kind: planChangeRequests.kind,
       draftId: planChangeRequests.draftId,
     });
-  for (const row of closed) await retireEditDraft(tx, row);
+  for (const row of closed) await discardRequestDraft(tx, row.userId, row);
 }
 
 export async function markApplied(
@@ -178,10 +213,14 @@ export async function markApplied(
   result: unknown,
   now: Date,
 ): Promise<void> {
-  await tx
+  const applied = await tx
     .update(planChangeRequests)
     .set({ status: "applied", result, decidedAt: now })
-    .where(eq(planChangeRequests.id, id));
+    .where(and(eq(planChangeRequests.id, id), eq(planChangeRequests.status, "pending")))
+    .returning({ id: planChangeRequests.id });
+  // The request was closed by someone else while the change was being made.
+  // Throwing undoes the change with it; recording it as applied would not be true.
+  if (applied.length === 0) throw new PlanChangeRolledBack("not_pending");
 }
 
 /**

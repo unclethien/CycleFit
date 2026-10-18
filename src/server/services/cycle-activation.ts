@@ -61,15 +61,20 @@ export type ActivationOutcome =
   | { ok: true; activatedAt: Date }
   | {
       ok: false;
-      reason: "not_found" | "not_draft" | "invalid" | "already_active";
+      reason:
+        | "not_found"
+        | "not_draft"
+        | "invalid"
+        | "already_active"
+        /** Every day of the plan is already behind the user; there is nothing to start. */
+        | "window_passed";
     };
 
 export async function activateCycle(
   userId: string,
   cycleId: string,
+  activatedAt: Date = new Date(),
 ): Promise<ActivationOutcome> {
-  const activatedAt = new Date();
-
   try {
     return await db.transaction((tx) =>
       activateDraftCycle(tx, userId, cycleId, activatedAt),
@@ -116,6 +121,21 @@ export async function activateDraftCycle(
 
   if (!cycle) return { ok: false, reason: "not_found" } as const;
   if (cycle.status !== "draft") return { ok: false, reason: "not_draft" } as const;
+
+  /*
+   * A draft that sat until its last day had passed would go live already over,
+   * with Today and the history reading a plan nobody could train. A window that
+   * has only begun is different: its past days are skipped days, which the
+   * catch-up handles, and refusing it would make a plan reviewed yesterday
+   * unstartable today.
+   */
+  const [owner] = await tx
+    .select({ timezone: userProfiles.timezone })
+    .from(userProfiles)
+    .where(eq(userProfiles.userId, userId))
+    .limit(1);
+  if (cycle.endsOn < localDate(activatedAt, resolveTimeZone(owner?.timezone)))
+    return { ok: false, reason: "window_passed" } as const;
 
   const days = await tx
     .select({

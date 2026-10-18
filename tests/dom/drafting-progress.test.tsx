@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DraftingProgress,
   draftingPercent,
+  draftingStateOf,
   EXPECTED_DRAFT_SECONDS,
   type DraftingState,
 } from "@/features/cycles/drafting-progress";
@@ -189,5 +190,13 @@ describe("draftingPercent", () => {
     expect(draftingPercent(EXPECTED_DRAFT_SECONDS)).toBeCloseTo(90, 5);
     expect(draftingPercent(EXPECTED_DRAFT_SECONDS * 100)).toBeLessThan(100);
     expect(draftingPercent(EXPECTED_DRAFT_SECONDS * 100)).toBeGreaterThan(97);
+  });
+});
+
+describe("draftingStateOf", () => {
+  it("maps a request kept in a mutation onto the bar's state", () => {
+    expect(draftingStateOf({ isPending: true, isSuccess: false })).toBe("drafting");
+    expect(draftingStateOf({ isPending: false, isSuccess: true })).toBe("drafted");
+    expect(draftingStateOf({ isPending: false, isSuccess: false })).toBe("idle");
   });
 });

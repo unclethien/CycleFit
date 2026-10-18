@@ -36,6 +36,10 @@ const FAILURES = {
   ],
   already_active: ["conflict", "You already have an active cycle."],
   draft_exists: ["conflict", "Decide about the plan already waiting for you first."],
+  draft_changed: [
+    "conflict",
+    "The plan you were replacing changed in the meantime. Reload and look again.",
+  ],
   invalid: ["bad_request", "The planned cycle no longer fits your profile."],
 } as const;
 

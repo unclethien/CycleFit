@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { activeAccount, assertAccountCurrent } from "@/lib/auth/active-account";
 import {
+  DRAFT_POLL_PACE,
   mayHaveLandedAnyway,
   sleep,
   type PollPace,
@@ -533,12 +534,7 @@ const waitingReplacementSchema = z.object({
   replacement: replacementResponseSchema.shape.replacement.nullable(),
 });
 
-/**
- * How long a screen keeps asking for a draft whose request the connection gave
- * up on: three minutes of reads, five seconds apart, which outlasts the
- * planner's own request budget plus one repair.
- */
-export const DRAFT_POLL_PACE: PollPace = { attempts: 36, intervalMs: 5_000 };
+export { DRAFT_POLL_PACE };
 
 /**
  * Reads for the draft until one that answers the request is bound or the
@@ -656,20 +652,29 @@ export async function readRewrite(
   ).rewrite;
 }
 
-/** Writes the replacement days as a draft for the recorded rewrite; nothing goes live. */
+/**
+ * Writes the replacement days as a draft for the recorded rewrite; nothing goes
+ * live. A regenerate that names the draft it is `replacing` (the one on screen)
+ * survives a cut request too: it waits for a different draft to be bound.
+ */
 export async function planRewrite(
   cycleId: string,
-  input: { requestId: string; regenerate: boolean },
+  input: { requestId: string; regenerate: boolean; replacing?: string },
   signal?: AbortSignal,
   pace: PollPace = DRAFT_POLL_PACE,
 ): Promise<RewriteDraft> {
+  const { replacing, ...body } = input;
   return planOrAwaitBound(
     async () =>
       rewriteResponseSchema.parse(
-        await post(changes(cycleId, "/rewrite"), input, signal),
+        await post(changes(cycleId, "/rewrite"), body, signal),
       ).rewrite,
     (readSignal) => readRewrite(cycleId, input.requestId, readSignal),
-    input.regenerate ? null : () => true,
+    !input.regenerate
+      ? () => true
+      : replacing === undefined
+        ? null
+        : (draft) => draft.draftId !== replacing,
     pace,
     signal,
   );

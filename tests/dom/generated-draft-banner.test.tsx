@@ -112,4 +112,49 @@ describe("GeneratedDraftBanner", () => {
     expect(screen.getByTestId("regenerate-cycle").hasAttribute("disabled")).toBe(true);
     expect(screen.getByTestId("regenerate-error").textContent).toBe("Gateway is down.");
   });
+
+  it("asks before throwing away a draft the user changed", async () => {
+    const user = userEvent.setup();
+    const { onRegenerate } = renderBanner({ aiEnabled: true, edited: true });
+
+    await user.click(screen.getByTestId("regenerate-cycle"));
+
+    expect(onRegenerate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("regenerate-confirm").textContent).toContain(
+      "changes you made",
+    );
+
+    await user.click(screen.getByTestId("regenerate-confirmed"));
+
+    expect(onRegenerate).toHaveBeenCalledOnce();
+    expect(screen.queryByTestId("regenerate-confirm")).toBeNull();
+  });
+
+  it("keeps the changes when the user declines to regenerate", async () => {
+    const user = userEvent.setup();
+    const { onRegenerate } = renderBanner({ aiEnabled: true, edited: true });
+
+    await user.click(screen.getByTestId("regenerate-cycle"));
+    await user.click(screen.getByTestId("regenerate-keep"));
+
+    expect(onRegenerate).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("regenerate-confirm")).toBeNull();
+    expect(screen.getByTestId("regenerate-cycle")).not.toBeNull();
+  });
+
+  it("does not ask about a draft nobody touched", async () => {
+    const user = userEvent.setup();
+    const { onRegenerate } = renderBanner({ aiEnabled: true, edited: false });
+
+    await user.click(screen.getByTestId("regenerate-cycle"));
+
+    expect(onRegenerate).toHaveBeenCalledOnce();
+    expect(screen.queryByTestId("regenerate-confirm")).toBeNull();
+  });
+
+  it("shows the drafting bar while it plans again", () => {
+    renderBanner({ aiEnabled: true, regenerating: true });
+
+    expect(screen.getByTestId("drafting-progress")).not.toBeNull();
+  });
 });

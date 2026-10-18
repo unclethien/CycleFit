@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   awaitWrittenCycle,
   mayHaveLandedAnyway,
+  planOrAwaitDraft,
+  type PlannerStatus,
 } from "@/lib/cycles/await-written-cycle";
 import { HttpError } from "@/lib/query/client";
 
@@ -91,5 +93,121 @@ describe("awaitWrittenCycle", () => {
     await expect(awaitWrittenCycle({ attempts: 3, intervalMs: 0 })).resolves.toBe(
       "written",
     );
+  });
+});
+
+describe("planOrAwaitDraft", () => {
+  const pace = { attempts: 4, intervalMs: 0 };
+  const idle = (cycleId: string | null): PlannerStatus => ({
+    planning: false,
+    cycleId,
+  });
+
+  it("returns the answer of a request that finished", async () => {
+    const send = vi.fn().mockResolvedValue({ cycleId: "new", existing: false });
+    const read = vi.fn();
+
+    await expect(planOrAwaitDraft(send, read, null, pace)).resolves.toEqual({
+      cycleId: "new",
+      existing: false,
+    });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("waits for the draft a cut request left behind", async () => {
+    const send = vi.fn().mockRejectedValue(new HttpError(524, "timeout"));
+    const read = vi
+      .fn<() => Promise<PlannerStatus>>()
+      .mockResolvedValueOnce({ planning: true, cycleId: null })
+      .mockResolvedValueOnce(idle("written"));
+
+    await expect(planOrAwaitDraft(send, read, null, pace)).resolves.toEqual({
+      cycleId: "written",
+      existing: false,
+    });
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("does not take the draft being replaced for the answer", async () => {
+    const send = vi.fn().mockRejectedValue(new HttpError(524, "timeout"));
+    const read = vi
+      .fn<() => Promise<PlannerStatus>>()
+      .mockResolvedValueOnce(idle("old"))
+      .mockResolvedValueOnce(idle("old"))
+      .mockResolvedValueOnce(idle("fresh"));
+
+    await expect(planOrAwaitDraft(send, read, "old", pace)).resolves.toEqual({
+      cycleId: "fresh",
+      existing: false,
+    });
+  });
+
+  it("reports the original failure when no draft ever shows up", async () => {
+    const failure = new HttpError(524, "timeout");
+    const send = vi.fn().mockRejectedValue(failure);
+    const read = vi.fn<() => Promise<PlannerStatus>>().mockResolvedValue(idle(null));
+
+    await expect(planOrAwaitDraft(send, read, null, pace)).rejects.toBe(failure);
+    expect(read).toHaveBeenCalledTimes(pace.attempts);
+  });
+
+  it("waits through a conflict only while the planner is busy", async () => {
+    const send = vi.fn().mockRejectedValue(new HttpError(409, "planning"));
+    const read = vi
+      .fn<() => Promise<PlannerStatus>>()
+      .mockResolvedValueOnce({ planning: true, cycleId: null })
+      .mockResolvedValueOnce(idle("written"));
+
+    await expect(planOrAwaitDraft(send, read, null, pace)).resolves.toEqual({
+      cycleId: "written",
+      existing: false,
+    });
+  });
+
+  it("lets a conflict stand when nothing is being planned", async () => {
+    const conflict = new HttpError(409, "already active");
+    const send = vi.fn().mockRejectedValue(conflict);
+    const read = vi.fn<() => Promise<PlannerStatus>>().mockResolvedValue(idle("other"));
+
+    await expect(planOrAwaitDraft(send, read, null, pace)).rejects.toBe(conflict);
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("lets a conflict stand when the read fails", async () => {
+    const conflict = new HttpError(409, "planning");
+    const send = vi.fn().mockRejectedValue(conflict);
+    const read = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+
+    await expect(planOrAwaitDraft(send, read, null, pace)).rejects.toBe(conflict);
+  });
+
+  it("does not wait on a failure the server stated itself", async () => {
+    const refused = new HttpError(400, "bad date");
+    const send = vi.fn().mockRejectedValue(refused);
+    const read = vi.fn();
+
+    await expect(planOrAwaitDraft(send, read, null, pace)).rejects.toBe(refused);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("stops reading once the caller has gone", async () => {
+    const failure = new HttpError(524, "timeout");
+    const send = vi.fn().mockRejectedValue(failure);
+    const controller = new AbortController();
+    const read = vi.fn<() => Promise<PlannerStatus>>().mockImplementation(async () => {
+      controller.abort();
+      return { planning: true, cycleId: null };
+    });
+
+    await expect(
+      planOrAwaitDraft(
+        send,
+        read,
+        null,
+        { attempts: 10, intervalMs: 0 },
+        controller.signal,
+      ),
+    ).rejects.toBe(failure);
+    expect(read).toHaveBeenCalledOnce();
   });
 });

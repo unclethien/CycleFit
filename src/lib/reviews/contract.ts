@@ -415,6 +415,10 @@ export const NEXT_CYCLE_REFUSALS = [
   "draft_exists",
   /** This deployment has no model bound, so only the deterministic plan exists. */
   "ai_disabled",
+  /** Another plan is being drafted for this user; this request planned nothing. */
+  "planning_in_progress",
+  /** The draft being replaced was decided or replaced while the new plan was written. */
+  "draft_changed",
 ] as const;
 
 /**

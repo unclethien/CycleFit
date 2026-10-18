@@ -247,6 +247,14 @@ export async function sendCoachMessage(
     Math.max(0, deadlineAt - now().getTime()),
   );
 
+  /**
+   * The proposal this turn recorded, until the turn that carries it is stored.
+   * A proposal is a row in `plan_change_requests`, not a message, so a turn that
+   * fails after recording one would otherwise leave it approvable from a card
+   * the user never saw.
+   */
+  let recordedProposal: { cycleId: string; requestId: string } | null = null;
+
   try {
     const assembled = await assembleCoachContext(userId, thread.cycleId, now());
     const { offers, limits } = await offersFor(userId, assembled, now(), capabilities);
@@ -332,9 +340,17 @@ export async function sendCoachMessage(
           result.data.proposalReason,
           now(),
         );
+        recordedProposal = {
+          cycleId: assembled.cycle.id,
+          requestId: recorded.request.requestId,
+        };
       } catch (error) {
         if (error instanceof EditRefusal) refusalNote = error.message;
-        else if (!(error instanceof CoachRepositoryError)) throw error;
+        else if (error instanceof CoachRepositoryError)
+          // The reply was written about a plan that is no longer the one on
+          // screen, so it may promise a card that is not coming.
+          refusalNote = PLAN_MOVED_NOTE;
+        else throw error;
         // The plan moved under the conversation, or an edit went past what the
         // coach may set; the reply stands, the proposal does not.
         recorded = null;
@@ -355,8 +371,11 @@ export async function sendCoachMessage(
           recorded.request.requestId,
           now(),
         );
+      recordedProposal = null;
       return refuse("cancelled", pending.id);
     }
+    // Stored with the turn: the card the user will see now owns the proposal.
+    recordedProposal = null;
 
     return {
       ok: true,
@@ -377,6 +396,16 @@ export async function sendCoachMessage(
         : null,
     };
   } catch (error) {
+    // Whatever stopped the turn, a proposal it recorded must not outlive it.
+    if (recordedProposal)
+      await cancelPlanChange(
+        userId,
+        recordedProposal.cycleId,
+        recordedProposal.requestId,
+        now(),
+      ).catch((cause: unknown) => {
+        console.warn("could not withdraw the proposal of a failed coach turn", cause);
+      });
     if (error instanceof CoachRepositoryError && error.reason === "not_found") {
       // The thread was deleted mid-turn; deletion wins and the answer is dropped.
       return refuse("cancelled", pending.id);
@@ -1476,6 +1505,12 @@ async function recordedProposalView(
  * and logged but not repeated here: the coach says the boundary inside its
  * reply.
  */
+/**
+ * Said after a reply whose proposal could not be recorded because the plan
+ * moved while the model was answering.
+ */
+const PLAN_MOVED_NOTE = "The plan changed while I was answering — ask me again.";
+
 function assistantText(reply: CoachReply, refusalNote: string | null): string {
   const parts = [reply.reply];
   // The server's own words for why an edit was not drafted, so the boundary is

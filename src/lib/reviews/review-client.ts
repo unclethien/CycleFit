@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+import {
+  DRAFT_POLL_PACE,
+  planOrAwaitDraft,
+  type PlannerStatus,
+  type PollPace,
+} from "@/lib/cycles/await-written-cycle";
+import { newOperationId } from "@/lib/offline/uuid";
 import { fetchJson } from "@/lib/query/fetch-json";
 import {
   cycleReviewViewSchema,
@@ -122,16 +129,51 @@ export async function postDeterministicPlan(
  * A refusal (no review, a stale one, no model bound) arrives as an `HttpError`
  * carrying the server's own sentence; the response body also names the reason
  * for a caller that wants to branch on it (`nextCycleRefusalSchema`).
+ *
+ * Planning outlasts what a tunnel waits for, so a request cut that way is read
+ * back until the draft lands instead of being asked again, which would start a
+ * second plan. `replacing` names the draft a regenerate is replacing, so the
+ * one still waiting is not mistaken for the answer. A draft found that way
+ * carries only its cycle, since the summary was never sent.
  */
 export async function postAiPlan(
   cycleId: string,
-  options: { regenerate?: boolean } = {},
+  options: { regenerate?: boolean; replacing?: string | null } = {},
   signal?: AbortSignal,
-): Promise<NextCycleResult> {
-  return nextCycleResultSchema.parse(
+  pace: PollPace = DRAFT_POLL_PACE,
+): Promise<NextCycleResult | { cycleId: string; existing: false }> {
+  const requestId = newOperationId();
+  return planOrAwaitDraft(
+    async () =>
+      nextCycleResultSchema.parse(
+        await fetchJson<unknown>(reviewUrl(cycleId, "/ai-plan"), {
+          method: "POST",
+          body: JSON.stringify({ regenerate: options.regenerate ?? false, requestId }),
+          ...(signal ? { signal } : {}),
+        }),
+      ),
+    (readSignal) => readAiPlanStatus(cycleId, readSignal),
+    options.replacing ?? null,
+    pace,
+    signal,
+  );
+}
+
+const plannerStatusSchema = z.strictObject({
+  planning: z.boolean(),
+  cycleId: z.uuid().nullable(),
+});
+
+/**
+ * Whether the server is still drafting this review's next cycle, and the draft
+ * waiting for it. For a request the connection gave up on; it plans nothing.
+ */
+export async function readAiPlanStatus(
+  cycleId: string,
+  signal?: AbortSignal,
+): Promise<PlannerStatus> {
+  return plannerStatusSchema.parse(
     await fetchJson<unknown>(reviewUrl(cycleId, "/ai-plan"), {
-      method: "POST",
-      body: JSON.stringify({ regenerate: options.regenerate ?? false }),
       ...(signal ? { signal } : {}),
     }),
   );

@@ -279,6 +279,8 @@ export class FakeGateway implements AiGateway {
         task: "plan_generation",
         requestedModel: "planner",
         schemaVersion: PLAN_DRAFT_SCHEMA_VERSION,
+        exclusive: true,
+        requestId: input.requestId,
       })) ?? fakeRunId("plan", seed);
 
     const fault = this.options.failWith;

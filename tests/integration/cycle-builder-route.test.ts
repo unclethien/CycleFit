@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { asc, eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
@@ -221,6 +221,11 @@ it("recalculates scalar duration after clearing the final individual sequence", 
 });
 
 beforeEach(async () => {
+  // The plans here are dated in early September, and a plan whose last day has
+  // passed cannot be started. Only the Date is faked: the pool's driver needs
+  // real timers.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-09-08T12:00:00Z"));
   await resetWorkouts();
   await resetCatalog();
   await db.delete(users);
@@ -237,6 +242,10 @@ beforeEach(async () => {
   await db
     .insert(userProfiles)
     .values([{ userId: signedInUser.id }, { userId: otherUserId }]);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 afterAll(async () => {

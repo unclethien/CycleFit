@@ -144,6 +144,8 @@ function renderScreen(
     aiEnabled?: boolean;
     /** The `ai-plan` route's refusal message, when it refuses. */
     aiConflict?: string;
+    /** The `ai-plan` request never answers, as while the model is still planning. */
+    aiPending?: boolean;
     /** The preference route's refusal message, when it refuses. */
     preferenceError?: string;
     aiResult?: Partial<{
@@ -160,6 +162,7 @@ function renderScreen(
 
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     if (url.endsWith("/ai-plan")) {
+      if (options.aiPending === true) return new Promise<Response>(() => undefined);
       if (options.aiConflict !== undefined) {
         return Promise.resolve(
           new Response(
@@ -692,6 +695,21 @@ describe("review screen", () => {
     );
     expect(screen.queryByTestId("use-ai-plan")).toBeNull();
     expect(screen.queryByTestId("use-deterministic-plan")).toBeNull();
+  });
+
+  it("shows the drafting bar while the coach is planning", async () => {
+    renderScreen(
+      {
+        eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+        review: review(),
+      },
+      { aiEnabled: true, aiPending: true },
+    );
+
+    expect(screen.queryByTestId("drafting-progress")).toBeNull();
+    (await screen.findByTestId("use-ai-plan")).click();
+
+    expect(await screen.findByTestId("drafting-progress")).not.toBeNull();
   });
 
   it("withholds both ways to plan while the numbers are behind", async () => {

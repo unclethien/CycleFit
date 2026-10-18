@@ -98,8 +98,9 @@ export type GeneratedDraftCycle = {
 
 export async function findGeneratedDraftCycle(
   userId: string,
+  runner: TransactionRunner = db,
 ): Promise<GeneratedDraftCycle | undefined> {
-  const [row] = await db
+  const [row] = await runner
     .select({
       cycleId: trainingCycles.id,
       planDraftId: planDrafts.id,
@@ -156,16 +157,29 @@ export async function markDecided(
  * they asked for another one, and the two answer different questions when the
  * run history is read back. No `decided_at` for the same reason — nobody
  * decided anything about it.
+ *
+ * Only a draft still waiting can be retired. A plan that was approved or
+ * rejected while its replacement was being written is a decision, and marking
+ * it superseded would rewrite that history; the caller is told it did not
+ * apply and abandons the replacement.
  */
 export async function supersede(
   tx: TransactionRunner,
   userId: string,
   planDraftId: string,
-): Promise<void> {
-  await tx
+): Promise<boolean> {
+  const retired = await tx
     .update(planDrafts)
     .set({ status: "superseded" })
-    .where(and(eq(planDrafts.id, planDraftId), eq(planDrafts.userId, userId)));
+    .where(
+      and(
+        eq(planDrafts.id, planDraftId),
+        eq(planDrafts.userId, userId),
+        eq(planDrafts.status, "draft"),
+      ),
+    )
+    .returning({ id: planDrafts.id });
+  return retired.length > 0;
 }
 
 /**
