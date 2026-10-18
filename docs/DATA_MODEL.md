@@ -145,9 +145,20 @@ mechanics enum(`compound`,`isolation`) nullable, active bool default true,
 created_by FK users nullable (null = imported/canonical and shared; set =
 private to that user, `ON DELETE CASCADE`), source_id FK
 exercise_sources nullable, external_source_id text, source_version text,
-attribution text, license text, created_at, updated_at.
-Note: unilateral is `laterality`, not a modality; `assisted` expressed via
+attribution text, license text, assisted bool not null default false,
+created_at, updated_at.
+Note: unilateral is `laterality`, not a modality. `assisted` is a flag on the
+exercise (see **set_logs**); the set's assistance is still stored in
 set-level assisted_load. Modality enum extension = additive migration.
+
+`assisted` (migration `0034`) says a set of the exercise records the help of a
+band or machine and never a load. It only applies to a `strength` or
+`bodyweight` exercise: the importer sets it for a new built-in row named
+"Superband Assisted ...", "Band Assisted ..." or "Machine Assisted ..." (hand-,
+wall- and plate-assisted moves stay false, their help cannot be measured), a
+custom exercise carries a toggle the form offers for those two modalities and
+the create route enforces, and a re-import never clears it. A substitution must
+share the flag, as it shares modality and laterality.
 
 Built-in cardio (migration `0025`): the workbook has no cardio rows, so the
 migration adds the Locomotion movement pattern, the Treadmill, Stationary Bike,
@@ -581,10 +592,22 @@ kept every existing duplicate and moved the later ones above the highest number
 in use (`scripts/audit-duplicate-set-numbers.sql` counts them beforehand).
 Conventions (domain-enforced): **unilateral logging** = two set_logs rows
 (side `left`/`right`) sharing set_number — never reps-doubled in one row.
-**Assisted** is not a modality: an exercise is assisted-loggable when its
-planning row carries a target assisted_load (derived from equipment mapping
-e.g. "Assisted" machines/bands, or user toggle at planning time); the set row
-records assisted_load_kg.
+**Assisted** is not a modality: a set is an assisted set when the exercise is
+flagged `exercises.assisted` OR its planning row carries a target
+assisted_load, and the modality is `strength` or `bodyweight`
+(`setVariantFor`). The set row records assisted_load_kg and never load_kg: a
+`loadKg` for a flagged exercise is refused on start, `complete_set`, `edit_set`
+and `add_set`, with no leniency for a client that predates the flag (it has to
+reload). No variant is snapshotted per log; anything that reads sets reads the
+columns. A planned load target on a flagged exercise is carried but inert: plan
+validation ignores it, the workout snapshot and the cycle editor show it as no
+load target, and the stored plan row is not rewritten. Migration `0034` repaired
+history: on a flagged exercise, a set with a load and no assistance had the
+assistance typed as the load, so the load moved to assisted_load_kg, and the
+estimated 1RMs of those sets and the person's `highest_load`, `highest_e1rm`
+and `most_reps_at_load` records for the exercise were deleted
+(`scripts/audit-assisted-sets.sql` lists them beforehand). The same migration
+added `least_assistance` to `personal_record_category`; nothing writes it yet.
 
 **daily_checkins** — id, user_id FK, date date, energy int, soreness int,
 sleep_quality int nullable, notes text, unique(user_id, date).

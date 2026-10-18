@@ -95,6 +95,11 @@ export type PlannedTargets = {
 /** What the exercise itself contributes: how it is logged and what it works. */
 export type ExerciseFacts = {
   modality: ExerciseModality;
+  /**
+   * A set of it records assistance, never a load, so there is no weight to
+   * prescribe or for the coach to set. Absent reads as not assisted.
+   */
+  assisted?: boolean | undefined;
   /** Slugs of the `role = 'target'` muscle groups, e.g. `back`, `legs`. */
   targetMuscleSlugs: readonly string[];
 };

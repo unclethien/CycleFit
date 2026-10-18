@@ -58,6 +58,34 @@ afterAll(async () => {
 });
 
 describe("createCustomExercise", () => {
+  it("stores the assisted flag for a strength exercise and defaults it off", async () => {
+    const assisted = await createCustomExercise({
+      name: "Band Assisted Dip",
+      modality: "strength",
+      muscleSlugs: [MUSCLE.slug],
+      equipmentSlugs: [],
+      assisted: true,
+      createdBy: userId,
+    });
+    const plain = await createCustomExercise({
+      name: "Plain Dip",
+      modality: "bodyweight",
+      muscleSlugs: [MUSCLE.slug],
+      equipmentSlugs: [],
+      createdBy: userId,
+    });
+    if (!assisted.ok || !plain.ok) throw new Error("create failed");
+
+    const rows = await db
+      .select({ slug: exercises.slug, assisted: exercises.assisted })
+      .from(exercises)
+      .where(eq(exercises.createdBy, userId));
+    expect(Object.fromEntries(rows.map((row) => [row.slug, row.assisted]))).toEqual({
+      [assisted.slug]: true,
+      [plain.slug]: false,
+    });
+  });
+
   it("records the author, without which an import would overwrite the row", async () => {
     const created = await createCustomExercise({
       name: "Sled Push Intervals",

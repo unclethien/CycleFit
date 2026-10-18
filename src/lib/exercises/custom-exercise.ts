@@ -14,7 +14,8 @@ import { EXERCISE_MODALITIES } from "./list-params";
  * The modality tuple is reused from list-params.ts, which already has a unit
  * test pinning it against the real enum.
  *
- * The field list is deliberately four: name, modality, muscles, equipment.
+ * The field list is deliberately short: name, modality, muscles, equipment, and
+ * whether a band or machine assists it.
  * The form exists because the workbook derives only strength, bodyweight and
  * isometric, so without a way to type one in by hand the timed, distance and
  * cardio logging UIs would have no exercise to log.
@@ -40,31 +41,52 @@ const slugSet = z
   // the primary key rather than being quietly ignored.
   .transform((values) => [...new Set(values)].sort());
 
-export const createCustomExerciseSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, "Name is required.")
-    .max(MAX_CUSTOM_EXERCISE_NAME_LENGTH),
+/** Assistance takes weight off a movement the body is moving, so only these can have it. */
+const ASSISTABLE_MODALITIES: readonly string[] = ["strength", "bodyweight"];
 
-  modality: z.enum(EXERCISE_MODALITIES, {
-    error: "Pick how this exercise is measured.",
-  }),
+/** Whether an exercise of this modality can be marked assisted. */
+export function isAssistableModality(modality: string): boolean {
+  return ASSISTABLE_MODALITIES.includes(modality);
+}
 
-  /**
-   * Muscle slugs, at least one. An exercise with no muscle attached is
-   * invisible to every muscle filter in the library and to Phase 3's balance
-   * checks, so it would be created and then never found again.
-   */
-  muscleSlugs: slugSet.pipe(z.array(slug).min(1, "Pick at least one muscle.")),
+export const createCustomExerciseSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Name is required.")
+      .max(MAX_CUSTOM_EXERCISE_NAME_LENGTH),
 
-  /**
-   * Equipment may legitimately be empty — a bodyweight exercise needs none, and
-   * the catalog's own "Bodyweight" equipment row is a workbook artefact rather
-   * than a thing you pick up.
-   */
-  equipmentSlugs: slugSet,
-});
+    modality: z.enum(EXERCISE_MODALITIES, {
+      error: "Pick how this exercise is measured.",
+    }),
+
+    /**
+     * Muscle slugs, at least one. An exercise with no muscle attached is
+     * invisible to every muscle filter in the library and to Phase 3's balance
+     * checks, so it would be created and then never found again.
+     */
+    muscleSlugs: slugSet.pipe(z.array(slug).min(1, "Pick at least one muscle.")),
+
+    /**
+     * Equipment may legitimately be empty — a bodyweight exercise needs none, and
+     * the catalog's own "Bodyweight" equipment row is a workbook artefact rather
+     * than a thing you pick up.
+     */
+    equipmentSlugs: slugSet,
+
+    /**
+     * A band or machine takes weight off the movement, so a set of it records the
+     * assistance and never a load (`exercises.assisted`). Optional so a form or an
+     * older client that never heard of it creates the plain exercise; refused on a
+     * modality the body is not the load of.
+     */
+    assisted: z.boolean().default(false),
+  })
+  .refine((value) => !value.assisted || isAssistableModality(value.modality), {
+    path: ["assisted"],
+    error: "Only a strength or bodyweight exercise can be assisted.",
+  });
 
 export type CreateCustomExerciseInput = z.input<typeof createCustomExerciseSchema>;
 export type CreateCustomExercise = z.infer<typeof createCustomExerciseSchema>;

@@ -43,6 +43,12 @@ export type ReviewPlannedExercise = {
    * loaded, which is the modality of every exercise that has a load to move.
    */
   modality?: string | undefined;
+  /**
+   * `exercises.assisted`. An assisted exercise records assistance and never a
+   * load, so a plan row for it carries no weight forward, whatever an earlier
+   * plan stored. Absent reads as not assisted.
+   */
+  assisted?: boolean | undefined;
   groupId: string | null;
   plannedSets: PlannedSets | null;
   sets: number | null;

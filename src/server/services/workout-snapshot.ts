@@ -153,6 +153,8 @@ export type SnapshotExerciseName = {
   modality: string;
   /** Nullable in the column; absence reads as bilateral. */
   laterality: string | null;
+  /** A set of it records assistance, never a load; see `exercises.assisted`. */
+  assisted: boolean;
   /** The exercises this one is offered as a substitute for; see §2 of snapshot.ts. */
   substitutionFor: string[];
   /** `exercise_media.storage_path` for the animation, null where there is none. */
@@ -312,7 +314,7 @@ async function buildWorkoutSnapshot(
 
   return {
     activeSession,
-    todayPlan,
+    todayPlan: withoutAssistedLoadTargets(todayPlan, anchors),
     exerciseNames: withSubstitutionCandidates(
       anchors,
       await findSubstitutionCandidates(userId, [...referenced], tx),
@@ -746,6 +748,35 @@ function demoVideos(exerciseId: SQL): SQL<{ url: string; position: number }[]> {
   ), '[]'::json)`;
 }
 
+/**
+ * Today's plan with the load target of every assisted exercise left out.
+ *
+ * A set of an assisted exercise records assistance and never a load, so the
+ * logger has no Load control for it and a load target would be a number nothing
+ * reads. A plan can still hold one (a starting weight seeded before the
+ * exercise was flagged, an editor save), and the plan validators allow it, so
+ * it is withheld here rather than shown on the Today card and the set row. The
+ * stored plan row keeps it; an assistance target is untouched.
+ */
+function withoutAssistedLoadTargets(
+  plan: SnapshotTodayPlan | null,
+  names: readonly { id: string; assisted: boolean }[],
+): SnapshotTodayPlan | null {
+  const assisted = new Set(
+    names.filter((name) => name.assisted).map((name) => name.id),
+  );
+  if (plan === null || assisted.size === 0) return plan;
+
+  return {
+    ...plan,
+    plannedExercises: plan.plannedExercises.map((row) =>
+      assisted.has(row.exerciseId) && row.targetLoadKg !== null
+        ? { ...row, targetLoadKg: null }
+        : row,
+    ),
+  };
+}
+
 async function findExerciseNames(
   ids: string[],
   userId: string,
@@ -761,6 +792,7 @@ async function findExerciseNames(
       active: exercises.active,
       modality: exercises.modality,
       laterality: exercises.laterality,
+      assisted: exercises.assisted,
       // Correlated subqueries rather than two joins: `exercise_media` holds
       // several rows per exercise (the workbook's demo links among them), and
       // joining would multiply the name rows this query exists to produce.
@@ -924,10 +956,11 @@ async function findSubstitutionCandidates(
  *
  * Three narrowings, and each earns its place:
  *
- * - **Same modality and laterality.** This is what lets the logger keep drawing
- *   the same controls under a set someone is part-way through: `setVariantFor`
- *   reads modality and `sidesFor` reads laterality, so a substitute matching
- *   both cannot change the shape of the row mid-exercise.
+ * - **Same modality, laterality and assisted flag.** This is what lets the
+ *   logger keep drawing the same controls under a set someone is part-way
+ *   through: `setVariantFor` reads modality and the flag and `sidesFor` reads
+ *   laterality, so a substitute matching all three cannot change the shape of the
+ *   row mid-exercise (a Load box appearing under assistance already typed).
  * - **Same ranked movement pattern**, falling back to a shared primary muscle
  *   for the 62 active exercises that have no rank-1 pattern. Without the
  *   fallback those exercises would offer a control that opens an empty list.
@@ -982,6 +1015,7 @@ async function queryShortlists(
     name: string;
     modality: string;
     laterality: string | null;
+    assisted: boolean;
     media_gif_path: string | null;
     media_image_path: string | null;
     slug: string;
@@ -992,6 +1026,7 @@ async function queryShortlists(
         e.id,
         e.modality,
         e.laterality,
+        e.assisted,
         (
           select mp.movement_pattern_id
           from exercise_movement_patterns mp
@@ -1017,6 +1052,7 @@ async function queryShortlists(
         c.name,
         c.modality,
         c.laterality,
+        c.assisted,
         /*
          * Rank inside this candidate's own equipment family, closest match
          * first. The id breaks the tie so two exercises sharing a name and a
@@ -1033,6 +1069,7 @@ async function queryShortlists(
        and c.id <> a.id
        and c.modality = a.modality
        and c.laterality is not distinct from a.laterality
+       and c.assisted = a.assisted
        and case
              when a.pattern_id is not null then exists (
                select 1
@@ -1097,6 +1134,7 @@ async function queryShortlists(
         name,
         modality,
         laterality,
+        assisted,
         row_number() over (
           partition by anchor_id
           order by within_family, name, id
@@ -1115,6 +1153,7 @@ async function queryShortlists(
       name,
       modality,
       laterality,
+      assisted,
       (
         select em.storage_path
         from exercise_media em
@@ -1150,6 +1189,7 @@ async function queryShortlists(
       name: row.name,
       modality: row.modality,
       laterality: row.laterality,
+      assisted: row.assisted,
       substitutionFor: [],
       mediaGifPath: row.media_gif_path,
       mediaImagePath: row.media_image_path,

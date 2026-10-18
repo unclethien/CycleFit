@@ -372,7 +372,10 @@ function phaseShift(previousStartsOn: string, startsOn: string): number {
 /** Whether a plan row for this exercise may state a weight. */
 function carriesLoad(exercise: ReviewPlannedExercise): boolean {
   return variantHasField(
-    setVariantFor({ modality: exercise.modality ?? "strength" }),
+    setVariantFor({
+      modality: exercise.modality ?? "strength",
+      assisted: exercise.assisted,
+    }),
     "load",
   );
 }

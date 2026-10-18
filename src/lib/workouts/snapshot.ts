@@ -281,6 +281,18 @@ const snapshotExerciseName = z.object({
    */
   laterality: z.string().nullable().default(null),
   /**
+   * A set of this exercise records assistance and never a load (a band or a
+   * machine takes weight off), which is what `setVariantFor` turns into the
+   * Assist row. The exercise's own flag, so it holds on a day whose plan carries
+   * no assisted target.
+   *
+   * Optional rather than required, per §2's rule for adding a field to an
+   * existing key: a snapshot cached by an earlier build has none and reads as
+   * not assisted, which is the row it always drew. (Left optional rather than
+   * defaulted so a reader that builds a name by hand need not spell it out.)
+   */
+  assisted: z.boolean().optional(),
+  /**
    * The exercises this row is offered as a substitute FOR, by id.
    *
    * Said by the server rather than re-derived on the device, and that is a

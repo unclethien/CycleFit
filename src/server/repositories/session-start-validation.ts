@@ -45,7 +45,7 @@ import {
 } from "@/server/services/workout-domain-validation";
 
 type HistoricalPlannedRow = typeof plannedExercises.$inferSelect &
-  Pick<LockedCanonicalExercise, "active" | "modality" | "laterality">;
+  Pick<LockedCanonicalExercise, "active" | "modality" | "laterality" | "assisted">;
 
 async function resolveHistoricalPlannedRows(
   tx: TransactionRunner,
@@ -106,6 +106,7 @@ async function resolveHistoricalPlannedRows(
       active: exercise.active,
       modality: exercise.modality,
       laterality: exercise.laterality,
+      assisted: exercise.assisted,
     });
   }
   return { ok: true, detail: rows };
@@ -134,7 +135,7 @@ type PlannedRow = Pick<
   | "targetDurationSeconds"
   | "targetDistanceM"
 > &
-  Pick<LockedCanonicalExercise, "active" | "modality" | "laterality">;
+  Pick<LockedCanonicalExercise, "active" | "modality" | "laterality" | "assisted">;
 
 /** Whether a recovered start still describes the plan it was made against. */
 function validateHistoricalProvenance(
@@ -354,6 +355,7 @@ async function validateAdHocStart(
             active: exercises.active,
             modality: exercises.modality,
             laterality: exercises.laterality,
+            assisted: exercises.assisted,
           })
           .from(exercises)
           .where(and(inArray(exercises.id, exerciseIds), visibleExercisesFor(userId)))
@@ -540,6 +542,7 @@ async function loadPlannedRows(
           active: exercises.active,
           modality: exercises.modality,
           laterality: exercises.laterality,
+          assisted: exercises.assisted,
         })
         .from(plannedExercises)
         .innerJoin(

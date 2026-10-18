@@ -207,7 +207,11 @@ export async function getPrescriptions(
         trainingMaxKg: trainingMaxes.get(row.id) ?? null,
         referenceMaxKg: referenceMaxes.get(row.exerciseId) ?? null,
       },
-      facts: { modality: fact.modality, targetMuscleSlugs: fact.targetMuscleSlugs },
+      facts: {
+        modality: fact.modality,
+        assisted: fact.assisted,
+        targetMuscleSlugs: fact.targetMuscleSlugs,
+      },
       sessions,
       unit,
     });

@@ -228,6 +228,7 @@ export async function activateDraftCycle(
             active: exercises.active,
             modality: exercises.modality,
             laterality: exercises.laterality,
+            assisted: exercises.assisted,
           })
           .from(exercises)
           .where(and(inArray(exercises.id, exerciseIds), visibleExercisesFor(userId)))

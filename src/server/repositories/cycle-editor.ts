@@ -485,6 +485,7 @@ export async function findEditableCycle(
               exerciseName: exercises.name,
               laterality: exercises.laterality,
               modality: exercises.modality,
+              assisted: exercises.assisted,
               plannedSets: plannedExercises.plannedSets,
               groupId: plannedExercises.groupId,
               sets: plannedExercises.sets,
@@ -540,23 +541,30 @@ export async function findEditableCycle(
         .map(({ workoutDayId: _ignored, ...group }) => group),
       exercises: exerciseRows
         .filter((exercise) => exercise.workoutDayId === day.id)
-        .map(({ workoutDayId: _ignored, progressionConfig, ...exercise }) => ({
-          ...exercise,
-          primaryPatternSlug: patternSlugs.get(exercise.exerciseId) ?? null,
-          targetLoadKg: parseNumeric(exercise.targetLoadKg),
-          loadSourceNote: loadSourceNoteOf(
-            exercise.targetLoadSource,
-            seeded.get(startingLoadKey(day.dayOffset, exercise.exerciseId)),
-            parseNumeric(exercise.targetLoadKg),
-            day.name,
-            exercise.exerciseName,
-          ),
-          trainingMaxKg: parseNumeric(exercise.trainingMaxKg),
-          percentOfMax: readPercentOfMax(progressionConfig) ?? null,
-          targetAssistedLoadKg: parseNumeric(exercise.targetAssistedLoadKg),
-          targetRpe: parseNumeric(exercise.targetRpe),
-          targetDistanceM: parseNumeric(exercise.targetDistanceM),
-        })),
+        .map(
+          ({ workoutDayId: _ignored, progressionConfig, assisted, ...exercise }) => ({
+            ...exercise,
+            primaryPatternSlug: patternSlugs.get(exercise.exerciseId) ?? null,
+            // An assisted exercise records assistance, never a load: any load a
+            // plan still holds for it is carried in the row but not shown, and an
+            // editor save writes it back empty.
+            targetLoadKg: assisted ? null : parseNumeric(exercise.targetLoadKg),
+            loadSourceNote: assisted
+              ? null
+              : loadSourceNoteOf(
+                  exercise.targetLoadSource,
+                  seeded.get(startingLoadKey(day.dayOffset, exercise.exerciseId)),
+                  parseNumeric(exercise.targetLoadKg),
+                  day.name,
+                  exercise.exerciseName,
+                ),
+            trainingMaxKg: parseNumeric(exercise.trainingMaxKg),
+            percentOfMax: readPercentOfMax(progressionConfig) ?? null,
+            targetAssistedLoadKg: parseNumeric(exercise.targetAssistedLoadKg),
+            targetRpe: parseNumeric(exercise.targetRpe),
+            targetDistanceM: parseNumeric(exercise.targetDistanceM),
+          }),
+        ),
     })),
   };
 }

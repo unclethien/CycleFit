@@ -625,6 +625,35 @@ describe("idempotency", () => {
     expect(await countExercises()).toBe(FIXTURE_EXPECTED.created);
   });
 
+  it("leaves an exercise's assisted flag alone when a revised workbook updates it", async () => {
+    await runImport({ db: importerDb, filePath: fixtureFile() });
+
+    // Nothing in the fixture is named for a band or a machine, so none starts flagged.
+    expect(
+      await db
+        .select({ id: exercises.id })
+        .from(exercises)
+        .where(eq(exercises.assisted, true)),
+    ).toEqual([]);
+
+    await db
+      .update(exercises)
+      .set({ assisted: true })
+      .where(eq(exercises.slug, FIXTURE_SLUGS.benchPress));
+
+    const revised = await runImport({
+      db: importerDb,
+      filePath: writeWorkbookFile(buildRevisedFixtureWorkbook()),
+    });
+    expect(revised.report.countsByStatus.updated).toBe(1);
+
+    const [row] = await db
+      .select({ assisted: exercises.assisted, difficulty: exercises.difficulty })
+      .from(exercises)
+      .where(eq(exercises.slug, FIXTURE_SLUGS.benchPress));
+    expect(row).toEqual({ assisted: true, difficulty: "advanced" });
+  });
+
   it("replaces join rows on update instead of adding to them", async () => {
     await runImport({ db: importerDb, filePath: fixtureFile() });
 
