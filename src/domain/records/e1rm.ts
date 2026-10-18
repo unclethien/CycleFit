@@ -85,6 +85,22 @@ export function externalLoadKg(set: RecordSet): number {
   return num(set.loadKg) + num(set.addedLoadKg) - num(set.assistedLoadKg);
 }
 
+/**
+ * The assistance on a set that was done with help and no external load, in
+ * kilograms, or null for any other set.
+ *
+ * Read from the columns the set filled, never from the exercise's flag: a
+ * machine or band taking weight off, with nothing on the bar or the belt, is an
+ * assisted performance whatever the catalogue says. Such a set has no load
+ * record and no estimate (`externalLoadKg` is at or below zero), so the only
+ * thing it can set is "least assistance".
+ */
+export function assistanceOnlyKg(set: RecordSet): number | null {
+  const assistance = num(set.assistedLoadKg);
+  if (assistance <= 0) return null;
+  return num(set.loadKg) + num(set.addedLoadKg) > 0 ? null : assistance;
+}
+
 /** Whether a set is a performance a record can be read from. */
 export function isWorkingSet(set: RecordSet): boolean {
   return set.completed && !set.isWarmup;

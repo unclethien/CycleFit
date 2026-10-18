@@ -48,6 +48,7 @@ export const personalRecordCategory = pgEnum("personal_record_category", [
   "longest_duration",
   "longest_distance",
   "fastest_pace",
+  "least_assistance",
 ]);
 
 /** Both formulas are kept per row: a change of formula must not rewrite history. */

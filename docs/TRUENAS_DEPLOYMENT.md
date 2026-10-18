@@ -474,6 +474,61 @@ resume from the background is not enough). Later deploys offer **Update** on
 Today instead. Until then such a phone keeps running the previous build, which
 is safe but can show a stale Today.
 
+### Assisted exercises and external-load volume rollout
+
+Migration `0034_assisted-exercises` flags the band- and machine-assisted catalog
+moves, repairs sets that recorded the assistance as a load, and adds the
+`least_assistance` record category. It cannot write that record itself: the
+migrator runs every pending migration in one transaction and PostgreSQL refuses
+to use an enum value in the transaction that added it. So the release ships a
+one-off SQL script that runs after the migration, with psql, because the
+production image does not ship `src/` and `scripts/backfill-records.ts` cannot
+run there.
+
+```bash
+git pull
+./scripts/build-image.sh
+# 1. Audit with the app still up: read-only, it lists the sets the migration
+#    will repair. Expect the "Superband Assisted ..." moves and the sets typed
+#    into Load on them; anything else deserves a look before continuing.
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < scripts/audit-assisted-sets.sql
+# 2. Back up: see docs/BACKUP_RESTORE.md.
+./scripts/backup.sh
+# 3. Stop web, migrate, start.
+docker compose stop web
+docker compose run --rm web node scripts/db-migrate.ts
+docker compose up -d
+# 4. Write the least-assistance records. No -1: the script holds its own
+#    transaction. It prints the rows it inserted.
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < scripts/repair-assisted-records.sql
+```
+
+The repair script is idempotent: it inserts a record only where the person has
+none for that exercise, so a second run prints nothing and changes nothing, and
+it takes the same per-person records lock a finishing workout takes, so it is
+safe with the app running. Between the start and the script an assisted lift
+simply has no record yet; a workout finished in that gap writes its own, and the
+script leaves it alone.
+
+What people will notice, and what to tell them:
+
+- **Volume drops.** Volume now counts external load only: (load + added load) ×
+  reps. Plain bodyweight reps, and assisted reps, add nothing, and a weighted
+  pull-up adds its plate. The Overview tile, the weekly body-region bars and the
+  post-workout summary all use that one rule, so the tile falls by the volume
+  that bodyweight weighting and mis-logged assistance used to add. It is a
+  redefinition, not lost progress.
+- **Assisted lifts change their records.** The bogus heaviest-set and
+  estimated-1RM records that came from assistance typed as a load are deleted,
+  and the lift's record is now "Least assistance", for example "−80 lb × 10".
+- **Reopen the app on every phone.** A phone still on the previous build can
+  send a load for a flagged exercise; the server refuses it and the operation is
+  parked as a failed change rather than corrected. Fully close and reopen the
+  installed app once so it loads the new build, then enter any refused set again
+  in the Assist field.
+
 ### Rotating `AUTH_SECRET`
 
 `AUTH_SECRET` hashes session tokens and invite tokens and signs workout

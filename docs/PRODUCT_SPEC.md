@@ -223,6 +223,16 @@ distance, speed, incline, bodyweight, added_load, assisted_load, reps_per_side,
 and how the set felt (the logger saves RIR; RPE only on older history or a CSV import). UI adapts by modality; irrelevant fields never shown. Bodyweight is not
 zero load (supports BW, BW+load, BW−assistance).
 
+Volume and records read the external load only. **Volume** is the sum of (load +
+added load) × reps over completed working sets, everywhere it is shown: the
+Overview tile, the weekly body-region bars and the post-workout summary. A plain
+bodyweight set and an assisted set add 0, and a weighted pull-up adds its plate.
+An assisted lift (band or machine help, flagged on the exercise) records the
+help in assisted_load and never in load, so it sets no heaviest-set or
+estimated-1RM record. Its record is **Least assistance**: the lowest assistance
+at a completed rep, and at equal assistance the most reps, shown as a minus load
+times reps, for example "−80 lb × 10".
+
 ## 10. Muscles / variants / preferences
 
 Muscle roles: primary/secondary/tertiary; AI muscle labels normalize into the
@@ -613,8 +623,8 @@ and the editor's week groups all read these weeks.
   workout stays its own route at `/history/[sessionId]` (cards on phone; admin
   tables on desktop).
 - **Stats readings**: Overview shows the training heatmap for its window with
-  sessions, sets, volume and records set inside that same window, plus the
-  standing records timeline — newest first, the category named in words, the
+  sessions, sets, volume (external load only, §9) and records set inside that
+  same window, plus the standing records timeline — newest first, the category named in words, the
   achieving set and the value in the profile's unit; the list itself is not
   windowed, because a best set from last year is still the record held. Body
   opens on body weight — the current reading in the profile's unit, the date
@@ -625,7 +635,7 @@ and the editor's week groups all read these weeks.
   starts at the second, and with none it says so and still offers the weigh-in.
   Below that Body shows the muscle map and a stacked weekly volume trend over 4,
   8 or 12 weeks, one region per exercise so the stack is real tonnage; a region
-  trained without external load (bodyweight, timed, distance) counts its sets
+  trained without external load (bodyweight, assisted, timed, distance) counts its sets
   with zero volume and is one tap away rather than dropped. Exercises marks the
   sessions that set an estimated-1RM record on the curve, from the stored
   estimates rather than from the plotted points, so a capped window cannot claim

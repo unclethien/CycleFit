@@ -43,6 +43,7 @@ const BEST_ORDER: readonly RecordCategory[] = [
   "highest_e1rm",
   "highest_load",
   "most_reps_at_load",
+  "least_assistance",
   "longest_duration",
   "longest_distance",
   "fastest_pace",

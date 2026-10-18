@@ -43,7 +43,12 @@ export function RecordsTimeline({
         <span className="nx-tnum">Date</span>
       </div>
       {records.map((record) => {
-        const set = describeSet(record.setSummary, unit);
+        // The headline already says the assistance and the reps, and the set's
+        // own load reads negative: there is nothing more to add.
+        const set =
+          record.category === "least_assistance"
+            ? null
+            : describeSet(record.setSummary, unit);
 
         return (
           <div className="nx-trow" key={record.id} data-testid={`record-${record.id}`}>
@@ -105,6 +110,13 @@ export function formatRecordValue(record: RecordEntry, unit: EntryUnit): string 
       return fmtDistance(record.value);
     case "s/km":
       return `${fmtSeconds(record.value)} / km`;
+    case "kg-assist": {
+      // A minus sign, because less help is the lift getting heavier.
+      const assistance = `−${fmtNum(fromKilograms(record.value, unit))} ${unit}`;
+      return record.secondaryValue === null
+        ? assistance
+        : `${assistance} × ${fmtNum(record.secondaryValue)}`;
+    }
   }
 }
 

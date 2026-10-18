@@ -71,19 +71,32 @@ const localDay = sql<string>`to_char(
   'YYYY-MM-DD'
 )`;
 
+/**
+ * Kilograms of volume one set contributes: (load + added) × reps.
+ *
+ * The external load only, and the one definition both volume reads share.
+ * Bodyweight is not folded in, because a pull-up at the lifter's own mass would
+ * put a hundred kilograms of "volume" into a day that added no load. Assistance
+ * is not subtracted either: a machine taking weight off is not negative
+ * training, and an assisted rep adds nothing — its achievement is a smaller
+ * assistance, which the records carry. So a plain bodyweight set and an
+ * assisted set both add zero, a weighted pull-up adds its plate, and a hold or
+ * a run (reps null) adds zero without a special case.
+ */
+const setVolumeKg = sql`(
+  coalesce(${setLogs.loadKg}, 0) + coalesce(${setLogs.addedLoadKg}, 0)
+) * coalesce(${setLogs.reps}, 0)`;
+
 export type HeatmapDay = {
   /** `YYYY-MM-DD` in the zone the session was recorded in. */
   date: string;
   sessions: number;
   sets: number;
   /**
-   * Completed working volume in kilograms, load × reps.
-   *
-   * A set with no external load is weighed at the lifter's own bodyweight,
-   * which is the same rule the post-workout summary applies
-   * (`effectiveLoadKg` in `@/lib/workouts/workout-summary`). Without it a day
-   * of pull-ups and dips would report zero volume, and the tile above the grid
-   * would contradict the summary the lifter read an hour earlier.
+   * Completed working volume in kilograms: (load + added) × reps, the external
+   * load only. The post-workout summary (`volumeKg` in
+   * `@/lib/workouts/workout-summary`) applies the same rule, so the tile above
+   * the grid agrees with the summary the lifter read an hour earlier.
    */
   volumeKg: number;
 };
@@ -110,13 +123,7 @@ export async function readHeatmap(
       date: localDay,
       sessions: sql<number>`count(distinct ${workoutSessions.id})::int`,
       sets: sql<number>`count(*)::int`,
-      volumeKg: sql<number>`coalesce(sum(
-        (
-          coalesce(${setLogs.loadKg}, ${setLogs.bodyweightKg}, 0)
-            + coalesce(${setLogs.addedLoadKg}, 0)
-            - coalesce(${setLogs.assistedLoadKg}, 0)
-        ) * coalesce(${setLogs.reps}, 0)
-      ), 0)::float8`,
+      volumeKg: sql<number>`coalesce(sum(${setVolumeKg}), 0)::float8`,
     })
     .from(setLogs)
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
@@ -505,21 +512,14 @@ const localWeek = sql<string>`to_char(
 /**
  * Weekly training volume per body region, over completed sessions.
  *
- * Volume is load × reps in kilograms and the external load only — bodyweight is
- * NOT folded in, unlike the activity grid's tile. The two answer different
- * questions: the tile reports how much work a day held, while these bars are
- * compared week against week, and weighing a pull-up at the lifter's own mass
- * would put a hundred kilograms of "volume" into a week that added no load. So
- * a bodyweight set counts as a SET with no volume, and a hold or a run counts
- * as a set too — their reps are null, so their volume is zero without a special
- * case.
+ * Volume is (load + added) × reps in kilograms, the same `setVolumeKg` the
+ * activity grid's tile sums, so the bars and the tile cannot disagree. Bodyweight
+ * is not folded in and assistance is not subtracted: a bodyweight or assisted
+ * set counts as a SET with no volume, and a hold or a run counts as a set too —
+ * their reps are null, so their volume is zero without a special case.
  *
  * `sinceDay` is a local calendar date, for the reason `readHeatmap` gives: a
  * window over local weeks measured as an instant slices the oldest week.
- *
- * Assisted work is floored at zero rather than subtracted from the week: a
- * machine taking 30 kg off a lifter is not negative training, and a stack of
- * bars is read as a total.
  */
 export async function readWeeklyVolume(
   userId: string,
@@ -529,14 +529,7 @@ export async function readWeeklyVolume(
     .select({
       weekStart: localWeek.as("week_start"),
       exerciseId: exerciseLogs.exerciseId,
-      volumeKg: sql<number>`coalesce(sum(
-        greatest(
-          coalesce(${setLogs.loadKg}, 0)
-            + coalesce(${setLogs.addedLoadKg}, 0)
-            - coalesce(${setLogs.assistedLoadKg}, 0),
-          0
-        ) * coalesce(${setLogs.reps}, 0)
-      ), 0)::float8`.as("volume_kg"),
+      volumeKg: sql<number>`coalesce(sum(${setVolumeKg}), 0)::float8`.as("volume_kg"),
       sets: sql<number>`count(*)::int`.as("sets"),
     })
     .from(setLogs)

@@ -164,18 +164,24 @@ describe("volumeKg", () => {
     expect(volumeKg(s)).toBe(500);
   });
 
-  it("counts the body a bodyweight set moved, plus added and minus assistance", () => {
+  it("counts external load only: bodyweight and assisted reps add nothing, a belt adds its plate", () => {
     const s = session([
       {
         sets: [
+          // A plain pull-up, even with a bodyweight snapshot on the row.
+          set({ bodyweightKg: "80.00", reps: 10 }),
+          // A band chin-up: the assistance is not load and is not subtracted.
+          set({ bodyweightKg: "80.00", assistedLoadKg: "45.36", reps: 10 }),
+          // A weighted pull-up adds only its plate.
           set({ bodyweightKg: "80.00", addedLoadKg: "10.00", reps: 2 }),
-          set({ bodyweightKg: "80.00", assistedLoadKg: "20.00", reps: 1 }),
-          // No bodyweight recorded: nothing to multiply, nothing guessed.
-          set({ addedLoadKg: "10.00", reps: 5 }),
+          // A barbell set beside them.
+          set({ loadKg: "100.00", reps: 5 }),
+          // A loaded set with an added belt counts both columns.
+          set({ loadKg: "20.00", addedLoadKg: "5.00", reps: 4 }),
         ],
       },
     ]);
-    expect(volumeKg(s)).toBe(180 + 60);
+    expect(volumeKg(s)).toBe(0 + 0 + 20 + 500 + 100);
   });
 });
 
