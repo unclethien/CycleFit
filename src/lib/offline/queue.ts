@@ -147,10 +147,16 @@ export function countPendingOps(db: OfflineDb): Promise<number> {
 
 /**
  * How long a request another runtime started may stay open before its row is
- * taken to be abandoned even though that runtime still looks alive. Longer than
- * any request this app makes can legitimately take.
+ * taken to be abandoned even though that runtime still looks alive.
+ *
+ * A live-looking owner is not proof of a live request: a frozen or discarded
+ * tab keeps its Web Lock while it sends nothing, and the queue's head waits on
+ * that row until this passes. So the bound is the shortest that is still longer
+ * than any request this app makes (an operation or a batch is bounded on the
+ * server and answers in seconds), not a generous one. A request that does
+ * outlast it is sent again and answered from the idempotency ledger.
  */
-export const STALE_SEND_MS = 5 * 60_000;
+export const STALE_SEND_MS = 90_000;
 
 /**
  * Marks an operation as in flight.

@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RouteError } from "@/features/ui/route-error";
 
+const navigation = vi.hoisted(() => ({ pathname: "/plan" }));
+vi.mock("next/navigation", () => ({ usePathname: () => navigation.pathname }));
+
 vi.mock("next/link", () => ({
   default: ({
     href,
@@ -25,6 +28,7 @@ vi.mock("next/link", () => ({
 
 let log: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
+  navigation.pathname = "/plan";
   log = vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(() => {
@@ -47,6 +51,16 @@ describe("a screen that could not load", () => {
 
     expect(screen.getByTestId("route-error-today").getAttribute("href")).toBe("/today");
 
+    fireEvent.click(screen.getByTestId("route-error-retry"));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not offer a way back to Today from Today itself, where Retry is the way out", () => {
+    navigation.pathname = "/today";
+    const retry = vi.fn();
+    render(<RouteError error={new Error("boom")} retry={retry} />);
+
+    expect(screen.queryByTestId("route-error-today")).toBeNull();
     fireEvent.click(screen.getByTestId("route-error-retry"));
     expect(retry).toHaveBeenCalledTimes(1);
   });

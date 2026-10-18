@@ -543,6 +543,34 @@ export class SyncEngine {
     }
   }
 
+  /**
+   * Announces this runtime, then takes back the rows a send left at `sending`.
+   *
+   * Announced before anything is marked as sending, so a runtime that finds a row
+   * stamped with this owner can tell this one is alive. When the Web Locks the
+   * announcement and the liveness read rely on fail, the drain goes on without
+   * them: a row of another runtime then reads as old only by its age, which is the
+   * rule the queue had before owners existed. A failed announcement is forgotten
+   * rather than kept, so the next drain tries it again.
+   */
+  private async reclaimStranded(): Promise<void> {
+    let live: ReadonlySet<string> | undefined;
+
+    try {
+      this.announced ??= this.liveness.announce(this.sendOwner);
+      await this.announced;
+      live = await this.liveness.liveOwners();
+    } catch (error) {
+      this.announced = null;
+      console.warn(
+        "Could not tell which other tabs are sending; using age alone.",
+        error,
+      );
+    }
+
+    await reclaimStuckSends(this.db, this.now(), this.sendOwner, live);
+  }
+
   private async runOnce(): Promise<DrainOutcome> {
     if (this.reauthRequired) {
       await this.notify();
@@ -556,16 +584,7 @@ export class SyncEngine {
 
     this.batchRefusedThisDrain = false;
 
-    // Announced before anything is marked as sending, so a runtime that finds
-    // a row stamped with this owner can tell this one is alive.
-    this.announced ??= this.liveness.announce(this.sendOwner);
-    await this.announced;
-    await reclaimStuckSends(
-      this.db,
-      this.now(),
-      this.sendOwner,
-      await this.liveness.liveOwners(),
-    );
+    await this.reclaimStranded();
 
     const failedGroups: string[] = [];
     const retryGroups: string[] = [];

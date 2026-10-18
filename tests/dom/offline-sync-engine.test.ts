@@ -10,6 +10,7 @@ import {
   keepAsSecondWorkout,
   markFailed,
   markSending,
+  STALE_SEND_MS,
 } from "@/lib/offline/queue";
 import type { SenderLiveness } from "@/lib/offline/sender-liveness";
 import {
@@ -1088,6 +1089,72 @@ describe("one drain at a time", () => {
     expect(outcome.sent).toBe(1);
     expect(remote.ids()).toEqual([left.opId]);
     expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("takes back a request a live-looking tab has held open past the age bound", async () => {
+    const db = freshDb();
+    const remote = server();
+    const held = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    // A frozen tab keeps its Web Lock and sends nothing.
+    await markSending(db, held.seq, {
+      owner: "frozen-tab",
+      now: 1_700_000_000_000 - STALE_SEND_MS,
+    });
+
+    const outcome = await engineFor(db, {
+      ...remote,
+      senderLiveness: aliveRuntimes("frozen-tab"),
+    }).drain();
+
+    expect(outcome.sent).toBe(1);
+    expect(remote.ids()).toEqual([held.opId]);
+  });
+
+  it("drains without liveness when the locks fail, and announces again on the next drain", async () => {
+    const db = freshDb();
+    const remote = server();
+    const announce = vi
+      .fn<SenderLiveness["announce"]>()
+      .mockRejectedValueOnce(new Error("Web Locks are unavailable."))
+      .mockResolvedValue(undefined);
+    const engine = engineFor(db, {
+      ...remote,
+      senderLiveness: { announce, liveOwners: () => Promise.resolve(new Set()) },
+    });
+    const first = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    // Another tab's row, old enough to be taken back by its age alone.
+    const old = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-b",
+    });
+    await markSending(db, old.seq, {
+      owner: "other-tab",
+      now: 1_700_000_000_000 - STALE_SEND_MS,
+    });
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const outcome = await engine.drain();
+
+      // The failed announcement did not stop the queue, and the old row was
+      // reclaimed by its age without anyone vouching for its owner.
+      expect(outcome.sent).toBe(2);
+      expect(remote.ids().sort()).toEqual([first.opId, old.opId].sort());
+      expect(announce).toHaveBeenCalledTimes(1);
+
+      await enqueueOperation(db, { operation: editSet(), queueGroup: "session-a" });
+      expect((await engine.drain()).sent).toBe(1);
+      // The rejection was not kept: this drain asked again, and it held.
+      expect(announce).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("stamps what it is sending with its own owner", async () => {

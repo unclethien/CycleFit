@@ -1030,6 +1030,21 @@ describe("starting a draft cycle", () => {
     expect(router.push).not.toHaveBeenCalledWith(`/plan/${savedDraft().id}`);
   });
 
+  it("saves a draft that already exists in place, refreshing and not pushing its own address", async () => {
+    const user = userEvent.setup();
+    renderEditor(savedDraft());
+    router.refresh.mockClear();
+
+    await user.type(screen.getByTestId("cycle-goal-input"), " harder");
+    await user.click(screen.getByTestId("save-cycle"));
+
+    await waitFor(() => expect(router.refresh).toHaveBeenCalled());
+    expect(requestLog()).toEqual([`PUT /api/cycles/${savedDraft().id}`]);
+    // The page is already at that address: pushing it again would only rewrite
+    // the current history entry out from under the unsaved-edits guard.
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
   it("starts the cycle a first save created, not the one on the prop", async () => {
     const user = userEvent.setup();
     renderEditor();

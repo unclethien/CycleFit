@@ -140,6 +140,12 @@ export function CoachConversation({
   // Aborts the request in flight, so Stop works before the server has named a row.
   const sendAbort = useRef<AbortController | null>(null);
   const [stopping, setStopping] = useState(false);
+  /**
+   * A stopped request's turn is still being cancelled in the background. The
+   * server holds one turn per conversation, so a message sent now would be
+   * refused as a conflict; the person can keep editing, but nothing is sent.
+   */
+  const [cancelling, setCancelling] = useState(false);
   // Set when Stop ended a send, so focus goes to the composer once it is
   // enabled again instead of falling to the page with the button that had it.
   const refocusComposer = useRef(false);
@@ -209,13 +215,14 @@ export function CoachConversation({
     aiEnabled &&
     !offline &&
     !busy &&
+    !cancelling &&
     !listPending &&
     !listFailed &&
     draft.trim().length > 0;
 
   async function send(text: string): Promise<void> {
     const trimmed = text.trim();
-    if (trimmed.length === 0 || busy || listPending || listFailed) return;
+    if (trimmed.length === 0 || busy || cancelling || listPending || listFailed) return;
     setFailure(null);
     setProposal(null);
     follow.current = true;
@@ -260,9 +267,9 @@ export function CoachConversation({
           retryable: false,
           text: trimmed,
         });
-        // Not awaited: looking for the row can take seconds, and the composer
-        // is free the moment the person has stopped. The thread is read again
-        // once the row has been dealt with.
+        // Not awaited: looking for the row can take seconds, so the composer
+        // stays editable meanwhile, but nothing can be sent until the row is
+        // settled (`cancelling`). The thread is read again once it has been.
         if (id !== null) {
           const thread = id;
           const refresh = () =>
@@ -270,7 +277,12 @@ export function CoachConversation({
               queryKey: coachKeys.thread(userId, thread),
             });
           refresh();
-          if (posted) void cancelClaimedTurn(thread, requestId).then(refresh);
+          if (posted) {
+            setCancelling(true);
+            void cancelClaimedTurn(thread, requestId)
+              .then(refresh)
+              .finally(() => setCancelling(false));
+          }
         }
         refocusComposer.current = true;
         return;
@@ -398,7 +410,7 @@ export function CoachConversation({
     pending,
     offline,
     aiEnabled,
-    stopping,
+    stopping: stopping || cancelling,
   });
   const readFailed =
     aiEnabled &&
@@ -547,7 +559,11 @@ export function CoachConversation({
             localQuestion === null &&
             !listPending &&
             !listFailed &&
-            !readFailed ? (
+            !readFailed &&
+            // Offline with this conversation never read: its messages are not
+            // missing, they have only not been fetched, and the offline note
+            // above already says why.
+            !(conversation.isPending && conversation.fetchStatus === "paused") ? (
               <p className="nx-thread-event" data-testid="coach-empty">
                 <i />
                 Nothing asked yet. Only you can see this conversation.
@@ -606,7 +622,7 @@ export function CoachConversation({
                     <Button
                       size="sm"
                       icon="reset"
-                      disabled={busy}
+                      disabled={busy || cancelling}
                       onClick={() => void send(failure.text)}
                       data-testid="coach-retry"
                     >

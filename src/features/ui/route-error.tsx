@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 
 import { Button } from "@/components/nx";
@@ -18,7 +19,9 @@ import { Button } from "@/components/nx";
  * The heading is announced as an alert and takes focus on arrival: a screen
  * that changed to an error under a screen reader or a keyboard would otherwise
  * leave them on nothing. Only the heading is the alert, so it is read once and
- * not again as the focus lands on it. The error itself goes to the console,
+ * not again as the focus lands on it. On Today itself the way back to Today is
+ * not offered: the boundary resets on a change of address, so a link to the
+ * address the screen is already at would do nothing, and Retry is the way out. The error itself goes to the console,
  * where its digest can be matched against the server's logs; nothing of it is
  * drawn, because on the server's side its text is not the person's to read.
  */
@@ -29,6 +32,7 @@ export type RouteErrorProps = {
 
 export function RouteError({ error, retry }: RouteErrorProps) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const onToday = usePathname() === "/today";
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
   }, []);
@@ -63,9 +67,11 @@ export function RouteError({ error, retry }: RouteErrorProps) {
             >
               Retry
             </Button>
-            <Link href="/today" className="nx-btn" data-testid="route-error-today">
-              <span>Back to Today</span>
-            </Link>
+            {onToday ? null : (
+              <Link href="/today" className="nx-btn" data-testid="route-error-today">
+                <span>Back to Today</span>
+              </Link>
+            )}
           </div>
         </div>
       </section>
