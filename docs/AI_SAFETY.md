@@ -68,9 +68,14 @@ approval):
 3. Every referenced exercise ID exists and is `active` in `exercises`.
 4. Required equipment is in the user's `user_equipment`.
 5. No exercise conflicts with an active `movement_restrictions` row.
-6. No exercise conflicts with a current pain flag
-   (`exercise_logs.pain_flag` recent history / `movement_restrictions` sourced
-   from pain).
+6. **Not a plan-validation gate.** A draft is not checked against pain flags: a
+   first cycle has no history, `movement_restrictions` carries no pain source,
+   and the candidate pool does not read `exercise_logs.pain_flag`. Pain is held
+   upstream of validation instead. The engine offers a pain-flagged exercise no
+   progression action ("Safety rules independent of AI"), the review's refresh
+   ranking excludes every exercise the fortnight flagged pain on (gate 13), and
+   Kai's direct edits refuse to raise or re-add one ("Deterministic edit
+   permissions"). The number is kept so the other gates keep theirs.
 7. Modality-appropriate fields only (DATA_MODEL `planned_exercises` note —
    e.g. no `target_load_kg` requirement on a pure `timed` exercise; no
    fabricated reps for `distance`/`cardio`).
@@ -508,6 +513,18 @@ per planned exercise, the options a person may be shown:
   the weight may not exceed the hold. An approved weight is stored as
   `target_load_source = 'coach'` and the logger shows it as "Kai set this at
   your request".
+- **Pain holds the whole row, not only its weight.** An exercise is pain-flagged
+  when the newest finished session of it inside the engine's history window
+  (42 days, the window the weight hold reads) carries the flag; a newer session
+  without it, or a flag older than the window, lifts the hold. On such a row an
+  edit may not raise the sets or either end of the rep range, and may hold or
+  lower them. Kai may not add the exercise to a day, and it is left out of the
+  candidate lists the coach adds and replaces from, so a name outside them is a
+  forged proposal like any other. A refusal is the server's own sentence, appended
+  to the reply, and the same rules run again under the lock at approval, so a
+  flag raised after a proposal stops it. A target edit that is allowed on such a
+  row carries a warning on its review card. Removing the exercise is always
+  allowed.
 - **Structure is protected.** Sets and removal are refused on a row inside a
   superset or circuit and on a row with a written set sequence; an added exercise
   never joins a group or lands between a group's members, and it comes only from
@@ -725,6 +742,12 @@ server itself will fetch. Both are checked before anything is stored.
 - Pain guard: pain-flagged exercise never appears in `allowed_actions` with
   a progression-type action, at the deterministic-engine level (no AI
   involved) and end-to-end through a plan draft.
+- Coach pain guard: sets or reps raised on a row whose newest session flagged
+  pain are refused while a hold or a decrease is allowed; a pain-flagged exercise
+  is neither offered nor accepted as an addition or a replacement; a flag a newer
+  session cleared, or one past the window, blocks nothing; approval re-checks
+  (`tests/unit/coach-edit-bounds.test.ts`,
+  `tests/integration/coach-day-edits.test.ts`).
 - Insufficient-history guard: same pattern — allowed-action absence, not an
   AI-level filter.
 - Novelty cannot unlock blocked action: fixture with `experimental` novelty

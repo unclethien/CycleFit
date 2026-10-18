@@ -5,6 +5,7 @@ import { uuidv7 } from "uuidv7";
 import { restrictedPatternSlugsOf } from "@/domain/planning/candidate-pool";
 import {
   COACH_EDIT_MESSAGES,
+  checkAddedExercise,
   checkLoad,
   checkNewRow,
   checkRemoval,
@@ -12,6 +13,7 @@ import {
   checkVolume,
   coachLoadAnchor,
   loadRange,
+  painFlaggedLast,
   workingSetsOf,
   type CoachEditRefusalResult,
   type LoadAnchorResult,
@@ -251,6 +253,12 @@ type EditInputs = {
   patternByExercise: Map<string, string>;
   restrictedPatterns: ReadonlySet<string>;
   restrictedExercises: Set<string>;
+  /**
+   * The exercises, among the planner's pool and the ones being added, whose newest
+   * finished session in the history window flagged pain. A planned row reads its
+   * own sessions instead; both go through `painFlaggedLast`.
+   */
+  painFlagged: ReadonlySet<string>;
   /** `exerciseId:evidenceFingerprint` keys already used by an applied edit. */
   consumed: Set<string>;
   /**
@@ -405,6 +413,18 @@ async function loadEditInputs(
     loadConsumedKeys(tx, userId),
   ]);
 
+  const painFlagged = await loadPainFlagged(
+    tx,
+    userId,
+    [
+      ...new Set([
+        ...pool.candidates.map((candidate) => candidate.exerciseId),
+        ...additions.map((item) => item.exerciseId),
+      ]),
+    ],
+    now,
+  );
+
   const coachInputs = items.some(isCoachEditItem)
     ? await loadCoachPlanInputs(tx, userId, context, additions)
     : null;
@@ -427,11 +447,37 @@ async function loadEditInputs(
     patternByExercise: new Map(patterns.map((row) => [row.exerciseId, row.slug])),
     restrictedPatterns: restrictedPatternSlugsOf({ restrictions: pool.restrictions }),
     restrictedExercises: new Set(pool.restrictedExerciseIds),
+    painFlagged,
     consumed,
     coach: coachInputs && "planning" in coachInputs ? coachInputs : null,
     coachUnavailable:
       coachInputs && "unavailable" in coachInputs ? coachInputs.unavailable : null,
   };
+}
+
+/**
+ * The exercises among `exerciseIds` whose newest finished session flagged pain.
+ * Read through the history the weight hold reads, over the same window, one
+ * session per exercise, so a flag older than the window holds nothing.
+ */
+async function loadPainFlagged(
+  tx: TransactionRunner,
+  userId: string,
+  exerciseIds: readonly string[],
+  now: Date,
+): Promise<Set<string>> {
+  const history = await findRowHistory(
+    userId,
+    null,
+    [...exerciseIds],
+    { since: historySinceOf(now), sessionsPerExercise: 1 },
+    tx,
+  );
+  return new Set(
+    [...history]
+      .filter(([, entry]) => painFlaggedLast(entry.sessions))
+      .map(([exerciseId]) => exerciseId),
+  );
 }
 
 /**
@@ -561,7 +607,9 @@ function permissionFor(
 /**
  * Substitutes from the pool sharing the exercise's pattern; the pool already
  * honours equipment and restrictions. Cardio and lifts share the locomotion
- * pattern, so each is only offered for its own kind.
+ * pattern, so each is only offered for its own kind. An exercise pain was
+ * flagged on last time is never offered, so it is neither a replacement nor,
+ * since the coach adds only from these, an addition.
  */
 const MAX_SUBSTITUTES = 6;
 
@@ -574,6 +622,7 @@ function substitutesFor(inputs: EditInputs, row: PlannedRow) {
       (c) =>
         c.patternSlug === pattern &&
         c.exerciseId !== row.exerciseId &&
+        !inputs.painFlagged.has(c.exerciseId) &&
         (c.modality === "cardio") === rowIsCardio,
     )
     .slice(0, MAX_SUBSTITUTES)
@@ -1092,6 +1141,7 @@ function resolveTargets(
       hasSetSequence: row.plannedSets !== null,
       grouped: row.groupId !== null,
       repBased: variantHasField(setVariantFor({ modality: facts.modality }), "reps"),
+      painHold: painFlaggedLast(inputs.sessions.get(row.id) ?? []),
     },
     change,
   );
@@ -1239,6 +1289,11 @@ function resolveAddition(
       reason: "invalid_edit",
       message: `${candidate.name} is already on that day.`,
     };
+  const painful = checkAddedExercise({
+    name: candidate.name,
+    painFlagged: inputs.painFlagged.has(item.exerciseId),
+  });
+  if (painful) return refused(painful);
   const base = planExercise(candidate, profile, "accessory");
   const progressionStrategy = PROGRESSION_STRATEGIES.find(
     (strategy) => strategy === base?.progressionStrategy,
@@ -1632,14 +1687,20 @@ function warningsFor(item: Resolved, inputs: EditInputs): string[] {
         `${item.change.exerciseName}: no workouts of it are logged, so it starts without a target load; log the first working weight.`,
       );
   }
+  if (
+    item.change.mode === "coach_targets" &&
+    item.op === "update" &&
+    painFlaggedLast(inputs.sessions.get(item.row.id) ?? [])
+  )
+    warnings.push(
+      `${item.row.exerciseName}: pain was flagged last time, so its sets, reps and weight can stay or go down here, not up.`,
+    );
   if (item.change.mode === "substitute")
     warnings.push(
       `${item.change.exerciseName}: the new exercise starts without a target load; log the first working weight.`,
     );
   if (item.change.mode === "user_explicit" && item.op === "update") {
-    const sessions = inputs.sessions.get(item.row.id) ?? [];
-    const last = sessions.at(-1);
-    if (last?.painFlag)
+    if (painFlaggedLast(inputs.sessions.get(item.row.id) ?? []))
       warnings.push(
         `${item.row.exerciseName}: pain was flagged last time. This is your own target, not a prescription.`,
       );
