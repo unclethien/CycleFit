@@ -345,6 +345,104 @@ test.describe("onboarding and planning", () => {
     }
   });
 
+  test("a plan saved from the new-plan screen leaves one Back to the screen before it, with nothing asked", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Backtrack");
+      await onboard(page);
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 30_000 });
+
+      // Clear the generated draft so the list offers the manual builder.
+      await page.getByTestId("delete-cycle").click();
+      await page.getByTestId("delete-cycle-confirmed").click();
+      await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+
+      await page.getByTestId("new-cycle-link").click();
+      await expect(page).toHaveURL(/\/plan\/new$/);
+      await expect(page.getByTestId("cycle-form")).toBeVisible();
+      await editorDayCount(page);
+
+      await page.getByTestId("cycle-goal-input").fill("Base building");
+      await page.getByTestId("day-name-0").fill("Full body A");
+      await page.getByTestId("add-exercise-0").click();
+      await page.getByTestId("exercise-search-input").fill("Bench Variation 00");
+      await page.getByRole("button", { name: /Bench Variation 00/ }).click();
+      await expect(page.getByTestId("exercise-row-0-0")).toBeVisible();
+      await page.getByTestId("rest-toggle-1").click();
+
+      // Typing put the guard's own entry in front of the page; the save then
+      // moves on to the new plan's address and leaves that entry behind it.
+      await page.getByTestId("save-cycle").click();
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+      await expect(page.getByTestId("activate-cycle")).toBeVisible();
+
+      // Back lands on the leftover entry, which is stepped over without asking,
+      // so the new-plan screen is reached once and not twice.
+      await page.goBack();
+      await expect(page).toHaveURL(/\/plan\/new$/);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              (window.history.state as { cyclefitGuardEntry?: boolean } | null)
+                ?.cyclefitGuardEntry === true,
+          ),
+        )
+        .toBe(false);
+      await expect(page.getByTestId("unsaved-guard")).toHaveCount(0);
+
+      await page.goBack();
+      await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+      await expect(page.getByTestId("unsaved-guard")).toHaveCount(0);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("discarding edits on a draft opened cold still leaves the screen", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Coldopen");
+      await onboard(page);
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 30_000 });
+      const editorUrl = page.url();
+
+      // A new tab, as a push notification or a pasted link would open it: the
+      // draft is the only entry in its history. (`newPage` + `goto` would leave
+      // the blank first page behind it, which is a different situation.)
+      const [cold] = await Promise.all([
+        page.context().waitForEvent("page"),
+        page.evaluate((url) => window.open(url, "_blank"), editorUrl),
+      ]);
+      try {
+        await cold.waitForLoadState();
+        await expect(cold.getByTestId("cycle-form")).toBeVisible();
+        await cold.getByTestId("cycle-goal-input").fill("Base building");
+
+        const guard = cold.getByTestId("unsaved-guard");
+        await cold.goBack();
+        await expect(guard).toBeVisible();
+        await expect(cold).toHaveURL(editorUrl);
+
+        // There is nowhere behind it to go, so Discard takes the person to
+        // Today rather than doing nothing.
+        await cold.getByTestId("unsaved-guard-confirm").click();
+        await expect(cold).toHaveURL(/\/today/, { timeout: 20_000 });
+        await expect(guard).toHaveCount(0);
+      } finally {
+        await cold.close();
+      }
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
   test("a discarded proposal leaves the manual builder as the way through", async ({
     page,
   }) => {

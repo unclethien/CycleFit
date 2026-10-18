@@ -41,6 +41,7 @@ const INITIAL_STATE: SyncEngineState = {
   initialized: false,
   status: "saved",
   pendingCount: 0,
+  failedCount: 0,
   reauthRequired: false,
   reachable: true,
   snapshotStale: false,

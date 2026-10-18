@@ -15,6 +15,7 @@ const ready = {
   initialized: true,
   status: "saved" as const,
   pendingCount: 0,
+  failedCount: 0,
   reauthRequired: false,
   reachable: true,
   snapshotStale: false,

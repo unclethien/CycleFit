@@ -76,9 +76,16 @@ let pushState: ReturnType<typeof vi.spyOn>;
 let go: ReturnType<typeof vi.spyOn>;
 let back: ReturnType<typeof vi.spyOn>;
 
+/** The browser's own count of entries; jsdom's keeps growing across cases. */
+function historyLength(length: number): void {
+  vi.spyOn(window.history, "length", "get").mockReturnValue(length);
+}
+
 beforeEach(() => {
   resetUi();
   router.push.mockClear();
+  router.replace.mockClear();
+  historyLength(5);
   // The guard compares links with the address bar, not with the router.
   window.history.replaceState(null, "", "/plan/new");
   pushState = vi.spyOn(window.history, "pushState");
@@ -164,6 +171,82 @@ describe("useUnsavedGuard", () => {
     await user.click(screen.getByTestId("unsaved-guard-confirm"));
     // Over the entry and the page itself.
     expect(go).toHaveBeenCalledWith(-2);
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("tags the entry it adds and keeps the router's own marks on it", () => {
+    window.history.replaceState({ __NA: true }, "", "/plan/new");
+    render(<Harness />);
+
+    expect(window.history.state).toMatchObject({
+      __NA: true,
+      cyclefitGuardEntry: true,
+    });
+  });
+
+  it("replaces the page with Today when there is no history behind it to step to", async () => {
+    const user = userEvent.setup();
+    historyLength(2);
+    render(<Harness />);
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await user.click(await screen.findByTestId("unsaved-guard-confirm"));
+
+    expect(go).not.toHaveBeenCalled();
+    expect(router.replace).toHaveBeenCalledWith("/today");
+  });
+
+  it("asks again when a Discard changed nothing and the page is still there", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      render(<Harness />);
+
+      act(() => {
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await user.click(await screen.findByTestId("unsaved-guard-confirm"));
+      expect(go).toHaveBeenCalledTimes(1);
+
+      // While the way out is under way nothing asks again.
+      expect(click(screen.getByText("Plan"))).toBe(false);
+
+      // The page is still here, so the Back went nowhere: the guard is back on.
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(click(screen.getByText("Plan"))).toBe(true);
+      await screen.findByRole("dialog", { name: "Leave without saving?" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never stacks a second question on one that is open", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("dialog", { name: "Leave without saving?" });
+    // Back again, and a link, with the question still up.
+    act(() => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(click(screen.getByText("Plan"))).toBe(true);
+
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+
+    // Answered, it can be asked again.
+    await user.click(screen.getByTestId("unsaved-guard-cancel"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("dialog", { name: "Leave without saving?" });
   });
 
   it("does not stack entries while the form stays dirty", () => {
@@ -184,6 +267,32 @@ describe("useUnsavedGuard", () => {
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("steps over a leftover entry when a clean page opens on one", () => {
+    window.history.replaceState({ cyclefitGuardEntry: true }, "", "/plan/new");
+    render(<Harness initiallyUnsaved={false} />);
+
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("steps over a leftover entry Back lands on after the guard is gone", () => {
+    render(<Harness initiallyUnsaved={false} />);
+    expect(back).not.toHaveBeenCalled();
+
+    window.history.replaceState({ cyclefitGuardEntry: true }, "", "/plan/new");
+    act(() => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("does not step over its own entry while there are edits to lose", () => {
+    render(<Harness />);
+
+    expect(back).not.toHaveBeenCalled();
   });
 
   it("puts nothing in the history of a clean page", () => {

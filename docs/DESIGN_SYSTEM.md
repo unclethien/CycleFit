@@ -184,12 +184,12 @@ last line scrolls clear of it.
   primary button, because reviewing it is what builds the next cycle.
 - A thing that is true but is not the next step goes behind a closed fold, not
   in a row of its own: the review's "Why not other changes?".
-- Every seated screen has a way to fail and a way to wait. The route groups
-  under `src/app/(app)` (plan, review, stats, history, settings, library,
-  inspiration, coach) each hand `src/features/ui/route-error.tsx` to their
-  `error.tsx`; `/today` and `/workout` keep their client-fetched offline shells
-  and have none. An error is announced as an alert, takes focus, and offers
-  Retry and a way back to Today. The groups carry no `loading.tsx`: a streamed
+- Every seated screen has a way to fail and a way to wait. One
+  `src/app/(app)/error.tsx` hands `src/features/ui/route-error.tsx` to every
+  segment under the layout, `/today` and `/workout` included, with the tab bar
+  and sheets left standing. An error's heading is announced as an alert and
+  takes focus, the error goes to the console, and the screen offers Retry and a
+  way back to Today. The groups carry no `loading.tsx`: a streamed
   fallback leaves the page content in the document twice for a moment on a hard
   load. A slow move says the tap registered with a thin mark on the tapped tab
   instead. A load that failed inside a screen says so in an alert with its own
@@ -198,9 +198,12 @@ last line scrolls clear of it.
   (removing an exercise or a group from a draft day) shows a toast with Undo;
   one that is not (signing out, revoking an invite, leaving the plan editor with
   unsaved edits) opens a confirmation sheet with the safe answer focused.
-  Signing out names how many changes are still waiting on the device. The plan
-  editor's guard (`src/features/cycles/use-unsaved-guard.ts`) covers in-app
-  links, the browser's Back button and closing the document.
+  Signing out names how many changes are still waiting on the device and how
+  many the server refused, and says it could not check when the queue could not
+  be read. The plan editor's guard (`src/features/cycles/use-unsaved-guard.ts`)
+  covers in-app links, the browser's Back button and closing the document, asks
+  one question at a time, and tags the history entry it adds so a page opened on
+  a leftover of it steps over it.
 - The sign-in-to-sync prompt is the full form everywhere but the logger. On
   `/workout` it is a one-line banner that opens the same form in a sheet, so the
   sets being logged are not pushed down the screen.

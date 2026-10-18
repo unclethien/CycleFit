@@ -88,6 +88,8 @@ describe("sign-in to sync on the logger", () => {
 
     const banner = screen.getByTestId("reauthentication-banner");
     expect(banner.textContent).toContain("2 changes are safe on this device");
+    // It turns up mid-workout, so it is announced rather than only drawn.
+    expect(banner.getAttribute("role")).toBe("status");
     expect(screen.queryByTestId("reauthentication-prompt")).toBeNull();
     expect(screen.queryByTestId("reauth-password-input")).toBeNull();
   });
@@ -105,6 +107,16 @@ describe("sign-in to sync on the logger", () => {
     expect(within(dialog).getByTestId("reauth-password-input")).toBeDefined();
     expect(within(dialog).getByTestId("reauthenticate-sync")).toBeDefined();
     expect(dialog.textContent).toContain("2 changes are safe on this device");
+  });
+
+  it("opens one sheet however fast the button is tapped", async () => {
+    await renderPrompt(2);
+
+    const open = screen.getByTestId("reauthentication-open");
+    fireEvent.click(open);
+    fireEvent.click(open);
+
+    expect(await screen.findAllByRole("dialog")).toHaveLength(1);
   });
 
   it("keeps the sheet's count in step with the queue while it is open", async () => {

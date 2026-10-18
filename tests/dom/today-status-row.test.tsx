@@ -68,6 +68,7 @@ const sync = vi.hoisted(() => ({
   state: {
     status: "saved",
     pendingCount: 0,
+    failedCount: 0,
     reauthRequired: false,
     reachable: true,
     initialized: true,
@@ -419,6 +420,7 @@ beforeEach(() => {
   sync.state = {
     status: "saved",
     pendingCount: 0,
+    failedCount: 0,
     reauthRequired: false,
     reachable: true,
     initialized: true,

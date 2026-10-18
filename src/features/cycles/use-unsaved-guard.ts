@@ -4,6 +4,35 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 
 import { openConfirm } from "@/features/ui/confirm-sheet";
+import { getUiState, type SheetHandle } from "@/features/ui/sheet-store";
+
+/** Marks a history entry as the guard's own, so any later page can step over it. */
+const GUARD_ENTRY = "cyclefitGuardEntry";
+
+/**
+ * How long after a Discard the page may still be on screen before the guard
+ * takes it that the way out did not happen (a Back with nowhere to go, a
+ * navigation that failed) and starts asking again.
+ */
+const LEAVE_GRACE_MS = 400;
+
+function isGuardEntry(state: unknown): boolean {
+  return (
+    typeof state === "object" &&
+    state !== null &&
+    (state as Record<string, unknown>)[GUARD_ENTRY] === true
+  );
+}
+
+/** One more entry at the current address, carrying the router's own marks and ours. */
+function pushGuardEntry(): void {
+  const current: unknown = window.history.state;
+  const base =
+    typeof current === "object" && current !== null
+      ? (current as Record<string, unknown>)
+      : {};
+  window.history.pushState({ ...base, [GUARD_ENTRY]: true }, "", window.location.href);
+}
 
 /**
  * Asks before a screen with unsaved edits is left, by any way out the browser
@@ -20,9 +49,12 @@ import { openConfirm } from "@/features/ui/confirm-sheet";
  * - **Back** cannot be cancelled, so while there are edits one extra history
  *   entry sits in front of the page. Back lands on that entry, which is the
  *   same URL and changes nothing on screen; the guard puts the entry back and
- *   asks. Discard then steps over both entries. An entry left behind after the
- *   edits were saved is stepped over silently, so a clean page still leaves in
- *   one Back.
+ *   asks. Discard then steps over both entries, or replaces the page with Today
+ *   when there is no history behind it to step to (a draft opened cold from a
+ *   notification or a new tab). The entry is tagged in `history.state`, so one
+ *   left behind — after the edits were saved, or after any push the screen made
+ *   itself — is stepped over silently the next time Back lands on it, and a
+ *   clean page still leaves in one Back.
  * - **Leaving the document** is the browser's own `beforeunload` prompt, whose
  *   wording is not ours to set.
  *
@@ -33,22 +65,42 @@ import { openConfirm } from "@/features/ui/confirm-sheet";
 export function useUnsavedGuard(unsaved: boolean): void {
   const router = useRouter();
   const unsavedRef = useRef(unsaved);
-  /** Set once the person has said to discard, so nothing asks a second time. */
+  /**
+   * Set while a Discard is on its way out, so nothing asks a second time. It
+   * clears itself if the page is still here a moment later.
+   */
   const leaving = useRef(false);
+  const leavingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The question on screen, if any: Back or a second tap must not stack another. */
+  const question = useRef<SheetHandle | null>(null);
   /** Whether the extra history entry is currently in front of this page. */
   const sentinel = useRef(false);
 
   useEffect(() => {
+    // Arriving on a tagged entry with nothing to lose: it is a leftover of an
+    // earlier visit, and the page is only the same address again.
+    if (isGuardEntry(window.history.state) && !unsavedRef.current) {
+      window.history.back();
+    }
+  }, []);
+
+  useEffect(() => {
     unsavedRef.current = unsaved;
     if (unsaved && !sentinel.current) {
-      window.history.pushState(window.history.state, "", window.location.href);
+      pushGuardEntry();
       sentinel.current = true;
     }
   }, [unsaved]);
 
   useEffect(() => {
+    const asking = (): boolean => {
+      const open = question.current;
+      return open !== null && getUiState().sheets.some((sheet) => sheet.id === open.id);
+    };
+
     const ask = (discard: () => void): void => {
-      openConfirm({
+      if (asking()) return;
+      question.current = openConfirm({
         title: "Leave without saving?",
         body: "This plan has changes that are not saved. If you leave now they are lost.",
         confirmLabel: "Discard changes",
@@ -57,9 +109,20 @@ export function useUnsavedGuard(unsaved: boolean): void {
         danger: true,
         onConfirm: () => {
           leaving.current = true;
+          if (leavingTimer.current !== null) clearTimeout(leavingTimer.current);
+          leavingTimer.current = setTimeout(() => {
+            leavingTimer.current = null;
+            leaving.current = false;
+          }, LEAVE_GRACE_MS);
           discard();
         },
       });
+    };
+
+    /** Over the sentinel and the page itself, or to Today when nothing is behind. */
+    const discardBack = (): void => {
+      if (window.history.length > 2) window.history.go(-2);
+      else router.replace("/today");
     };
 
     const onClick = (event: MouseEvent): void => {
@@ -89,7 +152,15 @@ export function useUnsavedGuard(unsaved: boolean): void {
     };
 
     const onPopState = (): void => {
-      if (leaving.current || !sentinel.current) return;
+      if (leaving.current) return;
+
+      if (!sentinel.current) {
+        // Landed on an entry an earlier guard left behind.
+        if (isGuardEntry(window.history.state) && !unsavedRef.current) {
+          window.history.back();
+        }
+        return;
+      }
       // Back always consumes the extra entry.
       sentinel.current = false;
 
@@ -99,9 +170,9 @@ export function useUnsavedGuard(unsaved: boolean): void {
         return;
       }
 
-      window.history.pushState(window.history.state, "", window.location.href);
+      pushGuardEntry();
       sentinel.current = true;
-      ask(() => window.history.go(-2));
+      ask(discardBack);
     };
 
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {
@@ -118,6 +189,7 @@ export function useUnsavedGuard(unsaved: boolean): void {
       document.removeEventListener("click", onClick, true);
       window.removeEventListener("popstate", onPopState);
       window.removeEventListener("beforeunload", onBeforeUnload);
+      if (leavingTimer.current !== null) clearTimeout(leavingTimer.current);
     };
   }, [router]);
 }
