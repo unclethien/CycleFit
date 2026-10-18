@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit } from "@/server/http/request";
+import { uuidParams } from "@/server/http/route-params";
 import { endActiveCycle } from "@/server/services/plan-ending";
 
 /**
@@ -33,7 +34,11 @@ export async function POST(
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 
-  const { cycleId } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { cycleId } = params.value;
   const outcome = await endActiveCycle(auth.user.id, cycleId);
 
   if (!outcome.ok) {

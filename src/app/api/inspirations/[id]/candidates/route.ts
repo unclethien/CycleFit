@@ -8,6 +8,7 @@ import {
   isPayloadTooLarge,
   parseJsonBody,
 } from "@/server/http/request";
+import { uuidParams } from "@/server/http/route-params";
 import { nameCandidate, nameCandidateSchema } from "@/server/services/inspirations";
 
 import { inspirationRefusal } from "../../refusals";
@@ -39,7 +40,11 @@ export async function POST(
     return apiError("bad_request", "That is not a name this endpoint accepts.");
   }
 
-  const { id } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { id } = params.value;
   const outcome = await nameCandidate(auth.user.id, id, body.data);
 
   if (!outcome.ok) return inspirationRefusal(outcome.reason);

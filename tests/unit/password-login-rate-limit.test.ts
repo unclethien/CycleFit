@@ -1,27 +1,36 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
   checkRateLimit,
-  PASSWORD_LOGIN_RATE_LIMIT,
+  clearFailures,
+  failureDelayMs,
+  LOGIN_FAILURE_POLICY,
+  LOGIN_GLOBAL_RATE_LIMIT,
   peekRateLimit,
+  recordFailure,
   resetRateLimits,
 } from "@/server/http/rate-limit";
 
 /**
- * The per-username failure limit.
+ * The failed-sign-in policy.
  *
- * Its whole point is that it counts FAILURES: the login route peeks before
- * verifying and records only when verification failed. An implementation that
- * counted attempts instead would lock a person out with their own successful
- * sign-ins, which is the failure mode these cases pin down.
+ * Its whole point is that it counts FAILURES: the login route reads the delay
+ * before verifying and records only when verification failed. An
+ * implementation that counted attempts instead would slow a person down with
+ * their own successful sign-ins, which is the failure mode these cases pin
+ * down.
  */
 
-const KEY = "auth-login-user:thien";
+const KEY = "auth-login-user:thien:203.0.113.7";
+const T0 = 1_700_000_000_000;
 
 afterEach(() => {
   resetRateLimits();
-  vi.useRealTimers();
 });
+
+function failTimes(key: string, times: number, at: number): void {
+  for (let index = 0; index < times; index += 1) recordFailure(key, at);
+}
 
 describe("peekRateLimit", () => {
   it("never spends budget, however often it is called", () => {
@@ -38,64 +47,92 @@ describe("peekRateLimit", () => {
   });
 
   it("reports a fresh key as open with the full budget", () => {
-    const peeked = peekRateLimit(KEY, PASSWORD_LOGIN_RATE_LIMIT);
+    const peeked = peekRateLimit(KEY, LOGIN_GLOBAL_RATE_LIMIT);
 
     expect(peeked.ok).toBe(true);
-    expect(peeked.remaining).toBe(PASSWORD_LOGIN_RATE_LIMIT.limit);
+    expect(peeked.remaining).toBe(LOGIN_GLOBAL_RATE_LIMIT.limit);
     expect(peeked.retryAfterSeconds).toBe(0);
   });
 });
 
-describe("the per-username login window", () => {
-  it("locks the name on the attempt after ten recorded failures", () => {
-    for (let attempt = 1; attempt <= PASSWORD_LOGIN_RATE_LIMIT.limit; attempt += 1) {
-      // Each attempt peeks first, as the route does, and is allowed through.
-      expect(peekRateLimit(KEY, PASSWORD_LOGIN_RATE_LIMIT).ok).toBe(true);
-      checkRateLimit(KEY, PASSWORD_LOGIN_RATE_LIMIT);
-    }
-
-    const locked = peekRateLimit(KEY, PASSWORD_LOGIN_RATE_LIMIT);
-    expect(locked.ok).toBe(false);
-    expect(locked.retryAfterSeconds).toBeGreaterThan(0);
+describe("the failed sign-in delay", () => {
+  it("costs nothing for a key that never failed", () => {
+    expect(failureDelayMs(KEY, T0)).toBe(0);
   });
 
-  it("leaves a name signed in from many devices alone", () => {
-    // Twenty successful sign-ins record nothing, so the eleventh one is not a
-    // lockout of the person who knows the password.
-    for (let index = 0; index < 20; index += 1) {
-      expect(peekRateLimit(KEY, PASSWORD_LOGIN_RATE_LIMIT).ok).toBe(true);
-    }
+  it("keeps the first failures free, so a typo is never punished", () => {
+    failTimes(KEY, LOGIN_FAILURE_POLICY.freeFailures, T0);
+
+    expect(failureDelayMs(KEY, T0)).toBe(0);
   });
 
-  it("keys names separately, so one locked name is not a global outage", () => {
-    for (let attempt = 0; attempt < PASSWORD_LOGIN_RATE_LIMIT.limit; attempt += 1) {
-      checkRateLimit(KEY, PASSWORD_LOGIN_RATE_LIMIT);
-    }
+  it("starts the wait on the failure after the free ones", () => {
+    failTimes(KEY, LOGIN_FAILURE_POLICY.freeFailures + 1, T0);
 
-    expect(peekRateLimit(KEY, PASSWORD_LOGIN_RATE_LIMIT).ok).toBe(false);
-    expect(
-      peekRateLimit("auth-login-user:someone-else", PASSWORD_LOGIN_RATE_LIMIT).ok,
-    ).toBe(true);
+    expect(failureDelayMs(KEY, T0)).toBe(LOGIN_FAILURE_POLICY.baseDelayMs);
   });
 
-  it("reopens the name once the window elapses", () => {
-    vi.useFakeTimers();
+  it("doubles the wait with every further failure", () => {
+    failTimes(KEY, LOGIN_FAILURE_POLICY.freeFailures + 3, T0);
 
-    for (let attempt = 0; attempt < PASSWORD_LOGIN_RATE_LIMIT.limit; attempt += 1) {
-      checkRateLimit(KEY, PASSWORD_LOGIN_RATE_LIMIT);
-    }
-    expect(peekRateLimit(KEY, PASSWORD_LOGIN_RATE_LIMIT).ok).toBe(false);
+    expect(failureDelayMs(KEY, T0)).toBe(LOGIN_FAILURE_POLICY.baseDelayMs * 4);
+  });
 
-    vi.advanceTimersByTime(PASSWORD_LOGIN_RATE_LIMIT.windowMs + 1);
+  it("counts the wait down as time passes and lifts it", () => {
+    failTimes(KEY, LOGIN_FAILURE_POLICY.freeFailures + 1, T0);
 
-    // A lockout that never lifted would need an operator to fix.
-    expect(peekRateLimit(KEY, PASSWORD_LOGIN_RATE_LIMIT).ok).toBe(true);
+    expect(failureDelayMs(KEY, T0 + 2_000)).toBe(
+      LOGIN_FAILURE_POLICY.baseDelayMs - 2_000,
+    );
+    expect(failureDelayMs(KEY, T0 + LOGIN_FAILURE_POLICY.baseDelayMs)).toBe(0);
+  });
+
+  it("never waits longer than the cap", () => {
+    failTimes(KEY, 60, T0);
+
+    expect(failureDelayMs(KEY, T0)).toBe(LOGIN_FAILURE_POLICY.maxDelayMs);
+  });
+
+  it("forgets a key after a quiet spell, so a lockout always lifts", () => {
+    failTimes(KEY, 60, T0);
+
+    expect(failureDelayMs(KEY, T0 + LOGIN_FAILURE_POLICY.forgetAfterMs)).toBe(0);
+
+    // The next failure starts from one, not from the old count.
+    recordFailure(KEY, T0 + LOGIN_FAILURE_POLICY.forgetAfterMs + 1);
+    expect(failureDelayMs(KEY, T0 + LOGIN_FAILURE_POLICY.forgetAfterMs + 1)).toBe(0);
+  });
+
+  it("clears on success", () => {
+    failTimes(KEY, 20, T0);
+    expect(failureDelayMs(KEY, T0)).toBeGreaterThan(0);
+
+    clearFailures(KEY);
+
+    expect(failureDelayMs(KEY, T0)).toBe(0);
+  });
+
+  it("keys names and clients separately, so one locked pair is not an outage", () => {
+    failTimes(KEY, 20, T0);
+
+    expect(failureDelayMs(KEY, T0)).toBeGreaterThan(0);
+    // The same name from the owner's own network is untouched.
+    expect(failureDelayMs("auth-login-user:thien:198.51.100.2", T0)).toBe(0);
+    expect(failureDelayMs("auth-login-user:someone-else:203.0.113.7", T0)).toBe(0);
   });
 });
 
-describe("the rule itself", () => {
-  it("stays tight enough to stop guessing and loose enough for typos", () => {
-    expect(PASSWORD_LOGIN_RATE_LIMIT.limit).toBe(10);
-    expect(PASSWORD_LOGIN_RATE_LIMIT.windowMs).toBe(15 * 60_000);
+describe("the global login window", () => {
+  it("is far above what one person produces and finite for a flood", () => {
+    expect(LOGIN_GLOBAL_RATE_LIMIT.limit).toBeGreaterThanOrEqual(100);
+
+    for (let attempt = 0; attempt < LOGIN_GLOBAL_RATE_LIMIT.limit; attempt += 1) {
+      expect(checkRateLimit("auth-login-global", LOGIN_GLOBAL_RATE_LIMIT).ok).toBe(
+        true,
+      );
+    }
+
+    // A flood of random usernames from many addresses still ends here.
+    expect(checkRateLimit("auth-login-global", LOGIN_GLOBAL_RATE_LIMIT).ok).toBe(false);
   });
 });

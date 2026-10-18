@@ -4,6 +4,7 @@ import { discardWorkoutImportRequestSchema } from "@/lib/imports/contract";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import { uuidParams } from "@/server/http/route-params";
 import {
   deleteWorkoutImport,
   readWorkoutImport,
@@ -35,7 +36,11 @@ export async function GET(
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 
-  const { runId } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { runId } = params.value;
   const run = await readWorkoutImport(auth.user.id, runId);
 
   if (run === null) return apiError("not_found", "That import does not exist.");
@@ -56,7 +61,11 @@ export async function DELETE(
   const body = await parseJsonBody(request, discardWorkoutImportRequestSchema, 1024);
   if (!body.ok) return body.response;
 
-  const { runId } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { runId } = params.value;
   const outcome = await deleteWorkoutImport(
     auth.user.id,
     runId,

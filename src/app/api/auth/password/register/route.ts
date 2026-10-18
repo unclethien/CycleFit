@@ -6,6 +6,7 @@ import { passwordMatchesUsername, passwordSchema } from "@/lib/auth/password";
 import { usernameSchema } from "@/lib/auth/username";
 import { findUsableInvite, isFirstUserBootstrap } from "@/server/auth/invites";
 import { registerWithPassword } from "@/server/auth/register-account";
+import { ScryptBusyError } from "@/server/auth/scrypt-gate";
 import { createSession, getSessionUser } from "@/server/auth/session";
 import { matchesSetupToken, setupTokenRequired } from "@/server/auth/setup-token";
 import { AUTH_RATE_LIMIT } from "@/server/http/rate-limit";
@@ -79,12 +80,23 @@ export async function POST(request: Request): Promise<NextResponse> {
   // `bootstrap` above only decides whether to ask for an invite at all. The
   // authoritative first-user decision is made inside the transaction, under a
   // lock — this check is necessarily stale.
-  const result = await registerWithPassword({
-    username: body.data.username,
-    displayName: body.data.displayName,
-    password: body.data.password,
-    ...(inviteId ? { inviteId } : {}),
-  });
+  let result: Awaited<ReturnType<typeof registerWithPassword>>;
+  try {
+    result = await registerWithPassword({
+      username: body.data.username,
+      displayName: body.data.displayName,
+      password: body.data.password,
+      ...(inviteId ? { inviteId } : {}),
+    });
+  } catch (error) {
+    // The hash line is full: say so at once rather than queue behind a flood.
+    if (error instanceof ScryptBusyError) {
+      return apiError("rate_limited", "Too many requests. Try again shortly.", {
+        headers: { "Retry-After": "2" },
+      });
+    }
+    throw error;
+  }
 
   if (!result.ok) {
     if (result.reason === "username_taken") {

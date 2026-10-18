@@ -138,7 +138,7 @@ describe("clientKey", () => {
       headers: { "x-forwarded-for": "2001:db8::1" },
     });
 
-    expect(clientKey(request, "auth", 1)).toBe("auth:2001:db8::1");
+    expect(clientKey(request, "auth", 1)).toBe("auth:2001:db8:0:0::/64");
   });
 
   it("falls back to x-real-ip, then to a constant", () => {

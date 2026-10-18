@@ -8,6 +8,7 @@ import {
   isPayloadTooLarge,
   parseJsonBody,
 } from "@/server/http/request";
+import { uuidParams } from "@/server/http/route-params";
 import {
   candidateDecisionSchema,
   decideCandidate,
@@ -47,7 +48,11 @@ export async function POST(
     return apiError("bad_request", "That is not a decision this endpoint accepts.");
   }
 
-  const { candidateId } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { candidateId } = params.value;
   const outcome = await decideCandidate(auth.user.id, candidateId, body.data);
 
   if (!outcome.ok) return inspirationRefusal(outcome.reason);

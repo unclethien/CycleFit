@@ -201,8 +201,15 @@ export const pushPayloadSchema = z.object({
   topic: z.enum(PUSH_TOPICS),
   title: z.string().min(1).max(120),
   body: z.string().min(1).max(400),
-  /** Always app-relative, so the worker can resolve it against its own origin. */
-  url: z.string().startsWith("/", "A notification URL must be app-relative"),
+  /**
+   * Always app-relative, so the worker can resolve it against its own origin.
+   * `//host` and `/\host` start with a slash too but name another site, so
+   * they are refused here and the worker resolves and compares the origin again.
+   */
+  url: z
+    .string()
+    .startsWith("/", "A notification URL must be app-relative")
+    .refine((url) => !/^\/[/\\]/.test(url), "A notification URL must stay on this app"),
   tag: z.string().min(1).max(120),
 });
 

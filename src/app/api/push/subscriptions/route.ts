@@ -3,10 +3,11 @@ import { NextResponse } from "next/server";
 import { pushSubscriptionSchema, pushUnsubscribeSchema } from "@/lib/push/contract";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
-import { enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
 import { pushUnavailable } from "@/server/push/availability";
 import {
   deletePushSubscription,
+  PushEndpointOwnedError,
   upsertPushSubscription,
 } from "@/server/push/subscriptions";
 
@@ -34,9 +35,20 @@ export async function POST(request: Request): Promise<NextResponse> {
   const body = await parseJsonBody(request, pushSubscriptionSchema);
   if (!body.ok) return body.response;
 
-  const id = await upsertPushSubscription(auth.user.id, body.data, {
-    userAgent: request.headers.get("user-agent"),
-  });
+  let id: string;
+  try {
+    id = await upsertPushSubscription(auth.user.id, body.data, {
+      userAgent: request.headers.get("user-agent"),
+    });
+  } catch (error) {
+    if (error instanceof PushEndpointOwnedError) {
+      return apiError(
+        "conflict",
+        "That notification endpoint belongs to another account.",
+      );
+    }
+    throw error;
+  }
 
   return NextResponse.json({ subscription: { id, endpoint: body.data.endpoint } });
 }

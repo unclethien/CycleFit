@@ -3,18 +3,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button, Row, Section, TextField } from "@/components/nx";
 import { Icon } from "@/components/icon";
+import { confirmIdentity } from "@/features/auth/confirm-identity";
 import { signOut } from "@/features/auth/sign-out";
 import { usePasskeyCeremony } from "@/features/auth/use-passkey-ceremony";
 import { openPasswordSheet } from "@/features/settings/password-sheet";
-import { openSheet } from "@/features/ui/sheet-store";
+import { openSheet, toast } from "@/features/ui/sheet-store";
 import { activeAccount } from "@/lib/auth/active-account";
 import { accountStillCurrent, isStaleAccountError } from "@/lib/query/account-fetch";
 import { fetchJson } from "@/lib/query/fetch-json";
-import { inviteKeys, passkeyKeys } from "@/lib/query/keys";
+import { countUnsyncedOperations } from "@/lib/offline/device-data";
+import { inviteKeys, passkeyKeys, sessionKeys } from "@/lib/query/keys";
 
 /**
  * /settings/security — the sign-in name and password, passkey management and
@@ -29,6 +31,16 @@ type PasskeyRow = {
   createdAt: string;
   lastUsedAt: string | null;
 };
+
+type SessionRow = {
+  id: string;
+  current: boolean;
+  createdAt: string;
+  lastSeenAt: string | null;
+};
+
+/** A passkey this young is worth a second look, in case it was not the owner's doing. */
+const RECENT_PASSKEY_DAYS = 7;
 
 type InviteRow = {
   id: string;
@@ -71,6 +83,8 @@ export function SecurityScreen({
   // Shown once, right after creation — the token is not recoverable later.
   const [freshInviteUrl, setFreshInviteUrl] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // When this screen opened, which is as exact as a "added this week" notice needs.
+  const [openedAt] = useState(() => Date.now());
 
   /** A refusal for an account that has since left is not this account's to read. */
   function showActionError(error: Error): void {
@@ -80,6 +94,28 @@ export function SecurityScreen({
   const passkeys = useQuery({
     queryKey: passkeyKeys.lists(),
     queryFn: () => fetchJson<{ passkeys: PasskeyRow[] }>("/api/settings/passkeys"),
+  });
+
+  const sessions = useQuery({
+    queryKey: sessionKeys.lists(),
+    queryFn: () => fetchJson<{ sessions: SessionRow[] }>("/api/settings/sessions"),
+  });
+
+  const signOutOthers = useMutation({
+    mutationFn: () =>
+      fetchJson<{ ok: true; sessionsRevoked: number }>("/api/settings/sessions", {
+        method: "DELETE",
+      }),
+    onSuccess: (data) => {
+      setActionError(null);
+      toast(
+        data.sessionsRevoked > 0
+          ? "Other devices were signed out."
+          : "No other devices were signed in.",
+      );
+      return queryClient.invalidateQueries({ queryKey: sessionKeys.lists() });
+    },
+    onError: showActionError,
   });
 
   const invites = useQuery({
@@ -139,12 +175,20 @@ export function SecurityScreen({
     if (ceremony.pending) return;
     const account = activeAccount();
     setActionError(null);
-    const added = await ceremony.register();
+    const added = await ceremony.register({
+      confirmIdentity: () => confirmIdentity({ hasPassword }),
+    });
     // The ceremony waits on the person; the list it refreshes is theirs only.
     if (added && accountStillCurrent(account)) {
       await queryClient.invalidateQueries({ queryKey: passkeyKeys.lists() });
     }
   }
+
+  const recentPasskeys = (passkeys.data?.passkeys ?? []).filter(
+    (passkey) =>
+      openedAt - new Date(passkey.createdAt).getTime() <
+      RECENT_PASSKEY_DAYS * 24 * 60 * 60 * 1000,
+  );
 
   function openPasskey(passkey: PasskeyRow) {
     setActionError(null);
@@ -226,6 +270,15 @@ export function SecurityScreen({
           />
         </Section>
 
+        {recentPasskeys.length > 0 ? (
+          <p className="nx-boxnote" data-testid="new-passkey-notice">
+            {recentPasskeys.length === 1
+              ? "A passkey was added in the last week."
+              : `${String(recentPasskeys.length)} passkeys were added in the last week.`}{" "}
+            If that was not you, open it above and remove it, then change your password.
+          </p>
+        ) : null}
+
         {ceremony.error ? (
           <p className="nx-boxnote" data-tone="error" role="alert">
             {ceremony.error}
@@ -297,7 +350,32 @@ export function SecurityScreen({
           </p>
         ) : null}
 
-        <Section>
+        <Section
+          title="Signed-in devices"
+          footer="Sessions last 75 days. Signing out other devices ends every session but this one."
+        >
+          {sessions.data?.sessions?.map((session) => (
+            <Row
+              key={session.id}
+              icon="globe"
+              title={session.current ? "This device" : "Another device"}
+              subtitle={`Signed in ${formatDate(session.createdAt)} · last active ${formatDate(
+                session.lastSeenAt ?? session.createdAt,
+              )}`}
+              testId="session-row"
+            />
+          ))}
+          <Row
+            icon="signOut"
+            title={signOutOthers.isPending ? "Signing out…" : "Sign out other devices"}
+            onClick={() => {
+              if (!signOutOthers.isPending) signOutOthers.mutate();
+            }}
+            testId="sign-out-others"
+          />
+        </Section>
+
+        <Section footer="Removes the workouts, plan and history this device keeps to work offline. Your account and synced data are untouched.">
           <Row
             icon="signOut"
             title="Sign out"
@@ -305,9 +383,95 @@ export function SecurityScreen({
             onClick={() => void signOut(router)}
             testId="sign-out"
           />
+          <Row
+            icon="signOut"
+            title="Sign out and clear this device"
+            danger
+            onClick={() => openClearDeviceSheet(router)}
+            testId="sign-out-clear-device"
+          />
         </Section>
       </div>
     </main>
+  );
+}
+
+/**
+ * The confirmation for signing out AND removing what this device keeps offline.
+ *
+ * Asked for separately from the plain sign-out, which leaves the queue alone on
+ * purpose: unsynced workouts wait there for the person to sign back in. Clearing
+ * them is the right call on a phone about to change hands and a costly one
+ * otherwise, so the count of what would be lost is looked up and shown first.
+ */
+function openClearDeviceSheet(router: ReturnType<typeof useRouter>) {
+  openSheet((close) => <ClearDeviceSheet router={router} close={close} />, {
+    kind: "center",
+  });
+}
+
+function ClearDeviceSheet({
+  router,
+  close,
+}: {
+  router: ReturnType<typeof useRouter>;
+  close: () => void;
+}) {
+  const [unsynced, setUnsynced] = useState<number | null>(null);
+
+  useEffect(() => {
+    const owner = activeAccount()?.ownerId;
+    if (owner === undefined) return;
+
+    let cancelled = false;
+    void countUnsyncedOperations(owner).then((count) => {
+      if (!cancelled) setUnsynced(count);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <div className="grid gap-4">
+      <div>
+        <h3>Sign out and clear this device?</h3>
+        <p className="nx-sheet-sub">
+          This removes the workouts, plan and history CycleFit keeps on this device so
+          it works offline. Your account and everything already synced stay safe on the
+          server.
+        </p>
+        {unsynced !== null && unsynced > 0 ? (
+          <p className="nx-sheet-sub" role="alert" data-testid="clear-device-unsynced">
+            {unsynced === 1
+              ? "1 change has not synced yet and will be lost."
+              : `${String(unsynced)} changes have not synced yet and will be lost.`}
+          </p>
+        ) : null}
+      </div>
+      <div className="grid gap-2">
+        <Button
+          variant="danger"
+          className="w-full"
+          onClick={() => {
+            close();
+            void signOut(router, { removeDeviceData: true });
+          }}
+          data-testid="confirm-clear-device"
+        >
+          Sign out and clear
+        </Button>
+        <Button
+          variant="ghost"
+          className="w-full"
+          onClick={close}
+          data-autofocus
+          data-testid="cancel-clear-device"
+        >
+          Cancel
+        </Button>
+      </div>
+    </div>
   );
 }
 

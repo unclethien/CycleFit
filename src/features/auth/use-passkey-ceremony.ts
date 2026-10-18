@@ -13,6 +13,8 @@ import {
   assertAccountCurrent,
   StaleAccountError,
 } from "@/lib/auth/active-account";
+import { HttpError } from "@/lib/query/client";
+import { describePasskeyError } from "./passkey-errors";
 import { fetchJson } from "@/lib/query/fetch-json";
 
 /**
@@ -28,25 +30,9 @@ export type CeremonyState = {
   error: string | null;
 };
 
-/**
- * Turns an authenticator failure into something a user can act on.
- *
- * `NotAllowedError` is the one worth special-casing: it covers both "the user
- * cancelled" and "the RP ID does not match this origin", and without a hint
- * the second looks like the first while actually being a deploy
- * misconfiguration (TRUENAS_DEPLOYMENT.md troubleshooting).
- */
-function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    if (error.name === "NotAllowedError") {
-      return "Passkey prompt was dismissed or timed out. If this keeps happening, check that the site's domain matches PASSKEY_RP_ID.";
-    }
-    if (error.name === "InvalidStateError") {
-      return "This device already has a passkey for this account.";
-    }
-    return error.message;
-  }
-  return "Something went wrong.";
+/** Whether the server asked for a fresh confirmation before adding a credential. */
+function needsReauthentication(error: unknown): boolean {
+  return error instanceof HttpError && error.code === "reauth_required";
 }
 
 export function usePasskeyCeremony() {
@@ -67,9 +53,20 @@ export function usePasskeyCeremony() {
    * document's account has changed since the options were asked for.
    */
   const register = useCallback(
-    async (params: { credentialLabel?: string } = {}): Promise<boolean> => {
+    async (
+      params: {
+        credentialLabel?: string;
+        /**
+         * Asked when the server wants a fresh confirmation first. Resolves true
+         * once the person confirmed, and the ceremony then runs again once;
+         * false leaves it abandoned without an error to show.
+         */
+        confirmIdentity?: () => Promise<boolean>;
+      } = {},
+    ): Promise<boolean> => {
       setState({ pending: true, error: null });
-      try {
+
+      async function attempt(): Promise<void> {
         if (accountTransitionPending()) throw new StaleAccountError();
         const account = activeAccount();
 
@@ -94,6 +91,21 @@ export function usePasskeyCeremony() {
             response: attestation,
           }),
         });
+      }
+
+      try {
+        try {
+          await attempt();
+        } catch (error) {
+          if (!needsReauthentication(error) || params.confirmIdentity === undefined) {
+            throw error;
+          }
+          if (!(await params.confirmIdentity())) {
+            setState({ pending: false, error: null });
+            return false;
+          }
+          await attempt();
+        }
 
         setState({ pending: false, error: null });
         return true;
@@ -101,7 +113,7 @@ export function usePasskeyCeremony() {
         // The document is being replaced for the new account; there is
         // nothing to tell the old one.
         const stale = error instanceof StaleAccountError;
-        setState({ pending: false, error: stale ? null : describeError(error) });
+        setState({ pending: false, error: stale ? null : describePasskeyError(error) });
         return false;
       }
     },
@@ -129,7 +141,7 @@ export function usePasskeyCeremony() {
       setState({ pending: false, error: null });
       return true;
     } catch (error) {
-      setState({ pending: false, error: describeError(error) });
+      setState({ pending: false, error: describePasskeyError(error) });
       return false;
     }
   }, []);

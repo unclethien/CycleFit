@@ -56,6 +56,17 @@ vi.mock("@/features/offline/sync-engine-provider", () => ({
   resetSyncEngine: vi.fn(),
 }));
 
+const deviceData = vi.hoisted(() => ({
+  unsynced: 0,
+  count: vi.fn(),
+  remove: vi.fn(),
+}));
+
+vi.mock("@/lib/offline/device-data", () => ({
+  countUnsyncedOperations: deviceData.count,
+  removeDeviceData: deviceData.remove,
+}));
+
 const PASSKEYS = {
   passkeys: [
     {
@@ -89,7 +100,25 @@ const INVITES = {
   ],
 };
 
+const SESSIONS = {
+  sessions: [
+    {
+      id: "s1",
+      current: true,
+      createdAt: "2026-10-10T00:00:00.000Z",
+      lastSeenAt: "2026-10-17T00:00:00.000Z",
+    },
+    {
+      id: "s2",
+      current: false,
+      createdAt: "2026-09-01T00:00:00.000Z",
+      lastSeenAt: null,
+    },
+  ],
+};
+
 let sent: { method: string; url: string; body: unknown }[] = [];
+let passkeyPayload: unknown = PASSKEYS;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -107,7 +136,14 @@ function renderScreen(isAdmin = true, hasPassword = true) {
         const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
         sent.push({ method, url, body });
       }
-      if (url === "/api/settings/passkeys") return Promise.resolve(json(PASSKEYS));
+      if (url === "/api/settings/passkeys")
+        return Promise.resolve(json(passkeyPayload));
+      if (url === "/api/settings/sessions" && method === "GET") {
+        return Promise.resolve(json(SESSIONS));
+      }
+      if (url === "/api/settings/sessions" && method === "DELETE") {
+        return Promise.resolve(json({ ok: true, sessionsRevoked: 1 }));
+      }
       if (url === "/api/settings/invites" && method === "GET") {
         return Promise.resolve(json(INVITES));
       }
@@ -142,6 +178,13 @@ function renderScreen(isAdmin = true, hasPassword = true) {
 beforeEach(() => {
   resetUi();
   sent = [];
+  passkeyPayload = PASSKEYS;
+  deviceData.count.mockReset();
+  deviceData.count.mockImplementation(() => Promise.resolve(deviceData.unsynced));
+  deviceData.remove.mockReset();
+  deviceData.remove.mockResolvedValue(undefined);
+  deviceData.unsynced = 0;
+  ceremony.register.mockClear();
   router.push.mockClear();
   router.refresh.mockClear();
 });
@@ -287,5 +330,112 @@ describe("security screen", () => {
     // account survives it.
     await waitFor(() => expect(documentReplacements()).toEqual(["/login"]));
     expect(sent[0]).toMatchObject({ method: "POST", url: "/api/auth/logout" });
+  });
+
+  it("lists the signed-in devices and marks this one", async () => {
+    renderScreen();
+
+    const rows = await screen.findAllByTestId("session-row");
+
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain("This device");
+    expect(rows[1]?.textContent).toContain("Another device");
+  });
+
+  it("signs the other devices out with one tap and no sheet", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click(await screen.findByTestId("sign-out-others"));
+
+    await waitFor(() =>
+      expect(sent).toContainEqual({
+        method: "DELETE",
+        url: "/api/settings/sessions",
+        body: undefined,
+      }),
+    );
+    // It never touches this device's own session.
+    expect(sent.some((request) => request.url === "/api/auth/logout")).toBe(false);
+  });
+
+  it("says so when a passkey was added in the last week", async () => {
+    passkeyPayload = {
+      passkeys: [
+        {
+          id: "pk-new",
+          label: "New phone",
+          deviceType: "multiDevice",
+          backedUp: true,
+          createdAt: new Date().toISOString(),
+          lastUsedAt: null,
+        },
+      ],
+    };
+    renderScreen();
+
+    const notice = await screen.findByTestId("new-passkey-notice");
+
+    expect(notice.textContent).toContain("added in the last week");
+  });
+
+  it("stays quiet about passkeys that are not new", async () => {
+    renderScreen();
+    await screen.findAllByTestId("passkey-row");
+
+    expect(screen.queryByTestId("new-passkey-notice")).toBeNull();
+  });
+
+  it("hands the passkey ceremony a way to confirm identity", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click(await screen.findByTestId("add-passkey-button"));
+
+    expect(ceremony.register).toHaveBeenCalledTimes(1);
+    const [options] = ceremony.register.mock.calls[0] as unknown as [
+      { confirmIdentity?: unknown },
+    ];
+    expect(typeof options.confirmIdentity).toBe("function");
+  });
+
+  it("asks before clearing the device and cancelling does nothing", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click(await screen.findByTestId("sign-out-clear-device"));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Sign out and clear this device?")).toBeTruthy();
+
+    await user.click(within(dialog).getByTestId("cancel-clear-device"));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sent.some((request) => request.url === "/api/auth/logout")).toBe(false);
+    expect(deviceData.remove).not.toHaveBeenCalled();
+  });
+
+  it("says how many unsynced changes the clear would lose", async () => {
+    const user = userEvent.setup();
+    deviceData.unsynced = 3;
+    renderScreen();
+
+    await user.click(await screen.findByTestId("sign-out-clear-device"));
+
+    const warning = await screen.findByTestId("clear-device-unsynced");
+    expect(warning.textContent).toContain("3 changes");
+  });
+
+  it("signs out and removes this account's device data once confirmed", async () => {
+    const user = userEvent.setup();
+    allowDocumentReplacement();
+    renderScreen(false);
+
+    await user.click(await screen.findByTestId("sign-out-clear-device"));
+    answerSession({ kind: "session", user: null });
+    await user.click(await screen.findByTestId("confirm-clear-device"));
+
+    await waitFor(() => expect(documentReplacements()).toEqual(["/login"]));
+    expect(sent.some((request) => request.url === "/api/auth/logout")).toBe(true);
+    expect(deviceData.remove).toHaveBeenCalledWith("user-sam");
   });
 });

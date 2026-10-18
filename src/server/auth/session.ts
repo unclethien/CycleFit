@@ -1,7 +1,7 @@
 import "server-only";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
-import { and, eq, gt, lt, ne } from "drizzle-orm";
+import { and, desc, eq, gt, lt, ne } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
 import { sessions, users } from "@/server/db/schema";
@@ -54,6 +54,21 @@ const SESSION_TTL_MS = SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
 /** Refresh `last_seen_at` at most this often, to avoid a write per request. */
 const LAST_SEEN_REFRESH_MS = 60 * 60 * 1000;
 
+/**
+ * Proof that the person authenticated a moment ago.
+ *
+ * A session lasts 75 days, so holding one proves little about who is at the
+ * keyboard now. Adding a way to sign in — a first password, a passkey — asks
+ * for this on top: a short-lived cookie that only a sign-in or an explicit
+ * confirmation sets, bound to the one session it was earned in. Stateless on
+ * purpose: nothing is stored, and a cookie copied to another session verifies
+ * against nothing.
+ */
+export const RECENT_AUTH_COOKIE_NAME = "cyclefit_reauth";
+
+/** How long a sign-in or confirmation counts as recent. */
+const RECENT_AUTH_TTL_MS = 10 * 60 * 1000;
+
 export type SessionUser = {
   id: string;
   /** Sign-in name. Immutable, so the UI can show it as the account's identity. */
@@ -64,6 +79,30 @@ export type SessionUser = {
 
 function hashToken(token: string): string {
   return createHmac("sha256", env.AUTH_SECRET).update(token).digest("hex");
+}
+
+function recentAuthProof(tokenHash: string, expiresAt: number): string {
+  return createHmac("sha256", env.AUTH_SECRET)
+    .update(`reauth:${tokenHash}:${String(expiresAt)}`)
+    .digest("hex");
+}
+
+type CookieStore = Awaited<ReturnType<typeof cookies>>;
+
+function setRecentAuthCookie(cookieStore: CookieStore, tokenHash: string): void {
+  const expiresAt = Date.now() + RECENT_AUTH_TTL_MS;
+
+  cookieStore.set(
+    RECENT_AUTH_COOKIE_NAME,
+    `${String(expiresAt)}.${recentAuthProof(tokenHash, expiresAt)}`,
+    {
+      httpOnly: true,
+      secure: isSecureOrigin,
+      sameSite: "lax",
+      path: "/",
+      maxAge: Math.floor(RECENT_AUTH_TTL_MS / 1000),
+    },
+  );
 }
 
 function newToken(): string {
@@ -107,6 +146,9 @@ export async function createSession(userId: string): Promise<string> {
     path: "/",
     maxAge,
   });
+
+  // Signing in is itself a fresh authentication.
+  setRecentAuthCookie(cookieStore, hashToken(token));
 
   return token;
 }
@@ -186,12 +228,76 @@ export async function destroySession(): Promise<void> {
 
   cookieStore.delete(SESSION_COOKIE_NAME);
   cookieStore.delete(USER_COOKIE_NAME);
+  cookieStore.delete(RECENT_AUTH_COOKIE_NAME);
 }
 
 /** The current request's session token hash, or null when unauthenticated. */
 export async function currentSessionTokenHash(): Promise<string | null> {
   const token = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
   return token ? hashToken(token) : null;
+}
+
+/** Marks the current session as freshly authenticated, after a confirmation. */
+export async function markRecentAuth(): Promise<void> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (!token) return;
+
+  setRecentAuthCookie(cookieStore, hashToken(token));
+}
+
+/** Whether the current session authenticated within the last few minutes. */
+export async function hasRecentAuth(): Promise<boolean> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  const proof = cookieStore.get(RECENT_AUTH_COOKIE_NAME)?.value;
+  if (!token || !proof) return false;
+
+  const [expires, signature, ...extra] = proof.split(".");
+  const expiresAt = Number(expires);
+  if (extra.length > 0 || signature === undefined || !Number.isSafeInteger(expiresAt)) {
+    return false;
+  }
+  if (expiresAt <= Date.now()) return false;
+
+  return safeEqual(signature, recentAuthProof(hashToken(token), expiresAt));
+}
+
+export type SessionSummary = {
+  id: string;
+  current: boolean;
+  createdAt: Date;
+  lastSeenAt: Date | null;
+};
+
+/**
+ * The user's live sessions, newest first.
+ *
+ * A session records no device name, so the list is when each one was started
+ * and last used, with the caller's own marked. That is enough to spot one that
+ * should not be there.
+ */
+export async function listSessionsForUser(
+  userId: string,
+  currentTokenHash: string | null,
+): Promise<SessionSummary[]> {
+  const rows = await db
+    .select({
+      id: sessions.id,
+      tokenHash: sessions.tokenHash,
+      createdAt: sessions.createdAt,
+      lastSeenAt: sessions.lastSeenAt,
+    })
+    .from(sessions)
+    .where(and(eq(sessions.userId, userId), gt(sessions.expiresAt, new Date())))
+    .orderBy(desc(sessions.createdAt));
+
+  return rows.map((row) => ({
+    id: row.id,
+    current: currentTokenHash !== null && row.tokenHash === currentTokenHash,
+    createdAt: row.createdAt,
+    lastSeenAt: row.lastSeenAt,
+  }));
 }
 
 /**

@@ -3,19 +3,20 @@ import { z } from "zod";
 
 import { normalizeUsername, usernameSchema } from "@/lib/auth/username";
 import { authenticateWithPassword } from "@/server/auth/password";
+import { ScryptBusyError } from "@/server/auth/scrypt-gate";
 import { createSession, sweepExpiredSessions } from "@/server/auth/session";
 import { db } from "@/server/db/client";
+import { env } from "@/server/env";
 import {
   AUTH_RATE_LIMIT,
   checkRateLimit,
-  PASSWORD_LOGIN_RATE_LIMIT,
+  clearFailures,
+  clientKey,
+  failureDelayMs,
+  LOGIN_GLOBAL_RATE_LIMIT,
+  recordFailure,
 } from "@/server/http/rate-limit";
-import {
-  apiError,
-  enforceRateLimit,
-  enforceRateLimitKey,
-  parseJsonBody,
-} from "@/server/http/request";
+import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
 
 /** Sign-in with username and password. Never cached — it writes a session cookie. */
 export const dynamic = "force-dynamic";
@@ -40,31 +41,46 @@ export async function POST(request: Request): Promise<NextResponse> {
   const limited = enforceRateLimit(request, "auth-login", AUTH_RATE_LIMIT);
   if (limited) return limited;
 
+  // Every attempt costs a memory-hard hash, so the whole instance has a ceiling
+  // too: a flood spread over many addresses, or over one IPv6 prefix, is
+  // invisible to the per-address rule above.
+  const global = checkRateLimit("auth-login-global", LOGIN_GLOBAL_RATE_LIMIT);
+  if (!global.ok) return tooMany(global.retryAfterSeconds);
+
   const body = await parseJsonBody(request, bodySchema);
   if (!body.ok) return body.response;
 
-  // Keyed by the account rather than the caller, so guessing one name from a
-  // thousand addresses still runs out of attempts.
-  const attemptKey = `auth-login-user:${normalizeUsername(body.data.username)}`;
-
-  // Peeked before the hash: a locked name costs no scrypt, which is what keeps
-  // the limiter from being a way to spend the server's memory.
-  const lockedOut = enforceRateLimitKey(attemptKey, PASSWORD_LOGIN_RATE_LIMIT);
-  if (lockedOut) return lockedOut;
-
-  const userId = await authenticateWithPassword(
-    db,
-    body.data.username,
-    body.data.password,
+  // Keyed by the account AND the client, so guessing one name runs out of
+  // attempts for the guesser without ever locking the owner out from their own
+  // network.
+  const attemptKey = clientKey(
+    request,
+    `auth-login-user:${normalizeUsername(body.data.username)}`,
+    env.TRUSTED_PROXY_HOPS,
   );
+
+  // Checked before the hash: a delayed name costs no scrypt, which is what keeps
+  // the delay from being a way to spend the server's memory.
+  const waitMs = failureDelayMs(attemptKey);
+  if (waitMs > 0) return tooMany(Math.ceil(waitMs / 1000));
+
+  let userId: string | null;
+  try {
+    userId = await authenticateWithPassword(db, body.data.username, body.data.password);
+  } catch (error) {
+    // The hash line is full: say so at once rather than queue behind a flood.
+    if (error instanceof ScryptBusyError) return tooMany(2);
+    throw error;
+  }
 
   if (!userId) {
     // Only failures count against the name, so a person signing in from
-    // several devices never locks themselves out with their own successes.
-    checkRateLimit(attemptKey, PASSWORD_LOGIN_RATE_LIMIT);
+    // several devices never delays themselves with their own successes.
+    recordFailure(attemptKey);
     return apiError("unauthorized", SIGN_IN_FAILED);
   }
 
+  clearFailures(attemptKey);
   await createSession(userId);
 
   // Opportunistic, as on the WebAuthn options route: expired rows are already
@@ -72,4 +88,10 @@ export async function POST(request: Request): Promise<NextResponse> {
   await sweepExpiredSessions();
 
   return NextResponse.json({ ok: true });
+}
+
+function tooMany(retryAfterSeconds: number): NextResponse {
+  return apiError("rate_limited", "Too many sign-in attempts. Try again shortly.", {
+    headers: { "Retry-After": String(Math.max(1, retryAfterSeconds)) },
+  });
 }

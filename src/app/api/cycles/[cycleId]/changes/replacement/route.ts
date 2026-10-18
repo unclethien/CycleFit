@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import { uuidParams } from "@/server/http/route-params";
 import { WrongCycleLengthError } from "@/server/repositories/cycle-editor";
 import {
   generateReplacementCycle,
@@ -55,7 +56,9 @@ export async function POST(
   if (!auth.ok) return auth.response;
   const body = await parseJsonBody(request, replacementGenerationSchema, 1024);
   if (!body.ok) return body.response;
-  const { cycleId } = await context.params;
+  const params = await uuidParams(context.params);
+  if (!params.ok) return params.response;
+  const { cycleId } = params.value;
 
   let outcome;
   try {
@@ -107,7 +110,9 @@ export async function GET(
     .safeParse(new URL(request.url).searchParams.get("requestId"));
   if (!requestId.success)
     return apiError("bad_request", "A reset request id is required.");
-  const { cycleId } = await context.params;
+  const params = await uuidParams(context.params);
+  if (!params.ok) return params.response;
+  const { cycleId } = params.value;
 
   const outcome = await readReplacementDraft(auth.user.id, cycleId, requestId.data);
   if (!outcome.ok) {

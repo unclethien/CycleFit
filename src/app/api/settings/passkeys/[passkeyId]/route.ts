@@ -6,6 +6,7 @@ import { removePasskey, renamePasskey } from "@/server/auth/passkeys";
 import { currentSessionTokenHash } from "@/server/auth/session";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import { uuidParams } from "@/server/http/route-params";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +27,11 @@ export async function PATCH(
   const body = await parseJsonBody(request, renameSchema);
   if (!body.ok) return body.response;
 
-  const { passkeyId } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { passkeyId } = params.value;
   const renamed = await renamePasskey(auth.user.id, passkeyId, body.data.label);
   if (!renamed) return apiError("not_found", "Passkey not found.");
 
@@ -43,7 +48,11 @@ export async function DELETE(
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 
-  const { passkeyId } = await context.params;
+  const params = await uuidParams(context.params);
+
+  if (!params.ok) return params.response;
+
+  const { passkeyId } = params.value;
 
   // Removing a passkey signs out every other device. Keeping this request's own
   // session avoids signing the owner out of the device they are working from.

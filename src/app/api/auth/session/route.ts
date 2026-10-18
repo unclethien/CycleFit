@@ -6,6 +6,8 @@ import {
   refreshUserCookie,
   USER_COOKIE_NAME,
 } from "@/server/auth/session";
+import { enforceRateLimit } from "@/server/http/request";
+import { PUBLIC_READ_RATE_LIMIT } from "@/server/http/rate-limit";
 
 /**
  * Current user for client routes.
@@ -25,7 +27,10 @@ import {
  */
 export const dynamic = "force-dynamic";
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(request: Request): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "session-read", PUBLIC_READ_RATE_LIMIT);
+  if (limited) return limited;
+
   const user = await getSessionUser();
 
   /**

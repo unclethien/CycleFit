@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
+import { enforceRateLimit } from "@/server/http/request";
+import { PUBLIC_READ_RATE_LIMIT } from "@/server/http/rate-limit";
 
 /**
  * Container healthcheck (TRUENAS_DEPLOYMENT.md, docker-compose healthcheck).
@@ -13,7 +15,10 @@ import { db } from "@/server/db/client";
  */
 export const dynamic = "force-dynamic";
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(request: Request): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "health", PUBLIC_READ_RATE_LIMIT);
+  if (limited) return limited;
+
   try {
     await db.execute(sql`select 1`);
     return NextResponse.json({ status: "ok" });

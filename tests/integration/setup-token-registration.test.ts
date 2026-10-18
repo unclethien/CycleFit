@@ -88,7 +88,13 @@ afterAll(async () => {
 
 describe("registration on an empty instance that requires a setup token", () => {
   it("does not advertise open bootstrap, so an empty instance looks like any other", async () => {
-    expect(await (await registrationMode()).json()).toEqual({ bootstrap: false });
+    expect(
+      await (
+        await registrationMode(
+          new Request("http://localhost/api/auth/registration-mode"),
+        )
+      ).json(),
+    ).toEqual({ bootstrap: false });
   });
 
   it("refuses the first registration that presents no token", async () => {
@@ -151,6 +157,12 @@ describe("registration on an empty instance that requires a setup token", () => 
   it("reports bootstrap as closed once a user exists, token or not", async () => {
     await register(registerRequest({ inviteToken: SETUP_TOKEN }));
 
-    expect(await (await registrationMode()).json()).toEqual({ bootstrap: false });
+    expect(
+      await (
+        await registrationMode(
+          new Request("http://localhost/api/auth/registration-mode"),
+        )
+      ).json(),
+    ).toEqual({ bootstrap: false });
   });
 });

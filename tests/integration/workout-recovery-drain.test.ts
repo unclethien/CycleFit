@@ -194,7 +194,10 @@ describe("recovering a retained offline workout through the real routes", () => 
       const duplicateResponse = await operationRoute(
         new Request("http://localhost/api/workouts/ops", {
           method: "POST",
-          headers: { [QUEUE_OWNER_HEADER]: owner.id },
+          headers: {
+            "content-type": "application/json",
+            [QUEUE_OWNER_HEADER]: owner.id,
+          },
           body: JSON.stringify(duplicate),
         }),
       );

@@ -3,8 +3,9 @@ import { z } from "zod";
 
 import { summarizeRegions, type MuscleLoadRow } from "@/domain/muscles/body-regions";
 import { requireApiUser } from "@/server/auth/middleware";
-import { apiError } from "@/server/http/request";
+import { apiError, enforceRateLimit } from "@/server/http/request";
 import { readMuscleLoad } from "@/server/stats/repository";
+import { PUBLIC_READ_RATE_LIMIT } from "@/server/http/rate-limit";
 
 /**
  * `GET /api/stats/muscles?days=14` — effective sets per body region.
@@ -21,6 +22,9 @@ export const dynamic = "force-dynamic";
 const paramsSchema = z.object({ days: z.coerce.number().int().min(1).max(365) });
 
 export async function GET(request: Request): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "stats-read", PUBLIC_READ_RATE_LIMIT);
+  if (limited) return limited;
+
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 

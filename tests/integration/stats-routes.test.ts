@@ -198,7 +198,9 @@ describe("GET /api/stats/exercises", () => {
   it("lists only what this user has trained", async () => {
     await logSession(catalog.idByIndex[0] as string, [{ loadKg: "60.00", reps: 5 }]);
 
-    const response = await getExercises();
+    const response = await getExercises(
+      new Request("http://localhost/api/stats/exercises"),
+    );
     const body = (await response.json()) as { exercises: { id: string }[] };
 
     expect(response.status).toBe(200);
@@ -208,7 +210,9 @@ describe("GET /api/stats/exercises", () => {
   it("refuses to read anything when nobody is signed in", async () => {
     authenticated = false;
 
-    expect((await getExercises()).status).toBe(401);
+    expect(
+      (await getExercises(new Request("http://localhost/api/stats/exercises"))).status,
+    ).toBe(401);
   });
 });
 
@@ -293,7 +297,9 @@ describe("GET /api/stats/bodyweight", () => {
       ["2026-09-15", "80.50"],
     ]);
 
-    const response = await getBodyweight();
+    const response = await getBodyweight(
+      new Request("http://localhost/api/stats/bodyweight"),
+    );
     const body = (await response.json()) as Series;
 
     expect(response.status).toBe(200);
@@ -309,7 +315,9 @@ describe("GET /api/stats/bodyweight", () => {
   });
 
   it("answers a user who has never weighed in with an empty series", async () => {
-    const response = await getBodyweight();
+    const response = await getBodyweight(
+      new Request("http://localhost/api/stats/bodyweight"),
+    );
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ entries: [], latest: null });
@@ -326,7 +334,9 @@ describe("GET /api/stats/bodyweight", () => {
     // A year of daily weigh-ins is the most the chart draws; a history this
     // short is under it, so the route drops nothing.
     expect(MAX_BODYWEIGHT_POINTS).toBe(365);
-    const body = (await (await getBodyweight()).json()) as Series;
+    const body = (await (
+      await getBodyweight(new Request("http://localhost/api/stats/bodyweight"))
+    ).json()) as Series;
     expect(body.entries.map((entry) => entry.measuredOn)).toEqual(
       rows.map(([measuredOn]) => measuredOn),
     );
@@ -345,6 +355,9 @@ describe("GET /api/stats/bodyweight", () => {
   it("refuses to read anything when nobody is signed in", async () => {
     authenticated = false;
 
-    expect((await getBodyweight()).status).toBe(401);
+    expect(
+      (await getBodyweight(new Request("http://localhost/api/stats/bodyweight")))
+        .status,
+    ).toBe(401);
   });
 });

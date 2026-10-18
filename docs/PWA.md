@@ -483,7 +483,9 @@ keeps the row.
 The worker's listeners are appended after the caching routes in
 `src/app/sw.ts`: `push` always calls `showNotification` (there is no silent
 push to fall back on), `notificationclick` focuses an existing same-origin
-window and navigates it rather than opening a second one,
+window and navigates it rather than opening a second one (the target must be a
+path on this origin: a payload URL that resolves elsewhere, such as `//host`,
+falls back to `/today`),
 `pushsubscriptionchange` re-subscribes with the old application server key and
 re-posts the result, and `message` schedules the rest notification (one at a
 time: a new deadline replaces it, and `cancel-rest-notification` withdraws it). The worker

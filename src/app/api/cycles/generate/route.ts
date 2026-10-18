@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { requireApiUser } from "@/server/auth/middleware";
+import { enforceAiQuota } from "@/server/http/ai-quota";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
 import { WrongCycleLengthError } from "@/server/repositories/cycle-editor";
@@ -67,6 +68,11 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   const body = await parseJsonBody(request, requestSchema);
   if (!body.ok) return body.response;
+
+  // One planner run at a time is already enforced where the draft is claimed;
+  // this is the per-person ceiling on how many the model is asked for.
+  const overQuota = enforceAiQuota(auth.user.id, "planner");
+  if (overQuota) return overQuota;
 
   let outcome;
   try {

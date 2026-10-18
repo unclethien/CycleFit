@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 
 import { checkinDateSchema } from "@/lib/checkins/contract";
 import { requireApiUser } from "@/server/auth/middleware";
-import { apiError } from "@/server/http/request";
+import { apiError, enforceRateLimit } from "@/server/http/request";
 import { readCheckinForDate } from "@/server/repositories/checkins";
+import { PUBLIC_READ_RATE_LIMIT } from "@/server/http/rate-limit";
 
 /**
  * `GET /api/checkins/YYYY-MM-DD` — what the signed-in user has stored for one
@@ -35,7 +36,10 @@ function uncached(response: NextResponse): NextResponse {
   return response;
 }
 
-export async function GET(_request: Request, context: Context): Promise<NextResponse> {
+export async function GET(request: Request, context: Context): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "checkin-read", PUBLIC_READ_RATE_LIMIT);
+  if (limited) return limited;
+
   const auth = await requireApiUser();
   if (!auth.ok) return uncached(auth.response);
 

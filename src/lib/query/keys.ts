@@ -23,6 +23,11 @@ export const passkeyKeys = {
   lists: () => [...passkeyKeys.all, "list"] as const,
 };
 
+export const sessionKeys = {
+  all: ["sessions"] as const,
+  lists: () => [...sessionKeys.all, "list"] as const,
+};
+
 export const inviteKeys = {
   all: ["invites"] as const,
   lists: () => [...inviteKeys.all, "list"] as const,

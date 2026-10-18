@@ -19,7 +19,11 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import { apiError } from "@/server/http/request";
-import { MUTATION_RATE_LIMIT, resetRateLimits } from "@/server/http/rate-limit";
+import {
+  MUTATION_RATE_LIMIT,
+  resetRateLimits,
+  ruleForKey,
+} from "@/server/http/rate-limit";
 import { previewPlanControl } from "@/server/services/plan-controls";
 import { seedSessionWithSets } from "../fixtures/session-with-sets";
 
@@ -765,6 +769,7 @@ describe("POST plan control preview boundary", () => {
   it("rejects malformed JSON and oversized actual bodies even with a false content length", async () => {
     const malformed = new Request("http://localhost/preview", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: "{",
     });
     expect((await POST(malformed, context())).status).toBe(400);
@@ -786,7 +791,9 @@ describe("POST plan control preview boundary", () => {
 
   it("rate limits repeated requests and supplies a retry window", async () => {
     let limited: Response | undefined;
-    for (let index = 0; index <= MUTATION_RATE_LIMIT.limit; index += 1) {
+    // These callers send no address, so they share the wider unidentified bucket.
+    const { limit } = ruleForKey("scope:unknown", MUTATION_RATE_LIMIT);
+    for (let index = 0; index <= limit; index += 1) {
       const response = await POST(request(reset()), context("not-a-uuid"));
       if (response.status === 429) {
         limited = response;

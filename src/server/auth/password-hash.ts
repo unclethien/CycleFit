@@ -1,5 +1,7 @@
 import { randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 
+import { scryptGate } from "./scrypt-gate.ts";
+
 /**
  * Password hashing with Node's built-in scrypt.
  *
@@ -26,7 +28,7 @@ export type ScryptParams = {
  * instead of a migration that cannot recompute anything.
  *
  * N=2^17 with r=8 costs roughly 128 MiB and ~150 ms per hash; concurrency is
- * bounded by the per-IP rate limit on the login route.
+ * bounded by `scryptGate`, which refuses with `ScryptBusyError` when full.
  */
 export const SCRYPT_PARAMS: ScryptParams = { N: 131_072, r: 8, p: 1, keyLength: 64 };
 
@@ -63,12 +65,21 @@ function scryptOptions(params: ScryptParams) {
  * options object this must pass.
  */
 function derive(password: string, salt: Buffer, params: ScryptParams): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    scrypt(password, salt, params.keyLength, scryptOptions(params), (error, key) => {
-      if (error) reject(error);
-      else resolve(key);
-    });
-  });
+  return scryptGate.run(
+    () =>
+      new Promise<Buffer>((resolve, reject) => {
+        scrypt(
+          password,
+          salt,
+          params.keyLength,
+          scryptOptions(params),
+          (error, key) => {
+            if (error) reject(error);
+            else resolve(key);
+          },
+        );
+      }),
+  );
 }
 
 /** Hashes a password with the current parameters and a fresh random salt. */
