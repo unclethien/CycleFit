@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  checkAddedExercise,
   checkLoad,
   checkNewRow,
   checkRemoval,
@@ -10,6 +11,7 @@ import {
   coachLoadAnchor,
   loadRange,
   numbersWithinLimits,
+  painFlaggedLast,
   workingSetsOf,
   type EditableRow,
   type VolumeRow,
@@ -35,6 +37,7 @@ const row = (overrides: Partial<EditableRow> = {}): EditableRow => ({
   hasSetSequence: false,
   grouped: false,
   repBased: true,
+  painHold: false,
   ...overrides,
 });
 
@@ -94,6 +97,35 @@ describe("sets and reps", () => {
       "reps_not_applicable",
     );
     expect(checkTargets(row({ repBased: false }), { sets: 4 })).toBeNull();
+  });
+
+  it("holds sets and reps of a row pain was flagged on: they may stay or go down, never up", () => {
+    const sore = row({ painHold: true });
+    expect(checkTargets(sore, { sets: 4 })?.reason).toBe("pain_volume");
+    expect(checkTargets(sore, { repMax: 9 })?.reason).toBe("pain_volume");
+    expect(checkTargets(sore, { repMin: 6 })?.reason).toBe("pain_volume");
+    expect(checkTargets(sore, { sets: 4, repMax: 6 })?.reason).toBe("pain_volume");
+    expect(checkTargets(sore, { sets: 3, repMin: 5, repMax: 8 })).toBeNull();
+    expect(checkTargets(sore, { sets: 2 })).toBeNull();
+    expect(checkTargets(sore, { repMin: 4, repMax: 6 })).toBeNull();
+    // A weight-only edit names neither, and the weight has its own hold.
+    expect(checkTargets(sore, {})).toBeNull();
+    expect(checkTargets(sore, { targetLoad: 50 })).toBeNull();
+    // The same raise on a row nothing was flagged on is fine.
+    expect(checkTargets(row(), { sets: 4, repMax: 9 })).toBeNull();
+  });
+
+  it("counts any number as a raise for a row that held none", () => {
+    expect(checkTargets(row({ painHold: true, sets: null }), { sets: 1 })?.reason).toBe(
+      "pain_volume",
+    );
+  });
+
+  it("refuses an exercise that pain was flagged on as an addition", () => {
+    expect(checkAddedExercise({ name: "Bench Press", painFlagged: false })).toBeNull();
+    const refused = checkAddedExercise({ name: "Bench Press", painFlagged: true });
+    expect(refused?.reason).toBe("pain_exercise");
+    expect(refused?.message).toContain("Bench Press");
   });
 
   it("counts the working sets of a written sequence, not its warm-ups", () => {
@@ -313,6 +345,16 @@ describe("the weight band", () => {
     expect(checkLoad(range.min, result, "kg")).toBeNull();
     expect(checkLoad(result.anchor.weight + 2.5, result, "kg")?.reason).toBe(
       "pain_hold",
+    );
+  });
+
+  it("reads pain from the newest session alone, so an older flag holds nothing", () => {
+    expect(painFlaggedLast([])).toBe(false);
+    expect(painFlaggedLast([session(0, 60), session(1, 60, { pain: true })])).toBe(
+      true,
+    );
+    expect(painFlaggedLast([session(0, 60, { pain: true }), session(1, 60)])).toBe(
+      false,
     );
   });
 

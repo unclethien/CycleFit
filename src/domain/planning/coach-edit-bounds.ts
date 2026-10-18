@@ -37,6 +37,10 @@ import {
  * never around the row's current weight, so repeated edits cannot walk a load
  * away from what the lifter has actually done.
  *
+ * Pain holds a row as a whole: when the newest finished session of an exercise
+ * flagged it, its sets and reps may stay or go down but not up, as its weight may
+ * not, and Kai may not add the exercise to a day.
+ *
  * Pure and browser-safe: no Drizzle, no `server-only`.
  */
 
@@ -62,6 +66,8 @@ export type CoachEditRefusal =
   | "weekly_muscle_sets"
   | "load_range"
   | "pain_hold"
+  | "pain_volume"
+  | "pain_exercise"
   | "load_without_history"
   | "load_not_applicable"
   | "no_change"
@@ -96,6 +102,8 @@ export const COACH_EDIT_MESSAGES = {
   load_not_applicable:
     "That exercise has no weight the app can anchor an edit to, so its weight is set by hand.",
   no_change: "That leaves the exercise exactly as it is.",
+  pain_volume:
+    "Pain was flagged on that exercise last time, so its sets and reps stay where they are or go down.",
 } as const;
 
 // --- one row ----------------------------------------------------------------
@@ -111,6 +119,8 @@ export type EditableRow = {
   grouped: boolean;
   /** The exercise records reps; a held position or an interval does not. */
   repBased: boolean;
+  /** The exercise's newest finished session flagged pain (`painFlaggedLast`). */
+  painHold: boolean;
 };
 
 /** The values a target edit names; a field it leaves out is left alone. */
@@ -129,6 +139,16 @@ export function workingSetsOf(row: {
   const sequence = readPlannedSets(row.plannedSets);
   if (sequence) return sequence.items.filter((item) => item.role === "working").length;
   return row.sets ?? 0;
+}
+
+/**
+ * Whether pain was flagged on the newest finished session of an exercise, read
+ * from its history oldest first. One reading serves every pain rule here (the
+ * weight hold, the sets and reps hold, the exercises Kai may add), so they can
+ * never disagree about which session counts.
+ */
+export function painFlaggedLast(sessions: readonly HistorySession[]): boolean {
+  return sessions.at(-1)?.painFlag === true;
 }
 
 function checkSets(sets: number): CoachEditRefusalResult | null {
@@ -192,7 +212,33 @@ export function checkTargets(
     const bad = checkReps(change.repMin ?? row.repMin, change.repMax ?? row.repMax);
     if (bad) return bad;
   }
+  if (row.painHold && raisesVolume(row, change))
+    return refusal("pain_volume", COACH_EDIT_MESSAGES.pain_volume);
   return null;
+}
+
+/** Whether an edit asks for more sets, or more reps at either end of the range, than the row holds. */
+function raisesVolume(row: EditableRow, change: TargetsChange): boolean {
+  const above = (next: number | undefined, current: number | null) =>
+    next !== undefined && next > (current ?? 0);
+  return (
+    above(change.sets, row.sets) ||
+    above(change.repMin, row.repMin) ||
+    above(change.repMax, row.repMax)
+  );
+}
+
+/** Whether an exercise may be added to a day: not one pain was flagged on last time. */
+export function checkAddedExercise(exercise: {
+  name: string;
+  painFlagged: boolean;
+}): CoachEditRefusalResult | null {
+  return exercise.painFlagged
+    ? refusal(
+        "pain_exercise",
+        `Pain was flagged on ${exercise.name} last time, so it is not added back to a day.`,
+      )
+    : null;
 }
 
 /** The numbers of a new row. Reps are required for a rep-based exercise and refused for a timed one. */
@@ -369,7 +415,7 @@ export function coachLoadAnchor(input: {
     return { ok: false, reason: "load_without_history" };
   return {
     ok: true,
-    anchor: { weight, painHold: sessions.at(-1)?.painFlag === true },
+    anchor: { weight, painHold: painFlaggedLast(sessions) },
   };
 }
 

@@ -1731,6 +1731,221 @@ describe("the weight a coach edit may set", () => {
   });
 });
 
+describe("an exercise pain was flagged on", () => {
+  const ask = (
+    plannedExerciseId: string,
+    change: Record<string, number>,
+  ): EnvelopeItem => ({
+    mode: "coach_targets",
+    plannedExerciseId,
+    ...change,
+  });
+
+  /** A plain row on a day whose exercise is none of `excluded`, for a control nothing blocks. */
+  async function otherRowOn(dayOffset: number, ...excluded: string[]) {
+    const row = (await rowsOn(dayOffset)).find(
+      (candidate) =>
+        !excluded.includes(candidate.exerciseId) &&
+        candidate.plannedSets === null &&
+        candidate.groupId === null &&
+        candidate.repMin !== null &&
+        candidate.repMax !== null,
+    );
+    if (!row) throw new Error(`no other plain row on day ${String(dayOffset)}`);
+    return row;
+  }
+
+  it("refuses more sets or reps on its row, in words the coach can relay, and allows the same or less", async () => {
+    const row = await loadRowOn(SECOND);
+    await seedHistory({
+      exerciseId: row.exerciseId,
+      loadKg: 70,
+      daysAgo: 3,
+      pain: true,
+    });
+    const sets = row.sets!;
+    const repMax = row.repMax!;
+
+    for (const change of [{ sets: sets + 1 }, { repMax: repMax + 1 }]) {
+      const refused = await refusalOf([ask(row.id, change)]);
+      expect(refused.reason).toBe("out_of_bounds");
+      expect(refused.message).toMatch(/Pain was flagged/);
+      expect(refused.message).toMatch(/stay where they are or go down/);
+    }
+    // Holding and lowering stay allowed, and the card says why the numbers are capped.
+    const lowered = ok(
+      await draft([
+        ask(row.id, { sets: sets - 1, repMax: Math.max(row.repMin!, repMax - 1) }),
+      ]),
+    );
+    expect(lowered.preview.warnings.join(" ")).toMatch(
+      /pain was flagged last time, so its sets, reps and weight can stay or go down/,
+    );
+    ok(await draft([ask(row.id, { sets, repMax: repMax - 1 })]));
+  });
+
+  it("blocks nothing for an exercise nobody flagged, a flag a later session cleared, or one past the history window", async () => {
+    const flagged = await loadRowOn(SECOND);
+    const control = await otherRowOn(THIRD, flagged.exerciseId);
+    const stale = await otherRowOn(FIRST, flagged.exerciseId, control.exerciseId);
+    await seedHistory({
+      exerciseId: flagged.exerciseId,
+      loadKg: 70,
+      daysAgo: 3,
+      pain: true,
+    });
+
+    ok(await draft([ask(control.id, { sets: control.sets! + 1 })]));
+    expect(
+      (await refusalOf([ask(flagged.id, { sets: flagged.sets! + 1 })])).message,
+    ).toMatch(/Pain was flagged/);
+
+    // A newer session without the flag lifts the hold: the weight hold reads the same one.
+    await seedHistory({
+      exerciseId: flagged.exerciseId,
+      loadKg: 70,
+      daysAgo: 1,
+      sessions: 1,
+    });
+    ok(await draft([ask(flagged.id, { sets: flagged.sets! + 1 })]));
+
+    // A flag older than the window the engine reads holds nothing at all.
+    await seedHistory({
+      exerciseId: stale.exerciseId,
+      loadKg: 70,
+      daysAgo: 90,
+      sessions: 1,
+      pain: true,
+    });
+    ok(await draft([ask(stale.id, { sets: stale.sets! + 1 })]));
+  });
+
+  it("is left out of the pool Kai adds from, and refused when named anyway", async () => {
+    const exerciseId = await addableTo(SECOND);
+    const poolOf = async () =>
+      new Set(
+        [...(await offersAt()).substitutesByPlanned.values()].flatMap((list) =>
+          list.map((candidate) => candidate.exerciseId),
+        ),
+      );
+    expect((await poolOf()).has(exerciseId)).toBe(true);
+
+    await seedHistory({ exerciseId, loadKg: 40, daysAgo: 3, pain: true });
+
+    expect((await poolOf()).has(exerciseId)).toBe(false);
+    const refused = await refusalOf([
+      {
+        mode: "add_exercise",
+        dayOffset: SECOND,
+        exerciseId,
+        sets: 3,
+        repMin: 10,
+        repMax: 12,
+      },
+    ]);
+    expect(refused.reason).toBe("out_of_bounds");
+    expect(refused.message).toMatch(/Pain was flagged on .* last time/);
+    expect(await editDrafts()).toHaveLength(0);
+  });
+
+  it("is not offered to Kai as a replacement either", async () => {
+    const exerciseId = await addableTo(SECOND);
+    const before = (await offersAt()).substitutesByPlanned;
+    const holder = [...before.entries()].find(([, list]) =>
+      list.some((candidate) => candidate.exerciseId === exerciseId),
+    );
+    expect(holder).toBeDefined();
+
+    await seedHistory({ exerciseId, loadKg: 40, daysAgo: 3, pain: true });
+
+    for (const list of (await offersAt()).substitutesByPlanned.values())
+      expect(list.some((candidate) => candidate.exerciseId === exerciseId)).toBe(false);
+    const refused = await refusalOf([
+      {
+        mode: "substitute",
+        plannedExerciseId: holder![0],
+        replacementExerciseId: exerciseId,
+      },
+    ]);
+    expect(refused.reason).toBe("invalid_edit");
+  });
+
+  it("is checked again at approval: a flag raised after the proposal stops the raise", async () => {
+    const row = await loadRowOn(SECOND);
+    const outcome = ok(await draft([ask(row.id, { sets: row.sets! + 1 })]));
+    await seedHistory({
+      exerciseId: row.exerciseId,
+      loadKg: 70,
+      daysAgo: 1,
+      sessions: 1,
+      pain: true,
+    });
+    const revision = await revisionOf();
+
+    const applied = await approve(outcome.requestId);
+
+    expect(applied.ok).toBe(false);
+    expect(await revisionOf()).toBe(revision);
+    expect((await rowById(row.id))!.sets).toBe(row.sets);
+  });
+
+  it("answers a turn that asks for more sets with the server's reason and records nothing", async () => {
+    const row = await loadRowOn(SECOND);
+    await seedHistory({
+      exerciseId: row.exerciseId,
+      loadKg: 70,
+      daysAgo: 3,
+      pain: true,
+    });
+    answerWith(() => ({
+      kind: "edit_days",
+      items: [
+        {
+          mode: "coach_targets",
+          plannedExerciseId: row.id,
+          sets: row.sets! + 1,
+          repMin: null,
+          repMax: null,
+          targetLoad: null,
+        },
+      ],
+    }));
+
+    const { response, json } = await send(await openThread(), "Add a set to that lift");
+
+    expect(response.status).toBe(200);
+    expect(json["proposal"]).toBeNull();
+    expect((json["message"] as { text: string }).text).toMatch(/Pain was flagged/);
+    expect(await requests()).toHaveLength(0);
+    expect(await editDrafts()).toHaveLength(0);
+  });
+
+  it("fails a turn that names it as an addition, since it was never in the pool", async () => {
+    const exerciseId = await addableTo(SECOND);
+    await seedHistory({ exerciseId, loadKg: 40, daysAgo: 3, pain: true });
+    answerWith(() => ({
+      kind: "edit_days",
+      items: [
+        {
+          mode: "add_exercise",
+          dayOffset: SECOND,
+          exerciseId,
+          sets: 3,
+          repMin: 10,
+          repMax: 12,
+          targetLoad: null,
+        },
+      ],
+    }));
+
+    const { response } = await send(await openThread(), "Add that back");
+
+    expect(response.status).toBe(503);
+    expect(await requests()).toHaveLength(0);
+    expect(await editDrafts()).toHaveLength(0);
+  });
+});
+
 describe("a plan that already has problems", () => {
   const removal = (plannedExerciseId: string): EnvelopeItem => ({
     mode: "remove_exercise",

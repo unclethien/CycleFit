@@ -859,10 +859,11 @@ carry two different weeks; when the previous one does, the next plan is still
 asked of the model, and only a plan the gates refuse is reported as
 `asymmetric_previous`. Validation gate: one day per date of the cycle, with
 unique offsets; the requested sessions in every whole plan week and no more in
-a lead-in week; available days, exercise IDs exist, equipment, restrictions, pain flags,
+a lead-in week; available days, exercise IDs exist, equipment, restrictions,
 modality-appropriate fields, rep/load/duration/RIR/rest bounds (and the legacy RPE), session
 duration, volume limits, progression caps, allowed-action IDs, inspiration
-eligibility, no historical mutation. Invalid plans cannot activate. Plan review
+eligibility, no historical mutation. Pain flags are held upstream of
+validation, not by a gate (see AI_SAFETY.md). Invalid plans cannot activate. Plan review
 UI shows previous vs proposed diff + explanations; actions: approve/edit/reject/
 regenerate/use-deterministic. Approval is transactional. Safety chain: DB →
 deterministic metrics → allowed actions → AiGateway → structured output → Zod →
