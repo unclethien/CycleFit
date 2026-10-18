@@ -267,12 +267,49 @@ describe("GET /api/workouts/snapshot", () => {
     ]);
   });
 
+  it("revalidates: the same snapshot answers 304 with no body, a changed one 200", async () => {
+    const first = await getSnapshot(snapshotRequest());
+    const tag = first.headers.get("etag");
+    expect(tag).toMatch(/^"[A-Za-z0-9_-]+"$/);
+    // Stored by the browser but never reused without asking.
+    expect(first.headers.get("cache-control")).toBe("private, no-cache");
+    expect(first.headers.get("vary")).toContain("Cookie");
+
+    const conditional = (header: string): Request =>
+      new Request("http://localhost/api/workouts/snapshot", {
+        headers: { [QUEUE_OWNER_HEADER]: signedInUser.id, "if-none-match": header },
+      });
+
+    const unchanged = await getSnapshot(conditional(tag ?? ""));
+    expect(unchanged.status).toBe(304);
+    expect(unchanged.headers.get("etag")).toBe(tag);
+    expect(await unchanged.text()).toBe("");
+
+    const stale = await getSnapshot(conditional('"not-the-current-snapshot"'));
+    expect(stale.status).toBe(200);
+    expect(stale.headers.get("etag")).toBe(tag);
+    expect(Object.keys((await stale.json()) as object)).toContain("todayPlan");
+  });
+
   it("answers 401 when the caller is not signed in", async () => {
     authenticated = false;
 
     const response = await getSnapshot(snapshotRequest());
 
     expect(response.status).toBe(401);
+  });
+
+  it("never answers 304 to a cache owner that differs from the authenticated user", async () => {
+    const first = await getSnapshot(snapshotRequest());
+    const tag = first.headers.get("etag") ?? "";
+
+    const response = await getSnapshot(
+      new Request("http://localhost/api/workouts/snapshot", {
+        headers: { [QUEUE_OWNER_HEADER]: otherUserId, "if-none-match": tag },
+      }),
+    );
+
+    expect(response.status).toBe(403);
   });
 
   it("rejects a cache owner that differs from the authenticated user", async () => {

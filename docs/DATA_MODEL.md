@@ -274,8 +274,9 @@ about the rows whose own name is still unknown.
 An imported session is an ordinary `workout_sessions` row — `cycle_id` and
 `workout_day_id` null, `import_run_id` set, `status = 'completed'`, its
 `day_name_snapshot` the file's workout name. Because `workout_day_id` is null,
-the migration-0008 insert trigger nulls that snapshot, so the importer writes it
-with a follow-up UPDATE the way `startRecoveredSession` does. Deleting a run
+the migration-0008 insert trigger would null that snapshot, so migration 0033
+changed `capture_workout_day_name_snapshot()` to keep a name an INSERT supplies
+for a session with no plan day, and the importer writes it in the insert. Deleting a run
 deletes those sessions explicitly: `import_run_id` is `set null`, so dropping
 the run alone would leave unattributed workouts in the history. The personal
 records their sets held cascade away with them and are rebuilt, in the same
@@ -483,8 +484,9 @@ day_name_snapshot text nullable (null for ad-hoc workouts; completed history
 does not follow later plan-label edits), day_name_snapshot_captured bool (so a
 captured null is distinct from a legacy row that needs read fallback),
 import_run_id FK import_runs nullable (set null; the run that read this session
-out of an exported history file). Index (user_id, started_at desc),
-(import_run_id). Partial unique: one `active` session per user.
+out of an exported history file). Index (user_id, started_at desc, id desc), the
+order every history read sorts by and the History pager's keyset step walks,
+and (import_run_id). Partial unique: one `active` session per user.
 
 A workout started by mistake is discarded, not deleted: it is an `abandoned`
 session with no completed `set_logs`, the same row and the same
@@ -643,7 +645,8 @@ refilled from what remains rather than left empty.
 **estimated_1rms** — id, user_id FK, exercise_id FK, set_log_id FK, formula
 enum(`epley`,`brzycki`), value_kg numeric(6,2), calculated_at. Only for
 appropriate modalities (domain-enforced); unique on set_log_id, so a set is
-never estimated twice. Both tables cascade from `set_logs`: deleting a mistyped
+never estimated twice; indexed on (user_id, exercise_id) for the
+best-estimate reads, which ask "this user, this exercise". Both tables cascade from `set_logs`: deleting a mistyped
 set must not leave a record claiming it.
 
 ## Domain: cycle review & allowed actions (M3)

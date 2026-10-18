@@ -1,6 +1,13 @@
 import { HttpError } from "@/lib/query/client";
 import { fetchJson } from "@/lib/query/fetch-json";
+import {
+  BATCH_FILL_BYTES,
+  MAX_BATCH_OPERATIONS,
+  operationBatchResponseSchema,
+  type OperationBatchResponse,
+} from "@/lib/workouts/operation-batch";
 import type { WorkoutOperation } from "@/lib/workouts/operations";
+import { serializedJsonBytes } from "@/lib/workouts/payload-limits";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
 import { type OfflineDb, type PendingOp } from "./db";
@@ -14,7 +21,9 @@ import {
   markFailed,
   markRetryable,
   markSending,
+  markSendingRun,
   reclaimStuckSends,
+  releaseSending,
   removeOp,
   retryFailedOperations,
   toOperation,
@@ -95,6 +104,9 @@ export type SyncEngineState = {
   snapshotStale: boolean;
 };
 
+/** Called after every queue change with the state and the rows it was read from. */
+export type SyncListener = (state: SyncEngineState, ops: PendingOp[]) => void;
+
 export type DrainOutcome = {
   /** Operations the server accepted and that are no longer on the phone. */
   sent: number;
@@ -114,6 +126,14 @@ export type SyncEngineOptions = {
    * resolved value is ignored — see `refreshSnapshot`.
    */
   postOperation?: (operation: WorkoutOperation) => Promise<unknown>;
+  /**
+   * Delivers several operations of one group in one request, and answers how
+   * many were applied and which one stopped it. Left out, every operation goes
+   * through `postOperation` one at a time — which is also what the engine falls
+   * back to when the server turns out to have no batch route. The default, when
+   * the engine delivers over the network itself, is `POST /api/workouts/ops/batch`.
+   */
+  postOperations?: (operations: WorkoutOperation[]) => Promise<OperationBatchResponse>;
   /** Returns the raw snapshot response; validated here, not by the caller. */
   fetchSnapshot?: () => Promise<unknown>;
   isOnline?: () => boolean;
@@ -127,6 +147,20 @@ export type SyncEngineOptions = {
 
 type GroupHalt = "failed" | "retry" | "reauth" | null;
 
+type Ready = { op: PendingOp; operation: WorkoutOperation };
+
+type Sendable =
+  | { state: "gone" }
+  | { state: "halt"; halt: Exclude<GroupHalt, null> }
+  | ({ state: "ready" } & Ready);
+
+type SendResult = {
+  sent: number;
+  halt: GroupHalt;
+  /** The batch route is not there; start this run again, one at a time. */
+  resend: boolean;
+};
+
 const defaultPostOperation =
   (queueOwnerId: string) =>
   (operation: WorkoutOperation): Promise<unknown> =>
@@ -135,6 +169,25 @@ const defaultPostOperation =
       headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
       body: JSON.stringify(operation),
     });
+
+const defaultPostOperations =
+  (queueOwnerId: string) =>
+  async (operations: WorkoutOperation[]): Promise<OperationBatchResponse> => {
+    const body = await fetchJson<unknown>("/api/workouts/ops/batch", {
+      method: "POST",
+      headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
+      body: JSON.stringify({ operations }),
+    });
+
+    const parsed = operationBatchResponseSchema.safeParse(body);
+    if (!parsed.success) {
+      // Something answered 200 that is not this route — a proxy's page, say.
+      // Retryable: nothing says whether any operation was applied, and the
+      // ledger makes sending them again harmless.
+      throw new HttpError(502, "The server's answer to a batch could not be read.");
+    }
+    return parsed.data;
+  };
 
 const defaultFetchSnapshot = (queueOwnerId: string): Promise<unknown> =>
   fetchJson<unknown>("/api/workouts/snapshot", {
@@ -154,6 +207,15 @@ const defaultIsOnline = (): boolean =>
 export class SyncEngine {
   private readonly db: OfflineDb;
   private readonly postOperation: (operation: WorkoutOperation) => Promise<unknown>;
+  /** Null when this engine was given no way to batch; see `SyncEngineOptions`. */
+  private readonly postOperations:
+    ((operations: WorkoutOperation[]) => Promise<OperationBatchResponse>) | null;
+  /**
+   * The server answered the batch route with "no such route" — an older
+   * deployment. Remembered for the life of this engine so each drain does not
+   * spend a request finding that out again; a reload asks afresh.
+   */
+  private batchUnavailable = false;
   private readonly fetchSnapshot: () => Promise<unknown>;
   private readonly isOnline: () => boolean;
   private readonly now: () => number;
@@ -165,7 +227,7 @@ export class SyncEngine {
   private readonly liveness: SenderLiveness;
   private announced: Promise<void> | null = null;
 
-  private readonly listeners = new Set<(state: SyncEngineState) => void>();
+  private readonly listeners = new Set<SyncListener>();
 
   /** Consecutive retryable failures per group. Drives the delay only. */
   private readonly failures = new Map<string, number>();
@@ -201,6 +263,9 @@ export class SyncEngine {
     } else {
       this.postOperation = defaultPostOperation(options.queueOwnerId!);
     }
+    this.postOperations =
+      options.postOperations ??
+      (options.postOperation ? null : defaultPostOperations(options.queueOwnerId!));
     this.fetchSnapshot =
       options.fetchSnapshot ?? (() => defaultFetchSnapshot(options.queueOwnerId!));
     this.isOnline = options.isOnline ?? defaultIsOnline;
@@ -212,7 +277,7 @@ export class SyncEngine {
     return this.state;
   }
 
-  subscribe(listener: (state: SyncEngineState) => void): () => void {
+  subscribe(listener: SyncListener): () => void {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
@@ -562,70 +627,303 @@ export class SyncEngine {
    * can depend on the `complete_set` before it having applied, so sending past a
    * hole would write the session's history out of order. Groups are independent
    * of each other, which is why one parked session does not silence another.
+   *
+   * Operations waiting together are sent together where the server can take
+   * them (`sendBatch`), and one at a time where it cannot or there is only one.
+   * Either way they leave the queue in the same order and for the same reasons.
    */
   private async drainGroup(
     queueGroup: string,
   ): Promise<{ sent: number; halt: GroupHalt }> {
     let sent = 0;
+    const listed = await listGroupOps(this.db, queueGroup);
+    let cursor = 0;
 
-    for (const listed of await listGroupOps(this.db, queueGroup)) {
-      /**
-       * Re-read rather than trust the listing.
-       *
-       * Sending one operation takes as long as a request, and the queue is
-       * writable throughout: the user can discard an entry from the sync sheet,
-       * and a second runtime can claim one. Deciding from the snapshot taken
-       * before the loop began would mean acting on what was true a request ago.
-       */
-      const op = await this.db.pendingOps.get(listed.seq);
+    while (cursor < listed.length) {
+      const at = cursor;
+      cursor += 1;
 
-      // Discarded while this drain was running (§11). Deliberately gone.
-      if (!op) continue;
+      const head = await this.readSendable(listed[at]!.seq);
+      if (head.state === "gone") continue;
+      if (head.state === "halt") return { sent, halt: head.halt };
 
-      // A parked operation blocks everything behind it until a person acts.
-      if (op.status === "failed") return { sent, halt: "failed" };
+      const run: Ready[] = [head];
+      if (this.canBatch(head.operation)) {
+        let bytes = serializedJsonBytes(head.operation);
 
-      /**
-       * §6: never send something already in flight.
-       *
-       * `runOnce` has just reclaimed every `sending` row this runtime stranded,
-       * so reaching one here means another runtime — a second tab beside the
-       * installed app — has a request open for it. Halting rather than skipping
-       * ahead keeps this group in order; the operation is retried on a later
-       * trigger, by whichever runtime gets there first.
-       */
-      if (op.status === "sending") return { sent, halt: "retry" };
+        while (cursor < listed.length && run.length < MAX_BATCH_OPERATIONS) {
+          const next = await this.peekSendable(listed[cursor]!.seq);
+          if (next === null || !this.canBatch(next.operation)) break;
 
-      let operation: WorkoutOperation;
-      try {
-        operation = toOperation(op);
-      } catch {
-        // A stored row this build can no longer validate. Park it rather than
-        // posting something the server will certainly refuse — and rather than
-        // dropping it, because §11 forbids losing work silently.
-        await markFailed(this.db, op.seq, {
-          error: "This change can't be read by this version of the app.",
-          now: this.now(),
-        });
-        return { sent, halt: "failed" };
+          bytes += serializedJsonBytes(next.operation);
+          if (bytes > BATCH_FILL_BYTES) break;
+
+          run.push(next);
+          cursor += 1;
+        }
       }
 
-      await markSending(this.db, op.seq, { owner: this.sendOwner, now: this.now() });
-      await this.notify();
+      const result =
+        run.length > 1
+          ? await this.sendBatch(queueGroup, run)
+          : await this.sendSingle(queueGroup, head);
 
-      try {
-        await this.postOperation(operation);
-      } catch (error) {
-        return { sent, halt: await this.classifyFailure(error, op) };
-      }
-
-      await removeOp(this.db, op.seq);
-      this.failures.delete(queueGroup);
-      this.networkFailed = false;
-      sent += 1;
+      sent += result.sent;
+      if (result.halt !== null) return { sent, halt: result.halt };
+      // The batch route is missing: the same operations again, one by one.
+      if (result.resend) cursor = at;
     }
 
     return { sent, halt: null };
+  }
+
+  /** Whether the server can be asked to take this operation in a batch. */
+  private canBatch(operation: WorkoutOperation): boolean {
+    // A start can be tens of megabytes and has its own allowance on the single
+    // route; the batch route refuses it outright.
+    return (
+      this.postOperations !== null &&
+      !this.batchUnavailable &&
+      operation.kind !== "start_session"
+    );
+  }
+
+  /**
+   * The next row of a group as the drain should treat it, with the side effects
+   * a row that can never be sent has: it is parked, not dropped (§11).
+   *
+   * Re-read rather than trusting the listing. Sending takes as long as a
+   * request, and the queue is writable throughout: the user can discard an entry
+   * from the sync sheet, and a second runtime can claim one. Deciding from the
+   * snapshot taken before the loop began would mean acting on what was true a
+   * request ago.
+   */
+  private async readSendable(seq: number): Promise<Sendable> {
+    const op = await this.db.pendingOps.get(seq);
+
+    // Discarded while this drain was running (§11). Deliberately gone.
+    if (!op) return { state: "gone" };
+
+    // A parked operation blocks everything behind it until a person acts.
+    if (op.status === "failed") return { state: "halt", halt: "failed" };
+
+    /**
+     * §6: never send something already in flight.
+     *
+     * `runOnce` has just reclaimed every `sending` row this runtime stranded,
+     * so reaching one here means another runtime — a second tab beside the
+     * installed app — has a request open for it. Halting rather than skipping
+     * ahead keeps this group in order; the operation is retried on a later
+     * trigger, by whichever runtime gets there first.
+     */
+    if (op.status === "sending") return { state: "halt", halt: "retry" };
+
+    try {
+      return { state: "ready", op, operation: toOperation(op) };
+    } catch {
+      // A stored row this build can no longer validate. Park it rather than
+      // posting something the server will certainly refuse — and rather than
+      // dropping it, because §11 forbids losing work silently.
+      await markFailed(this.db, op.seq, {
+        error: "This change can't be read by this version of the app.",
+        now: this.now(),
+      });
+      return { state: "halt", halt: "failed" };
+    }
+  }
+
+  /**
+   * The same read for a row that may join a batch, with no side effects: one it
+   * would have to park, claim or skip simply ends the batch, and the loop meets
+   * it next with `readSendable`'s full treatment.
+   */
+  private async peekSendable(
+    seq: number,
+  ): Promise<{ op: PendingOp; operation: WorkoutOperation } | null> {
+    const op = await this.db.pendingOps.get(seq);
+    if (!op || op.status !== "pending") return null;
+
+    try {
+      return { op, operation: toOperation(op) };
+    } catch {
+      return null;
+    }
+  }
+
+  /** One operation in one request. `claimed` when its row is already marked as sending. */
+  private async sendSingle(
+    queueGroup: string,
+    ready: Ready,
+    claimed = false,
+  ): Promise<SendResult> {
+    const { op, operation } = ready;
+
+    if (!claimed) {
+      await markSending(this.db, op.seq, { owner: this.sendOwner, now: this.now() });
+    }
+    await this.notify();
+
+    try {
+      await this.postOperation(operation);
+    } catch (error) {
+      return { sent: 0, halt: await this.classifyFailure(error, op), resend: false };
+    }
+
+    await removeOp(this.db, op.seq);
+    this.failures.delete(queueGroup);
+    this.networkFailed = false;
+
+    return { sent: 1, halt: null, resend: false };
+  }
+
+  /**
+   * One request for a run of operations, applied in order and stopped at the
+   * first the server does not apply.
+   *
+   * Every row is claimed before the request and each ends the way a single send
+   * would have ended it: the applied ones are removed, the one the server
+   * stopped at is classified by the status and code it reported (the same
+   * branches as `classifyFailure`), and the ones behind it go back to waiting
+   * untouched — they were never looked at, so they carry no attempt and no error.
+   */
+  private async sendBatch(queueGroup: string, run: Ready[]): Promise<SendResult> {
+    const claimed = await markSendingRun(
+      this.db,
+      run.map((entry) => entry.op.seq),
+      { owner: this.sendOwner, now: this.now() },
+    );
+
+    // Another runtime got to the front of the group first.
+    if (claimed === 0) return { sent: 0, halt: "retry", resend: false };
+
+    const sending = run.slice(0, claimed);
+    const result =
+      sending.length === 1
+        ? await this.sendSingle(queueGroup, sending[0]!, true)
+        : await this.sendClaimed(queueGroup, sending);
+
+    // Only part of the run could be claimed: another runtime holds the row after
+    // it. The group stops there rather than carrying on past a row nobody here
+    // has sent, which would write the session out of order.
+    return claimed < run.length && result.halt === null && !result.resend
+      ? { ...result, halt: "retry" }
+      : result;
+  }
+
+  private async sendClaimed(queueGroup: string, sending: Ready[]): Promise<SendResult> {
+    await this.notify();
+
+    let outcome: OperationBatchResponse;
+    try {
+      outcome = await this.postOperations!(sending.map((entry) => entry.operation));
+    } catch (error) {
+      return this.settleBatchFailure(error, sending);
+    }
+
+    const applied = this.appliedPrefix(outcome, sending);
+    if (applied === null) {
+      return this.settleBatchFailure(
+        new HttpError(502, "The server's answer to a batch did not match it."),
+        sending,
+      );
+    }
+
+    for (const entry of sending.slice(0, applied)) {
+      await removeOp(this.db, entry.op.seq);
+    }
+    if (applied > 0) {
+      this.failures.delete(queueGroup);
+      this.networkFailed = false;
+    }
+
+    if (outcome.stopped === null) return { sent: applied, halt: null, resend: false };
+
+    const stoppedAt = sending[applied]!;
+    await releaseSending(
+      this.db,
+      sending.slice(applied + 1).map((entry) => entry.op.seq),
+    );
+
+    const halt = await this.classifyFailure(
+      new HttpError(
+        outcome.stopped.status,
+        outcome.stopped.message,
+        outcome.stopped.code,
+      ),
+      stoppedAt.op,
+    );
+
+    return { sent: applied, halt, resend: false };
+  }
+
+  /**
+   * How many leading operations the server says it applied, or null when its
+   * answer does not describe this batch (a different order, more than was sent).
+   * Trusting a count that does not line up would delete rows the server never saw.
+   */
+  private appliedPrefix(outcome: OperationBatchResponse, sent: Ready[]): number | null {
+    const { applied, stopped } = outcome;
+
+    // Everything applied means nothing stopped it, and a stop has to name a
+    // place inside the batch.
+    if (
+      stopped === null ? applied.length !== sent.length : applied.length >= sent.length
+    ) {
+      return null;
+    }
+
+    for (const [index, entry] of applied.entries()) {
+      if (entry.operationId !== sent[index]!.op.opId) return null;
+    }
+
+    // An id of "" is the server saying the entry had none it could read.
+    if (
+      stopped !== null &&
+      stopped.operationId !== "" &&
+      stopped.operationId !== sent[applied.length]!.op.opId
+    ) {
+      return null;
+    }
+
+    return outcome.applied.length;
+  }
+
+  /**
+   * The request as a whole failed, so the server decided none of the operations.
+   *
+   * A 404 or 405 is a deployment with no batch route, and any other refusal of
+   * the request itself (a 400 or 413 for its envelope) says the batch, not an
+   * operation in it, was the problem: both send the rows again one at a time,
+   * where each is judged on its own. Authentication, throttling, server errors
+   * and a missing network are about the whole drain and are classified against
+   * the first operation, as they always were; the rest go back to waiting.
+   */
+  private async settleBatchFailure(
+    error: unknown,
+    sending: Ready[],
+  ): Promise<SendResult> {
+    const seqs = sending.map((entry) => entry.op.seq);
+
+    if (
+      error instanceof HttpError &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      error.status !== 401 &&
+      error.status !== 403 &&
+      !RETRYABLE_CLIENT_STATUSES.has(error.status)
+    ) {
+      this.batchUnavailable = true;
+      await releaseSending(this.db, seqs);
+      return { sent: 0, halt: null, resend: true };
+    }
+
+    await releaseSending(
+      this.db,
+      sending.slice(1).map((entry) => entry.op.seq),
+    );
+    const halt = await this.classifyFailure(error, sending[0]!.op);
+
+    return { sent: 0, halt, resend: false };
   }
 
   /** §6's status branches, in the order the doc puts them. */
@@ -739,6 +1037,9 @@ export class SyncEngine {
     const ops = await listAllOps(this.db);
     const reachable = this.isOnline() && !this.networkFailed;
 
+    // A new object every time, even when nothing in it changed: a notification
+    // is itself information, and a reader holding the previous object (the
+    // check-in's "could not re-read" marker) clears on identity.
     this.state = {
       initialized: true,
       status: deriveSyncStatus({ ops, reachable }),
@@ -748,7 +1049,9 @@ export class SyncEngine {
       snapshotStale: this.snapshotStale,
     };
 
-    for (const listener of this.listeners) listener(this.state);
+    // The rows are handed over so a listener that wants them does not read the
+    // same table a second time.
+    for (const listener of this.listeners) listener(this.state, ops);
 
     return this.state;
   }

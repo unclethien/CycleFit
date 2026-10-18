@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { useSyncHandles } from "@/features/offline/sync-engine-provider";
+import { useStructuralSharing } from "@/features/workouts/use-structural-sharing";
 import { useWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
 import { workoutKeys } from "@/lib/query/keys";
 import { listAllOps } from "@/lib/offline/queue";
@@ -53,7 +54,7 @@ export type ActiveSessionResult = {
 export function useActiveSession(
   options: { live?: boolean } = {},
 ): ActiveSessionResult {
-  const { engine, db, queueOwnerId } = useSyncEngine();
+  const { engine, db, queueOwnerId } = useSyncHandles();
   const { snapshot, isPending, isRefreshing } = useWorkoutSnapshot(options);
   const queryClient = useQueryClient();
 
@@ -66,14 +67,26 @@ export function useActiveSession(
    * the count identical, so a count-keyed query serves its cached rows and the
    * failure never reaches the screen — which is the whole of what the
    * failed-operation surface exists to show.
+   *
+   * The engine hands over the rows it has just read, and they are written into
+   * the cache as they are rather than invalidating the query and reading the
+   * same table again. The cache keeps the identity of every row that did not
+   * change, so the screen below re-renders only what the operation touched.
+   * A read already in flight would land after this write with older rows, so
+   * that case falls back to invalidating, which supersedes it.
    */
   useEffect(() => {
     if (engine === null || queueOwnerId === null) return;
 
-    return engine.subscribe(() => {
-      void queryClient.invalidateQueries({
-        queryKey: workoutKeys.pendingOps(queueOwnerId),
-      });
+    const queryKey = workoutKeys.pendingOps(queueOwnerId);
+
+    return engine.subscribe((_state, rows) => {
+      if (queryClient.isFetching({ queryKey }) > 0) {
+        void queryClient.invalidateQueries({ queryKey });
+        return;
+      }
+
+      queryClient.setQueryData(queryKey, rows);
     });
   }, [engine, queryClient, queueOwnerId]);
 
@@ -96,9 +109,19 @@ export function useActiveSession(
     networkMode: "always",
   });
 
-  const pendingOps = ops.data ?? [];
+  const pendingOps = ops.data ?? NO_OPS;
 
-  const resolved = resolveActiveSession(snapshot, pendingOps);
+  /**
+   * Projected once per change of its inputs, then folded onto the previous
+   * projection so an unchanged exercise or set keeps the object it had. The
+   * projection builds a new tree every time it runs; without the fold every row
+   * on screen would see new props after any single tap.
+   */
+  const projected = useMemo(
+    () => resolveActiveSession(snapshot, pendingOps),
+    [snapshot, pendingOps],
+  );
+  const resolved = useStructuralSharing(projected);
 
   /**
    * The last session that resolved, kept so the drain-to-refresh gap does not
@@ -140,7 +163,10 @@ export function useActiveSession(
     });
   }
 
-  const completion = resolveCompletionToday(snapshot, pendingOps);
+  const completion = useMemo(
+    () => resolveCompletionToday(snapshot, pendingOps),
+    [snapshot, pendingOps],
+  );
   const planDayId = snapshot?.todayPlan?.workoutDayId ?? null;
 
   /**
@@ -181,6 +207,8 @@ export function useActiveSession(
     isPending: isPending || ops.isPending,
   };
 }
+
+const NO_OPS: PendingOp[] = [];
 
 /** The remembered completion, beside the inputs that produced it. */
 type HeldCompletion = {

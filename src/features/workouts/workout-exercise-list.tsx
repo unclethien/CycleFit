@@ -1,8 +1,11 @@
 "use client";
 
+import { useCallback } from "react";
+
 import { Icon } from "@/components/icon";
 import { ExerciseCard } from "@/features/workouts/exercise-card";
 import type { StoppedWork } from "@/features/workouts/set-row-fields";
+import type { DemoVideo } from "@/lib/exercises/youtube-links";
 import type { WorkoutBlock, WorkoutEntry } from "@/lib/workouts/exercise-groups";
 import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
 import type {
@@ -19,6 +22,8 @@ import { blockSetProgress } from "@/lib/workouts/workout-focus";
  * reps the user has typed but not yet completed in local state, and unmounting
  * a unit to hide it would discard exactly that.
  */
+const NO_VIDEOS: readonly DemoVideo[] = [];
+
 export function WorkoutExerciseList({
   blocks,
   walk,
@@ -65,6 +70,12 @@ export function WorkoutExerciseList({
   onStopWork: (complete?: boolean) => void;
   nameFor: (exerciseId: string) => string;
 }) {
+  /** One function for every card, so a card that is not advancing keeps its props. */
+  const advanceUnit = useCallback(
+    () => onFocusUnit(focusIndex + 1),
+    [onFocusUnit, focusIndex],
+  );
+
   function card(
     entry: WorkoutEntry,
     next: WorkoutEntry | null,
@@ -105,7 +116,7 @@ export function WorkoutExerciseList({
         name={exercise?.name ?? "Unnamed exercise"}
         mediaGifPath={exercise?.mediaGifPath ?? null}
         mediaImagePath={exercise?.mediaImagePath ?? null}
-        demoVideos={exercise?.demoVideos ?? []}
+        demoVideos={exercise?.demoVideos ?? NO_VIDEOS}
         modality={exercise?.modality ?? "strength"}
         laterality={exercise?.laterality ?? null}
         partnerLabel={entry.partnerLabel}
@@ -121,7 +132,7 @@ export function WorkoutExerciseList({
         timingSetId={timingSetId}
         stoppedWork={stoppedWork}
         onStartWork={onStartWork}
-        onStopWork={() => onStopWork()}
+        onStopWork={onStopWork}
         onNext={unitOptions.advance ?? null}
       />
     );
@@ -142,7 +153,7 @@ export function WorkoutExerciseList({
           focusIndex < walk.length - 1 &&
           blockProgress.total > 0 &&
           blockProgress.done === blockProgress.total
-            ? () => onFocusUnit(focusIndex + 1)
+            ? advanceUnit
             : null;
 
         return block.group === null ? (

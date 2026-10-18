@@ -381,7 +381,7 @@ describe("durable coach turns", () => {
     ).toEqual(["completed", "timeout", "completed", "pending"]);
   });
 
-  it("expires an abandoned turn when conversation history is read", async () => {
+  it("shows an abandoned turn as timed out without writing when history is read", async () => {
     const { threadId, turn } = await pendingTurn();
     await db
       .update(coachMessages)
@@ -392,6 +392,7 @@ describe("durable coach turns", () => {
       text: "",
       completedAt: expect.any(Date),
     });
+    // A read changes nothing: the stored row waits for the next write.
     expect(
       (
         await db
@@ -399,7 +400,43 @@ describe("durable coach turns", () => {
           .from(coachMessages)
           .where(eq(coachMessages.id, turn.message!.id))
       )[0]!.status,
-    ).toBe("timeout");
+    ).toBe("pending");
+  });
+
+  it("reads history while another transaction holds the thread's write lock", async () => {
+    const { threadId } = await pendingTurn();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let locked: () => void = () => undefined;
+    const lockTaken = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+
+    const holder = db.transaction(async (tx) => {
+      await tx
+        .select()
+        .from(coachThreads)
+        .where(eq(coachThreads.id, threadId))
+        .for("update");
+      locked();
+      await held;
+    });
+    await lockTaken;
+
+    try {
+      // Would wait forever behind the held row lock if the read took it.
+      const read = await Promise.race([
+        readCoachMessages(ownerId, threadId),
+        new Promise<"blocked">((resolve) => setTimeout(() => resolve("blocked"), 3000)),
+      ]);
+      expect(read).not.toBe("blocked");
+      expect(read).toHaveLength(2);
+    } finally {
+      release();
+      await holder;
+    }
   });
 
   it("returns only the latest hundred messages in chronological order", async () => {

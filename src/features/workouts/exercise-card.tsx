@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 
 import type { ItemMenuAction } from "@/components/ui/item-menu";
-import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { useSyncHandles } from "@/features/offline/sync-engine-provider";
 import type {
   ExerciseLog,
   PlannedExercise,
@@ -75,7 +75,13 @@ function sharedTempo(planned: PlannedExercise | null): string | null {
   return tempos.size === 1 && only ? only : null;
 }
 
-export function ExerciseCard({
+/**
+ * Memoized: a tap on one set re-renders the card that holds it and no other.
+ * The props are all identity-stable between renders (the session projection is
+ * structurally shared, and the callbacks the screen hands down are stable), so a
+ * card whose own log did not change is skipped.
+ */
+export const ExerciseCard = memo(function ExerciseCard({
   log,
   planned,
   name,
@@ -161,7 +167,7 @@ export function ExerciseCard({
    */
   onNext?: (() => void) | null;
 }) {
-  const { engine, db } = useSyncEngine();
+  const { engine, db } = useSyncHandles();
   /**
    * What the lifter chose for a finished exercise with the fold button: true to
    * hide its sets, false to show them, null to let the card decide.
@@ -177,7 +183,12 @@ export function ExerciseCard({
     over: string | null;
   } | null>(null);
 
-  const sets = [...log.setLogs].sort((a, b) => a.setNumber - b.setNumber);
+  // Keeps its identity until the log's own sets change, because every row below
+  // takes it as a prop.
+  const sets = useMemo(
+    () => [...log.setLogs].sort((a, b) => a.setNumber - b.setNumber),
+    [log.setLogs],
+  );
   const doneSets = sets.filter((set) => set.completed).length;
   const finished = sets.length > 0 && doneSets === sets.length;
   const nextSet = sets.find((set) => !set.completed) ?? null;
@@ -188,14 +199,15 @@ export function ExerciseCard({
    * recorded would be a fault.
    */
   const workingTarget = log.targetSnapshot?.sets.find((set) => !set.isWarmup) ?? null;
-  const variant = setVariantFor({
-    modality,
-    targetAssistedLoadKg: log.targetSnapshot
-      ? workingTarget?.values.assistedLoadKg == null
-        ? null
-        : String(workingTarget.values.assistedLoadKg)
-      : planned?.targetAssistedLoadKg,
-  });
+  const targetAssistedLoadKg = log.targetSnapshot
+    ? workingTarget?.values.assistedLoadKg == null
+      ? null
+      : String(workingTarget.values.assistedLoadKg)
+    : planned?.targetAssistedLoadKg;
+  const variant = useMemo(
+    () => setVariantFor({ modality, targetAssistedLoadKg }),
+    [modality, targetAssistedLoadKg],
+  );
   /*
    * Warm-ups are skipped: the engine ignores them, so they ask nothing and a
    * warm-up tick must not take the line from the working set above it.
@@ -210,6 +222,10 @@ export function ExerciseCard({
       null,
     )?.set;
   const newestTickId = newestTick?.id ?? null;
+  const openFeel = useCallback(
+    (setId: string) => setFeelReopened({ setId, over: newestTickId }),
+    [newestTickId],
+  );
   const asksFeel = variantHasField(variant, "effort");
   /*
    * A row has its taps open when it is the newest tick of the workout, or the
@@ -435,14 +451,12 @@ export function ExerciseCard({
                 timing={timingSetId === set.id}
                 // Only to the set it names, so a line cannot take a sibling's duration.
                 stoppedWork={stoppedWork?.setId === set.id ? stoppedWork : null}
-                onStartWork={() => onStartWork(set.id)}
+                onStartWork={onStartWork}
                 onStopWork={onStopWork}
                 open={openSetId === set.id}
                 feelOpen={autoFeelId === set.id || reopenedFeelId === set.id}
                 feelFocus={reopenedFeelId === set.id && autoFeelId !== set.id}
-                onFeelOpen={() =>
-                  setFeelReopened({ setId: set.id, over: newestTickId })
-                }
+                onFeelOpen={openFeel}
               />
             ))}
           </ol>
@@ -464,4 +478,4 @@ export function ExerciseCard({
       ) : null}
     </li>
   );
-}
+});

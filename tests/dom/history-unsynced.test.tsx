@@ -105,7 +105,7 @@ function renderHistory(sessions: SessionSummary[] = [], client = queryClient()):
       {/* The `(app)` layout owns this provider in the app; the segment reads
           the queue through it. */}
       <SyncEngineProvider userId={userId}>
-        <HistorySegment sessions={sessions} />
+        <HistorySegment sessions={sessions} nextCursor={null} />
       </SyncEngineProvider>
     </QueryClientProvider>,
   );

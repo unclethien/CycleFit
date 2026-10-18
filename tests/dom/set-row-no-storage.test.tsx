@@ -13,7 +13,7 @@ import type { SnapshotActiveSessionPayload } from "@/lib/workouts/snapshot";
  */
 
 vi.mock("@/features/offline/sync-engine-provider", () => ({
-  useSyncEngine: () => ({ engine: null, db: null, state: {}, queueOwnerId: null }),
+  useSyncHandles: () => ({ engine: null, db: null, queueOwnerId: null }),
 }));
 
 type SetLog = SnapshotActiveSessionPayload["exerciseLogs"][number]["setLogs"][number];

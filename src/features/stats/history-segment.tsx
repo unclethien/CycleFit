@@ -1,26 +1,50 @@
 "use client";
 
 import Link from "next/link";
+import { useMemo } from "react";
 
 import { Icon } from "@/components/icon";
+import { Button } from "@/components/nx";
 import { HistoryImportLink } from "@/features/history/import-link";
 import { ImportedChip } from "@/features/history/imported-chip";
 import { UnsyncedSessions } from "@/features/history/unsynced-sessions";
+import { useMoreHistory } from "@/features/stats/use-more-history";
 import { formatSessionDate, statusLabel } from "@/lib/workouts/session-display";
 import type { SessionSummary } from "@/server/repositories/session-history";
 
 /**
  * Every workout, newest first, as a ruled table: date, workout, sets done.
  *
- * Rendered on the server with the page. History is outside the offline scope;
- * what offline costs is the one line `UnsyncedSessions` puts above the table
- * while this device holds a workout the server has not seen.
+ * The first page is rendered on the server with the page; "Load more" reads the
+ * pages after it, so the list reaches back as far as the user has trained.
+ * History is outside the offline scope; what offline costs is the one line
+ * `UnsyncedSessions` puts above the table while this device holds a workout the
+ * server has not seen.
  *
  * Each row counts what was done, not what was planned: a session holds a row
  * for every set the plan asked for, and nine sets on a workout that ended
  * after one would answer the only question the list is asked wrongly.
  */
-export function HistorySegment({ sessions }: { sessions: readonly SessionSummary[] }) {
+export function HistorySegment({
+  sessions: firstPage,
+  nextCursor,
+}: {
+  sessions: readonly SessionSummary[];
+  /** The cursor of the page after `sessions`, or null when it is all of them. */
+  nextCursor: string | null;
+}) {
+  // The pair is one value so the hook can tell a fresh server page from a
+  // re-render of the same one.
+  const first = useMemo(
+    () => ({ sessions: firstPage, nextCursor }),
+    [firstPage, nextCursor],
+  );
+  const more = useMoreHistory(first);
+  const sessions = useMemo(
+    () => [...firstPage, ...more.loaded],
+    [firstPage, more.loaded],
+  );
+
   return (
     <>
       {/* Reads this device's queue through the `(app)` layout's provider. */}
@@ -101,6 +125,30 @@ export function HistorySegment({ sessions }: { sessions: readonly SessionSummary
               </Link>
             ))}
           </div>
+          {more.nextCursor === null ? null : (
+            <div className="nx-box-acts">
+              <Button
+                variant="tinted"
+                size="sm"
+                className="w-full"
+                disabled={more.loading}
+                data-testid="history-more"
+                onClick={more.loadMore}
+              >
+                {more.loading ? "Loading…" : "Load more"}
+              </Button>
+            </div>
+          )}
+          {more.error === null ? null : (
+            <p
+              className="nx-box-text"
+              data-tone="error"
+              role="alert"
+              data-testid="history-more-error"
+            >
+              {more.error}
+            </p>
+          )}
         </section>
       )}
     </>

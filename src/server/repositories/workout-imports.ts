@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, lt, ne, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { bindBatches, insertBatches } from "@/server/db/bind-batches";
@@ -99,6 +99,10 @@ export async function findRunByHash(
         eq(importRuns.sourceName, sourceName),
         eq(importRuns.fileHash, fileHash),
         eq(importRuns.kind, "workout_history"),
+        // A run that died part way is not an earlier upload of this file: it
+        // carries whatever it managed to write, and sending the file again is
+        // how the rest arrives (the sessions it did write are skipped as repeats).
+        ne(importRuns.status, "failed"),
       ),
     )
     .limit(1);
@@ -327,6 +331,84 @@ export async function createWorkoutImportRun(
   });
 
   return id;
+}
+
+/**
+ * How long a run may stay `running` before it is taken to have died.
+ *
+ * An upload writes its batches one transaction at a time, so a process that is
+ * killed between two of them leaves a run that will never finish. Nothing
+ * heartbeats the row, so this is a bound on the whole import: far above what the
+ * largest accepted file takes, and short enough that a person is not left
+ * waiting on a run nobody is writing.
+ */
+export const IMPORT_RUN_STALE_MS = 30 * 60_000;
+
+/** Whether a run is still being written by an upload that has not returned. */
+export function isImportRunInProgress(
+  run: { status: ImportRunRow["status"]; startedAt: Date },
+  now: Date,
+): boolean {
+  return (
+    run.status === "running" &&
+    now.getTime() - run.startedAt.getTime() < IMPORT_RUN_STALE_MS
+  );
+}
+
+/**
+ * Marks the owner's runs that stopped writing as failed, so their file can be
+ * sent again and they can be discarded like any other run.
+ *
+ * What such a run did write stays, as the sessions it belongs to; a second upload
+ * of the file skips those as repeats and writes the rest.
+ */
+export async function failStaleImportRuns(
+  userId: string,
+  now: Date,
+  tx: TransactionRunner = db,
+): Promise<void> {
+  await tx
+    .update(importRuns)
+    .set({ status: "failed", completedAt: now })
+    .where(
+      and(
+        eq(importRuns.userId, userId),
+        eq(importRuns.kind, "workout_history"),
+        eq(importRuns.status, "running"),
+        lt(importRuns.startedAt, new Date(now.getTime() - IMPORT_RUN_STALE_MS)),
+      ),
+    );
+}
+
+/** Marks one run failed, for an upload that could neither finish nor be rolled back. */
+export async function markImportRunFailed(
+  userId: string,
+  runId: string,
+  now: Date,
+): Promise<void> {
+  await db
+    .update(importRuns)
+    .set({ status: "failed", completedAt: now })
+    .where(and(eq(importRuns.id, runId), eq(importRuns.userId, userId)));
+}
+
+/**
+ * Adds one committed batch to the run's own counters, so a run that is still
+ * being written says how far it has got. The final counts are read back from the
+ * records when the run closes, which is what the identity is checked against.
+ */
+export async function addWorkoutImportProgress(
+  tx: TransactionRunner,
+  runId: string,
+  delta: { created: number; skipped: number },
+): Promise<void> {
+  await tx
+    .update(importRuns)
+    .set({
+      rowsCreated: sql`${importRuns.rowsCreated} + ${delta.created}`,
+      rowsSkipped: sql`${importRuns.rowsSkipped} + ${delta.skipped}`,
+    })
+    .where(eq(importRuns.id, runId));
 }
 
 /** Closes a run, with the counts read back from its own records. */
@@ -575,7 +657,15 @@ export async function findImportedSessionKeys(
   tx: TransactionRunner,
   userId: string,
   exceptRunId: string,
+  /**
+   * Only the sessions that start at one of these instants. A batch asks about
+   * its own workouts, so the read follows the batch and not the person's whole
+   * imported history.
+   */
+  startedAts?: readonly Date[],
 ): Promise<Set<string>> {
+  if (startedAts?.length === 0) return new Set();
+
   const rows = await tx
     .select({
       startedAt: workoutSessions.startedAt,
@@ -587,6 +677,9 @@ export async function findImportedSessionKeys(
         eq(workoutSessions.userId, userId),
         isNotNull(workoutSessions.importRunId),
         ne(workoutSessions.importRunId, exceptRunId),
+        startedAts === undefined
+          ? undefined
+          : inArray(workoutSessions.startedAt, [...startedAts]),
       ),
     );
 
@@ -638,12 +731,11 @@ export type WrittenSession = {
 /**
  * One imported workout: the session, its exercise logs and its sets.
  *
- * `day_name_snapshot` is written by a follow-up UPDATE rather than by the
- * INSERT because the insert trigger forces it to null for a session with no
- * planned day (migration 0008). The label the history list shows for an
- * imported workout is the file's workout name, which is exactly the
- * performed-history label that column holds — `startRecoveredSession` corrects
- * the same column the same way, for the same reason.
+ * `day_name_snapshot` is the file's workout name, set in the insert itself.
+ * The label the history list shows for an imported workout is exactly the
+ * performed-history label that column holds, and the insert trigger keeps a name
+ * given for a session with no planned day (migration 0033; before it, the
+ * trigger forced the column to null and the name needed a follow-up UPDATE).
  *
  * Every set is `completed`: the file records what was done, and a set that was
  * not done is not in it. That is also what makes the sets visible to
@@ -694,12 +786,11 @@ export async function writeImportedSession(
     completedAt: input.completedAt,
     timezone: input.timezone,
     notes: input.notes,
+    // The file's workout name is the performed-history label this column holds.
+    // The insert trigger keeps a name given for a session with no plan day.
+    dayNameSnapshot: input.title,
+    dayNameSnapshotCaptured: true,
   });
-
-  await tx
-    .update(workoutSessions)
-    .set({ dayNameSnapshot: input.title, dayNameSnapshotCaptured: true })
-    .where(eq(workoutSessions.id, sessionId));
 
   const setLogByRecord = new Map<string, string>();
 

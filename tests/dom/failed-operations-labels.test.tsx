@@ -39,6 +39,7 @@ const sync = vi.hoisted(() => ({
 
 vi.mock("@/features/offline/sync-engine-provider", () => ({
   useSyncEngine: () => sync,
+  useSyncHandles: () => sync,
 }));
 
 let db: OfflineDb;

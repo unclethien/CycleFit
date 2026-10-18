@@ -232,6 +232,13 @@
       "when": 1792302960372,
       "tag": "0032_unique-set-number",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1792336411704,
+      "tag": "0033_history-read-indexes",
+      "breakpoints": true
     }
   ]
 }

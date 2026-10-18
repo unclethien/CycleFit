@@ -86,6 +86,11 @@ const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
   unavailable: 503,
 };
 
+/** The HTTP status `apiError` answers a code with, for a body that reports one. */
+export function apiErrorStatus(code: ApiErrorCode): number {
+  return STATUS_BY_CODE[code];
+}
+
 export function apiError(
   code: ApiErrorCode,
   message: string,

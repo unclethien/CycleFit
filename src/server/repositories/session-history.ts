@@ -7,7 +7,8 @@ import {
   type SessionStartContext,
 } from "@/domain/workouts/session-start-context";
 import "server-only";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
+import { z } from "zod";
 
 import { db } from "@/server/db/client";
 import {
@@ -39,7 +40,7 @@ import { completedSetCount } from "@/server/repositories/trained-sessions";
  * `exercise_logs` carries no `user_id` of its own.
  */
 
-/** Bounded rather than paginated: fourteen-day cycles, and MVP has no filters. */
+/** How many workouts one page of the history list holds. */
 export const HISTORY_PAGE_SIZE = 50;
 
 export type SessionSummary = {
@@ -130,13 +131,141 @@ export type SessionDetail = {
 };
 
 /**
- * The user's workouts, newest first.
+ * One page of the history list: workouts newest first, and the cursor of the
+ * page after it, or null when this was the last.
+ */
+export type SessionPage = {
+  sessions: SessionSummary[];
+  nextCursor: string | null;
+};
+
+/**
+ * The history cursor: `base64url(JSON { t, i })`, the last row's `started_at` as
+ * Postgres' microsecond UTC text and its id.
  *
- * Served by `workout_sessions_user_started_at_idx`, which exists for this query.
- * Ordered by `started_at` rather than `completed_at` because an abandoned
- * workout may carry either and a workout still under way carries no completion
- * at all — and the question the screen asks is "when did I train", which is when
- * it began.
+ * The instant is text out of SQL rather than a `Date` because a JavaScript date
+ * stops at the millisecond and `started_at` does not: rounding it would make the
+ * next page's `<` comparison skip or repeat the rows that share that
+ * millisecond. It is opaque to the client and unsigned on purpose. It names a
+ * position in the caller's own list, the query is filtered by owner regardless,
+ * and the worst a forged one can do is start the caller's own list somewhere
+ * else.
+ */
+const MAX_CURSOR_LENGTH = 256;
+const CURSOR_SHAPE = /^[A-Za-z0-9_-]+$/;
+const CURSOR_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.\d{6}Z$/;
+
+const cursorSchema = z.strictObject({
+  t: z.string().regex(CURSOR_INSTANT),
+  i: z.uuid(),
+});
+
+type SessionPosition = z.infer<typeof cursorSchema>;
+
+/**
+ * Whether the instant names a real calendar moment. The shape alone admits the
+ * 30th of February and hour 24, which `timestamptz` refuses with a driver error
+ * or rolls into the next day; rebuilding the date and reading it back unchanged
+ * refuses both before anything reaches SQL.
+ */
+function isCalendarInstant(value: string): boolean {
+  if (!CURSOR_INSTANT.test(value)) return false;
+
+  const rebuilt = new Date(`${value.slice(0, 19)}Z`);
+  return (
+    !Number.isNaN(rebuilt.getTime()) &&
+    rebuilt.toISOString().slice(0, 19) === value.slice(0, 19)
+  );
+}
+
+function writeCursor(position: SessionPosition): string {
+  return Buffer.from(JSON.stringify(position)).toString("base64url");
+}
+
+/** The position a cursor names, or null for one the server could not have issued. */
+function readCursor(cursor: string): SessionPosition | null {
+  if (cursor.length > MAX_CURSOR_LENGTH || !CURSOR_SHAPE.test(cursor)) return null;
+
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+
+  const parsed = cursorSchema.safeParse(decoded);
+  if (!parsed.success || !isCalendarInstant(parsed.data.t)) return null;
+
+  // Re-encoded and compared, so a cursor that decodes to something valid by way
+  // of padding or alternate spellings is still one the server did not write.
+  return writeCursor(parsed.data) === cursor ? parsed.data : null;
+}
+
+/**
+ * The newest workouts, up to `limit`.
+ *
+ * The first page of the list and nothing more: the stats page uses `listSessionPage`
+ * so every workout is reachable, and this is the plain "latest N" read.
+ */
+export async function listRecentSessions(
+  userId: string,
+  limit: number = HISTORY_PAGE_SIZE,
+): Promise<SessionSummary[]> {
+  const rows = await readSessionRows(userId, null, limit);
+  return rows.map(({ cursorInstant: _cursorInstant, ...summary }) => summary);
+}
+
+/**
+ * One page of the user's workouts, newest first, from `cursor` on.
+ *
+ * Keyset paging on `(started_at, id)`, the order the list is shown in and the
+ * order `workout_sessions_user_started_at_idx` is built in, so each page costs
+ * the page and not the history before it. An offset would also shift under the
+ * reader as a workout finishes between two taps of "Load more".
+ *
+ * One row past the page is read to learn whether another page exists, and
+ * dropped. `invalid_cursor` is a cursor the server could not have issued; it is
+ * a refusal rather than a thrown driver error because the client holds one for
+ * as long as the screen is open.
+ */
+export async function listSessionPage(
+  userId: string,
+  input: { cursor?: string | undefined; limit?: number } = {},
+): Promise<{ ok: true; page: SessionPage } | { ok: false; reason: "invalid_cursor" }> {
+  const limit = input.limit ?? HISTORY_PAGE_SIZE;
+
+  let after: SessionPosition | null = null;
+  if (input.cursor !== undefined) {
+    after = readCursor(input.cursor);
+    if (after === null) return { ok: false, reason: "invalid_cursor" };
+  }
+
+  const rows = await readSessionRows(userId, after, limit + 1);
+  const kept = rows.slice(0, limit);
+  const last = kept.at(-1);
+
+  return {
+    ok: true,
+    page: {
+      sessions: kept.map(({ cursorInstant: _cursorInstant, ...summary }) => summary),
+      nextCursor:
+        rows.length > limit && last !== undefined
+          ? writeCursor({ t: last.cursorInstant, i: last.id })
+          : null,
+    },
+  };
+}
+
+/**
+ * The shared read behind both: workouts newest first, strictly after `after`
+ * when given, each carrying its position as `cursorInstant`.
+ *
+ * Served by `workout_sessions_user_started_at_idx`. Ordered by `started_at`
+ * rather than `completed_at` because an abandoned workout may carry either and
+ * a workout still under way carries no completion at all — and the question the
+ * screen asks is "when did I train", which is when it began. The order and the
+ * keyset comparison are written in the index's own terms (descending, nulls
+ * last, the id as the final column) so the planner can walk the index and stop.
  *
  * An ACTIVE session is included rather than filtered out. It is a workout that
  * happened; hiding it would mean a user who force-quit mid-session and never
@@ -150,15 +279,25 @@ export type SessionDetail = {
  * renders a schema column reference bare inside raw SQL, which Postgres then
  * calls ambiguous; `listCycles` documents the same trap.
  */
-export async function listRecentSessions(
+async function readSessionRows(
   userId: string,
-  limit: number = HISTORY_PAGE_SIZE,
-): Promise<SessionSummary[]> {
+  after: SessionPosition | null,
+  limit: number,
+): Promise<Array<SessionSummary & { cursorInstant: string }>> {
+  const beforeCursor: SQL | undefined =
+    after === null
+      ? undefined
+      : sql`(${workoutSessions.startedAt}, ${workoutSessions.id}) < (${after.t}::timestamptz, ${after.i}::uuid)`;
+
   return db
     .select({
       id: workoutSessions.id,
       status: workoutSessions.status,
       startedAt: workoutSessions.startedAt,
+      cursorInstant: sql<string>`to_char(
+        ${workoutSessions.startedAt} at time zone 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+      )`,
       completedAt: workoutSessions.completedAt,
       timezone: workoutSessions.timezone,
       energy: workoutSessions.energy,
@@ -190,8 +329,11 @@ export async function listRecentSessions(
     })
     .from(workoutSessions)
     .leftJoin(workoutDays, eq(workoutDays.id, workoutSessions.workoutDayId))
-    .where(eq(workoutSessions.userId, userId))
-    .orderBy(desc(workoutSessions.startedAt), desc(workoutSessions.id))
+    .where(and(eq(workoutSessions.userId, userId), beforeCursor))
+    .orderBy(
+      sql`${workoutSessions.startedAt} desc nulls last`,
+      sql`${workoutSessions.id} desc nulls last`,
+    )
     .limit(limit);
 }
 

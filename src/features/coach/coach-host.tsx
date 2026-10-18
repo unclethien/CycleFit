@@ -1,11 +1,11 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { useAccount } from "@/features/auth/account-provider";
-import { CoachConversation } from "@/features/coach/coach-conversation";
 import { CoachDock, type CoachView } from "@/features/coach/coach-dock";
 import { resetCoachContext, useCoachPanel } from "@/features/coach/coach-panel-store";
 import { DEFAULT_COACH_PREFERENCES } from "@/lib/coach/preferences";
@@ -39,6 +39,30 @@ import { coachKeys, onboardingKeys } from "@/lib/query/keys";
  * through the panel store, and everything else is the same client status query
  * `/today` makes.
  */
+
+/**
+ * The conversation is its own chunk, fetched when it is first mounted rather
+ * than shipped in the bundle of every `(app)` screen. This host is in the
+ * layout, so a static import put the whole coach (the thread list, the
+ * composer, the proposal cards) on the cold start of `/today` and `/workout` for
+ * a feature most visits never open. `mounted` below is already the first-open
+ * gate, so loading on mount of the element is loading on first open.
+ *
+ * Client-only: the element is only ever rendered after the first tap or after
+ * arriving on `/coach`, never in the prerendered shell.
+ */
+const CoachConversation = dynamic(
+  () =>
+    import("@/features/coach/coach-conversation").then((mod) => mod.CoachConversation),
+  {
+    ssr: false,
+    loading: () => (
+      <p className="nx-box-text" role="status" data-testid="coach-loading">
+        Loading…
+      </p>
+    ),
+  },
+);
 
 /** Routes that own their own coach surface, or their own bottom corner. */
 const EXCLUDED = ["/coach", "/workout"] as const;

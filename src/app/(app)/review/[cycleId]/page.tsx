@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { ReviewScreen } from "@/features/reviews/review-screen";
 import { requirePageUser } from "@/server/auth/middleware";
 import { env } from "@/server/env";
-import { listCycles } from "@/server/repositories/cycle-editor";
+import { cycleBelongsTo } from "@/server/repositories/cycle-editor";
 import { findOnboardingStatus } from "@/server/repositories/profile";
 
 export const metadata: Metadata = { title: "Cycle review" };
@@ -35,12 +35,12 @@ export default async function CycleReviewPage({
   const user = await requirePageUser();
   const { cycleId } = await params;
 
-  const [cycles, status] = await Promise.all([
-    listCycles(user.id),
+  const [owned, status] = await Promise.all([
+    cycleBelongsTo(user.id, cycleId),
     findOnboardingStatus(user.id),
   ]);
 
-  if (!cycles.some((cycle) => cycle.id === cycleId)) notFound();
+  if (!owned) notFound();
 
   return (
     <ReviewScreen
