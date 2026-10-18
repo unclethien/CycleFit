@@ -217,34 +217,33 @@ export type LoggedExercise = {
 };
 
 /**
- * How far back the progress picker looks, in days, and how many lifts it lists.
+ * How many lifts the progress picker lists.
  *
- * The picker answers "what am I training", and it used to answer by aggregating
- * every set the user had ever logged, so its cost grew with the whole history
- * for a list that is read at the top. A lift not trained for two years is not
- * one to chart from a picker, and the window keeps the read the size of recent
- * training. A lift outside it is still charted by anything that already knows
- * its id: the series route is not windowed. The row cap is a second guard for a
- * user who has trained an unusual number of distinct lifts inside the window.
+ * The picker answers "what am I training" and is read at the top of the screen,
+ * so it stops at the most recently trained lifts rather than listing every lift
+ * a long history has ever touched. No lift is hidden by its age: only the ones
+ * past this many, and the response says so (`truncated`) so the screen can. A
+ * lift outside the list is still charted by anything that already knows its id:
+ * the series route is not capped this way.
  */
-export const LOGGED_EXERCISE_WINDOW_DAYS = 730;
 export const MAX_LOGGED_EXERCISES = 300;
 
+export type LoggedExercises = {
+  exercises: LoggedExercise[];
+  /** More lifts were trained than the list holds; the oldest are left out. */
+  truncated: boolean;
+};
+
 /**
- * The exercises this user has trained within `LOGGED_EXERCISE_WINDOW_DAYS`, most
- * recently first, capped at `MAX_LOGGED_EXERCISES`.
+ * The exercises this user has trained, most recently first, capped at
+ * `MAX_LOGGED_EXERCISES`.
  *
  * The progress chart's picker reads from here rather than from the catalog: a
  * curve of an exercise that was never performed is an empty chart, and offering
  * three thousand of them to find the four that have a line is not a picker.
- * `sessions` counts the sessions inside the window.
+ * `sessions` counts every session of the lift's history.
  */
-export async function readLoggedExercises(
-  userId: string,
-  now: Date = new Date(),
-): Promise<LoggedExercise[]> {
-  const since = new Date(now.getTime() - LOGGED_EXERCISE_WINDOW_DAYS * 86_400_000);
-
+export async function readLoggedExercises(userId: string): Promise<LoggedExercises> {
   const rows = await db
     .select({
       id: exercises.id,
@@ -258,25 +257,23 @@ export async function readLoggedExercises(
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
     .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
     .innerJoin(exercises, eq(exercises.id, exerciseLogs.exerciseId))
-    .where(
-      and(
-        workingSetOf(userId),
-        visibleExercisesFor(userId),
-        gte(workoutSessions.startedAt, since),
-      ),
-    )
+    .where(and(workingSetOf(userId), visibleExercisesFor(userId)))
     .groupBy(exercises.id, exercises.name, exercises.slug, exercises.modality)
     .orderBy(sql`max(${workoutSessions.startedAt}) desc`, asc(exercises.id))
-    .limit(MAX_LOGGED_EXERCISES);
+    // One past the cap says whether the list was cut, without a second count.
+    .limit(MAX_LOGGED_EXERCISES + 1);
 
-  return rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    slug: row.slug,
-    modality: row.modality,
-    sessions: row.sessions,
-    lastPerformedAt: new Date(row.lastPerformedAt).toISOString(),
-  }));
+  return {
+    exercises: rows.slice(0, MAX_LOGGED_EXERCISES).map((row) => ({
+      id: row.id,
+      name: row.name,
+      slug: row.slug,
+      modality: row.modality,
+      sessions: row.sessions,
+      lastPerformedAt: new Date(row.lastPerformedAt).toISOString(),
+    })),
+    truncated: rows.length > MAX_LOGGED_EXERCISES,
+  };
 }
 
 /**

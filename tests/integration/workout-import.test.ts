@@ -20,7 +20,6 @@ import {
 } from "@/server/db/schema";
 import { countsBalance } from "@/lib/imports/contract";
 import { createCustomExercise } from "@/server/repositories/exercises";
-import { listRecentSessions } from "@/server/repositories/session-history";
 import {
   deleteWorkoutImport,
   readWorkoutImport,
@@ -32,6 +31,7 @@ import {
   seedCatalog,
   type SeededCatalog,
 } from "../fixtures/exercise-catalog";
+import { listRecentSessions } from "../fixtures/recent-sessions";
 import { resetWorkouts } from "../fixtures/workout-plan";
 
 /**

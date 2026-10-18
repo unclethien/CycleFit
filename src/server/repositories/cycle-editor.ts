@@ -1,6 +1,7 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
+import { z } from "zod";
 
 import {
   cycleEndDate,
@@ -182,9 +183,46 @@ function readPlanDiff(value: unknown): PlanDiff | null {
 
 /**
  * How many of the most recent cycles `listCycles` returns besides the ones still
- * in flight: a year of fortnights.
+ * in flight: a year of fortnights. `listOlderCycles` pages the rest, this many at
+ * a time.
  */
 export const RECENT_CYCLE_COUNT = 26;
+
+/** The cycle's place in the list, newest first: its start, then its id. */
+const olderCursorSchema = z.strictObject({
+  d: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  i: z.uuid(),
+});
+
+type CyclePosition = z.infer<typeof olderCursorSchema>;
+
+function writeOlderCursor(position: CyclePosition): string {
+  return Buffer.from(JSON.stringify(position)).toString("base64url");
+}
+
+/** The position a cursor names, or null for one the server could not have issued. */
+function readOlderCursor(cursor: string): CyclePosition | null {
+  if (cursor.length > 128 || !/^[A-Za-z0-9_-]+$/.test(cursor)) return null;
+
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+
+  const parsed = olderCursorSchema.safeParse(decoded);
+  if (!parsed.success) return null;
+
+  // Rebuilt as a calendar date, which `date` would refuse with a driver error
+  // otherwise (the 30th of February), and re-encoded so the cursor is one the
+  // server wrote.
+  const day = new Date(`${parsed.data.d}T00:00:00Z`);
+  if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== parsed.data.d) {
+    return null;
+  }
+  return writeOlderCursor(parsed.data) === cursor ? parsed.data : null;
+}
 
 /**
  * The cycles the plan list shows: every draft and active one, plus the most
@@ -193,8 +231,110 @@ export const RECENT_CYCLE_COUNT = 26;
  * A plan in flight is always listed however old, because it is the thing the
  * screen exists to reach; the recent window keeps a user who has been through
  * years of cycles from loading all of them (and each one's stored draft) to draw
- * a list read from the top. Older finished cycles are still opened by address,
- * and `cycleBelongsTo` is how a page asks about one that may be outside the list.
+ * a list read from the top. Older finished cycles are reached with
+ * `findOlderCyclesCursor` and `listOlderCycles`, and `cycleBelongsTo` is how a
+ * page asks about one that may be outside the list.
+ */
+export async function listCycles(userId: string): Promise<CycleSummary[]> {
+  return readCycleSummaries(
+    and(
+      eq(trainingCycles.userId, userId),
+      or(
+        inArray(trainingCycles.status, ["draft", "active"]),
+        inArray(
+          trainingCycles.id,
+          db
+            .select({ id: trainingCycles.id })
+            .from(trainingCycles)
+            .where(eq(trainingCycles.userId, userId))
+            .orderBy(desc(trainingCycles.startsOn), desc(trainingCycles.id))
+            .limit(RECENT_CYCLE_COUNT),
+        ),
+      ),
+    ),
+    [asc(trainingCycles.startsOn), asc(trainingCycles.id)],
+  );
+}
+
+/**
+ * Where the list's older plans begin, or null when `listCycles` already shows
+ * every cycle there is.
+ *
+ * The cursor names the oldest cycle of the recent window, so the page it opens
+ * starts with the cycle just before it. It is null unless such a cycle exists
+ * that the list does not already carry as a draft or active plan.
+ */
+export async function findOlderCyclesCursor(userId: string): Promise<string | null> {
+  const [edge] = await db
+    .select({ startsOn: trainingCycles.startsOn, id: trainingCycles.id })
+    .from(trainingCycles)
+    .where(eq(trainingCycles.userId, userId))
+    .orderBy(desc(trainingCycles.startsOn), desc(trainingCycles.id))
+    .offset(RECENT_CYCLE_COUNT - 1)
+    .limit(1);
+  if (edge === undefined) return null;
+
+  const position = { d: edge.startsOn, i: edge.id };
+  const [older] = await db
+    .select({ id: trainingCycles.id })
+    .from(trainingCycles)
+    .where(olderThan(userId, position))
+    .limit(1);
+
+  return older === undefined ? null : writeOlderCursor(position);
+}
+
+/** The finished cycles strictly before `position`: what the list does not carry. */
+function olderThan(userId: string, position: CyclePosition) {
+  return and(
+    eq(trainingCycles.userId, userId),
+    inArray(trainingCycles.status, ["completed", "archived"]),
+    sql`(${trainingCycles.startsOn}, ${trainingCycles.id}) <
+      (${position.d}::date, ${position.i}::uuid)`,
+  );
+}
+
+/**
+ * One page of the cycles before the plan list's window, newest first, with the
+ * cursor for the page after it (null on the last).
+ *
+ * Finished cycles only: a draft or active plan is always in `listCycles`, so
+ * none is offered twice. `invalid_cursor` is a cursor the server could not have
+ * issued, refused rather than handed to SQL.
+ */
+export async function listOlderCycles(
+  userId: string,
+  cursor: string,
+): Promise<
+  | { ok: true; cycles: CycleSummary[]; nextCursor: string | null }
+  | { ok: false; reason: "invalid_cursor" }
+> {
+  const after = readOlderCursor(cursor);
+  if (after === null) return { ok: false, reason: "invalid_cursor" };
+
+  // One past the page says whether there is another, without a count.
+  const rows = await readCycleSummaries(
+    olderThan(userId, after),
+    [desc(trainingCycles.startsOn), desc(trainingCycles.id)],
+    RECENT_CYCLE_COUNT + 1,
+  );
+
+  const cycles = rows.slice(0, RECENT_CYCLE_COUNT);
+  const last = cycles.at(-1);
+
+  return {
+    ok: true,
+    cycles,
+    nextCursor:
+      rows.length > RECENT_CYCLE_COUNT && last !== undefined
+        ? writeOlderCursor({ d: last.startsOn, i: last.id })
+        : null,
+  };
+}
+
+/**
+ * The cycles a where clause picks, in the order given, each with its counts and
+ * its draft digest.
  *
  * The draft is read as a digest assembled in SQL from the five keys it is made
  * of, not as the whole stored payload: a payload carries the plan itself, which
@@ -203,8 +343,12 @@ export const RECENT_CYCLE_COUNT = 26;
  * A key the payload lacks is dropped from it, so the object reads exactly as the
  * stored payload's own keys would.
  */
-export async function listCycles(userId: string): Promise<CycleSummary[]> {
-  const rows = await db
+async function readCycleSummaries(
+  where: SQL | undefined,
+  order: SQL[],
+  limit?: number,
+): Promise<CycleSummary[]> {
+  const query = db
     .select({
       id: trainingCycles.id,
       status: trainingCycles.status,
@@ -242,24 +386,10 @@ export async function listCycles(userId: string): Promise<CycleSummary[]> {
     })
     .from(trainingCycles)
     .leftJoin(planDrafts, eq(planDrafts.id, trainingCycles.planDraftId))
-    .where(
-      and(
-        eq(trainingCycles.userId, userId),
-        or(
-          inArray(trainingCycles.status, ["draft", "active"]),
-          inArray(
-            trainingCycles.id,
-            db
-              .select({ id: trainingCycles.id })
-              .from(trainingCycles)
-              .where(eq(trainingCycles.userId, userId))
-              .orderBy(desc(trainingCycles.startsOn), desc(trainingCycles.id))
-              .limit(RECENT_CYCLE_COUNT),
-          ),
-        ),
-      ),
-    )
-    .orderBy(asc(trainingCycles.startsOn), asc(trainingCycles.id));
+    .where(where)
+    .orderBy(...order);
+
+  const rows = await (limit === undefined ? query : query.limit(limit));
 
   return rows.map(({ draftPayload, ...cycle }) => ({
     ...cycle,

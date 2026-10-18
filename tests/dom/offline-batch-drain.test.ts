@@ -410,6 +410,38 @@ describe("a batch request that fails as a whole", () => {
     }
   });
 
+  it("asks for a batch again on the next drain after a 400 or 413, unlike a missing route", async () => {
+    for (const status of [400, 413]) {
+      const db = freshDb();
+      let answers = 0;
+      const server = remote((operations) => {
+        answers += 1;
+        return answers === 1
+          ? new HttpError(status, "Refused.")
+          : {
+              applied: operations.map((operation) => ({
+                operationId: operation.operationId,
+              })),
+              stopped: null,
+            };
+      });
+      await queue(db, sets(3));
+      const engine = engineFor(db, server);
+
+      // The refused batch is sent one at a time, and is not tried again inside
+      // this drain.
+      expect((await engine.drain()).sent).toBe(3);
+      expect(server.postOperations).toHaveBeenCalledTimes(1);
+      expect(server.singles).toHaveLength(3);
+
+      // A one-off answer does not turn batching off for the life of the engine.
+      await queue(db, sets(3));
+      expect((await engine.drain()).sent).toBe(3);
+      expect(server.postOperations).toHaveBeenCalledTimes(2);
+      expect(server.singles).toHaveLength(3);
+    }
+  });
+
   it("parks nothing for a refusal of the batch itself, only of an operation", async () => {
     const db = freshDb();
     const server = remote(() => new HttpError(400, "Request body failed validation."));

@@ -641,6 +641,7 @@ describe("POST /api/imports/[runId]/mappings", () => {
       ["unknown_exercise", 400],
       ["unknown_taxonomy", 400],
       ["slug_taken", 409],
+      ["run_failed", 409],
     ] as const;
 
     for (const [reason, status] of expected) {

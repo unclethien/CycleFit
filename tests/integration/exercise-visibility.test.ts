@@ -782,9 +782,9 @@ describe("substitution offers and the stats picker", () => {
       completedSets: 3,
     });
 
-    expect((await readLoggedExercises(userB)).map((row) => row.id)).not.toContain(
-      customId,
-    );
+    expect(
+      (await readLoggedExercises(userB)).exercises.map((row) => row.id),
+    ).not.toContain(customId);
   });
 });
 

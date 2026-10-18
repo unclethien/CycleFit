@@ -23,5 +23,5 @@ export async function GET(request: Request): Promise<NextResponse> {
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 
-  return NextResponse.json({ exercises: await readLoggedExercises(auth.user.id) });
+  return NextResponse.json(await readLoggedExercises(auth.user.id));
 }

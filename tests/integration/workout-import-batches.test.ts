@@ -12,6 +12,8 @@ import { createCustomExercise } from "@/server/repositories/exercises";
 import { lockOwnerRecords } from "@/server/services/records";
 import {
   deleteWorkoutImport,
+  listWorkoutImports,
+  readWorkoutImport,
   resolveMapping,
   startWorkoutImport,
 } from "@/server/services/workout-import";
@@ -149,7 +151,11 @@ const sessionsOf = (owner: string) =>
   count("select count(*)::int as n from workout_sessions where user_id = $1", [owner]);
 
 /** A run row written straight to the table, as an upload leaves it mid-way. */
-async function seedRunningRun(text: string, startedAt: Date): Promise<string> {
+async function seedRunningRun(
+  text: string,
+  startedAt: Date,
+  report: unknown = {},
+): Promise<string> {
   const id = uuidv7();
 
   await db.insert(importRuns).values({
@@ -161,7 +167,7 @@ async function seedRunningRun(text: string, startedAt: Date): Promise<string> {
     status: "running",
     startedAt,
     rowsSeen: 10,
-    report: {},
+    report,
   });
 
   return id;
@@ -344,7 +350,7 @@ describe("a run that is still being written", () => {
   });
 
   it("fails a run that stopped writing, and takes the file again", async () => {
-    const stale = await seedRunningRun(SMALL, new Date(Date.now() - 31 * 60_000));
+    const stale = await seedRunningRun(SMALL, new Date(Date.now() - 6 * 60_000));
 
     const outcome = await upload(SMALL);
 
@@ -369,9 +375,182 @@ describe("a run that is still being written", () => {
   });
 
   it("can be discarded once it is stale", async () => {
-    const stale = await seedRunningRun(SMALL, new Date(Date.now() - 31 * 60_000));
+    const stale = await seedRunningRun(SMALL, new Date(Date.now() - 6 * 60_000));
 
     expect(await deleteWorkoutImport(userId, stale)).toEqual({ ok: true });
     expect(await statusOf(stale)).toBeUndefined();
+  });
+});
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+
+describe("a run's heartbeat", () => {
+  const SMALL = history(2, 2, PRESS);
+
+  it("stamps each committed batch on the run", async () => {
+    const before = Date.now();
+    const outcome = await upload();
+    if (!outcome.ok) throw new Error("the upload was refused");
+
+    const [row] = await db
+      .select({ report: importRuns.report })
+      .from(importRuns)
+      .where(eq(importRuns.id, outcome.runId));
+    const stamp = (row?.report as { progressAt?: string } | undefined)?.progressAt;
+
+    expect(typeof stamp).toBe("string");
+    expect(Date.parse(stamp ?? "")).toBeGreaterThanOrEqual(before - 1_000);
+    // The run's own report is kept beside it.
+    expect((row?.report as { fileName?: string } | undefined)?.fileName).toBe(
+      "strong.csv",
+    );
+  }, 120_000);
+
+  it("keeps a run live that began long ago but wrote a batch a moment ago", async () => {
+    const live = await seedRunningRun(SMALL, minutesAgo(40), {
+      progressAt: minutesAgo(1).toISOString(),
+    });
+
+    expect(await upload(SMALL)).toEqual({ ok: false, reason: "already_imported" });
+    expect(await statusOf(live)).toBe("running");
+    expect(await deleteWorkoutImport(userId, live)).toEqual({
+      ok: false,
+      reason: "changed",
+    });
+  });
+
+  it("fails a run that has not written a batch for five minutes, whenever it began", async () => {
+    const quiet = await seedRunningRun(SMALL, minutesAgo(40), {
+      progressAt: minutesAgo(6).toISOString(),
+    });
+
+    expect((await upload(SMALL)).ok).toBe(true);
+    expect(await statusOf(quiet)).toBe("failed");
+  });
+
+  it("reads a stamp that is not a time as no stamp, and counts from the start", async () => {
+    const garbled = await seedRunningRun(SMALL, minutesAgo(6), {
+      progressAt: "a while back",
+    });
+
+    expect((await upload(SMALL)).ok).toBe(true);
+    expect(await statusOf(garbled)).toBe("failed");
+  });
+});
+
+describe("a run that did not finish", () => {
+  const WAITING = history(2, 2, MYSTERY);
+
+  async function waitingRun(): Promise<string> {
+    const outcome = await upload(WAITING);
+    if (!outcome.ok) throw new Error("the upload was refused");
+    return outcome.runId;
+  }
+
+  const answer = (runId: string) =>
+    resolveMapping(userId, runId, { sourceName: MYSTERY, exerciseId: uuidv7() });
+
+  it("refuses an answer for a failed run, and leaves it as it was", async () => {
+    const runId = await waitingRun();
+    await db
+      .update(importRuns)
+      .set({ status: "failed" })
+      .where(eq(importRuns.id, runId));
+
+    expect(await answer(runId)).toEqual({ ok: false, reason: "run_failed" });
+    expect(await statusOf(runId)).toBe("failed");
+  });
+
+  it("refuses an answer for a run that has gone quiet before it is swept", async () => {
+    const runId = await waitingRun();
+    await db
+      .update(importRuns)
+      .set({
+        status: "running",
+        startedAt: minutesAgo(6),
+        completedAt: null,
+        report: {},
+      })
+      .where(eq(importRuns.id, runId));
+
+    expect(await answer(runId)).toEqual({ ok: false, reason: "run_failed" });
+  });
+
+  it("is left out of the runs waiting on a name, and offers no names itself", async () => {
+    const runId = await waitingRun();
+    const waiting = async () => {
+      const listed = await listWorkoutImports(userId, { filter: "pending" });
+      if (!listed.ok) throw new Error("the list was refused");
+      return listed.page.runs.map((run) => run.id);
+    };
+
+    expect(await waiting()).toEqual([runId]);
+
+    await db
+      .update(importRuns)
+      .set({ status: "failed" })
+      .where(eq(importRuns.id, runId));
+
+    expect(await waiting()).toEqual([]);
+    expect((await readWorkoutImport(userId, runId))?.pendingNames).toEqual([]);
+    // It is still a run to find and discard.
+    const all = await listWorkoutImports(userId, { filter: "recent" });
+    expect(all.ok && all.page.runs.map((run) => run.id)).toEqual([runId]);
+    expect(await deleteWorkoutImport(userId, runId)).toEqual({ ok: true });
+  });
+
+  it("still answers a completed run that is waiting on a name", async () => {
+    const runId = await waitingRun();
+
+    const outcome = await answer(runId);
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.ok === false && outcome.reason).toBe("unknown_exercise");
+  });
+});
+
+describe("planner statistics after an upload", () => {
+  /** The SQL of every statement sent while `body` runs. */
+  async function statementsDuring(body: () => Promise<unknown>): Promise<string[]> {
+    const spy = vi.spyOn(pg.Client.prototype, "query");
+    try {
+      await body();
+      return spy.mock.calls.map((call) => {
+        const first: unknown = call[0];
+        if (typeof first === "string") return first;
+        return (first as { text?: string } | undefined)?.text ?? "";
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  const analyses = (statements: string[]) =>
+    statements.filter((text) => /^\s*analyze\b/i.test(text));
+
+  it("analyses the import tables once a file of two thousand rows or more has closed", async () => {
+    const statements = await statementsDuring(() => upload());
+
+    const [only, ...rest] = analyses(statements);
+    expect(rest).toEqual([]);
+    for (const table of [
+      "import_runs",
+      "workout_import_records",
+      "workout_sessions",
+      "set_logs",
+      "personal_records",
+    ]) {
+      expect(only).toContain(`"${table}"`);
+    }
+    // After the run's last transaction committed, so outside every batch.
+    const at = statements.indexOf(only ?? "");
+    expect(statements[at - 1]).toMatch(/^\s*commit/i);
+    expect(statements.slice(at + 1)).toEqual([]);
+  }, 120_000);
+
+  it("leaves a small file alone", async () => {
+    const statements = await statementsDuring(() => upload(history(2, 2, PRESS)));
+
+    expect(analyses(statements)).toEqual([]);
   });
 });

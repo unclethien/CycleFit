@@ -202,20 +202,6 @@ function readCursor(cursor: string): SessionPosition | null {
 }
 
 /**
- * The newest workouts, up to `limit`.
- *
- * The first page of the list and nothing more: the stats page uses `listSessionPage`
- * so every workout is reachable, and this is the plain "latest N" read.
- */
-export async function listRecentSessions(
-  userId: string,
-  limit: number = HISTORY_PAGE_SIZE,
-): Promise<SessionSummary[]> {
-  const rows = await readSessionRows(userId, null, limit);
-  return rows.map(({ cursorInstant: _cursorInstant, ...summary }) => summary);
-}
-
-/**
  * One page of the user's workouts, newest first, from `cursor` on.
  *
  * Keyset paging on `(started_at, id)`, the order the list is shown in and the
@@ -257,7 +243,7 @@ export async function listSessionPage(
 }
 
 /**
- * The shared read behind both: workouts newest first, strictly after `after`
+ * The read behind a page: workouts newest first, strictly after `after`
  * when given, each carrying its position as `cursorInstant`.
  *
  * Served by `workout_sessions_user_started_at_idx`. Ordered by `started_at`

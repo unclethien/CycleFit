@@ -375,6 +375,76 @@ describe("previous performance", () => {
   });
 });
 
+describe("a day trained twice on one date", () => {
+  const exerciseOfDay = () => {
+    const exerciseId = plannedForDay(plan, 0)[0]?.exerciseId;
+    if (!exerciseId) throw new Error("fixture produced no planned exercises");
+    return exerciseId;
+  };
+
+  it("prefills from the repeat, the latest thing actually done, and from nothing else", async () => {
+    await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-10T15:00:00Z",
+      reps: 8,
+      loadKg: 60,
+    });
+    const repeat = await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-10T21:00:00Z",
+      reps: 10,
+      loadKg: 65,
+    });
+
+    const entry = (await getPreviousPerformance(userId, [exerciseOfDay()])).get(
+      exerciseOfDay(),
+    );
+
+    // One session's sets, and the newest of the two: the newest-one limit is not
+    // spent on a session the repeat displaced, because the prefill never folds a
+    // day (only the progression history does).
+    expect(entry?.sessionId).toBe(repeat);
+    expect(entry?.sets).toHaveLength(3);
+    expect(entry?.sets.every((set) => set.reps === 10)).toBe(true);
+  });
+
+  it("looks past a repeat that ended with the exercise untouched", async () => {
+    const original = await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-10T15:00:00Z",
+      reps: 8,
+      loadKg: 60,
+    });
+
+    const empty = buildStartSession({
+      plan,
+      dayOffset: 0,
+      startedAt: "2026-08-10T21:00:00Z",
+      repeat: true,
+    });
+    expect((await applyWorkoutOperation({ userId, operation: empty })).status).toBe(
+      "applied",
+    );
+    const closed = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "finish_session",
+        entityId: empty.entityId,
+        payload: { completedAt: "2026-08-10T21:05:00Z" },
+      },
+    });
+    expect(closed.status).toBe("applied");
+
+    const entry = (await getPreviousPerformance(userId, [exerciseOfDay()])).get(
+      exerciseOfDay(),
+    );
+
+    expect(entry?.sessionId).toBe(original);
+    expect(entry?.sets.every((set) => set.reps === 8)).toBe(true);
+  });
+});
+
 describe("bounded history", () => {
   const sessionsOf = (rows: Awaited<ReturnType<typeof findExerciseHistory>>) => [
     ...new Set(rows.map((row) => row.sessionId)),
