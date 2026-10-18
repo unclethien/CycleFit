@@ -228,6 +228,7 @@ export function useBodyweightPrompt({
     active.exerciseLogs.some((log) => {
       const kind = setVariantFor({
         modality: exercisesById.get(log.exerciseId)?.modality ?? "strength",
+        assisted: exercisesById.get(log.exerciseId)?.assisted,
         targetAssistedLoadKg: plannedExerciseFor(plan, log)?.targetAssistedLoadKg,
       }).kind;
       return kind === "bodyweight" || kind === "assisted";

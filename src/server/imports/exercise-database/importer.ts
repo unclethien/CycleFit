@@ -13,7 +13,7 @@ import {
   findExisting,
   type ExistingIndex,
 } from "./dedupe.ts";
-import { deriveModality } from "./modality.ts";
+import { deriveAssisted, deriveModality } from "./modality.ts";
 import {
   MissingExerciseNameError,
   normalizeRow,
@@ -544,6 +544,9 @@ async function writeExerciseRows(
           name: normalized.name,
           slug: normalized.slug,
           modality: normalized.modality,
+          // Only a new row derives it. The update below leaves the column out,
+          // so a re-import never clears a flag someone set or corrected.
+          assisted: deriveAssisted(normalized.name, normalized.modality),
           laterality: normalized.laterality,
           difficulty: normalized.difficulty,
           mechanics: normalized.mechanics,

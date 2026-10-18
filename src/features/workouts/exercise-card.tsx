@@ -89,6 +89,7 @@ export const ExerciseCard = memo(function ExerciseCard({
   mediaImagePath,
   demoVideos,
   modality,
+  assisted = false,
   laterality,
   partnerLabel,
   cue,
@@ -120,6 +121,8 @@ export const ExerciseCard = memo(function ExerciseCard({
   demoVideos: readonly DemoVideo[];
   /** Picks which cells every set line in this box shows (`modality.ts`). */
   modality: string;
+  /** The exercise's own flag: its sets record assistance, never a load. */
+  assisted?: boolean;
   /** Decides whether an added set is one line or a left/right pair. */
   laterality: string | null;
   /** `A1`, `A2` … when this exercise is a partner in a superset or circuit. */
@@ -205,8 +208,8 @@ export const ExerciseCard = memo(function ExerciseCard({
       : String(workingTarget.values.assistedLoadKg)
     : planned?.targetAssistedLoadKg;
   const variant = useMemo(
-    () => setVariantFor({ modality, targetAssistedLoadKg }),
-    [modality, targetAssistedLoadKg],
+    () => setVariantFor({ modality, assisted, targetAssistedLoadKg }),
+    [modality, assisted, targetAssistedLoadKg],
   );
   /*
    * Warm-ups are skipped: the engine ignores them, so they ask nothing and a

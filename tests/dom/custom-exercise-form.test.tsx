@@ -163,7 +163,62 @@ describe("custom exercise form", () => {
       modality: "cardio",
       muscleSlugs: ["quadriceps"],
       equipmentSlugs: ["sled"],
+      assisted: false,
     });
+  });
+
+  it("offers the Assisted switch for a strength or bodyweight exercise only", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    // Strength is the form's default measure.
+    expect(screen.getByTestId("assisted-switch")).toBeDefined();
+
+    await user.click(screen.getByTestId("modality"));
+    await user.click(screen.getByTestId("pick-modality-bodyweight"));
+    expect(screen.getByTestId("assisted-switch")).toBeDefined();
+
+    for (const modality of ["timed", "distance", "cardio", "isometric"]) {
+      await user.click(screen.getByTestId("modality"));
+      await user.click(screen.getByTestId(`pick-modality-${modality}`));
+      expect(screen.queryByTestId("assisted-switch")).toBeNull();
+    }
+  });
+
+  it("posts assisted once the switch is on", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByTestId("exercise-name-input"), "Band Assisted Dip");
+    await user.click(screen.getByTestId("assisted-switch"));
+    expect(screen.getByTestId("assisted-switch").getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    await user.click(screen.getByTestId("pick-muscle-chest"));
+    await user.click(screen.getByTestId("create-exercise"));
+
+    await waitFor(() => {
+      expect(posted).toHaveLength(1);
+    });
+    expect(posted[0]?.body).toMatchObject({ modality: "strength", assisted: true });
+  });
+
+  it("sends assisted false after the exercise is switched to a measure that cannot be assisted", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByTestId("exercise-name-input"), "Sled Drag");
+    await user.click(screen.getByTestId("assisted-switch"));
+    await user.click(screen.getByTestId("modality"));
+    await user.click(screen.getByTestId("pick-modality-distance"));
+    await user.click(screen.getByTestId("pick-muscle-chest"));
+    await user.click(screen.getByTestId("create-exercise"));
+
+    await waitFor(() => {
+      expect(posted).toHaveLength(1);
+    });
+    // A switch left on would be refused by the server, so it must not travel.
+    expect(posted[0]?.body).toMatchObject({ modality: "distance", assisted: false });
   });
 
   it("sends each muscle once when a chip is clicked twice", async () => {
@@ -251,6 +306,24 @@ describe("custom exercise form", () => {
       equipmentSlugs: [],
     });
     expect(badModality.success).toBe(false);
+
+    const assistedCardio = createCustomExerciseSchema.safeParse({
+      name: "Sled Push Intervals",
+      modality: "cardio",
+      muscleSlugs: ["quadriceps"],
+      equipmentSlugs: [],
+      assisted: true,
+    });
+    expect(assistedCardio.success).toBe(false);
+
+    const assistedStrength = createCustomExerciseSchema.safeParse({
+      name: "Band Assisted Dip",
+      modality: "strength",
+      muscleSlugs: ["chest"],
+      equipmentSlugs: [],
+      assisted: true,
+    });
+    expect(assistedStrength.success).toBe(true);
   });
 });
 

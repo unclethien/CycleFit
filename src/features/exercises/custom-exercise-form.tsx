@@ -7,12 +7,13 @@ import { useRouter } from "next/navigation";
 import { useForm, useWatch } from "react-hook-form";
 
 import { Icon } from "@/components/icon";
-import { Button, FieldError, SelectRow, TextField } from "@/components/nx";
+import { Button, FieldError, Row, SelectRow, Switch, TextField } from "@/components/nx";
 import {
   createCustomExerciseSchema,
   MAX_CUSTOM_EXERCISE_NAME_LENGTH,
   type CreateCustomExercise,
   type CreateCustomExerciseInput,
+  isAssistableModality,
 } from "@/lib/exercises/custom-exercise";
 import { EXERCISE_MODALITIES } from "@/lib/exercises/list-params";
 import {
@@ -83,6 +84,7 @@ export function CustomExerciseForm({
       modality: "strength",
       muscleSlugs: [],
       equipmentSlugs: [],
+      assisted: false,
     },
   });
 
@@ -90,6 +92,7 @@ export function CustomExerciseForm({
   // React's back, which the compiler cannot memoise, so every keystroke in the
   // name would re-render the pick lists too.
   const modality = useWatch({ control: form.control, name: "modality" });
+  const assisted = useWatch({ control: form.control, name: "assisted" }) ?? false;
   const muscleSlugs = useWatch({ control: form.control, name: "muscleSlugs" });
   const equipmentSlugs = useWatch({ control: form.control, name: "equipmentSlugs" });
 
@@ -190,17 +193,42 @@ export function CustomExerciseForm({
                   title="Measured as"
                   value={modality}
                   options={MODALITY_OPTIONS}
-                  onChange={(value) =>
+                  onChange={(value) => {
                     form.setValue("modality", value, {
                       shouldValidate: form.formState.isSubmitted,
-                    })
-                  }
+                    });
+                    // Assistance only applies where the body is the load, so a
+                    // switch left on would be refused when the form is sent.
+                    if (!isAssistableModality(value)) form.setValue("assisted", false);
+                  }}
                   sheetTitle="How is it measured?"
                   testId="modality"
                 />
               </div>
               <FieldError message={errors.modality?.message} testId="modality-error" />
             </div>
+
+            {isAssistableModality(modality) ? (
+              <div className="nx-field">
+                <div className="nx-box">
+                  <Row
+                    title="Assisted"
+                    subtitle="A band or machine takes weight off. You log the help instead of a load."
+                  >
+                    <Switch
+                      checked={assisted}
+                      aria-label="Assisted"
+                      data-testid="assisted-switch"
+                      onChange={(checked) => form.setValue("assisted", checked)}
+                    />
+                  </Row>
+                </div>
+                <FieldError
+                  message={errors.assisted?.message}
+                  testId="assisted-error"
+                />
+              </div>
+            ) : null}
           </div>
         </div>
 

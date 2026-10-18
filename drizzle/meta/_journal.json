@@ -239,6 +239,13 @@
       "when": 1792336411704,
       "tag": "0033_history-read-indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1792348950386,
+      "tag": "0034_assisted-exercises",
+      "breakpoints": true
     }
   ]
 }

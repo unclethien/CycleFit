@@ -18,6 +18,8 @@ import { plannedSetsSchema, type PlannedSets } from "./planned-set-prescription"
 export type CanonicalExercise = {
   modality: string;
   laterality: string | null;
+  /** The exercise's own flag: a set of it records assistance, never a load. */
+  assisted?: boolean | null | undefined;
   targetAssistedLoadKg?: string | null;
 };
 
@@ -43,8 +45,16 @@ export function validatePlannedTargets(
     targetAssistedLoadKg: targets.targetAssistedLoadKg,
   });
 
+  // A load target on an assisted exercise is carried but never used: the set
+  // row asks for assistance, the plan screens and the logger leave the load
+  // out, and nothing reads it. Refusing it instead would fail a plan for a
+  // number nobody sees, since any writer (the seeding of a starting weight, an
+  // editor save, a coach edit) can leave one behind. Only the exercise's own
+  // flag earns this: a load beside a mere assisted target is still a mistake.
+  const inertLoad = exercise.assisted === true && variant.kind === "assisted";
+
   const checks = [
-    [targets.targetLoadKg, "load", "targetLoadKg"],
+    [inertLoad ? null : targets.targetLoadKg, "load", "targetLoadKg"],
     [targets.targetAssistedLoadKg, "assistedLoad", "targetAssistedLoadKg"],
     [targets.repMin ?? targets.repMax, "reps", "rep range"],
     [targets.targetDurationSeconds, "duration", "targetDurationSeconds"],

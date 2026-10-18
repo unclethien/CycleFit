@@ -25,9 +25,9 @@ import type {
  * signal.
  *
  * **The invariant that makes this safe to do mid-exercise:** every candidate
- * shares the anchor's modality and laterality (`workout-snapshot.ts` narrows on
- * both), so `setVariantFor` and `sidesFor` return the same answers after the
- * swap as before it. The set rows do not change shape under a set someone is
+ * shares the anchor's modality, laterality and assisted flag
+ * (`workout-snapshot.ts` narrows on all three), so `setVariantFor` and
+ * `sidesFor` return the same answers after the swap as before it. The set rows do not change shape under a set someone is
  * part-way through. Widening the candidate rule without preserving that would
  * change the controls beneath a set in progress, so it is not a free change to
  * make later.

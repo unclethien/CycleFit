@@ -15,9 +15,9 @@ import type { SET_SIDES } from "./operations";
  * Two axes, deliberately not one. `modality` is a column on the exercise and
  * picks the FIELDS. `laterality` is a different column and decides the ROW
  * COUNT. DATA_MODEL.md is explicit that neither `assisted` nor `unilateral` is
- * a modality: assisted is a property of the planning row, and unilateral is
- * laterality. Collapsing them into one enum is the mistake this module exists
- * to make unrepresentable.
+ * a modality: assisted is a flag on the exercise (a band or machine does part of
+ * the lifting), and unilateral is laterality. Collapsing them into one enum is
+ * the mistake this module exists to make unrepresentable.
  */
 
 type SetSide = (typeof SET_SIDES)[number];
@@ -72,7 +72,7 @@ const VARIANTS: Record<SetVariantKind, readonly SetField[]> = {
 };
 
 /**
- * Which modalities an assisted planning row overrides.
+ * Which modalities assistance overrides.
  *
  * Assistance takes weight OFF a movement the body is otherwise moving, so it is
  * only meaningful where the body is the load. Applying it to a treadmill would
@@ -83,11 +83,14 @@ const ASSISTABLE = new Set<string>(["strength", "bodyweight"]);
 /**
  * The row variant for one planned exercise.
  *
- * `assisted` is not read from the exercise but from the plan: DATA_MODEL.md
- * says an exercise is assisted-loggable when its planning row carries a target
- * assisted load, derived at planning time from the equipment mapping or from
- * the user's own toggle. The same pull-up is an assisted row on a day the plan
- * put a band on it and a bodyweight row on a day it did not.
+ * A set is the `assisted` variant when the exercise is flagged assisted
+ * (`exercises.assisted`: the band- and machine-assisted catalog moves, and a
+ * custom exercise its owner marked) or the plan row carries a target assisted
+ * load. The flag is what makes "Superband Assisted Bar Chin Up" ask for the
+ * band's help however it was planned; the plan target alone still turns an
+ * ordinary pull-up into an assisted row on a day the plan put a band on it. Both
+ * are held to an assistable modality, so a flag on a treadmill row changes
+ * nothing.
  *
  * An unrecognised modality falls back to `strength` rather than throwing. The
  * enum is documented as extensible by additive migration, and a client that
@@ -96,6 +99,8 @@ const ASSISTABLE = new Set<string>(["strength", "bodyweight"]);
  */
 export function setVariantFor(input: {
   modality: string;
+  /** The exercise's own flag; absent reads as not assisted, as an older snapshot does. */
+  assisted?: boolean | null | undefined;
   /** Explicitly `undefined`-able: callers reach it through an optional plan row. */
   targetAssistedLoadKg?: string | null | undefined;
 }): SetVariant {
@@ -103,7 +108,8 @@ export function setVariantFor(input: {
     input.modality in VARIANTS ? (input.modality as SetVariantKind) : "strength";
 
   const kind: SetVariantKind =
-    input.targetAssistedLoadKg != null && ASSISTABLE.has(modality)
+    (input.assisted === true || input.targetAssistedLoadKg != null) &&
+    ASSISTABLE.has(modality)
       ? "assisted"
       : modality;
 

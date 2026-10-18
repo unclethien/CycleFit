@@ -428,7 +428,12 @@ export function coachLoadAnchor(input: {
   unit: Unit;
 }): LoadAnchorResult {
   const { row, facts, sessions, unit } = input;
-  if (!variantHasField(setVariantFor({ modality: facts.modality }), "load"))
+  if (
+    !variantHasField(
+      setVariantFor({ modality: facts.modality, assisted: facts.assisted }),
+      "load",
+    )
+  )
     return { ok: false, reason: "load_not_applicable" };
   const strategy = row.progressionStrategy ?? "manual";
   if (

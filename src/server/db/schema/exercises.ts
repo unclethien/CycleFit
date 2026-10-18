@@ -30,7 +30,8 @@ import { createdAt, primaryKeyId, timestampTz, updatedAt } from "./columns.ts";
 
 /**
  * Note (DATA_MODEL.md): unilateral is `laterality`, not a modality, and
- * `assisted` is expressed as a set-level assisted_load. The workbook cannot
+ * assisted is the exercise's `assisted` flag (a set of it records an
+ * assisted_load). The workbook cannot
  * produce `timed`/`distance`/`cardio` — those arrive with user-created
  * exercises in Phase 2's custom-exercise form.
  */
@@ -186,6 +187,14 @@ export const exercises = pgTable(
     loadType: text("load_type"),
     forceType: text("force_type"),
     mechanics: exerciseMechanics("mechanics"),
+    /**
+     * A band or machine takes weight off a strength or bodyweight movement, so
+     * a set of it records the assistance and never a load. The flag decides the
+     * set row's variant (`setVariantFor`); a plan's assisted target only
+     * pre-fills the amount. History reads the set columns, not this flag, so
+     * editing it never reinterprets a logged set.
+     */
+    assisted: boolean("assisted").notNull().default(false),
     active: boolean("active").notNull().default(true),
     /**
      * Null = imported/canonical and visible to everyone; set = someone created

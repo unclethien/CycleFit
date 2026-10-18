@@ -105,7 +105,11 @@ export async function seedStartingLoads(
     const found = startingLoad(
       {
         row,
-        facts: { modality: fact.modality, targetMuscleSlugs: fact.targetMuscleSlugs },
+        facts: {
+          modality: fact.modality,
+          assisted: fact.assisted,
+          targetMuscleSlugs: fact.targetMuscleSlugs,
+        },
         unit,
       },
       historyByName.get(nameKey(day.name))?.get(row.exerciseId),

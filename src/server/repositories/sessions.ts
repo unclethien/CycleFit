@@ -296,9 +296,12 @@ export async function substituteExercise(
   if (!candidate.active) return conflict("That exercise is no longer active.");
   if (
     candidate.modality !== original.modality ||
-    candidate.laterality !== original.laterality
+    candidate.laterality !== original.laterality ||
+    candidate.assisted !== original.assisted
   ) {
-    return conflict("A substitute must match the exercise modality and laterality.");
+    return conflict(
+      "A substitute must match the exercise modality, laterality and assistance.",
+    );
   }
 
   const updated = await tx

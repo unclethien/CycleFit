@@ -54,3 +54,22 @@ export function deriveModality(row: ParsedRow): Modality {
 
   return "strength";
 }
+
+/**
+ * Whether a catalog row is a band- or machine-assisted move, where a set records
+ * the help rather than a load (`exercises.assisted`).
+ *
+ * Read from the name, the one place the workbook says it: "Superband Assisted
+ * Bar Chin Up" and the like. "Hand", "Wall" and "Plate Assisted" moves are
+ * deliberately not matched: their help cannot be measured, so they stay plain
+ * bodyweight. Assistance only applies where the body is the load, so any other
+ * modality is never flagged. The same pattern backfilled the column in
+ * migration 0034.
+ */
+const ASSISTED_NAME = /\b(superband|band|machine) assisted\b/i;
+
+export function deriveAssisted(name: string, modality: Modality): boolean {
+  return (
+    (modality === "strength" || modality === "bodyweight") && ASSISTED_NAME.test(name)
+  );
+}

@@ -282,6 +282,8 @@ export type LockedCanonicalExercise = {
   slug: string;
   modality: ExerciseRow["modality"];
   laterality: ExerciseRow["laterality"];
+  /** Whether a set of it records assistance, never a load. */
+  assisted: boolean;
 };
 
 /**
@@ -306,6 +308,7 @@ export async function lockCanonicalExercises(
       slug: exercises.slug,
       modality: exercises.modality,
       laterality: exercises.laterality,
+      assisted: exercises.assisted,
     })
     .from(exercises)
     .where(and(inArray(exercises.id, ids), visibleExercisesFor(userId)))

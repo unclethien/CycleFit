@@ -171,7 +171,12 @@ export function startingLoad(
   history: RowHistory | undefined,
 ): StartingLoad | null {
   if (!history) return null;
-  if (!variantHasField(setVariantFor({ modality: input.facts.modality }), "load"))
+  if (
+    !variantHasField(
+      setVariantFor({ modality: input.facts.modality, assisted: input.facts.assisted }),
+      "load",
+    )
+  )
     return null;
 
   const strategy = input.row.progressionStrategy ?? "manual";

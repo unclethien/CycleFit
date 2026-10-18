@@ -43,17 +43,19 @@ type Extends<A, B> = A extends B ? true : false;
 const serverFitsClient: Extends<WorkoutSnapshot, WorkoutSnapshotPayload> = true;
 // Legacy caches may omit provenance, the cycle's length, the zone the copy was
 // built for, the day a waiting cycle begins, and an exercise's slug and demo
-// videos. Every new server snapshot supplies all six. The retired flag is sent
-// only when true, so it is optional on both sides.
+// videos, and whether an exercise is assisted. Every new server snapshot
+// supplies all of them. The retired flag is sent only when true, so it is
+// optional on both sides.
 type LegacyCompatibleSnapshot = Omit<
   WorkoutSnapshot,
   "todayPlan" | "preferences" | "exerciseNames"
 > & {
   exerciseNames: (Omit<
     WorkoutSnapshot["exerciseNames"][number],
-    "slug" | "demoVideos" | "retired"
+    "slug" | "demoVideos" | "retired" | "assisted"
   > & {
     retired?: true | undefined;
+    assisted?: boolean | undefined;
     slug?: string | undefined;
     demoVideos?: WorkoutSnapshot["exerciseNames"][number]["demoVideos"] | undefined;
   })[];
@@ -222,6 +224,7 @@ const populated: WorkoutSnapshot = {
       name: "Back Squat",
       modality: "strength",
       laterality: "bilateral",
+      assisted: false,
       substitutionFor: [],
       mediaGifPath: null,
       mediaImagePath: null,
@@ -466,6 +469,20 @@ describe("the snapshot wire contract", () => {
     expect(parsed.success).toBe(true);
     // Null, not absent: the logger reads "no prescription", never undefined.
     expect(parsed.data?.todayPlan?.plannedExercises[0]?.prescription).toBeNull();
+  });
+
+  it("still reads a snapshot cached before exercises carried the assisted flag", () => {
+    const [name] = populated.exerciseNames;
+    if (!name) throw new Error("fixture has no exercise name");
+    const { assisted: _omitted, ...nameWithout } = name;
+    const cached: unknown = { ...populated, exerciseNames: [nameWithout] };
+
+    const parsed = workoutSnapshotSchema.safeParse(cached);
+
+    expect(parsed.success).toBe(true);
+    // Absent, not false: an old cache cannot say, and the plan target still
+    // decides the row's variant for it.
+    expect(parsed.data?.exerciseNames[0]?.assisted).toBeUndefined();
   });
 
   it("rejects a numeric sent as a number rather than as Postgres text", () => {

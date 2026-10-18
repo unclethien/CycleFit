@@ -69,10 +69,46 @@ describe("setVariantFor", () => {
   });
 
   /**
-   * DATA_MODEL.md: assisted is not a modality. It is a property of the PLANNING
-   * row, so the same pull-up is assisted on a day the plan put a band on it and
-   * bodyweight on a day it did not.
+   * DATA_MODEL.md: assisted is not a modality. It is the exercise's own flag, or
+   * a target on the PLANNING row, so a flagged chin-up always asks for the band's
+   * help and an ordinary pull-up is assisted on a day the plan put a band on it
+   * and bodyweight on a day it did not.
    */
+  it("turns a rep-based exercise assisted when the exercise is flagged, with no plan target", () => {
+    for (const modality of ["strength", "bodyweight"]) {
+      const variant = setVariantFor({ modality, assisted: true });
+
+      expect(variant.kind).toBe("assisted");
+      expect([...variant.fields]).toEqual(["reps", "assistedLoad", "effort"]);
+      expect(variantHasField(variant, "load")).toBe(false);
+    }
+  });
+
+  it("is assisted when both the flag and a plan target say so", () => {
+    expect(
+      setVariantFor({
+        modality: "strength",
+        assisted: true,
+        targetAssistedLoadKg: "18.00",
+      }).kind,
+    ).toBe("assisted");
+  });
+
+  it("reads an absent or false flag with no target as the plain modality", () => {
+    for (const assisted of [undefined, null, false]) {
+      expect(setVariantFor({ modality: "strength", assisted }).kind).toBe("strength");
+      expect(setVariantFor({ modality: "bodyweight", assisted }).kind).toBe(
+        "bodyweight",
+      );
+    }
+  });
+
+  it("ignores the flag on a modality the body is not the load of", () => {
+    for (const modality of ["timed", "distance", "cardio", "isometric"]) {
+      expect(setVariantFor({ modality, assisted: true }).kind).toBe(modality);
+    }
+  });
+
   it("turns a rep-based row assisted when the plan carries a target assisted load", () => {
     for (const modality of ["strength", "bodyweight"]) {
       const variant = setVariantFor({ modality, targetAssistedLoadKg: "18.00" });

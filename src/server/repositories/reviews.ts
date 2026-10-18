@@ -414,6 +414,7 @@ export async function findReviewEvidence(
             progressionConfig: plannedExercises.progressionConfig,
             name: exercises.name,
             modality: exercises.modality,
+            assisted: exercises.assisted,
           })
           .from(plannedExercises)
           .innerJoin(exercises, eq(exercises.id, plannedExercises.exerciseId))
@@ -588,6 +589,7 @@ export async function findReviewEvidence(
         exerciseId: row.exerciseId,
         name: row.name,
         modality: row.modality,
+        assisted: row.assisted,
         groupId: row.groupId,
         plannedSets: readPlannedSets(row.plannedSets),
         sets: row.sets,

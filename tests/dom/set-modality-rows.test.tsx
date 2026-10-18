@@ -55,6 +55,8 @@ function goOffline(): void {
 function snapshot(options: {
   modality: string;
   laterality?: string;
+  /** The exercise's own assisted flag, as the snapshot names it. */
+  assisted?: boolean;
   targetAssistedLoadKg?: string | null;
   /** A target the modality does not show — the shape a substitution leaves behind. */
   targetLoadKg?: string | null;
@@ -155,6 +157,7 @@ function snapshot(options: {
         name: "The exercise",
         modality: options.modality,
         laterality: options.laterality ?? "bilateral",
+        assisted: options.assisted ?? false,
         substitutionFor: [],
         mediaGifPath: null,
         mediaImagePath: null,
@@ -359,6 +362,53 @@ describe("the controls a modality poses", () => {
     expect(
       screen.getByTestId(`set-row-${setIds[0]}`).getAttribute("data-variant"),
     ).toBe("assisted");
+  });
+
+  /**
+   * The flag on the exercise, not the plan, is what makes a band-assisted move
+   * pose Assist: a plan that never carried an assisted target still gets it,
+   * and no Load cell is offered beside it.
+   */
+  it("poses Assist and no Load for a flagged strength exercise with no assisted target", async () => {
+    await cache(snapshot({ modality: "strength", assisted: true }));
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+
+    expect(controlsOn(setIds[0]!)).toEqual(["set-reps", "set-assisted-load"]);
+    expect(screen.queryByTestId(`set-load-${setIds[0]}`)).toBeNull();
+    expect(
+      screen.getByTestId(`set-row-${setIds[0]}`).getAttribute("data-variant"),
+    ).toBe("assisted");
+  });
+
+  it("poses Assist, not Load, when the plan still holds a stale load target", async () => {
+    await cache(
+      snapshot({ modality: "strength", assisted: true, targetLoadKg: "60.00" }),
+    );
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+
+    expect(controlsOn(setIds[0]!)).toEqual(["set-reps", "set-assisted-load"]);
+  });
+
+  it("leaves an unflagged strength exercise on Load", async () => {
+    await cache(snapshot({ modality: "strength", assisted: false }));
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+
+    expect(controlsOn(setIds[0]!)).toEqual(["set-load", "set-reps"]);
+  });
+
+  it("ignores the flag on a modality assistance cannot apply to", async () => {
+    await cache(snapshot({ modality: "timed", assisted: true }));
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+
+    expect(controlsOn(setIds[0]!)).toEqual(["set-duration"]);
   });
 });
 

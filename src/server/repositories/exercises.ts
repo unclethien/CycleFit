@@ -731,6 +731,8 @@ const MUSCLE_ROLE_ORDER = sql`case ${exerciseMuscles.role}
 /** What the progression engine needs to know about an exercise. */
 export type ExerciseProgressionFacts = {
   modality: (typeof exercises.$inferSelect)["modality"];
+  /** Whether a set of it records assistance, never a load. */
+  assisted: boolean;
   /** Slugs of the broad groups carrying role `target`, e.g. `back`, `glutes`. */
   targetMuscleSlugs: string[];
 };
@@ -752,6 +754,7 @@ export async function findExerciseProgressionFacts(
     .select({
       id: exercises.id,
       modality: exercises.modality,
+      assisted: exercises.assisted,
       targetMuscleSlugs: sql<string[]>`(
         select coalesce(array_agg(m.slug order by m.slug), '{}')
         from exercise_muscles em
@@ -765,7 +768,11 @@ export async function findExerciseProgressionFacts(
   return new Map(
     rows.map((row) => [
       row.id,
-      { modality: row.modality, targetMuscleSlugs: row.targetMuscleSlugs },
+      {
+        modality: row.modality,
+        assisted: row.assisted,
+        targetMuscleSlugs: row.targetMuscleSlugs,
+      },
     ]),
   );
 }
@@ -1010,6 +1017,8 @@ export type InsertExerciseRowInput = {
   attribution: string | null;
   muscleSlugs: string[];
   equipmentSlugs: string[];
+  /** A set of it records assistance, never a load. Absent is false. */
+  assisted?: boolean | undefined;
   /**
    * The pattern the planner buckets it by. Optional because the custom-exercise
    * form does not collect one; without it the row is library-only, since the
@@ -1111,6 +1120,7 @@ export async function insertExerciseRow(
         name: input.name,
         slug: candidate,
         modality: input.modality,
+        assisted: input.assisted ?? false,
         createdBy: input.createdBy,
         sourceId: input.sourceId,
         attribution: input.attribution,
@@ -1206,6 +1216,7 @@ export async function createCustomExercise(input: {
   modality: (typeof exercises.$inferInsert)["modality"];
   muscleSlugs: string[];
   equipmentSlugs: string[];
+  assisted?: boolean | undefined;
   createdBy: string;
 }): Promise<CreateCustomExerciseResult> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -1235,6 +1246,7 @@ async function insertCustomExercise(input: {
   modality: (typeof exercises.$inferInsert)["modality"];
   muscleSlugs: string[];
   equipmentSlugs: string[];
+  assisted?: boolean | undefined;
   createdBy: string;
 }): Promise<CreateCustomExerciseResult> {
   return db.transaction(async (tx) => {
@@ -1248,6 +1260,7 @@ async function insertCustomExercise(input: {
       attribution: USER_SOURCE_NAME,
       muscleSlugs: input.muscleSlugs,
       equipmentSlugs: input.equipmentSlugs,
+      assisted: input.assisted,
     });
 
     if (!inserted.ok) return inserted;
