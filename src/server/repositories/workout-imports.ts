@@ -1,14 +1,27 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, isNotNull, lt, ne, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableName,
+  inArray,
+  isNotNull,
+  ne,
+  sql,
+} from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
+import { z } from "zod";
 
 import { bindBatches, insertBatches } from "@/server/db/bind-batches";
 import { db, type TransactionRunner } from "@/server/db/client";
 import {
   exerciseLogs,
   exerciseNameMappings,
+  estimated1rms,
   exercises,
   importRuns,
+  personalRecords,
   setLogs,
   workoutImportRecords,
   workoutSessions,
@@ -204,9 +217,10 @@ export type RunSummaryRow = {
  * microsecond text rather than a JavaScript `Date`, which would round to the
  * millisecond and misplace a run whose start was not written from one.
  *
- * `pendingOnly` keeps runs with a record still waiting on a name, whatever the
- * run's status: that is what makes a run resumable. Only the file name is read
- * out of `report`, and nothing out of the records but their counts.
+ * `pendingOnly` keeps runs with a record still waiting on a name, whether
+ * `running` or `completed`: that is what makes a run resumable. A `failed` run is
+ * left out, because its names can no longer be answered. Only the file name is
+ * read out of `report`, and nothing out of the records but their counts.
  */
 export async function listRunSummaries(
   tx: TransactionRunner,
@@ -233,11 +247,16 @@ export async function listRunSummaries(
         eq(importRuns.userId, userId),
         eq(importRuns.kind, "workout_history"),
         input.pendingOnly
-          ? sql`exists (
-              select 1 from "workout_import_records" r
-              where r."import_run_id" = ${importRuns.id}
-                and r."status" = 'pending_mapping'
-            )`
+          ? and(
+              // A failed run holds records for only the batches that committed,
+              // so its names cannot be answered (`resolveMapping` refuses it).
+              ne(importRuns.status, "failed"),
+              sql`exists (
+                select 1 from "workout_import_records" r
+                where r."import_run_id" = ${importRuns.id}
+                  and r."status" = 'pending_mapping'
+              )`,
+            )
           : undefined,
         input.after === null
           ? undefined
@@ -334,24 +353,37 @@ export async function createWorkoutImportRun(
 }
 
 /**
- * How long a run may stay `running` before it is taken to have died.
+ * How long a run may go without writing a batch before it is taken to have died.
  *
- * An upload writes its batches one transaction at a time, so a process that is
- * killed between two of them leaves a run that will never finish. Nothing
- * heartbeats the row, so this is a bound on the whole import: far above what the
- * largest accepted file takes, and short enough that a person is not left
- * waiting on a run nobody is writing.
+ * An upload writes its batches one transaction at a time and stamps the run
+ * (`progressAt`) as each one commits, so a process that is killed between two of
+ * them leaves a run that will never finish. One batch takes seconds and a
+ * statement is cut off at thirty, so this is far above the longest gap a live
+ * upload leaves, and short enough that a person is not left waiting on a run
+ * nobody is writing.
  */
-export const IMPORT_RUN_STALE_MS = 30 * 60_000;
+export const IMPORT_RUN_STALE_MS = 5 * 60_000;
+
+const progressReportSchema = z.object({ progressAt: z.string().nullish() });
+
+/** When the run last made progress: its newest committed batch, else its start. */
+export function importRunProgressAt(run: { startedAt: Date; report: unknown }): Date {
+  const parsed = progressReportSchema.safeParse(run.report);
+  const stamped = parsed.success ? parsed.data.progressAt : null;
+  if (stamped == null) return run.startedAt;
+
+  const at = new Date(stamped);
+  return Number.isNaN(at.getTime()) ? run.startedAt : at;
+}
 
 /** Whether a run is still being written by an upload that has not returned. */
 export function isImportRunInProgress(
-  run: { status: ImportRunRow["status"]; startedAt: Date },
+  run: { status: ImportRunRow["status"]; startedAt: Date; report: unknown },
   now: Date,
 ): boolean {
   return (
     run.status === "running" &&
-    now.getTime() - run.startedAt.getTime() < IMPORT_RUN_STALE_MS
+    now.getTime() - importRunProgressAt(run).getTime() < IMPORT_RUN_STALE_MS
   );
 }
 
@@ -367,17 +399,61 @@ export async function failStaleImportRuns(
   now: Date,
   tx: TransactionRunner = db,
 ): Promise<void> {
-  await tx
-    .update(importRuns)
-    .set({ status: "failed", completedAt: now })
+  const running = await tx
+    .select({
+      id: importRuns.id,
+      startedAt: importRuns.startedAt,
+      report: importRuns.report,
+    })
+    .from(importRuns)
     .where(
       and(
         eq(importRuns.userId, userId),
         eq(importRuns.kind, "workout_history"),
         eq(importRuns.status, "running"),
-        lt(importRuns.startedAt, new Date(now.getTime() - IMPORT_RUN_STALE_MS)),
       ),
     );
+
+  // Judged in code, by the one reading `isImportRunInProgress` uses, rather than
+  // in SQL: a stamp that is not a time would make a cast fail the whole sweep.
+  const stale = running
+    .filter((run) => !isImportRunInProgress({ ...run, status: "running" }, now))
+    .map((run) => run.id);
+  if (stale.length === 0) return;
+
+  await tx
+    .update(importRuns)
+    .set({ status: "failed", completedAt: now })
+    .where(and(inArray(importRuns.id, stale), eq(importRuns.status, "running")));
+}
+
+/** The tables an upload fills and a later answer or discard reads back in bulk. */
+const IMPORT_TABLES = [
+  importRuns,
+  workoutImportRecords,
+  workoutSessions,
+  exerciseLogs,
+  setLogs,
+  estimated1rms,
+  personalRecords,
+] as const;
+
+/**
+ * Refreshes the planner statistics of the tables a large upload just filled.
+ *
+ * Autovacuum does the same about a minute after a big insert or delete, but the
+ * first answer or discard of a run can come inside that minute, and a plan chosen
+ * from the rows an earlier file left behind can outlast the statement timeout.
+ * Outside any transaction, and never fatal: the upload has already succeeded, and
+ * the statistics catch up on their own if this is refused.
+ */
+export async function refreshImportStatistics(): Promise<void> {
+  try {
+    const names = IMPORT_TABLES.map((table) => sql.identifier(getTableName(table)));
+    await db.execute(sql`analyze ${sql.join(names, sql`, `)}`);
+  } catch (error) {
+    console.error("Could not refresh planner statistics after an import.", error);
+  }
 }
 
 /** Marks one run failed, for an upload that could neither finish nor be rolled back. */
@@ -394,19 +470,26 @@ export async function markImportRunFailed(
 
 /**
  * Adds one committed batch to the run's own counters, so a run that is still
- * being written says how far it has got. The final counts are read back from the
- * records when the run closes, which is what the identity is checked against.
+ * being written says how far it has got and when. The final counts are read back
+ * from the records when the run closes, which is what the identity is checked
+ * against.
  */
 export async function addWorkoutImportProgress(
   tx: TransactionRunner,
   runId: string,
-  delta: { created: number; skipped: number },
+  delta: { created: number; skipped: number; at: Date },
 ): Promise<void> {
   await tx
     .update(importRuns)
     .set({
       rowsCreated: sql`${importRuns.rowsCreated} + ${delta.created}`,
       rowsSkipped: sql`${importRuns.rowsSkipped} + ${delta.skipped}`,
+      // The run's heartbeat: `isImportRunInProgress` and the stale sweep read it.
+      report: sql`jsonb_set(
+        coalesce(${importRuns.report}, '{}'::jsonb),
+        '{progressAt}',
+        to_jsonb(${delta.at.toISOString()}::text)
+      )`,
     })
     .where(eq(importRuns.id, runId));
 }

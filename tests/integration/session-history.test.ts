@@ -4,10 +4,7 @@ import { uuidv7 } from "uuidv7";
 
 import { db, pool } from "@/server/db/client";
 import { exercises, trainingCycles, users, workoutDays } from "@/server/db/schema";
-import {
-  findSessionDetail,
-  listRecentSessions,
-} from "@/server/repositories/session-history";
+import { findSessionDetail } from "@/server/repositories/session-history";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import type { WorkoutOperation } from "@/lib/workouts/operations";
 import {
@@ -22,6 +19,7 @@ import {
   seedPlan,
   type SeededPlan,
 } from "../fixtures/workout-plan";
+import { listRecentSessions } from "../fixtures/recent-sessions";
 import { makeDeferrable, shorterStart } from "../fixtures/time-budget-start";
 
 /**

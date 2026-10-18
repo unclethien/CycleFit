@@ -5,6 +5,7 @@ import { MUSCLE_REGIONS, loadByRegion } from "@/domain/muscles/body-regions";
 import { db, pool } from "@/server/db/client";
 import {
   exerciseLogs,
+  exercises,
   muscles,
   setLogs,
   users,
@@ -16,7 +17,7 @@ import {
   readExerciseRecordHistory,
   readExerciseSets,
   readHeatmap,
-  LOGGED_EXERCISE_WINDOW_DAYS,
+  MAX_LOGGED_EXERCISES,
   readLoggedExercises,
   readMuscleLoad,
   readRecordTimeline,
@@ -352,10 +353,11 @@ describe("readLoggedExercises", () => {
       sets: [{ reps: 5 }],
     });
 
-    const listed = await readLoggedExercises(userId, BASE);
+    const { exercises: listed, truncated } = await readLoggedExercises(userId);
 
     expect(listed.map((row) => row.id)).toEqual([first, second]);
     expect(listed[0]?.sessions).toBe(2);
+    expect(truncated).toBe(false);
   });
 
   it("leaves out an exercise that was only warmed up or never finished", async () => {
@@ -369,7 +371,10 @@ describe("readLoggedExercises", () => {
       ],
     });
 
-    expect(await readLoggedExercises(userId, BASE)).toEqual([]);
+    expect(await readLoggedExercises(userId)).toEqual({
+      exercises: [],
+      truncated: false,
+    });
   });
 
   it("does not list another user's training", async () => {
@@ -380,39 +385,73 @@ describe("readLoggedExercises", () => {
       sets: [{ reps: 5 }],
     });
 
-    expect(await readLoggedExercises(userId, BASE)).toEqual([]);
+    expect(await readLoggedExercises(userId)).toEqual({
+      exercises: [],
+      truncated: false,
+    });
   });
 
-  it("lists only lifts trained inside the window, counting only those sessions", async () => {
+  it("lists a lift however long ago it was trained, counting every session", async () => {
     const recent = catalog.idByIndex[0] as string;
-    const stale = catalog.idByIndex[1] as string;
+    const old = catalog.idByIndex[1] as string;
     await logSession({
       userId,
-      exerciseId: stale,
-      startedAt: daysAgo(LOGGED_EXERCISE_WINDOW_DAYS + 30),
-      sets: [{ reps: 5 }],
-    });
-    // One session either side of the edge for the lift that is listed: only the
-    // inside one is counted.
-    await logSession({
-      userId,
-      exerciseId: recent,
-      startedAt: daysAgo(LOGGED_EXERCISE_WINDOW_DAYS + 30),
+      exerciseId: old,
+      startedAt: daysAgo(5 * 365),
       sets: [{ reps: 5 }],
     });
     await logSession({
       userId,
       exerciseId: recent,
-      startedAt: daysAgo(LOGGED_EXERCISE_WINDOW_DAYS - 30),
+      startedAt: daysAgo(4 * 365),
+      sets: [{ reps: 5 }],
+    });
+    await logSession({
+      userId,
+      exerciseId: recent,
+      startedAt: daysAgo(10),
       sets: [{ reps: 5 }],
     });
 
-    // Read from BASE, the instant the fixtures count back from.
-    const listed = await readLoggedExercises(userId, BASE);
+    const { exercises: listed, truncated } = await readLoggedExercises(userId);
 
-    expect(listed.map((row) => row.id)).toEqual([recent]);
-    expect(listed[0]?.sessions).toBe(1);
+    expect(listed.map((row) => row.id)).toEqual([recent, old]);
+    expect(listed[0]?.sessions).toBe(2);
+    expect(truncated).toBe(false);
   });
+
+  it("says when it left lifts out, and keeps the most recently trained", async () => {
+    const lifts = Array.from({ length: MAX_LOGGED_EXERCISES + 1 }, (_, index) => ({
+      id: uuidv7(),
+      index,
+    }));
+    await db.insert(exercises).values(
+      lifts.map(({ id, index }) => ({
+        id,
+        slug: `many-lifts-${String(index)}`,
+        name: `Many Lifts ${String(index)}`,
+        modality: "strength" as const,
+        difficulty: "beginner" as const,
+        createdBy: userId,
+      })),
+    );
+    // Lift `index` was last trained `index` days ago, so the last one is oldest.
+    for (const { id, index } of lifts) {
+      await logSession({
+        userId,
+        exerciseId: id,
+        startedAt: daysAgo(index),
+        sets: [{ reps: 5 }],
+      });
+    }
+
+    const { exercises: listed, truncated } = await readLoggedExercises(userId);
+
+    expect(truncated).toBe(true);
+    expect(listed).toHaveLength(MAX_LOGGED_EXERCISES);
+    expect(listed[0]?.id).toBe(lifts[0]?.id);
+    expect(listed.map((row) => row.id)).not.toContain(lifts.at(-1)?.id);
+  }, 60_000);
 });
 
 describe("readExerciseSets", () => {

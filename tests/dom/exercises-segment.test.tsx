@@ -219,6 +219,40 @@ describe("<ExercisesSegment />", () => {
     expect(screen.getAllByTestId("chart-record")).toHaveLength(2);
   });
 
+  it("says when the list holds only the most recently trained lifts", async () => {
+    stubEndpoints({
+      "/api/stats/exercises": { exercises: [logged()], truncated: true },
+      [`/api/stats/exercise/${logged().id}/e1rm`]: {
+        exerciseId: logged().id,
+        metric: "e1rm",
+        points: [point()],
+        best: point(),
+      },
+    });
+
+    renderExercises();
+
+    const note = await screen.findByTestId("exercises-truncated");
+    expect(note.textContent).toContain("most recently trained lifts");
+  });
+
+  it("shows no note when every lift is listed", async () => {
+    stubEndpoints({
+      "/api/stats/exercises": { exercises: [logged()], truncated: false },
+      [`/api/stats/exercise/${logged().id}/e1rm`]: {
+        exerciseId: logged().id,
+        metric: "e1rm",
+        points: [point()],
+        best: point(),
+      },
+    });
+
+    renderExercises();
+
+    await screen.findByTestId("stats-exercise");
+    expect(screen.queryByTestId("exercises-truncated")).toBeNull();
+  });
+
   it("sends nobody to a picker of three thousand lifts they have never done", async () => {
     stubEndpoints({ "/api/stats/exercises": { exercises: [] } });
 

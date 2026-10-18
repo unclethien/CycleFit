@@ -15,9 +15,9 @@ import { fetchJson } from "@/lib/query/fetch-json";
 import { statsKeys } from "@/lib/query/keys";
 import type { ExerciseSeries } from "@/lib/stats/e1rm-series";
 import { fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
-import type { LoggedExercise } from "@/server/stats/repository";
+import type { LoggedExercises } from "@/server/stats/repository";
 
-type ExercisesResponse = { exercises: LoggedExercise[] };
+type ExercisesResponse = LoggedExercises;
 type RecordsResponse = { limit: number; records: RecordEntry[] };
 type SeriesResponse = ExerciseSeries & {
   exerciseId: string;
@@ -165,6 +165,12 @@ export function ExercisesSegment({ unit }: { unit: EntryUnit }) {
             );
           })}
         </div>
+        {exercises.data?.truncated === true ? (
+          <p className="nx-chart-note" data-testid="exercises-truncated">
+            Showing your {String(logged.length)} most recently trained lifts. Older
+            lifts are left out of this list.
+          </p>
+        ) : null}
       </section>
     </div>
   );

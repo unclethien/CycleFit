@@ -56,7 +56,11 @@ settings, exercise detail, history pages. `/stats` is one of these: the shell
 already holds a connection, so the first page of the History segment's rows
 comes back with the page; "Load more" asks `GET /api/stats/history?cursor=` for
 the pages after it (keyset on `(started_at, id)`), so every workout is
-reachable.
+reachable. `/plan` is the same: the page lists plans in flight and the latest 26
+cycles, and "Show older plans" asks `GET /api/cycles/older?cursor=` for the
+finished cycles before them (keyset on `(starts_on, id)`), so a cycle is never
+reachable only by its address. The Progress picker lists the 300 most recently
+trained lifts and says so when more exist (`truncated`); it has no age window.
 
 **Interactive state (TanStack Query):** active workout, workout mutations,
 exercise search, filtering, inspiration processing status, plan-draft

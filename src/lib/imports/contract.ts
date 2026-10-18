@@ -40,6 +40,7 @@ export const WORKOUT_IMPORT_FAILURES = [
   "slug_taken",
   "unknown_taxonomy",
   "changed",
+  "run_failed",
 ] as const;
 
 export type WorkoutImportFailure = (typeof WORKOUT_IMPORT_FAILURES)[number];

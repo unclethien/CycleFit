@@ -218,6 +218,12 @@ export class SyncEngine {
    * spend a request finding that out again; a reload asks afresh.
    */
   private batchUnavailable = false;
+  /**
+   * The server refused a batch request itself for another reason (a 400 or a 413
+   * from the envelope or a proxy). Cleared at the start of each drain: one odd
+   * answer costs that drain its batching, not the engine's life.
+   */
+  private batchRefusedThisDrain = false;
   private readonly fetchSnapshot: () => Promise<unknown>;
   private readonly isOnline: () => boolean;
   private readonly now: () => number;
@@ -548,6 +554,8 @@ export class SyncEngine {
       };
     }
 
+    this.batchRefusedThisDrain = false;
+
     // Announced before anything is marked as sending, so a runtime that finds
     // a row stamped with this owner can tell this one is alive.
     this.announced ??= this.liveness.announce(this.sendOwner);
@@ -687,6 +695,7 @@ export class SyncEngine {
     return (
       this.postOperations !== null &&
       !this.batchUnavailable &&
+      !this.batchRefusedThisDrain &&
       operation.kind !== "start_session"
     );
   }
@@ -894,10 +903,11 @@ export class SyncEngine {
   /**
    * The request as a whole failed, so the server decided none of the operations.
    *
-   * A 404 or 405 is a deployment with no batch route, and any other refusal of
-   * the request itself (a 400 or 413 for its envelope) says the batch, not an
-   * operation in it, was the problem: both send the rows again one at a time,
-   * where each is judged on its own. Authentication, throttling, server errors
+   * A 404 or 405 is a deployment with no batch route, which holds for the life
+   * of the engine. Any other refusal of the request itself (a 400 or 413 for its
+   * envelope) says the batch, not an operation in it, was the problem, which may
+   * be a proxy's one-off, so it holds for this drain only. Both send the rows
+   * again one at a time, where each is judged on its own. Authentication, throttling, server errors
    * and a missing network are about the whole drain and are classified against
    * the first operation, as they always were; the rest go back to waiting.
    */
@@ -915,7 +925,11 @@ export class SyncEngine {
       error.status !== 403 &&
       !RETRYABLE_CLIENT_STATUSES.has(error.status)
     ) {
-      this.batchUnavailable = true;
+      if (error.status === 404 || error.status === 405) {
+        this.batchUnavailable = true;
+      } else {
+        this.batchRefusedThisDrain = true;
+      }
       await releaseSending(this.db, seqs);
       return { sent: 0, halt: null, resend: true };
     }

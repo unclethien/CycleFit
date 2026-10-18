@@ -245,12 +245,25 @@ no half-imported fortnight and the file can be sent again. If that rollback fail
 too, the run is marked `failed`: it keeps the sessions it wrote, a second upload
 of the file skips those as repeats and writes the rest, and the run can be
 discarded like any other. A process killed mid-upload leaves a run that cannot
-mark itself; `running` for more than `IMPORT_RUN_STALE_MS` (30 minutes) is taken
-to have died and is marked `failed` by that person's next upload.
+mark itself. Each committed batch stamps `progressAt` in the run's `report`, and
+a run `running` with no batch for `IMPORT_RUN_STALE_MS` (5 minutes, measured from
+the last stamp or else the start) is taken to have died and is marked `failed` by
+that person's next upload, so a deploy that stops the app mid-import blocks the
+file for minutes and not for the length of the whole import.
 
 While a run is `running` and fresh, answering one of its names and discarding it
 are refused (`not_found` and `409 changed`), because either would change the
-sessions out from under the writer. The upload request itself is still
+sessions out from under the writer. A `failed` run, or a `running` one that has
+gone quiet, holds records only for the batches that committed, so its rows can
+never add up: answering one of its names is refused as `409 run_failed`, and the
+pending-names list leaves such runs out. Discarding it is what remains.
+
+A file of 2,000 rows or more has its tables analysed (`ANALYZE` of the import
+runs, records, sessions, logs, estimates and records tables) once its run closes,
+outside the batch transactions. Autovacuum does the same about a minute later,
+but the first answer or discard can arrive inside that minute, and a plan chosen
+from the rows an earlier file deleted can outlast the statement timeout. A
+refused `ANALYZE` is logged and ignored: the upload has already succeeded. The upload request itself is still
 synchronous: it returns when the run closes. Within a batch, the writes that grow
 with the file — the import records, one exercise's sets in one workout, and that
 workout's estimates — go in batches sized from the table's column count to stay

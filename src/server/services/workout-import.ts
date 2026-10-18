@@ -57,6 +57,7 @@ import {
   markImportRunFailed,
   markRecordsImported,
   markRecordsSkipped,
+  refreshImportStatistics,
   rememberNameMapping,
   sessionKey,
   writeImportedSession,
@@ -118,7 +119,7 @@ export type StartWorkoutImportResult =
   { ok: true; runId: string } | { ok: false; reason: StartRefusal };
 
 export type MappingRefusal =
-  "not_found" | "unknown_exercise" | "slug_taken" | "unknown_taxonomy";
+  "not_found" | "unknown_exercise" | "slug_taken" | "unknown_taxonomy" | "run_failed";
 
 export type ResolveMappingResult =
   { ok: true; run: WorkoutImportRun } | { ok: false; reason: MappingRefusal };
@@ -142,6 +143,9 @@ const AUTO_MAP_RUNGS: ReadonlySet<string> = new Set(["exact", "alias"]);
  * this much work at a time and not for the length of the file.
  */
 const IMPORT_BATCH_SETS = 1_000;
+
+/** A file at least this long gets its tables analysed when its run closes. */
+const ANALYZE_AFTER_ROWS = 2_000;
 
 /** Suggestions per pending name; more than this is a list nobody reads. */
 const MATCHES_SHOWN = 5;
@@ -675,6 +679,7 @@ export async function startWorkoutImport(
         timeZone: input.timeZone,
         batch,
         resolutions,
+        now,
       });
     }
 
@@ -689,6 +694,10 @@ export async function startWorkoutImport(
     await abandonRun(userId, runId);
     throw error;
   }
+
+  // A big file leaves the tables with statistics from before it, and the first
+  // answer or discard of the run reads them in bulk.
+  if (parsed.rows >= ANALYZE_AFTER_ROWS) await refreshImportStatistics();
 
   return { ok: true, runId };
 }
@@ -739,6 +748,7 @@ async function writeBatch(input: {
   timeZone: string;
   batch: readonly StagedSession[];
   resolutions: ReadonlyMap<string, NameResolution>;
+  now: () => Date;
 }): Promise<void> {
   const { userId, runId, batch, resolutions } = input;
 
@@ -774,6 +784,7 @@ async function writeBatch(input: {
     await addWorkoutImportProgress(tx, runId, {
       created: written.length,
       skipped: duplicated.length,
+      at: input.now(),
     });
   });
 }
@@ -1003,7 +1014,9 @@ async function presentRun(userId: string, state: RunState): Promise<WorkoutImpor
     rowsByName.set(normalized, entry);
   }
 
-  const pendingNames = await describePendingNames(userId, rowsByName);
+  // A failed run's waiting rows cannot be answered, so none are offered.
+  const pendingNames =
+    run.status === "failed" ? [] : await describePendingNames(userId, rowsByName);
 
   const report = reportOf(run.report);
 
@@ -1130,6 +1143,11 @@ export async function resolveMapping(
   // response is what hands the run to its screen.
   if (isImportRunInProgress(known, new Date()))
     return { ok: false, reason: "not_found" };
+
+  // Died before it finished, whether marked failed yet or only gone quiet: it
+  // holds records for the batches that committed and not for the rest of the
+  // file, so no answer could make its rows add up. Discarding it is what is left.
+  if (known.status !== "completed") return { ok: false, reason: "run_failed" };
 
   const normalized = normalizeAlias(decision.sourceName);
   if (normalized === "") return { ok: false, reason: "unknown_exercise" };
