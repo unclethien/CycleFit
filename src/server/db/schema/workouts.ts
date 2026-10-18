@@ -365,10 +365,15 @@ export const workoutSessions = pgTable(
       "workout_sessions_original_plan_revision_nonnegative",
       sql`${table.originalPlanRevision} >= 0`,
     ),
-    /** Serves the history list, newest first. */
+    /**
+     * Serves the history list and every "newest N sessions" read, newest first.
+     * The id is the tiebreak those reads sort by, so a limit can stop after N
+     * rows instead of sorting the user's whole history first.
+     */
     index("workout_sessions_user_started_at_idx").on(
       table.userId,
       table.startedAt.desc(),
+      table.id.desc(),
     ),
     index("workout_sessions_cycle_id_idx").on(table.cycleId),
     index("workout_sessions_workout_day_id_idx").on(table.workoutDayId),

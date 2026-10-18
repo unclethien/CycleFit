@@ -1,17 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
 import { useAccount } from "@/features/auth/account-provider";
-import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { useSyncHandles } from "@/features/offline/sync-engine-provider";
 import { PlannedToday, startablePlan } from "@/features/today/workout-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
 import { StartBriefing } from "@/features/workouts/start-briefing";
 import { TimerBar } from "@/features/workouts/timer-bar";
 import { useActiveSession } from "@/features/workouts/use-active-session";
+import { useStructuralSharing } from "@/features/workouts/use-structural-sharing";
 import { useWakeLock } from "@/features/workouts/use-wake-lock";
 import { useWalkOrder } from "@/features/workouts/use-walk-order";
 import { useWorkTimer } from "@/features/workouts/use-work-timer";
@@ -25,9 +26,10 @@ import { WorkoutExerciseList } from "@/features/workouts/workout-exercise-list";
 import { WorkoutFocusControls } from "@/features/workouts/workout-focus-controls";
 import { WorkoutHeader } from "@/features/workouts/workout-header";
 import { resolveKnownBodyweightKg } from "@/lib/workouts/active-session";
-import { blocksFor } from "@/lib/workouts/exercise-groups";
+import { blocksFor, type WorkoutBlock } from "@/lib/workouts/exercise-groups";
 import { entryUnitFor } from "@/lib/workouts/load-units";
 import { sessionPlanFor } from "@/lib/workouts/planned-exercise";
+import type { SnapshotExerciseNamePayload } from "@/lib/workouts/snapshot";
 import { restAnchorFor } from "@/lib/workouts/rest-timer";
 import {
   applyWalkOrder,
@@ -56,6 +58,9 @@ import { completedSetCount } from "@/lib/workouts/workout-summary";
  * held set's clock `use-work-timer.tsx` and the other sheets
  * `use-workout-sheets.tsx`; this file holds what ties them to one workout.
  */
+
+const NO_BLOCKS: WorkoutBlock[] = [];
+const NO_EXERCISE_NAMES: SnapshotExerciseNamePayload[] = [];
 
 export function WorkoutScreen() {
   /**
@@ -89,7 +94,7 @@ export function WorkoutScreen() {
 }
 
 function ActiveWorkout() {
-  const { engine, db } = useSyncEngine();
+  const { engine, db } = useSyncHandles();
   const { session: active, snapshot, ops, completion, isPending } = useActiveSession();
 
   /**
@@ -129,10 +134,25 @@ function ActiveWorkout() {
   const unitSystem = snapshot?.preferences.unitSystem ?? "imperial";
   const unit = entryUnitFor(unitSystem);
   const bodyweightKg = resolveKnownBodyweightKg(snapshot, ops);
-  const plan = sessionPlanFor(active, snapshot?.todayPlan ?? null);
+  const todayPlan = snapshot?.todayPlan ?? null;
+
+  /**
+   * Rebuilt only when the session or the plan moves, and then folded onto the
+   * last answer. A resumed workout's plan is re-derived from its frozen context
+   * as new objects every time, so without the fold every card would be handed a
+   * different `planned` after any tap and the memoized cards could never skip.
+   */
+  const plan = useStructuralSharing(
+    useMemo(() => sessionPlanFor(active, todayPlan), [active, todayPlan]),
+  );
 
   /** The workout as it is performed: supersets and circuits as single blocks. */
-  const blocks = active === null ? [] : blocksFor({ session: active, plan });
+  const blocks = useStructuralSharing(
+    useMemo(
+      () => (active === null ? NO_BLOCKS : blocksFor({ session: active, plan })),
+      [active, plan],
+    ),
+  );
 
   /**
    * One unit at a time, with the whole session one tap away in the list.
@@ -155,10 +175,15 @@ function ActiveWorkout() {
    * reorder remounts nothing and a half-typed set survives it.
    */
   const { choice: walkChoice, change: changeWalk } = useWalkOrder(activeId);
-  const blockKeys = blocks.map((block) => block.key);
-  const walkKeys = applyWalkOrder(blockKeys, walkChoice.order, walkChoice.skipped);
-  const blocksByKey = new Map(blocks.map((block) => [block.key, block]));
-  const walk = walkKeys.flatMap((key) => blocksByKey.get(key) ?? []);
+  const walk = useMemo(() => {
+    const walkKeys = applyWalkOrder(
+      blocks.map((block) => block.key),
+      walkChoice.order,
+      walkChoice.skipped,
+    );
+    const blocksByKey = new Map(blocks.map((block) => [block.key, block]));
+    return walkKeys.flatMap((key) => blocksByKey.get(key) ?? []);
+  }, [blocks, walkChoice]);
 
   const forThisSession =
     chosen !== null && chosen.sessionId === activeId ? chosen : null;
@@ -179,18 +204,26 @@ function ActiveWorkout() {
     setChosen({ sessionId: activeId, key: walk[focusIndex]!.key, index: focusIndex });
   }
 
-  function focusUnit(index: number): void {
-    const block = walk[index];
-    if (block === undefined || activeId === null) return;
-    setChosen({ sessionId: activeId, key: block.key, index });
-  }
+  const focusUnit = useCallback(
+    (index: number): void => {
+      const block = walk[index];
+      if (block === undefined || activeId === null) return;
+      setChosen({ sessionId: activeId, key: block.key, index });
+    },
+    [walk, activeId],
+  );
 
   /** Built once rather than scanned per card, and read for three fields each. */
-  const exercisesById = new Map(
-    (snapshot?.exerciseNames ?? []).map((row) => [row.id, row]),
+  const exerciseNames = snapshot?.exerciseNames ?? NO_EXERCISE_NAMES;
+  const exercisesById = useMemo(
+    () => new Map(exerciseNames.map((row) => [row.id, row])),
+    [exerciseNames],
   );
-  const nameFor = (exerciseId: string): string =>
-    exercisesById.get(exerciseId)?.name ?? "Unnamed exercise";
+  const nameFor = useCallback(
+    (exerciseId: string): string =>
+      exercisesById.get(exerciseId)?.name ?? "Unnamed exercise",
+    [exercisesById],
+  );
 
   const openList = useDaySheet({
     walk,
@@ -374,7 +407,7 @@ function ActiveWorkout() {
         anchorLogId={anchorLogId}
         sessionId={active.id}
         exercisesById={exercisesById}
-        exerciseNames={snapshot?.exerciseNames ?? []}
+        exerciseNames={exerciseNames}
         plan={plan}
         unitSystem={unitSystem}
         unit={unit}

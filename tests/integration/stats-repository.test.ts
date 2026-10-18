@@ -16,6 +16,7 @@ import {
   readExerciseRecordHistory,
   readExerciseSets,
   readHeatmap,
+  LOGGED_EXERCISE_WINDOW_DAYS,
   readLoggedExercises,
   readMuscleLoad,
   readRecordTimeline,
@@ -351,7 +352,7 @@ describe("readLoggedExercises", () => {
       sets: [{ reps: 5 }],
     });
 
-    const listed = await readLoggedExercises(userId);
+    const listed = await readLoggedExercises(userId, BASE);
 
     expect(listed.map((row) => row.id)).toEqual([first, second]);
     expect(listed[0]?.sessions).toBe(2);
@@ -368,7 +369,7 @@ describe("readLoggedExercises", () => {
       ],
     });
 
-    expect(await readLoggedExercises(userId)).toEqual([]);
+    expect(await readLoggedExercises(userId, BASE)).toEqual([]);
   });
 
   it("does not list another user's training", async () => {
@@ -379,7 +380,38 @@ describe("readLoggedExercises", () => {
       sets: [{ reps: 5 }],
     });
 
-    expect(await readLoggedExercises(userId)).toEqual([]);
+    expect(await readLoggedExercises(userId, BASE)).toEqual([]);
+  });
+
+  it("lists only lifts trained inside the window, counting only those sessions", async () => {
+    const recent = catalog.idByIndex[0] as string;
+    const stale = catalog.idByIndex[1] as string;
+    await logSession({
+      userId,
+      exerciseId: stale,
+      startedAt: daysAgo(LOGGED_EXERCISE_WINDOW_DAYS + 30),
+      sets: [{ reps: 5 }],
+    });
+    // One session either side of the edge for the lift that is listed: only the
+    // inside one is counted.
+    await logSession({
+      userId,
+      exerciseId: recent,
+      startedAt: daysAgo(LOGGED_EXERCISE_WINDOW_DAYS + 30),
+      sets: [{ reps: 5 }],
+    });
+    await logSession({
+      userId,
+      exerciseId: recent,
+      startedAt: daysAgo(LOGGED_EXERCISE_WINDOW_DAYS - 30),
+      sets: [{ reps: 5 }],
+    });
+
+    // Read from BASE, the instant the fixtures count back from.
+    const listed = await readLoggedExercises(userId, BASE);
+
+    expect(listed.map((row) => row.id)).toEqual([recent]);
+    expect(listed[0]?.sessions).toBe(1);
   });
 });
 

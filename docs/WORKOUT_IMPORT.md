@@ -215,17 +215,47 @@ only thing that asks "was this imported?" is the chip that says so.
 
 Every set is written `completed = true`: the file records what was done, and a
 set that was not done is not in it. That is also what makes the sets visible to
-the records refresh, which runs once over every written session **inside the
-import transaction** and counts completed working sets only — so an imported
-personal best is a personal best from the moment the import commits.
+the records refresh, which runs over each batch's sessions **inside that
+batch's transaction** and counts completed working sets only — so an imported
+personal best is a personal best from the moment its batch commits.
 
-One transaction per upload, not per session. A file that fails half way through
-leaves no half-imported fortnight to reconcile by hand. Inside it, the writes
-that grow with the file — the import records, one exercise's sets in one
-workout, and that workout's estimates — go in batches sized from the table's
-column count to stay under Postgres' 65,535 bind parameters
-(`src/server/db/bind-batches.ts`), in file order, so an upload of
-`MAX_IMPORT_ROWS` rows commits whole exactly as a small one does.
+## How an upload is written
+
+The upload is a run row, then batches, then a close — each its own transaction
+(`startWorkoutImport`):
+
+1. **The run.** A short transaction inserts the `import_runs` row with status
+   `running`. A file this person already sent is refused first
+   (`already_imported`), except when the earlier run is `failed`.
+2. **Batches.** Whole workouts are grouped until a group holds about
+   `IMPORT_BATCH_SETS` (1,000) sets; a workout is never split, so one very
+   large workout is a batch of its own. Each batch locks its run, then the
+   owner's records lock, writes its sessions, records and records refresh, and
+   adds what it wrote to `rows_created` / `rows_skipped` on the run row, so a
+   run that is still being written says how far it has got. The lock is held for
+   one batch at a time and not for the length of the file: a workout finish of
+   the same person waits for at most one batch.
+3. **The close.** One transaction records the rows that produced no set, reads
+   the counts back from the records, checks they balance against `rows_seen`,
+   and marks the run `completed`.
+
+A failure between batches is rolled back by deleting the run, which takes the
+sessions it already committed with it (`abandonRun`), so a failed upload leaves
+no half-imported fortnight and the file can be sent again. If that rollback fails
+too, the run is marked `failed`: it keeps the sessions it wrote, a second upload
+of the file skips those as repeats and writes the rest, and the run can be
+discarded like any other. A process killed mid-upload leaves a run that cannot
+mark itself; `running` for more than `IMPORT_RUN_STALE_MS` (30 minutes) is taken
+to have died and is marked `failed` by that person's next upload.
+
+While a run is `running` and fresh, answering one of its names and discarding it
+are refused (`not_found` and `409 changed`), because either would change the
+sessions out from under the writer. The upload request itself is still
+synchronous: it returns when the run closes. Within a batch, the writes that grow
+with the file — the import records, one exercise's sets in one workout, and that
+workout's estimates — go in batches sized from the table's column count to stay
+under Postgres' 65,535 bind parameters (`src/server/db/bind-batches.ts`), in
+file order.
 
 ## Discarding a run
 
@@ -494,8 +524,8 @@ run row and the records, each taken first by one of them; the run lock still
 serialises those two.
 
 The cost is that one person's record writes run one at a time: a finish waits
-for the whole of an upload, answer or discard of the same person that is
-already writing. `MAX_IMPORT_ROWS` does not keep that wait short; it lasts as
+for the whole of an answer or discard of the same person that is already
+writing, and for one batch of an upload. `MAX_IMPORT_ROWS` does not keep that wait short; it lasts as
 long as the other transaction, up to the pool's `DB_STATEMENT_TIMEOUT_MS`
 (30 s by default). A lock wait counts as statement time, so a finish still
 queued at that ceiling is cancelled with `57014` and fails; the sync engine
@@ -508,10 +538,14 @@ Measured on a development machine:
   scanned all of them;
 - into a database holding no other history, an upload of 100,000 rows in 8
   workouts takes about 13 s, and one of 100,000 rows in 5,000 workouts of 20
-  sets about 84 s; a finish started behind either waited that long.
+  sets about 42 s (84 s when the whole upload was one transaction). A finish
+  started behind the single-transaction upload waited that long; probing the
+  owner's records lock every 100 ms during the batched uploads, the longest wait
+  was 1.3 s for the 8-workout file (one 12,500-set workout is one batch) and
+  1.6 s for the 5,000-workout file;
 
-The upload writes every workout first and then refreshes records once over
-all of them, in the order they were written (`refreshRecordsForSessions`):
+Each batch writes its workouts first and then refreshes records once over all
+of them, in the order they were written (`refreshRecordsForSessions`):
 one read of the new sets, one comparison against the stored bests, and one
 write per record slot. It leaves the rows a refresh after each workout would,
 ties included. An answered name does the same for the workouts it releases,

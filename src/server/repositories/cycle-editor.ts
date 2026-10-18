@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import {
@@ -180,6 +180,29 @@ function readPlanDiff(value: unknown): PlanDiff | null {
   return parsed.success ? parsed.data : null;
 }
 
+/**
+ * How many of the most recent cycles `listCycles` returns besides the ones still
+ * in flight: a year of fortnights.
+ */
+export const RECENT_CYCLE_COUNT = 26;
+
+/**
+ * The cycles the plan list shows: every draft and active one, plus the most
+ * recent `RECENT_CYCLE_COUNT` of any status, oldest first.
+ *
+ * A plan in flight is always listed however old, because it is the thing the
+ * screen exists to reach; the recent window keeps a user who has been through
+ * years of cycles from loading all of them (and each one's stored draft) to draw
+ * a list read from the top. Older finished cycles are still opened by address,
+ * and `cycleBelongsTo` is how a page asks about one that may be outside the list.
+ *
+ * The draft is read as a digest assembled in SQL from the five keys it is made
+ * of, not as the whole stored payload: a payload carries the plan itself, which
+ * runs to tens of kilobytes per cycle, and the list needs a sentence and a few
+ * warnings. `readDraftDigest` still does the validation, on the small object.
+ * A key the payload lacks is dropped from it, so the object reads exactly as the
+ * stored payload's own keys would.
+ */
 export async function listCycles(userId: string): Promise<CycleSummary[]> {
   const rows = await db
     .select({
@@ -205,17 +228,59 @@ export async function listCycles(userId: string): Promise<CycleSummary[]> {
         join "workout_days" wd on wd."id" = pe."workout_day_id"
         where wd."cycle_id" = "training_cycles"."id"
       )`,
-      draftPayload: planDrafts.payload,
+      draftPayload: sql<unknown>`case
+        when "plan_drafts"."payload" is null then null
+        else jsonb_strip_nulls(jsonb_build_object(
+          'summary', "plan_drafts"."payload" -> 'summary',
+          'warnings', "plan_drafts"."payload" -> 'warnings',
+          'fallbackReason', "plan_drafts"."payload" -> 'fallbackReason',
+          'startWithUnmet', "plan_drafts"."payload" -> 'startWithUnmet',
+          'startWithRequested', "plan_drafts"."payload" -> 'startWithRequested',
+          'startWithActual', "plan_drafts"."payload" -> 'startWithActual'
+        ))
+      end`,
     })
     .from(trainingCycles)
     .leftJoin(planDrafts, eq(planDrafts.id, trainingCycles.planDraftId))
-    .where(eq(trainingCycles.userId, userId))
+    .where(
+      and(
+        eq(trainingCycles.userId, userId),
+        or(
+          inArray(trainingCycles.status, ["draft", "active"]),
+          inArray(
+            trainingCycles.id,
+            db
+              .select({ id: trainingCycles.id })
+              .from(trainingCycles)
+              .where(eq(trainingCycles.userId, userId))
+              .orderBy(desc(trainingCycles.startsOn), desc(trainingCycles.id))
+              .limit(RECENT_CYCLE_COUNT),
+          ),
+        ),
+      ),
+    )
     .orderBy(asc(trainingCycles.startsOn), asc(trainingCycles.id));
 
   return rows.map(({ draftPayload, ...cycle }) => ({
     ...cycle,
     draft: readDraftDigest(draftPayload),
   }));
+}
+
+/**
+ * Whether the cycle exists and is this user's, answered by the row itself rather
+ * than by looking for it in a list that is windowed.
+ */
+export async function cycleBelongsTo(
+  userId: string,
+  cycleId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: trainingCycles.id })
+    .from(trainingCycles)
+    .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)))
+    .limit(1);
+  return row !== undefined;
 }
 
 /**

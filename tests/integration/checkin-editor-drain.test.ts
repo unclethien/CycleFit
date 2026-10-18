@@ -47,6 +47,7 @@ vi.mock("@/server/auth/middleware", () => ({
 }));
 
 const { POST: postOperationRoute } = await import("@/app/api/workouts/ops/route");
+const { POST: postBatchRoute } = await import("@/app/api/workouts/ops/batch/route");
 const { GET: getSnapshotRoute } = await import("@/app/api/workouts/snapshot/route");
 const { GET: getCheckinRoute } = await import("@/app/api/checkins/[date]/route");
 
@@ -62,6 +63,16 @@ function routeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respo
   if (url === "/api/workouts/ops") {
     return postOperationRoute(
       new Request("http://localhost/api/workouts/ops", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...init?.headers },
+        body: init?.body as string,
+      }),
+    );
+  }
+
+  if (url === "/api/workouts/ops/batch") {
+    return postBatchRoute(
+      new Request("http://localhost/api/workouts/ops/batch", {
         method: "POST",
         headers: { "content-type": "application/json", ...init?.headers },
         body: init?.body as string,

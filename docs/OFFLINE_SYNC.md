@@ -338,6 +338,19 @@ past local midnight is still one day; a session that predates that column falls
 back to its start date in its recorded zone, and an unrecognised zone name reads
 as UTC rather than failing the snapshot. Both sessions stay in History.
 
+These reads are bounded, so the snapshot's cost does not grow with the whole
+history. `findPreviousPerformance` picks the newest session of each exercise
+through a per-exercise lateral read; `findExerciseHistory` takes the newest N
+sessions of each exercise; `findRowHistory` keeps a session that is inside the
+`since` window or among the newest N of its exercise (and, for the same plan day,
+of that day). The window is wide enough that the last session of every exercise
+is inside it, and the latest-per-day rule above is applied to what remains.
+`GET /api/workouts/snapshot` answers with an `ETag` (a digest of the body) and
+a `304` for a matching `If-None-Match`, so the focus refetch of an unchanged
+snapshot costs a header exchange; `staleTime` and freshness are unchanged. The
+substitution shortlist, which depends only on the plan day and the owner's
+equipment, is cached for a short time per (plan day, equipment version).
+
 **A refused repeat does not strand the workout.** An unflagged second start is a
 409 whose error code is `repeat_not_confirmed`, which `fetchJson` carries on
 `HttpError.code` and the engine stores on the parked row (`lastErrorCode`; not
@@ -854,6 +867,44 @@ The endpoint is `POST /api/workouts/ops` for every kind, per Phase 3's
 architecture — one ledger-backed handler rather than one per entity. It is
 rate limited far above a real session, and a 429 is retried; see
 ARCHITECTURE.md "Auth".
+
+### Sending a run of operations in one request
+
+`POST /api/workouts/ops/batch` is the same handler applied to a run of operations
+(`src/app/api/workouts/ops/batch/route.ts`, contract in
+`src/lib/workouts/operation-batch.ts`). The body is `{ operations: [...] }`, at
+most 50 entries and 1 MiB; the client fills a request to 768 KiB. Each entry is
+the body the single-op endpoint takes, is size-checked against the same 64 KiB
+mutation cap, validated, and applied by the same `applyWorkoutOperation`, **one
+transaction per operation**, in order, so a rejected operation leaves no ledger
+row exactly as it does singly. The first failure stops the run: the answer is
+`200 { applied: [{ operationId }], stopped: null | { operationId, status, code?,
+message } }`, where `stopped` carries the status and code the single-op endpoint
+would have returned, and the operations after it are not tried. `start_session`
+is never sent in a batch.
+
+The engine batches the consecutive ready operations of one queue group, in `seq`
+order, and treats the answer as the single-op results in sequence: applied ones
+are deleted and their group state refreshed once, `stopped` settles the failing
+operation as a single failure would (401/403 reauth, other 4xx failed, 5xx or
+network retryable) and nothing behind it is touched. A 404, a 405, or any 4xx
+other than 401/403/408/429 on the batch route marks batching unavailable for the
+engine's lifetime and the same operations are sent one at a time, so a server
+that predates the route keeps working; 5xx, network errors and unreadable answers
+retry. A phone running a client older than the route keeps posting singly, which
+still works. Fifty queued operations drain in two requests.
+
+### Subscribing to the engine without rendering on every change
+
+`SyncEngine.notify` publishes a new state object on every change. The React
+bindings split what is stable from what changes: `useSyncHandles()` returns
+`{ engine, db, queueOwnerId }` and never re-renders its caller on a state change, and
+`useSyncEngine()` is `useSyncHandles()` plus the `state` subscription. Components
+that only enqueue or read the queue (the exercise card, set row, the card's write
+hook, the failed-operations sheet, the snapshot hooks) use the handles; only the
+screen and header that show sync status subscribe to state. The pending-ops
+projection is shared structurally between renders, and the engine's listener
+hands the queue to the active-session query cache instead of re-reading it.
 
 ### Why Route Handlers, not Server Actions
 

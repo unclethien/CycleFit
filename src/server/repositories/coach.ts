@@ -319,30 +319,42 @@ export async function cancelCoachTurn(
   });
 }
 
+/**
+ * The thread's recent messages, oldest first.
+ *
+ * A plain read: no transaction and no row lock. It used to take the thread's
+ * write lock to sweep overdue turns to `timeout`, which made every conversation
+ * load queue behind a turn that was mid-write and made a read the thing that
+ * changed the rows. The sweep now belongs to the write path (`beginCoachTurn`
+ * and `completeCoachTurn` both expire overdue turns before they act), and this
+ * read presents an overdue pending turn as the `timeout` it is, so the screen
+ * never shows a turn as still thinking past its deadline. The stored row catches
+ * up with the next write.
+ *
+ * Ownership is checked the same way as before: a thread that is not this user's
+ * is `not_found`.
+ */
 export async function readCoachMessages(userId: string, threadId: string) {
-  return db.transaction(async (tx) => {
-    await lockThread(tx, userId, threadId);
-    const now = new Date();
-    await tx
-      .update(coachMessages)
-      .set({ status: "timeout", completedAt: now })
-      .where(
-        and(
-          eq(coachMessages.threadId, threadId),
-          eq(coachMessages.status, "pending"),
-          lte(coachMessages.deadlineAt, now),
-        ),
-      );
-    // A bounded recent window for the UI; model input has its own stricter budget.
-    const recent = await tx
-      .select()
-      .from(coachMessages)
-      .where(
-        and(eq(coachMessages.userId, userId), eq(coachMessages.threadId, threadId)),
-      )
-      .orderBy(desc(coachMessages.createdAt), desc(coachMessages.id))
-      .limit(100);
-    return recent.reverse();
+  const thread = await findCoachThread(userId, threadId);
+  if (!thread) throw new CoachRepositoryError("not_found");
+
+  const now = new Date();
+  // A bounded recent window for the UI; model input has its own stricter budget.
+  const recent = await db
+    .select()
+    .from(coachMessages)
+    .where(and(eq(coachMessages.userId, userId), eq(coachMessages.threadId, threadId)))
+    .orderBy(desc(coachMessages.createdAt), desc(coachMessages.id))
+    .limit(100);
+
+  return recent.reverse().map((message): CoachMessageRow => {
+    const overdue =
+      message.status === "pending" &&
+      message.deadlineAt !== null &&
+      message.deadlineAt.getTime() <= now.getTime();
+    return overdue
+      ? { ...message, status: "timeout", completedAt: message.deadlineAt }
+      : message;
   });
 }
 

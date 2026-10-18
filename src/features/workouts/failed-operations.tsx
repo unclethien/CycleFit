@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Button, Row, Section } from "@/components/nx";
-import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { useSyncHandles } from "@/features/offline/sync-engine-provider";
 import { openConfirm } from "@/features/ui/confirm-sheet";
 import { openSheet, toast, type SheetHandle } from "@/features/ui/sheet-store";
 import { sessionQueueGroup } from "@/features/workouts/start-workout";
@@ -150,7 +150,7 @@ export function FailedOperations({
   sessionId?: string;
   ops: PendingOp[];
 }) {
-  const { engine, db, queueOwnerId } = useSyncEngine();
+  const { engine, db, queueOwnerId } = useSyncHandles();
 
   const group = sessionId === undefined ? null : sessionQueueGroup(sessionId);
   const failed = ops.filter(

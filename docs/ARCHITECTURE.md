@@ -53,8 +53,10 @@ every untrusted boundary (AI output, imports, request bodies, media metadata).
 **Reads (default — Server Components):** page → application service →
 repository → Drizzle. Used for Today initial load, cycle summaries, profile,
 settings, exercise detail, history pages. `/stats` is one of these: the shell
-already holds a connection, so the History segment's rows come back with the
-page rather than costing a fourth endpoint.
+already holds a connection, so the first page of the History segment's rows
+comes back with the page; "Load more" asks `GET /api/stats/history?cursor=` for
+the pages after it (keyset on `(started_at, id)`), so every workout is
+reachable.
 
 **Interactive state (TanStack Query):** active workout, workout mutations,
 exercise search, filtering, inspiration processing status, plan-draft

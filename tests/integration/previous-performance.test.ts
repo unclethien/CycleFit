@@ -5,6 +5,7 @@ import { uuidv7 } from "uuidv7";
 import { db, pool } from "@/server/db/client";
 import { users, workoutSessions } from "@/server/db/schema";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
+import { findExerciseHistory } from "@/server/repositories/session-reads";
 import { getPreviousPerformance } from "@/server/services/previous-performance";
 import {
   resetCatalog,
@@ -371,5 +372,72 @@ describe("previous performance", () => {
         .from(workoutSessions)
         .where(eq(workoutSessions.userId, userId)),
     ).toHaveLength(2);
+  });
+});
+
+describe("bounded history", () => {
+  const sessionsOf = (rows: Awaited<ReturnType<typeof findExerciseHistory>>) => [
+    ...new Set(rows.map((row) => row.sessionId)),
+  ];
+
+  it("keeps each exercise's newest sessions however long the history is", async () => {
+    const days = [1, 2, 3, 4, 5, 6].map(
+      (day) => `2026-08-${String(day).padStart(2, "0")}T17:00:00Z`,
+    );
+    const ids: string[] = [];
+    for (const startedAt of days) {
+      ids.push(await logDay({ dayOffset: 0, startedAt, reps: 8, loadKg: 60 }));
+    }
+    const exerciseId = plannedForDay(plan, 0)[0]?.exerciseId;
+    if (!exerciseId) throw new Error("fixture produced no planned exercises");
+
+    const rows = await findExerciseHistory(userId, [exerciseId], 3);
+
+    // The three newest, read oldest first as the progression engine takes them.
+    expect(sessionsOf(rows)).toEqual(ids.slice(-3));
+    // And the earlier ones are not read at all.
+    expect(rows.every((row) => !ids.slice(0, 3).includes(row.sessionId))).toBe(true);
+  });
+
+  it("counts each exercise's own sessions, so a busier one cannot crowd another out", async () => {
+    const lowerIds: string[] = [];
+    for (const day of [1, 2, 3]) {
+      lowerIds.push(
+        await logDay({
+          dayOffset: 0,
+          startedAt: `2026-08-0${String(day)}T17:00:00Z`,
+          reps: 8,
+          loadKg: 60,
+        }),
+      );
+    }
+    // Newer than every session of the other day, and a different set of exercises.
+    for (const day of [10, 11, 12]) {
+      await logDay({
+        dayOffset: 2,
+        startedAt: `2026-08-${String(day)}T17:00:00Z`,
+        reps: 8,
+        loadKg: 60,
+      });
+    }
+    const first = plannedForDay(plan, 0).map((planned) => planned.exerciseId);
+    const second = plannedForDay(plan, 2).map((planned) => planned.exerciseId);
+    const own = first.find((id) => !second.includes(id));
+    const other = second.find((id) => !first.includes(id));
+    if (!own || !other) throw new Error("fixture days share every exercise");
+
+    const rows = await findExerciseHistory(userId, [own, other], 2);
+
+    const byExercise = (id: string) =>
+      sessionsOf(rows.filter((row) => row.exerciseId === id));
+    expect(byExercise(own)).toEqual(lowerIds.slice(-2));
+    expect(byExercise(other)).toHaveLength(2);
+  });
+
+  it("asks nothing of the database for no exercises or a zero limit", async () => {
+    expect(await findExerciseHistory(userId, [], 3)).toEqual([]);
+    expect(
+      await findExerciseHistory(userId, [plannedForDay(plan, 0)[0]!.exerciseId], 0),
+    ).toEqual([]);
   });
 });

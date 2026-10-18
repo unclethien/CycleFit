@@ -345,6 +345,13 @@ test.describe("logging a workout offline and reading it back", () => {
        */
 
       // --- back online: the queue drains --------------------------------
+      // Two sets and the finish are waiting in one group, so they should travel
+      // in one request rather than three.
+      const deliveries: string[] = [];
+      context.on("request", (request) => {
+        const { pathname } = new URL(request.url());
+        if (pathname.startsWith("/api/workouts/ops")) deliveries.push(pathname);
+      });
       await context.setOffline(false);
       await reopened.goto("/workout");
       /*
@@ -374,6 +381,8 @@ test.describe("logging a workout offline and reading it back", () => {
       await expect(reopened.getByTestId("history-unsynced")).toHaveCount(0, {
         timeout: 30_000,
       });
+      // The queue left the phone in batches where it could.
+      expect(deliveries).toContain("/api/workouts/ops/batch");
 
       // The unsynced island refreshes the server-rendered list when the final
       // queued end operation lands; no manual page reload should be needed.

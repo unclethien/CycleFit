@@ -38,6 +38,19 @@ async function clearImports(): Promise<void> {
   await db.delete(users);
 }
 
+/**
+ * Refreshes the planner statistics of the tables an upload just filled, as
+ * autovacuum does a little after a real one. Without it the plan of the large
+ * record update comes from the rows an earlier file deleted from the same
+ * tables, and one statement outlasts the pool's ceiling.
+ */
+async function analyzeImportTables(): Promise<void> {
+  await pool.query(
+    `analyze import_runs, workout_import_records, workout_sessions, exercise_logs,
+       set_logs, estimated_1rms, personal_records`,
+  );
+}
+
 beforeEach(async () => {
   await clearImports();
   await resetCatalog();
@@ -89,6 +102,7 @@ async function upload(text: string): Promise<string> {
     timeZone: CHICAGO,
   });
   if (!outcome.ok) throw new Error(`the import was refused: ${outcome.reason}`);
+  await analyzeImportTables();
   return outcome.runId;
 }
 

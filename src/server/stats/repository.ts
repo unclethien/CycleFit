@@ -217,13 +217,34 @@ export type LoggedExercise = {
 };
 
 /**
- * The exercises this user has actually trained, most recently first.
+ * How far back the progress picker looks, in days, and how many lifts it lists.
+ *
+ * The picker answers "what am I training", and it used to answer by aggregating
+ * every set the user had ever logged, so its cost grew with the whole history
+ * for a list that is read at the top. A lift not trained for two years is not
+ * one to chart from a picker, and the window keeps the read the size of recent
+ * training. A lift outside it is still charted by anything that already knows
+ * its id: the series route is not windowed. The row cap is a second guard for a
+ * user who has trained an unusual number of distinct lifts inside the window.
+ */
+export const LOGGED_EXERCISE_WINDOW_DAYS = 730;
+export const MAX_LOGGED_EXERCISES = 300;
+
+/**
+ * The exercises this user has trained within `LOGGED_EXERCISE_WINDOW_DAYS`, most
+ * recently first, capped at `MAX_LOGGED_EXERCISES`.
  *
  * The progress chart's picker reads from here rather than from the catalog: a
  * curve of an exercise that was never performed is an empty chart, and offering
  * three thousand of them to find the four that have a line is not a picker.
+ * `sessions` counts the sessions inside the window.
  */
-export async function readLoggedExercises(userId: string): Promise<LoggedExercise[]> {
+export async function readLoggedExercises(
+  userId: string,
+  now: Date = new Date(),
+): Promise<LoggedExercise[]> {
+  const since = new Date(now.getTime() - LOGGED_EXERCISE_WINDOW_DAYS * 86_400_000);
+
   const rows = await db
     .select({
       id: exercises.id,
@@ -237,9 +258,16 @@ export async function readLoggedExercises(userId: string): Promise<LoggedExercis
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
     .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
     .innerJoin(exercises, eq(exercises.id, exerciseLogs.exerciseId))
-    .where(and(workingSetOf(userId), visibleExercisesFor(userId)))
+    .where(
+      and(
+        workingSetOf(userId),
+        visibleExercisesFor(userId),
+        gte(workoutSessions.startedAt, since),
+      ),
+    )
     .groupBy(exercises.id, exercises.name, exercises.slug, exercises.modality)
-    .orderBy(sql`max(${workoutSessions.startedAt}) desc`);
+    .orderBy(sql`max(${workoutSessions.startedAt}) desc`, asc(exercises.id))
+    .limit(MAX_LOGGED_EXERCISES);
 
   return rows.map((row) => ({
     id: row.id,

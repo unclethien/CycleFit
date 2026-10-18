@@ -68,7 +68,12 @@ function renderStats(initialTab: StatsTab = "overview", sessions = [summary()]) 
   });
   const tree = (tab: StatsTab) => (
     <QueryClientProvider client={client}>
-      <StatsScreen initialTab={tab} sessions={sessions} unitSystem="imperial" />
+      <StatsScreen
+        initialTab={tab}
+        sessions={sessions}
+        nextHistoryCursor={null}
+        unitSystem="imperial"
+      />
     </QueryClientProvider>
   );
 

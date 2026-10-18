@@ -37,20 +37,24 @@ import {
 } from "@/server/repositories/exercises";
 import { countKnownSlugs } from "@/server/repositories/taxonomy";
 import {
+  addWorkoutImportProgress,
   completeWorkoutImportRun,
   countRecordsByStatus,
   createWorkoutImportRun,
   deleteImportRun,
+  failStaleImportRuns,
   findImportedSessionKeys,
   findNameMappings,
   findOwnedRun,
   findRunByHash,
   insertWorkoutRecords,
+  isImportRunInProgress,
   listFailedRecords,
   listPendingRecords,
   listRunSessions,
   listRunSummaries,
   lockOwnedRun,
+  markImportRunFailed,
   markRecordsImported,
   markRecordsSkipped,
   rememberNameMapping,
@@ -78,11 +82,16 @@ import { lockOwnerRecords, refreshRecordsForSessions } from "@/server/services/r
  * waiting for a name, a repeat of an earlier upload, or a row with a sentence
  * about why it is none of those — never absent.
  *
- * ONE transaction per upload, not one per session. The plan asked for a
- * transaction per session; a single one is strictly stronger and the recovery
- * story is better: a file that fails half way through leaves no half-imported
- * fortnight to reconcile by hand, and the records refresh still runs inside it
- * over every session written, which is what the requirement was protecting.
+ * Whole workouts are committed in batches, each in a transaction of its own, and
+ * the run row carries the progress. One transaction for the whole file would
+ * hold the owner's records lock for as long as the file takes, and a finished
+ * workout of the same person would wait behind it. A batch is never a part of a
+ * workout, the records refresh runs inside it over every workout it wrote, and
+ * the run is only marked completed, with the identity checked, after the last
+ * one. An upload that fails between batches takes what it committed back out
+ * (`abandonRun`), so a failure still leaves no half-imported fortnight; the one
+ * case that cannot is a process killed mid-upload, whose run is marked failed
+ * once it is old enough and whose file can then be sent again.
  *
  * Names are matched, never guessed. The exact and alias rungs of the same
  * ladder the inspiration inbox uses auto-map at 0.95 and above; anything less
@@ -126,6 +135,13 @@ export type ResolveMappingResult =
  */
 const AUTO_MAP_SCORE = 0.95;
 const AUTO_MAP_RUNGS: ReadonlySet<string> = new Set(["exact", "alias"]);
+
+/**
+ * Sets written per transaction. A workout is never split, so a batch can run a
+ * little over; what matters is that the owner's records lock is held for about
+ * this much work at a time and not for the length of the file.
+ */
+const IMPORT_BATCH_SETS = 1_000;
 
 /** Suggestions per pending name; more than this is a list nobody reads. */
 const MATCHES_SHOWN = 5;
@@ -599,6 +615,10 @@ export async function startWorkoutImport(
 
   const fileHash = createHash("sha256").update(input.text, "utf8").digest("hex");
 
+  // A run of this person's that stopped writing is failed here, which is what
+  // lets its file be sent again instead of being refused as already imported.
+  await failStaleImportRuns(userId, now());
+
   const repeat = await findRunByHash(userId, importer.id, fileHash);
   if (repeat !== undefined) return { ok: false, reason: "already_imported" };
 
@@ -627,8 +647,8 @@ export async function startWorkoutImport(
 
   const startedAt = now();
 
-  const runId = await db.transaction(async (tx) => {
-    const id = await createWorkoutImportRun(tx, {
+  const runId = await db.transaction((tx) =>
+    createWorkoutImportRun(tx, {
       userId,
       sourceName: importer.id,
       fileHash,
@@ -644,104 +664,256 @@ export async function startWorkoutImport(
           raw: problem.raw,
         })),
       },
-    });
+    }),
+  );
 
-    // Before any session or record is written: a second upload, an answer or a
-    // discard by the same person, or a workout finishing, queues here rather
-    // than meeting this one on the same record rows in another order. The new
-    // run row is this transaction's own insert, so nothing can be waiting on it.
+  try {
+    for (const batch of sessionBatches(staged.sessions)) {
+      await writeBatch({
+        userId,
+        runId,
+        timeZone: input.timeZone,
+        batch,
+        resolutions,
+      });
+    }
+
+    await closeRun({
+      userId,
+      runId,
+      rowsSeen: parsed.rows,
+      failed: staged.failed,
+      now,
+    });
+  } catch (error) {
+    await abandonRun(userId, runId);
+    throw error;
+  }
+
+  return { ok: true, runId };
+}
+
+/**
+ * The staged workouts in file order, grouped so each group holds about
+ * `IMPORT_BATCH_SETS` sets. A workout is never split: it is written whole or
+ * not at all, and the records for its sets are only meaningful together.
+ */
+function* sessionBatches(
+  sessions: readonly StagedSession[],
+): Generator<StagedSession[]> {
+  let batch: StagedSession[] = [];
+  let sets = 0;
+
+  for (const session of sessions) {
+    batch.push(session);
+    sets += session.sets.length;
+
+    if (sets >= IMPORT_BATCH_SETS) {
+      yield batch;
+      batch = [];
+      sets = 0;
+    }
+  }
+
+  if (batch.length > 0) yield batch;
+}
+
+/**
+ * One batch of workouts, written in a transaction of its own.
+ *
+ * The upload used to be a single transaction, which held the owner's records
+ * lock for as long as the whole file took: a hundred thousand rows, with a
+ * finished workout of the same person waiting behind it the entire time. Now the
+ * lock is held for one batch, then released, and the run row shows how far it has
+ * got. What a batch commits is whole workouts with their records and the run's
+ * progress, so a failure between batches leaves nothing half written inside one.
+ *
+ * The run's lock comes first and the owner's records lock second, the order
+ * every mutation of a run takes them in (WORKOUT_IMPORT.md "Concurrency"). A run
+ * discarded since the last batch is found missing under its lock and the upload
+ * stops rather than writing sessions for a run that is gone.
+ */
+async function writeBatch(input: {
+  userId: string;
+  runId: string;
+  timeZone: string;
+  batch: readonly StagedSession[];
+  resolutions: ReadonlyMap<string, NameResolution>;
+}): Promise<void> {
+  const { userId, runId, batch, resolutions } = input;
+
+  await db.transaction(async (tx) => {
+    const run = await lockOwnedRun(tx, userId, runId);
+    if (run === undefined) {
+      throw new Error(`Import ${runId} was discarded while it was being written.`);
+    }
+
     await lockOwnerRecords(tx, userId);
 
-    const duplicateKeys = await findImportedSessionKeys(tx, userId, id);
+    // After the lock, so an overlapping upload by the same person that
+    // committed a workout since the last batch is seen as the repeat it is.
+    const duplicateKeys = await findImportedSessionKeys(
+      tx,
+      userId,
+      runId,
+      batch.map((session) => session.startedAt),
+    );
 
     const { written, duplicated } = await writeResolvedSessions(tx, {
       userId,
-      runId: id,
+      runId,
       timeZone: input.timeZone,
-      sessions: staged.sessions,
+      sessions: batch,
       resolutions,
       duplicateKeys,
     });
 
-    const writtenByRecord = new Map(written.map((row) => [row.recordId, row]));
-    const duplicatedRecords = new Set(duplicated);
+    const records = recordsFor(batch, resolutions, written, duplicated);
+    await insertWorkoutRecords(tx, runId, records);
 
-    const records: WorkoutRecordInsert[] = [];
+    await addWorkoutImportProgress(tx, runId, {
+      created: written.length,
+      skipped: duplicated.length,
+    });
+  });
+}
 
-    for (const session of staged.sessions) {
-      for (const set of session.sets) {
-        const outcome = writtenByRecord.get(set.recordId);
-        const normalized = normalizeAlias(set.row.exercise.name);
-        const resolution = resolutions.get(normalized);
+/** What became of each staged set of a batch, as the record that explains it. */
+function recordsFor(
+  batch: readonly StagedSession[],
+  resolutions: ReadonlyMap<string, NameResolution>,
+  written: readonly {
+    recordId: string;
+    exerciseId: string;
+    sessionId: string;
+    setLogId: string;
+  }[],
+  duplicated: readonly string[],
+): WorkoutRecordInsert[] {
+  const writtenByRecord = new Map(written.map((row) => [row.recordId, row]));
+  const duplicatedRecords = new Set(duplicated);
+  const records: WorkoutRecordInsert[] = [];
 
-        if (outcome !== undefined) {
-          records.push({
-            id: set.recordId,
-            rowNumber: set.rowNumber,
-            rawData: set.row,
-            status: "imported",
-            exerciseNameRaw: set.row.exercise.name,
-            exerciseId: outcome.exerciseId,
-            sessionId: outcome.sessionId,
-            setLogId: outcome.setLogId,
-            error: null,
-          });
-          continue;
-        }
+  for (const session of batch) {
+    for (const set of session.sets) {
+      const outcome = writtenByRecord.get(set.recordId);
+      const resolution = resolutions.get(normalizeAlias(set.row.exercise.name));
 
-        if (duplicatedRecords.has(set.recordId)) {
-          records.push({
-            id: set.recordId,
-            rowNumber: set.rowNumber,
-            rawData: set.row,
-            status: "skipped_duplicate",
-            exerciseNameRaw: set.row.exercise.name,
-            exerciseId: resolution?.kind === "mapped" ? resolution.exerciseId : null,
-            sessionId: null,
-            setLogId: null,
-            error: DUPLICATE_COPY,
-          });
-          continue;
-        }
-
+      if (outcome !== undefined) {
         records.push({
           id: set.recordId,
           rowNumber: set.rowNumber,
           rawData: set.row,
-          status: "pending_mapping",
+          status: "imported",
           exerciseNameRaw: set.row.exercise.name,
-          exerciseId: resolution?.kind === "mapped" ? resolution.exerciseId : null,
-          sessionId: null,
-          setLogId: null,
+          exerciseId: outcome.exerciseId,
+          sessionId: outcome.sessionId,
+          setLogId: outcome.setLogId,
           error: null,
         });
+        continue;
       }
+
+      const exerciseId = resolution?.kind === "mapped" ? resolution.exerciseId : null;
+
+      if (duplicatedRecords.has(set.recordId)) {
+        records.push({
+          id: set.recordId,
+          rowNumber: set.rowNumber,
+          rawData: set.row,
+          status: "skipped_duplicate",
+          exerciseNameRaw: set.row.exercise.name,
+          exerciseId,
+          sessionId: null,
+          setLogId: null,
+          error: DUPLICATE_COPY,
+        });
+        continue;
+      }
+
+      records.push({
+        id: set.recordId,
+        rowNumber: set.rowNumber,
+        rawData: set.row,
+        status: "pending_mapping",
+        exerciseNameRaw: set.row.exercise.name,
+        exerciseId,
+        sessionId: null,
+        setLogId: null,
+        error: null,
+      });
+    }
+  }
+
+  return records;
+}
+
+/**
+ * Records the rows that produced no set, checks the identity against what was
+ * stored, and marks the run completed — in one transaction, so a run is only
+ * ever `completed` when every row it read is accounted for.
+ */
+async function closeRun(input: {
+  userId: string;
+  runId: string;
+  rowsSeen: number;
+  failed: readonly FailedRow[];
+  now: () => Date;
+}): Promise<void> {
+  const { runId } = input;
+
+  await db.transaction(async (tx) => {
+    const run = await lockOwnedRun(tx, input.userId, runId);
+    if (run === undefined) {
+      throw new Error(`Import ${runId} was discarded while it was being written.`);
     }
 
-    for (const row of staged.failed) {
-      records.push({
+    await insertWorkoutRecords(
+      tx,
+      runId,
+      input.failed.map((row) => ({
         id: row.recordId,
         rowNumber: row.rowNumber,
         rawData: row.rawData,
-        status: "failed",
+        status: "failed" as const,
         exerciseNameRaw: row.exerciseNameRaw,
         exerciseId: null,
         sessionId: null,
         setLogId: null,
         error: row.error,
-      });
-    }
+      })),
+    );
 
-    await insertWorkoutRecords(tx, id, records);
-
-    const counts = await countRecordsByStatus(tx, id);
-    assertBalanced(id, parsed.rows, counts);
-    await completeWorkoutImportRun(tx, id, { counts, completedAt: now() });
-
-    return id;
+    const counts = await countRecordsByStatus(tx, runId);
+    assertBalanced(runId, input.rowsSeen, counts);
+    await completeWorkoutImportRun(tx, runId, { counts, completedAt: input.now() });
   });
+}
 
-  return { ok: true, runId };
+/**
+ * Puts the owner's history back as it was before an upload that failed between
+ * batches: the sessions it already committed, its records and the run row go.
+ *
+ * Best effort and loud about it. If this fails too, the run is left marked
+ * failed instead, so it neither blocks the file being sent again nor pretends to
+ * be finished, and the original error is the one that reaches the caller.
+ */
+async function abandonRun(userId: string, runId: string): Promise<void> {
+  try {
+    await db.transaction(async (tx) => {
+      const run = await lockOwnedRun(tx, userId, runId);
+      if (run === undefined) return;
+      await deleteImportRun(tx, userId, runId);
+    });
+  } catch (cleanup) {
+    console.error(`Import ${runId} failed and could not be rolled back.`, cleanup);
+
+    try {
+      await markImportRunFailed(userId, runId, new Date());
+    } catch (marking) {
+      console.error(`Import ${runId} could not be marked failed either.`, marking);
+    }
+  }
 }
 
 /**
@@ -953,6 +1125,12 @@ export async function resolveMapping(
   const known = await findOwnedRun(userId, runId);
   if (known === undefined) return { ok: false, reason: "not_found" };
 
+  // Still being written by its upload: its rows do not account for the file yet,
+  // and answering a name now would close the run early. The upload's own
+  // response is what hands the run to its screen.
+  if (isImportRunInProgress(known, new Date()))
+    return { ok: false, reason: "not_found" };
+
   const normalized = normalizeAlias(decision.sourceName);
   if (normalized === "") return { ok: false, reason: "unknown_exercise" };
 
@@ -1137,6 +1315,11 @@ export async function deleteWorkoutImport(
   return db.transaction(async (tx): Promise<DeleteWorkoutImportResult> => {
     const run = await lockOwnedRun(tx, userId, runId);
     if (run === undefined) return { ok: false, reason: "not_found" };
+
+    // Discarding while its upload is still writing would take the sessions out
+    // from under it; the upload stops at its next batch and answers an error.
+    // Better to say the run is not in a state to be discarded yet.
+    if (isImportRunInProgress(run, new Date())) return { ok: false, reason: "changed" };
 
     await lockOwnerRecords(tx, userId);
 

@@ -326,7 +326,7 @@ describe("a trained plan restarted on a chosen day", () => {
     expect(await readHeatmap(userId, "2026-10-01")).toEqual([
       expect.objectContaining({ date: "2026-10-14", sessions: 1, sets: 3 }),
     ]);
-    expect(await readLoggedExercises(userId)).toEqual([
+    expect(await readLoggedExercises(userId, NOW)).toEqual([
       expect.objectContaining({ sessions: 1 }),
     ]);
   });

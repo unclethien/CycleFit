@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { useSyncHandles } from "@/features/offline/sync-engine-provider";
 import { openConfirm } from "@/features/ui/confirm-sheet";
 import { toast } from "@/features/ui/sheet-store";
 import type { ExerciseLog } from "@/features/workouts/exercise-card-types";
@@ -42,7 +42,7 @@ export function useExerciseCardWrites({
   requestRemove: () => void;
   togglePain: () => Promise<void>;
 } {
-  const { engine, db } = useSyncEngine();
+  const { engine, db } = useSyncHandles();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

@@ -171,6 +171,63 @@ export async function markSending(
   });
 }
 
+/**
+ * Claims the leading run of `seqs` that are still waiting, in one transaction,
+ * and returns how many it claimed.
+ *
+ * A batch is chosen from a read that can be a request old by the time it is
+ * sent, and a second runtime may have claimed one of its rows since. Claiming
+ * stops at the first row that is no longer pending, so what is sent is always an
+ * unbroken run from the front of the group: skipping past a row would send the
+ * ones behind it out of order.
+ */
+export async function markSendingRun(
+  db: OfflineDb,
+  seqs: readonly number[],
+  claim: { owner: string; now: number },
+): Promise<number> {
+  return db.transaction("rw", db.pendingOps, async () => {
+    let claimed = 0;
+    for (const seq of seqs) {
+      const op = await db.pendingOps.get(seq);
+      if (op?.status !== "pending") break;
+      await db.pendingOps.update(seq, {
+        status: "sending",
+        sendingOwner: claim.owner,
+        sendingSince: claim.now,
+      });
+      claimed += 1;
+    }
+    return claimed;
+  });
+}
+
+/**
+ * Puts rows claimed for a request that never decided them back in the queue,
+ * as they were: not an attempt, and no error to show.
+ *
+ * Only rows still marked `sending` are touched, so a row another runtime has
+ * since parked or removed is left as that runtime left it.
+ */
+export async function releaseSending(
+  db: OfflineDb,
+  seqs: readonly number[],
+): Promise<void> {
+  if (seqs.length === 0) return;
+
+  await db.transaction("rw", db.pendingOps, async () => {
+    for (const seq of seqs) {
+      const op = await db.pendingOps.get(seq);
+      if (op?.status !== "sending") continue;
+      await db.pendingOps.update(seq, {
+        status: "pending",
+        sendingOwner: null,
+        sendingSince: null,
+      });
+    }
+  });
+}
+
 /** Confirmed by the server; the ledger row is the record from here on. */
 export async function removeOp(db: OfflineDb, seq: number): Promise<void> {
   await db.pendingOps.delete(seq);

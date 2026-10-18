@@ -127,6 +127,12 @@ export const estimated1rms = pgTable(
      * validation; that a set is never counted twice is this key.
      */
     unique("estimated_1rms_set_log_id_key").on(table.setLogId),
+    /**
+     * Serves the per-exercise reads: the best estimate behind a percentage
+     * rule and the chart's record markers both ask "this user, this exercise".
+     * The set key above leads with the set, so neither could use it.
+     */
+    index("estimated_1rms_user_id_exercise_id_idx").on(table.userId, table.exerciseId),
   ],
 );
 

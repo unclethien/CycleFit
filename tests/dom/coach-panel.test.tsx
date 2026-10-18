@@ -39,6 +39,12 @@ import {
 
 const router = { refresh: vi.fn(), push: vi.fn(), replace: vi.fn() };
 const nav = vi.hoisted(() => ({ pathname: "/today" }));
+// The conversation is a lazily loaded chunk in the app; here it is already
+// loaded, because these cases are about what it does, not how it arrives.
+vi.mock("next/dynamic", async () =>
+  (await import("../fixtures/eager-dynamic")).eagerCoachConversation(),
+);
+
 vi.mock("next/navigation", () => ({
   useRouter: () => router,
   usePathname: () => nav.pathname,

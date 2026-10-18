@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, inArray } from "drizzle-orm";
+import pg from "pg";
 import { uuidv7 } from "uuidv7";
 
 import { db, pool } from "@/server/db/client";
@@ -22,7 +23,10 @@ import {
   users,
 } from "@/server/db/schema";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
-import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
+import {
+  getWorkoutSnapshot,
+  resetSubstitutionCache,
+} from "@/server/services/workout-snapshot";
 import { verifyPreparationProof } from "@/server/workouts/preparation-token";
 import { bucketFor } from "@/domain/planning/pattern-slugs";
 import { selectTimeBudgetVariant } from "@/domain/workouts/time-budget-variant";
@@ -91,6 +95,8 @@ async function seedPlanStartingSoThat(dayOffset: number): Promise<SeededPlan> {
 }
 
 beforeEach(async () => {
+  // Shortlists are cached across snapshots; each case builds its own catalog.
+  resetSubstitutionCache();
   await resetWorkouts();
   await resetCatalog();
   await db.delete(users);
@@ -1298,6 +1304,121 @@ describe("substitution candidates", () => {
       .slice(0, 12);
 
     expect(shortlist).toEqual(expected);
+  });
+
+  /**
+   * How many times the shortlist statement ran while `run` did its work.
+   *
+   * Counted at the driver rather than by reading the cache, so what is asserted
+   * is the thing the cache is for: the database was not asked.
+   */
+  async function shortlistQueriesDuring(run: () => Promise<unknown>): Promise<number> {
+    const spy = vi.spyOn(pg.Client.prototype, "query");
+    try {
+      await run();
+      return spy.mock.calls.filter(([first]) => {
+        const text =
+          typeof first === "string"
+            ? first
+            : ((first as { text?: string })?.text ?? "");
+        return /with\s+anchor\s+as/i.test(text);
+      }).length;
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  describe("the shortlist cache", () => {
+    it("answers a second snapshot of the same workout without asking the database", async () => {
+      await own(["barbell", "dumbbell", "bodyweight"]);
+      await seedPlanStartingSoThat(0);
+
+      let first: Awaited<ReturnType<typeof getWorkoutSnapshot>> | undefined;
+      const initial = await shortlistQueriesDuring(async () => {
+        first = await getWorkoutSnapshot(userId, NOW);
+      });
+      let second: Awaited<ReturnType<typeof getWorkoutSnapshot>> | undefined;
+      const repeated = await shortlistQueriesDuring(async () => {
+        second = await getWorkoutSnapshot(userId, NOW);
+      });
+
+      expect(initial).toBe(1);
+      expect(repeated).toBe(0);
+      // And the cached answer is the same bytes as the computed one: the
+      // snapshot's validator depends on that.
+      expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+    });
+
+    it("matches a cold computation exactly", async () => {
+      await own(["barbell", "dumbbell", "bodyweight"]);
+      await seedPlanStartingSoThat(0);
+
+      await getWorkoutSnapshot(userId, NOW);
+      const cached = await getWorkoutSnapshot(userId, NOW);
+      resetSubstitutionCache();
+      const cold = await getWorkoutSnapshot(userId, NOW);
+
+      expect(JSON.stringify(cached)).toBe(JSON.stringify(cold));
+    });
+
+    it("recomputes when the user's equipment changes", async () => {
+      await own(["bodyweight"]);
+      const plan = await seedPlanStartingSoThat(0);
+      const anchorId = plannedForDay(plan, 0)[0]!.exerciseId;
+      const before = shortlistFor(await getWorkoutSnapshot(userId, NOW), anchorId);
+
+      await own(["barbell", "dumbbell"]);
+      let after: string[] = [];
+      const queries = await shortlistQueriesDuring(async () => {
+        after = shortlistFor(await getWorkoutSnapshot(userId, NOW), anchorId);
+      });
+
+      expect(queries).toBe(1);
+      expect(after).not.toEqual(before);
+    });
+
+    it("recomputes when a new exercise joins the library", async () => {
+      await own(["barbell", "dumbbell", "bodyweight"]);
+      const plan = await seedPlanStartingSoThat(0);
+      const anchorId = plannedForDay(plan, 0)[0]!.exerciseId;
+      const anchor = CATALOG[catalog.idByIndex.indexOf(anchorId)]!;
+      await getWorkoutSnapshot(userId, NOW);
+
+      const clones = await seedClonesOf(anchor, 1, { prefix: "Aaa Newcomer" });
+      try {
+        let queries = 0;
+        let names: string[] = [];
+        queries = await shortlistQueriesDuring(async () => {
+          names = shortlistFor(await getWorkoutSnapshot(userId, NOW), anchorId);
+        });
+
+        expect(queries).toBe(1);
+        expect(names).toContain("Aaa Newcomer 000");
+      } finally {
+        await removeClones(clones);
+      }
+    });
+
+    it("serves the active session's exercises from what the plan already filled", async () => {
+      await own(["barbell", "dumbbell", "bodyweight"]);
+      const plan = await seedPlanStartingSoThat(0);
+      await getWorkoutSnapshot(userId, NOW);
+
+      // Starting the workout adds the session's exercises to the snapshot's
+      // anchors; they are the plan's own, so nothing new is looked up.
+      const start = buildStartSession({
+        plan,
+        dayOffset: 0,
+        startedAt: NOW.toISOString(),
+      });
+      const queries = await shortlistQueriesDuring(async () => {
+        const outcome = await applyWorkoutOperation({ userId, operation: start });
+        if (outcome.status === "rejected") throw new Error(outcome.message);
+        await getWorkoutSnapshot(userId, NOW);
+      });
+
+      expect(queries).toBe(0);
+    });
   });
 });
 

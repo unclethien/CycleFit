@@ -10,6 +10,7 @@ import {
   discardQueueGroup,
   enqueueOperation,
   keepAsSecondWorkout,
+  listAllOps,
 } from "@/lib/offline/queue";
 import { createSyncEngine, type SyncEngine } from "@/lib/offline/sync-engine";
 import { db, pool } from "@/server/db/client";
@@ -61,6 +62,7 @@ vi.mock("@/server/auth/middleware", () => ({
 }));
 
 const { POST: postOperationRoute } = await import("@/app/api/workouts/ops/route");
+const { POST: postBatchRoute } = await import("@/app/api/workouts/ops/batch/route");
 const { GET: getSnapshotRoute } = await import("@/app/api/workouts/snapshot/route");
 
 const realFetch = globalThis.fetch;
@@ -72,6 +74,16 @@ function routeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respo
   if (url === "/api/workouts/ops") {
     return postOperationRoute(
       new Request("http://localhost/api/workouts/ops", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...init?.headers },
+        body: init?.body as string,
+      }),
+    );
+  }
+
+  if (url === "/api/workouts/ops/batch") {
+    return postBatchRoute(
+      new Request("http://localhost/api/workouts/ops/batch", {
         method: "POST",
         headers: { "content-type": "application/json", ...init?.headers },
         body: init?.body as string,
@@ -187,6 +199,96 @@ describe("a whole offline session reaching the server", () => {
       .from(setLogs)
       .where(eq(setLogs.id, firstSetId!));
     expect(completed).toEqual([{ completed: true }]);
+  });
+
+  it("drains fifty queued operations in two requests", async () => {
+    const start = buildStartSession({ plan, dayOffset: 0 });
+    const setId = start.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    expect(setId).toBeDefined();
+
+    await enqueueOperation(offline, { operation: start, queueGroup: start.entityId });
+    await enqueueOperation(offline, {
+      operation: {
+        operationId: uuidv7(),
+        kind: "complete_set",
+        entityId: setId!,
+        payload: { completedAt: "2026-08-25T17:05:00.000Z", reps: 8, loadKg: 60 },
+      },
+      queueGroup: start.entityId,
+    });
+    for (let reps = 1; reps <= 48; reps += 1) {
+      await enqueueOperation(offline, {
+        operation: {
+          operationId: uuidv7(),
+          kind: "edit_set",
+          entityId: setId!,
+          payload: { reps },
+        },
+        queueGroup: start.entityId,
+      });
+    }
+
+    const requests: string[] = [];
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push(String(input));
+      return routeFetch(input, init);
+    }) as typeof fetch;
+
+    const outcome = await engine().drain();
+
+    expect(outcome.sent).toBe(50);
+    expect(outcome.failedGroups).toEqual([]);
+    expect(await countPendingOps(offline)).toBe(0);
+    // The start on its own, everything behind it in one.
+    expect(requests.filter((url) => url.startsWith("/api/workouts/ops"))).toEqual([
+      "/api/workouts/ops",
+      "/api/workouts/ops/batch",
+    ]);
+
+    // Applied in the order queued: the last edit is the one that stands.
+    const stored = await db
+      .select({ reps: setLogs.reps, completed: setLogs.completed })
+      .from(setLogs)
+      .where(eq(setLogs.id, setId!));
+    expect(stored).toEqual([{ reps: 48, completed: true }]);
+  });
+
+  it("parks the operation the server refuses mid-batch and keeps the ones behind it", async () => {
+    const start = buildStartSession({ plan, dayOffset: 0 });
+    const setId = start.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    await enqueueOperation(offline, { operation: start, queueGroup: start.entityId });
+    const edit = (entityId: string, reps: number) => ({
+      operationId: uuidv7(),
+      kind: "edit_set" as const,
+      entityId,
+      payload: { reps },
+    });
+    await enqueueOperation(offline, {
+      operation: edit(setId!, 5),
+      queueGroup: start.entityId,
+    });
+    await enqueueOperation(offline, {
+      operation: edit(uuidv7(), 6),
+      queueGroup: start.entityId,
+    });
+    await enqueueOperation(offline, {
+      operation: edit(setId!, 7),
+      queueGroup: start.entityId,
+    });
+
+    const outcome = await engine().drain();
+
+    expect(outcome.sent).toBe(2);
+    expect(outcome.failedGroups).toEqual([start.entityId]);
+    const left = await listAllOps(offline);
+    expect(left.map((row) => row.status)).toEqual(["failed", "pending"]);
+    expect(left[0]).toMatchObject({ lastErrorCode: "not_found" });
+
+    const stored = await db
+      .select({ reps: setLogs.reps })
+      .from(setLogs)
+      .where(eq(setLogs.id, setId!));
+    expect(stored).toEqual([{ reps: 5 }]);
   });
 
   it("caches the snapshot the server sends once the queue is clear", async () => {

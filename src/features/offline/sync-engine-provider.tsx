@@ -101,22 +101,45 @@ export function resetSyncEngine(): void {
 
 const UserContext = createContext<string | null>(null);
 
+/**
+ * One subscribe function per user, so `useSyncExternalStore` keeps its
+ * subscription across renders. A function that is new every render is torn down
+ * and re-attached on each one, and the re-attach re-reads the store.
+ */
+const subscribers = new Map<string, (onStoreChange: () => void) => () => void>();
+const snapshotReaders = new Map<string, () => SyncEngineState>();
+
+function noSubscription(): () => void {
+  return () => {};
+}
+
+function readInitialState(): SyncEngineState {
+  return INITIAL_STATE;
+}
+
 function subscribeFor(userId: string | null) {
-  return (onStoreChange: () => void): (() => void) => {
-    if (userId === null) return () => {};
+  if (userId === null) return noSubscription;
 
-    const current = getSyncEngine(userId);
-    if (current === null) return () => {};
-
-    return current.subscribe(onStoreChange);
-  };
+  let subscribe = subscribers.get(userId);
+  if (subscribe === undefined) {
+    subscribe = (onStoreChange) => {
+      const current = getSyncEngine(userId);
+      return current === null ? () => {} : current.subscribe(onStoreChange);
+    };
+    subscribers.set(userId, subscribe);
+  }
+  return subscribe;
 }
 
 function snapshotFor(userId: string | null) {
-  return (): SyncEngineState =>
-    userId === null
-      ? INITIAL_STATE
-      : (getSyncEngine(userId)?.getState() ?? INITIAL_STATE);
+  if (userId === null) return readInitialState;
+
+  let read = snapshotReaders.get(userId);
+  if (read === undefined) {
+    read = () => getSyncEngine(userId)?.getState() ?? INITIAL_STATE;
+    snapshotReaders.set(userId, read);
+  }
+  return read;
 }
 
 /** The server render has no queue, so it reports the empty one. */
@@ -124,12 +147,52 @@ function getServerSnapshot(): SyncEngineState {
   return INITIAL_STATE;
 }
 
-export function useSyncEngine(): {
+type SyncHandles = {
   engine: SyncEngine | null;
   db: OfflineDb | null;
-  state: SyncEngineState;
   queueOwnerId: string | null;
-} {
+};
+
+const NO_HANDLES: SyncHandles = { engine: null, db: null, queueOwnerId: null };
+const handlesByUser = new Map<string, SyncHandles>();
+
+/**
+ * Safe during render: the engine and queue are module singletons and reading
+ * them never schedules an update. The object is reused for as long as both are
+ * the same, so a component can depend on it without re-running.
+ */
+function handlesFor(userId: string | null): SyncHandles {
+  if (userId === null) return NO_HANDLES;
+  if (typeof window === "undefined") {
+    return { engine: null, db: null, queueOwnerId: userId };
+  }
+
+  const engineNow = getSyncEngine(userId);
+  const dbNow = getSyncDb(userId);
+  const cached = handlesByUser.get(userId);
+  if (cached !== undefined && cached.engine === engineNow && cached.db === dbNow) {
+    return cached;
+  }
+
+  const handles: SyncHandles = { engine: engineNow, db: dbNow, queueOwnerId: userId };
+  handlesByUser.set(userId, handles);
+  return handles;
+}
+
+/**
+ * The engine, the queue and the owner, without subscribing to the engine's
+ * published state.
+ *
+ * For code that writes to the queue or reads it on demand and never renders
+ * from the sync label. The engine republishes on every queue change, and a
+ * component that only hands an operation to it has no reason to render each
+ * time.
+ */
+export function useSyncHandles(): SyncHandles {
+  return handlesFor(useContext(UserContext));
+}
+
+export function useSyncEngine(): SyncHandles & { state: SyncEngineState } {
   const userId = useContext(UserContext);
 
   const state = useSyncExternalStore(
@@ -138,18 +201,7 @@ export function useSyncEngine(): {
     getServerSnapshot,
   );
 
-  if (typeof window === "undefined" || userId === null) {
-    return { engine: null, db: null, state, queueOwnerId: userId };
-  }
-
-  // Safe during render: both are module singletons and reading them never
-  // schedules an update — the subscription above is what drives re-renders.
-  return {
-    engine: getSyncEngine(userId),
-    db: getSyncDb(userId),
-    state,
-    queueOwnerId: userId,
-  };
+  return { ...handlesFor(userId), state };
 }
 
 /**

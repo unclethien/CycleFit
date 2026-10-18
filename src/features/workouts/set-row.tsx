@@ -3,10 +3,10 @@
 import type { Feel } from "@/domain/progression/effort";
 import type { TargetSet } from "@/domain/workouts/exercise-target-snapshot";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import { Icon } from "@/components/icon";
-import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { useSyncHandles } from "@/features/offline/sync-engine-provider";
 import { NO_DEVICE_STORAGE_MESSAGE } from "@/features/today/use-start-today";
 import { openConfirm } from "@/features/ui/confirm-sheet";
 import { toast } from "@/features/ui/sheet-store";
@@ -93,7 +93,7 @@ type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
  */
 export const DOUBLE_TAP_GUARD_MS = 1000;
 
-export function SetRow({
+export const SetRow = memo(function SetRow({
   set,
   siblings,
   target,
@@ -139,7 +139,8 @@ export function SetRow({
   timing: boolean;
   /** The last Stop, when it timed this set. Null otherwise. */
   stoppedWork: StoppedWork | null;
-  onStartWork: () => void;
+  /** Takes the set's id so one function serves every row of the card. */
+  onStartWork: (setId: string) => void;
   onStopWork: () => void;
   /** Whether this is the next set to do, which shows the steppers under it. */
   open?: boolean;
@@ -152,9 +153,9 @@ export function SetRow({
    */
   feelFocus?: boolean;
   /** Asks the card to show this line's taps again. */
-  onFeelOpen?: () => void;
+  onFeelOpen?: (setId: string) => void;
 }) {
-  const { engine, db } = useSyncEngine();
+  const { engine, db } = useSyncHandles();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -525,7 +526,7 @@ export function SetRow({
             data-timing={timing ? "true" : "false"}
             data-testid={`work-toggle-${set.id}`}
             aria-describedby={aboutId}
-            onClick={() => (timing ? onStopWork() : onStartWork())}
+            onClick={() => (timing ? onStopWork() : onStartWork(set.id))}
           >
             <Icon name={timing ? "pause" : "play"} />
             <span className="sr-only">{timing ? "Stop" : "Start"}</span>
@@ -593,7 +594,7 @@ export function SetRow({
           setId={set.id}
           aboutId={aboutId}
           feel={feel}
-          onOpen={() => onFeelOpen?.()}
+          onOpen={() => onFeelOpen?.(set.id)}
         />
       ) : null}
 
@@ -608,4 +609,4 @@ export function SetRow({
       ) : null}
     </li>
   );
-}
+});

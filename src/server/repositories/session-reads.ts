@@ -10,6 +10,7 @@ import {
   and,
   asc,
   eq,
+  exists,
   gte,
   inArray,
   isNull,
@@ -17,6 +18,7 @@ import {
   notExists,
   or,
   sql,
+  type SQL,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
@@ -56,15 +58,18 @@ export type PreviousSetRow = {
  * The completed sets of each exercise's most recent COMPLETED session
  * (DATA_MODEL.md "Cross-cutting queries").
  *
- * `dense_rank` rather than a per-exercise query: the logger asks about every
- * exercise on today's plan at once, and one ranked pass is what keeps that a
- * single round trip. Ties break on the session id, matching the tiebreak every
- * other sort in this codebase carries — without it, two sessions started in the
- * same instant would return an arbitrary mixture of both.
+ * One statement for every exercise on today's plan, which is what keeps the
+ * logger's prefill a single round trip. The newest session is found per
+ * exercise by `newestSessionsPerExercise`, not by ranking every set the user
+ * ever logged, so the read costs the same for a year of history as for a week.
+ * Ties break on the session id, matching the tiebreak every other sort in this
+ * codebase carries — without it, two sessions started in the same instant would
+ * return an arbitrary mixture of both.
  *
  * Active and abandoned sessions are excluded. Prefilling today's targets from a
  * workout that was walked out of halfway would quietly propose the abandoned
- * numbers as the standard to beat.
+ * numbers as the standard to beat. A session counts only for an exercise it
+ * ticked a set of: an unticked row carries no numbers to prefill from.
  */
 export async function findPreviousPerformance(
   userId: string,
@@ -73,7 +78,12 @@ export async function findPreviousPerformance(
 ): Promise<PreviousSetRow[]> {
   if (exerciseIds.length === 0) return [];
 
-  const ranked = tx
+  const newest = newestSessionsPerExercise(tx, userId, exerciseIds, 1, {
+    tickedSetRequired: true,
+    foldRepeatedDays: false,
+  });
+
+  return tx
     .select({
       exerciseId: exerciseLogs.exerciseId,
       // Aliased explicitly: `workout_sessions.id` and `set_logs.id` both
@@ -97,10 +107,6 @@ export async function findPreviousPerformance(
       rpe: setLogs.rpe,
       effortScale: setLogs.effortScale,
       entryUnit: setLogs.entryUnit,
-      rank: sql<number>`dense_rank() over (
-        partition by ${exerciseLogs.exerciseId}
-        order by ${workoutSessions.startedAt} desc, ${workoutSessions.id} desc
-      )`.as("session_rank"),
     })
     .from(setLogs)
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
@@ -112,19 +118,10 @@ export async function findPreviousPerformance(
         // An unticked set row carries no numbers to prefill from.
         eq(setLogs.completed, true),
         inArray(exerciseLogs.exerciseId, exerciseIds),
+        sql`(${exerciseLogs.exerciseId}, ${workoutSessions.id}) in ${newest}`,
       ),
     )
-    .as("ranked");
-
-  // Selected wholesale rather than by re-listing all twenty columns. The
-  // duplicate list was a drift hazard: adding a measurement to the inner select
-  // and forgetting the outer one would drop it from every prefill silently. The
-  // extra ranking column rides along unused.
-  return tx
-    .select()
-    .from(ranked)
-    .where(eq(ranked.rank, 1))
-    .orderBy(ranked.exerciseId, ranked.setNumber, ranked.setLogId);
+    .orderBy(exerciseLogs.exerciseId, setLogs.setNumber, setLogs.id);
 }
 
 /** One set of one finished session, as the progression engine reads history. */
@@ -152,12 +149,18 @@ export type HistorySetRow = {
 /**
  * Every set of each exercise's last `sessionsPerExercise` COMPLETED sessions.
  *
- * The same ranked pass as `findPreviousPerformance`, differing in two ways
+ * The same per-exercise pick as `findPreviousPerformance`, differing in two ways
  * that are the whole point. It keeps several sessions, because a progression
  * rule that deloads after three misses has to see three sessions. And it keeps
  * UNTICKED working sets: "planned three, did two" is a miss the engine must
  * count, whereas the prefill query drops those rows because an unticked row has
  * no numbers to prefill from.
+ *
+ * The sessions are chosen first, newest back, and only their rows are read, so
+ * a lifter's whole history is never ranked to find the last eight. A session
+ * that a later one of the same plan day and date displaces (see
+ * `latestOfRepeatedDay`) is skipped before it is counted, so a repeat never
+ * costs the engine a slot.
  */
 export async function findExerciseHistory(
   userId: string,
@@ -167,14 +170,17 @@ export async function findExerciseHistory(
 ): Promise<HistorySetRow[]> {
   if (exerciseIds.length === 0 || sessionsPerExercise < 1) return [];
 
-  const ranked = tx
-    .select({
-      ...historyColumns(),
-      rank: sql<number>`dense_rank() over (
-        partition by ${exerciseLogs.exerciseId}
-        order by ${workoutSessions.startedAt} desc, ${workoutSessions.id} desc
-      )`.as("session_rank"),
-    })
+  const newest = newestSessionsPerExercise(
+    tx,
+    userId,
+    exerciseIds,
+    sessionsPerExercise,
+    { tickedSetRequired: false, foldRepeatedDays: true },
+  );
+  const columns = historyColumns();
+
+  const rows = await tx
+    .select(columns)
     .from(exerciseLogs)
     .leftJoin(setLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
     .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
@@ -183,24 +189,18 @@ export async function findExerciseHistory(
         eq(workoutSessions.userId, userId),
         eq(workoutSessions.status, "completed"),
         inArray(exerciseLogs.exerciseId, exerciseIds),
-        latestOfRepeatedDay(tx),
+        sql`(${exerciseLogs.exerciseId}, ${workoutSessions.id}) in ${newest}`,
       ),
     )
-    .as("ranked");
-
-  const rows = await tx
-    .select()
-    .from(ranked)
-    .where(lte(ranked.rank, sessionsPerExercise))
     .orderBy(
-      ranked.exerciseId,
-      ranked.startedAt,
-      ranked.sessionId,
-      ranked.setNumber,
-      ranked.setLogId,
+      columns.exerciseId,
+      columns.startedAt,
+      columns.sessionId,
+      columns.setNumber,
+      columns.setLogId,
     );
 
-  return rows.map(({ rank: _rank, setLogId: _setLogId, rpe, ...row }) => ({
+  return rows.map(({ setLogId: _setLogId, rpe, ...row }) => ({
     ...row,
     rpe: rpe === null ? null : Number(rpe),
     setNumber: row.setNumber ?? 0,
@@ -209,6 +209,107 @@ export async function findExerciseHistory(
     completed: row.completed ?? false,
   }));
 }
+
+/**
+ * The newest `limit` finished sessions of each exercise, as a subquery of
+ * `(exercise_id, session_id)` pairs for `(...) in` to join against.
+ *
+ * What the history reads used to do instead was join every set the user had
+ * ever logged for these exercises and rank them with a window function, so the
+ * cost grew with the whole history to return the last eight sessions of it.
+ * Here each exercise walks its own sessions newest-first and stops at `limit`,
+ * through a lateral subquery per exercise, so the work is bounded by `limit`
+ * (plus whatever the fold skips) however long the lifter has trained.
+ *
+ * A session is one session however many logs of the exercise it holds, which is
+ * what the old `dense_rank` counted; the order is start time then id, the
+ * tiebreak every history sort here uses.
+ *
+ * `tickedSetRequired` is the prefill's rule that a session only speaks for an
+ * exercise it ticked a set of. `foldRepeatedDays` applies
+ * `latestOfRepeatedDay` BEFORE the limit, as the old WHERE did before the
+ * ranking: a displaced session must not occupy a slot.
+ */
+function newestSessionsPerExercise(
+  tx: TransactionRunner,
+  userId: string,
+  exerciseIds: readonly string[],
+  limit: number,
+  rule: { tickedSetRequired: boolean; foldRepeatedDays: boolean },
+): SQL {
+  const candidate = alias(workoutSessions, "candidate_session");
+  const candidateLog = alias(exerciseLogs, "candidate_log");
+  const wantedId = sql`"wanted"."id"`;
+
+  const performed = tx
+    .select({ one: sql`1` })
+    .from(candidateLog)
+    .where(
+      and(
+        eq(candidateLog.sessionId, candidate.id),
+        eq(candidateLog.exerciseId, wantedId),
+        rule.tickedSetRequired
+          ? exists(
+              tx
+                .select({ one: sql`1` })
+                .from(setLogs)
+                .where(
+                  and(
+                    eq(setLogs.exerciseLogId, candidateLog.id),
+                    eq(setLogs.completed, true),
+                  ),
+                ),
+            )
+          : undefined,
+      ),
+    );
+
+  // Each condition is wrapped as a scalar subselect on purpose. Left as a bare
+  // EXISTS the planner turns it into a join over the user's whole history and
+  // the limit never gets to stop early; as a per-row subselect it is evaluated
+  // only for the sessions the index walk actually reaches.
+  const perRow = (condition: SQL | undefined) => sql`(select ${condition})`;
+
+  const newest = tx
+    .select({ sessionId: sql<string>`${candidate.id}`.as("session_id") })
+    .from(candidate)
+    .where(
+      and(
+        eq(candidate.userId, userId),
+        eq(candidate.status, "completed"),
+        perRow(exists(performed)),
+        rule.foldRepeatedDays
+          ? perRow(latestOfRepeatedDay(tx, candidate, wantedId))
+          : undefined,
+      ),
+    )
+    // Matches workout_sessions_user_started_at_idx, null ordering included, so
+    // the limit stops the walk instead of sorting the whole history.
+    .orderBy(
+      sql`${candidate.startedAt} desc nulls last`,
+      sql`${candidate.id} desc nulls last`,
+    )
+    .limit(limit);
+
+  return sql`(
+    select "wanted"."id" as "exercise_id", "newest"."session_id" as "session_id"
+    from (values ${sql.join(
+      exerciseIds.map((id) => sql`(${id}::uuid)`),
+      sql`, `,
+    )}) as "wanted"("id")
+    cross join lateral ${newest} as "newest"
+  )`;
+}
+
+/** The columns of a session that `latestOfRepeatedDay` reads, under whatever alias. */
+type JudgedSession = {
+  id: AnyColumn;
+  userId: AnyColumn;
+  startedAt: AnyColumn;
+  workoutDayId: AnyColumn;
+  originalPlannedFor: AnyColumn;
+  timezone: AnyColumn;
+};
 
 /**
  * Keeps one session per exercise, plan day and local date: when a day was
@@ -233,13 +334,19 @@ export async function findExerciseHistory(
  * A repeat that was ended with that exercise untouched is not a second go at
  * the day, and must not erase the real one.
  */
-function latestOfRepeatedDay(tx: TransactionRunner) {
+function latestOfRepeatedDay(
+  tx: TransactionRunner,
+  /** The session being judged; an alias when the caller's own query reads it under one. */
+  session: JudgedSession = workoutSessions,
+  /** The exercise being judged: the log row's, unless the caller supplies one. */
+  exerciseId: AnyColumn | SQL = exerciseLogs.exerciseId,
+) {
   const later = alias(workoutSessions, "later_session");
   const laterLog = alias(exerciseLogs, "later_exercise_log");
   const laterSet = alias(setLogs, "later_set_log");
 
   return or(
-    isNull(workoutSessions.workoutDayId),
+    isNull(session.workoutDayId),
     notExists(
       tx
         .select({ one: sql`1` })
@@ -248,14 +355,14 @@ function latestOfRepeatedDay(tx: TransactionRunner) {
         .innerJoin(laterSet, eq(laterSet.exerciseLogId, laterLog.id))
         .where(
           and(
-            eq(later.userId, workoutSessions.userId),
+            eq(later.userId, session.userId),
             eq(laterSet.completed, true),
             eq(laterSet.isWarmup, false),
-            eq(later.workoutDayId, workoutSessions.workoutDayId),
+            eq(later.workoutDayId, session.workoutDayId),
             eq(later.status, "completed"),
-            eq(laterLog.exerciseId, exerciseLogs.exerciseId),
-            sql`(${later.startedAt}, ${later.id}) > (${workoutSessions.startedAt}, ${workoutSessions.id})`,
-            sql`${trainedOn(later)} = ${trainedOn(workoutSessions)}`,
+            eq(laterLog.exerciseId, exerciseId),
+            sql`(${later.startedAt}, ${later.id}) > (${session.startedAt}, ${session.id})`,
+            sql`${trainedOn(later)} = ${trainedOn(session)}`,
           ),
         ),
     ),

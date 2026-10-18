@@ -794,6 +794,126 @@ async function findExerciseNames(
 const SUBSTITUTION_CANDIDATES_PER_EXERCISE = 12;
 
 /**
+ * How long a computed shortlist is reused, and how many are kept.
+ *
+ * Ten minutes bounds how stale one can be for the things the version stamp does
+ * not see (the catalog's own muscles, equipment, patterns and media, which change
+ * only when the catalog is imported); the entry cap keeps a long-running process
+ * from collecting one per exercise per user forever.
+ */
+const SHORTLIST_TTL_MS = 10 * 60_000;
+const SHORTLIST_MAX_ENTRIES = 2_000;
+
+type ShortlistEntry = { expiresAt: number; candidates: SnapshotExerciseName[] };
+
+/**
+ * Process-local, keyed `user | version | anchor`. The version is part of the key,
+ * so a change in what the shortlist depends on simply stops matching: nothing
+ * has to be invalidated, and an entry for an old version ages out.
+ */
+const shortlistCache = new Map<string, ShortlistEntry>();
+
+/** Empties the cache. For tests, which change the catalog underneath it. */
+export function resetSubstitutionCache(): void {
+  shortlistCache.clear();
+}
+
+/**
+ * What a user's shortlists depend on that can change without the plan changing,
+ * as one short string.
+ *
+ * Two parts, both read in one statement. The equipment the user owns, as a hash
+ * of its ids: the "every equipment is owned" filter is the shortlist's main
+ * input, and it is the thing the user edits. And the library they can see (the
+ * catalog plus their own exercises) summarised as how many rows, how many of
+ * them are active, and the newest `updated_at`: a custom exercise created, edited
+ * or retired, or a catalog exercise retired, shows up as a different string.
+ */
+async function shortlistVersion(userId: string, tx: SnapshotReader): Promise<string> {
+  const { rows } = await tx.execute<{ equipment: string; library: string }>(sql`
+    select
+      coalesce((
+        select md5(string_agg(ue.equipment_id::text, ',' order by ue.equipment_id))
+        from user_equipment ue
+        where ue.user_id = ${userId}::uuid
+      ), '') as equipment,
+      (
+        select count(*)::text
+          || '/' || (count(*) filter (where e.active))::text
+          || '/' || coalesce(max(e.updated_at)::text, '')
+        from exercises e
+        where ${visibleExerciseSql("e", userId)}
+      ) as library
+  `);
+
+  const [row] = rows;
+  return row === undefined ? "none" : `${row.equipment}|${row.library}`;
+}
+
+/**
+ * The shortlist of each anchor, from the cache where it is current and from
+ * `queryShortlists` for the rest.
+ *
+ * Shortlists are independent per anchor (the ranking partitions by anchor), so
+ * they are cached per anchor: a workout that gains one substituted exercise
+ * asks the database about that one. Today's plan changes every day and the
+ * shortlist's inputs almost never do, so what each refresh used to recompute from
+ * scratch (the heaviest statement in the snapshot) is now a lookup.
+ *
+ * Anchors are walked in id order, which is the order `queryShortlists` returns
+ * them in, so a cached answer and a fresh one fold into the same snapshot bytes
+ * (the snapshot's validator depends on that).
+ */
+async function findSubstitutionCandidates(
+  userId: string,
+  anchorIds: string[],
+  tx: SnapshotReader,
+  nowMs: number = Date.now(),
+): Promise<{ anchorId: string; candidate: SnapshotExerciseName }[]> {
+  if (anchorIds.length === 0) return [];
+
+  const anchors = [...new Set(anchorIds)].sort();
+  const prefix = `${userId}|${await shortlistVersion(userId, tx)}|`;
+
+  const found = new Map<string, SnapshotExerciseName[]>();
+  const missing: string[] = [];
+  for (const anchorId of anchors) {
+    const entry = shortlistCache.get(`${prefix}${anchorId}`);
+    if (entry !== undefined && entry.expiresAt > nowMs) {
+      found.set(anchorId, entry.candidates);
+    } else {
+      missing.push(anchorId);
+    }
+  }
+
+  if (missing.length > 0) {
+    const fresh = new Map<string, SnapshotExerciseName[]>(
+      missing.map((anchorId) => [anchorId, []]),
+    );
+    for (const { anchorId, candidate } of await queryShortlists(userId, missing, tx)) {
+      fresh.get(anchorId)?.push(candidate);
+    }
+
+    for (const [anchorId, candidates] of fresh) {
+      const key = `${prefix}${anchorId}`;
+      // Re-inserted so the entry is the newest in iteration order, which is the
+      // order the cap evicts in.
+      shortlistCache.delete(key);
+      shortlistCache.set(key, { expiresAt: nowMs + SHORTLIST_TTL_MS, candidates });
+      found.set(anchorId, candidates);
+    }
+    for (const key of shortlistCache.keys()) {
+      if (shortlistCache.size <= SHORTLIST_MAX_ENTRIES) break;
+      shortlistCache.delete(key);
+    }
+  }
+
+  return anchors.flatMap((anchorId) =>
+    (found.get(anchorId) ?? []).map((candidate) => ({ anchorId, candidate })),
+  );
+}
+
+/**
  * A bounded, ranked shortlist of what each exercise in the workout could be
  * swapped for, resolved with no network once it is in the snapshot.
  *
@@ -851,13 +971,11 @@ const SUBSTITUTION_CANDIDATES_PER_EXERCISE = 12;
  * catalog carries at least one equipment row. That is the honest answer and it
  * only arises before onboarding has run.
  */
-async function findSubstitutionCandidates(
+async function queryShortlists(
   userId: string,
   anchorIds: string[],
   tx: SnapshotReader,
 ): Promise<{ anchorId: string; candidate: SnapshotExerciseName }[]> {
-  if (anchorIds.length === 0) return [];
-
   const rows = await tx.execute<{
     anchor_id: string;
     id: string;
