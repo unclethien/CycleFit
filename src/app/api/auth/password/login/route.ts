@@ -14,6 +14,7 @@ import {
   clientKey,
   failureDelayMs,
   LOGIN_GLOBAL_RATE_LIMIT,
+  peekRateLimit,
   recordFailure,
 } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
@@ -30,6 +31,8 @@ export const dynamic = "force-dynamic";
  */
 const SIGN_IN_FAILED = "Sign-in failed.";
 
+const GLOBAL_LOGIN_KEY = "auth-login-global";
+
 const bodySchema = z.object({
   username: usernameSchema,
   // No minimum here, unlike registration: a password shorter than the rule is
@@ -43,8 +46,11 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   // Every attempt costs a memory-hard hash, so the whole instance has a ceiling
   // too: a flood spread over many addresses, or over one IPv6 prefix, is
-  // invisible to the per-address rule above.
-  const global = checkRateLimit("auth-login-global", LOGIN_GLOBAL_RATE_LIMIT);
+  // invisible to the per-address rule above. Only FAILED sign-ins count toward
+  // it. Counting every request would let a flood from enough addresses hold the
+  // budget full and refuse the owner's correct password; a failure is what a
+  // guessing run produces, and a correct sign-in never spends from it.
+  const global = peekRateLimit(GLOBAL_LOGIN_KEY, LOGIN_GLOBAL_RATE_LIMIT);
   if (!global.ok) return tooMany(global.retryAfterSeconds);
 
   const body = await parseJsonBody(request, bodySchema);
@@ -77,6 +83,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     // Only failures count against the name, so a person signing in from
     // several devices never delays themselves with their own successes.
     recordFailure(attemptKey);
+    checkRateLimit(GLOBAL_LOGIN_KEY, LOGIN_GLOBAL_RATE_LIMIT);
     return apiError("unauthorized", SIGN_IN_FAILED);
   }
 

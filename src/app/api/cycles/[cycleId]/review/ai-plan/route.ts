@@ -91,12 +91,14 @@ export async function POST(
     return refusal("invalid", "That is not a request this endpoint accepts.");
   }
 
-  const overQuota = enforceAiQuota(auth.user.id, "planner");
-  if (overQuota) return overQuota;
-
   const params = await uuidParams(context.params);
 
   if (!params.ok) return params.response;
+
+  // After everything that can refuse the request for being malformed: a
+  // refused request must not spend the person's planning budget.
+  const overQuota = enforceAiQuota(auth.user.id, "planner");
+  if (overQuota) return overQuota;
 
   const { cycleId } = params.value;
   const outcome = await generateNextCycle(auth.user.id, cycleId, {

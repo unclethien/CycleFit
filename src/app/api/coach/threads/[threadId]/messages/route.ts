@@ -4,6 +4,7 @@ import { coachClientCapabilitiesSchema, coachSendSchema } from "@/lib/coach/cont
 import { requireApiUser } from "@/server/auth/middleware";
 import { acquireAiSlot, enforceAiQuota } from "@/server/http/ai-quota";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
+import { hasRecordedCoachTurn } from "@/server/repositories/coach";
 import {
   apiError,
   enforceRateLimit,
@@ -75,8 +76,14 @@ export async function POST(
   }
 
   try {
-    const overQuota = enforceAiQuota(auth.user.id, "coach");
-    if (overQuota) return overQuota;
+    // A request id already recorded is answered from the saved reply and asks
+    // the model nothing, so it spends nothing: retrying a send that succeeded
+    // must still show its reply when the person is at their limit.
+    const replay = await hasRecordedCoachTurn(auth.user.id, body.data.requestId);
+    if (!replay) {
+      const overQuota = enforceAiQuota(auth.user.id, "coach");
+      if (overQuota) return overQuota;
+    }
 
     return await sendAndRespond(auth.user.id, threadId, body.data);
   } finally {

@@ -4,6 +4,7 @@ import {
   AUTH_RATE_LIMIT,
   checkRateLimit,
   clientKey,
+  peekRateLimit,
   resetRateLimits,
 } from "@/server/http/rate-limit";
 
@@ -62,6 +63,83 @@ describe("checkRateLimit", () => {
     // the credential-stuffing defence without failing anything else.
     expect(AUTH_RATE_LIMIT.limit).toBeLessThanOrEqual(30);
     expect(AUTH_RATE_LIMIT.windowMs).toBeLessThanOrEqual(60_000);
+  });
+});
+
+describe("the bound on tracked keys", () => {
+  const rule = { limit: 1, windowMs: 60_000 };
+  const CAP = 10_000;
+
+  function fill(count: number, prefix = "k"): void {
+    for (let index = 0; index < count; index += 1) {
+      checkRateLimit(`${prefix}${String(index)}`, rule);
+    }
+  }
+
+  /** Whether the limiter still remembers a key: a spent window is blocked. */
+  function remembers(key: string): boolean {
+    return !peekRateLimit(key, rule).ok;
+  }
+
+  it("keeps every window while the map has room", () => {
+    fill(CAP);
+
+    expect(remembers("k0")).toBe(true);
+    expect(remembers(`k${String(CAP - 1)}`)).toBe(true);
+  });
+
+  it("sheds the oldest-inserted windows first, not the ones that expire first", () => {
+    // The first keys get the LONGEST window, so by expiry time they are the
+    // latest to go; insertion order is what must decide.
+    const long = { limit: 1, windowMs: 24 * 60 * 60_000 };
+    for (let index = 0; index < 100; index += 1) {
+      checkRateLimit(`long${String(index)}`, long);
+    }
+    fill(CAP - 100);
+
+    checkRateLimit("one-more", rule);
+
+    // The earliest inserted are gone even though they would have outlived the rest.
+    expect(peekRateLimit("long0", long).ok).toBe(true);
+    expect(peekRateLimit("long99", long).ok).toBe(true);
+    // The most recent windows and the new key are kept.
+    expect(remembers(`k${String(CAP - 101)}`)).toBe(true);
+    expect(remembers("one-more")).toBe(true);
+  });
+
+  it("makes room by a batch, so the next inserts do not each pay for it", () => {
+    fill(CAP);
+    checkRateLimit("one-more", rule);
+
+    // Well past the shed batch: still tracked.
+    expect(remembers("k5000")).toBe(true);
+    expect(remembers(`k${String(CAP - 1)}`)).toBe(true);
+
+    // Further new keys fit in the room that was made, evicting nothing more.
+    checkRateLimit("another", rule);
+    expect(remembers("k5000")).toBe(true);
+  });
+
+  it("drops expired windows before it drops live ones", () => {
+    vi.useFakeTimers();
+    fill(5_000, "old");
+    vi.advanceTimersByTime(rule.windowMs + 1);
+    fill(CAP - 5_000, "live");
+
+    checkRateLimit("one-more", rule);
+
+    // The expired ones cleared the space, so no live window was shed.
+    expect(remembers("live0")).toBe(true);
+    expect(remembers(`live${String(CAP - 5_001)}`)).toBe(true);
+  });
+
+  it("does not sort the map when it sheds", () => {
+    const sort = vi.spyOn(Array.prototype, "sort");
+    fill(CAP);
+    checkRateLimit("one-more", rule);
+
+    expect(sort).not.toHaveBeenCalled();
+    sort.mockRestore();
   });
 });
 

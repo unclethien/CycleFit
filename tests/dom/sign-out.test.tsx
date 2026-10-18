@@ -45,12 +45,15 @@ function Screen() {
 
 /** The logout route; `ended` also clears the companion cookie, as it does. */
 function stubLogout(outcome: "ended" | "refused" | "unreachable") {
-  const seen: { resetBeforeLogout: boolean }[] = [];
+  const seen: { resetBeforeLogout: boolean; contentType: string | null }[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) => {
+    vi.fn(async (url: string, init?: RequestInit) => {
       if (url !== "/api/auth/logout") throw new Error(`unexpected request: ${url}`);
-      seen.push({ resetBeforeLogout: reset.mock.calls.length > 0 });
+      seen.push({
+        resetBeforeLogout: reset.mock.calls.length > 0,
+        contentType: new Headers(init?.headers).get("content-type"),
+      });
       if (outcome === "unreachable") throw new TypeError("Failed to fetch");
       if (outcome === "refused") return new Response("{}", { status: 500 });
       document.cookie = "cyclefit_user=; max-age=0";
@@ -112,7 +115,11 @@ describe("signing out", () => {
     });
 
     expect(result).toEqual({ signedOut: true });
-    expect(seen).toEqual([{ resetBeforeLogout: true }]);
+    // A bodiless write still names its type, so a proxy that frames it as
+    // chunked cannot get it refused as an undeclared body.
+    expect(seen).toEqual([
+      { resetBeforeLogout: true, contentType: "application/json" },
+    ]);
     expect(documentReplacements()).toEqual(["/login"]);
     expect(screen.queryByTestId("private")).toBeNull();
     // The queue is theirs to come back to; nothing on the device is wiped.

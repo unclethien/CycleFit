@@ -5,8 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  *
  * A wrong password costs the guesser, never the owner: failures are counted per
  * account AND per client, the first few are free, and a success forgets them.
- * Across the whole instance there is a ceiling too, because each attempt costs
- * a memory-hard hash. The password check itself is a stub here; what is under
+ * Across the whole instance there is a ceiling on failures too, because each
+ * attempt costs a memory-hard hash. The password check itself is a stub here; what is under
  * test is when it is, and is not, reached.
  */
 
@@ -155,6 +155,75 @@ describe("POST /api/auth/password/login", () => {
     expect(reached).toBe(LOGIN_GLOBAL_RATE_LIMIT.limit);
     expect(refused).toBe(50);
     expect(stubs.authenticate).toHaveBeenCalledTimes(LOGIN_GLOBAL_RATE_LIMIT.limit);
+  });
+
+  it("lets a correct sign-in through while failures from many addresses are still under the ceiling", async () => {
+    const failuresSoFar = LOGIN_GLOBAL_RATE_LIMIT.limit - 10;
+    for (let index = 0; index < failuresSoFar; index += 1) {
+      expect(
+        (await signIn(`name-${String(index)}`, `2001:db8:${index.toString(16)}::1`))
+          .status,
+      ).toBe(401);
+    }
+
+    stubs.authenticate.mockResolvedValue("user-1");
+    const owner = await signIn("thien", "198.51.100.2", "right-password");
+
+    expect(owner.status).toBe(200);
+    expect(stubs.createSession).toHaveBeenCalledWith("user-1");
+  });
+
+  it("never counts a correct sign-in toward the global ceiling", async () => {
+    stubs.authenticate.mockResolvedValue("user-1");
+    // Far more correct sign-ins than the ceiling, each from its own address so
+    // the per-address rule is not what is being measured.
+    for (let index = 0; index < LOGIN_GLOBAL_RATE_LIMIT.limit * 2; index += 1) {
+      const response = await signIn(
+        "thien",
+        `2001:db8:${index.toString(16)}::1`,
+        "right-password",
+      );
+      expect(response.status).toBe(200);
+    }
+
+    // The whole failure budget is still there afterwards.
+    stubs.authenticate.mockResolvedValue(null);
+    for (let index = 0; index < LOGIN_GLOBAL_RATE_LIMIT.limit; index += 1) {
+      expect(
+        (await signIn(`name-${String(index)}`, `2001:db9:${index.toString(16)}::1`))
+          .status,
+      ).toBe(401);
+    }
+    expect((await signIn("late-name", "2001:dba::1")).status).toBe(429);
+  });
+
+  it("does not spend the global ceiling on a body it cannot read or a refused hash", async () => {
+    const malformed = await POST(
+      new Request("https://cyclefit.example.com/api/auth/password/login", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-forwarded-for": "203.0.113.9",
+        },
+        body: "{not json",
+      }),
+    );
+    expect(malformed.status).toBe(400);
+
+    stubs.authenticate.mockRejectedValue(new ScryptBusyError());
+    expect((await signIn("busy", "203.0.113.10")).status).toBe(429);
+    stubs.authenticate.mockResolvedValue(null);
+
+    // Only these failures count: exactly the ceiling's worth are served.
+    let served = 0;
+    for (let index = 0; index < LOGIN_GLOBAL_RATE_LIMIT.limit + 5; index += 1) {
+      const response = await signIn(
+        `name-${String(index)}`,
+        `2001:db8:${index.toString(16)}::1`,
+      );
+      if (response.status === 401) served += 1;
+    }
+    expect(served).toBe(LOGIN_GLOBAL_RATE_LIMIT.limit);
   });
 
   it("answers 429 at once when the hash line is full", async () => {

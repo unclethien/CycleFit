@@ -86,6 +86,32 @@ export async function createCoachThread(userId: string, cycleId?: string) {
   });
 }
 
+/**
+ * Whether this user has already recorded a turn under a request id.
+ *
+ * Read-only, for a caller that must know before any model work whether sending
+ * the request again would only replay the saved reply. It does not compare the
+ * payload: a reused id with different content is still refused where the turn
+ * is claimed (`beginCoachTurn`).
+ */
+export async function hasRecordedCoachTurn(
+  userId: string,
+  requestId: string,
+): Promise<boolean> {
+  const [existing] = await db
+    .select({ id: coachMessages.id })
+    .from(coachMessages)
+    .where(
+      and(
+        eq(coachMessages.userId, userId),
+        eq(coachMessages.requestId, requestId),
+        eq(coachMessages.role, "assistant"),
+      ),
+    )
+    .limit(1);
+  return existing !== undefined;
+}
+
 /** Claims one turn durably, without keeping a transaction open across inference. */
 export async function beginCoachTurn(userId: string, input: CoachSend) {
   const request = coachSendSchema.parse(input);

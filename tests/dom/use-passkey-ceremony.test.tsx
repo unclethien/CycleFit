@@ -120,19 +120,45 @@ describe("adding a passkey", () => {
       });
     }
 
-    it("runs the ceremony again once the person has confirmed", async () => {
+    it("stops after the confirmation and waits for the person to tap again", async () => {
       refuseFirstOptions();
       const confirm = vi.fn(async () => true);
       const { result } = renderHook(() => usePasskeyCeremony());
 
-      let added = false;
+      let added = true;
       await act(async () => {
         added = await result.current.register({ confirmIdentity: confirm });
       });
 
       expect(confirm).toHaveBeenCalledTimes(1);
+      expect(added).toBe(false);
+      // No authenticator prompt without a fresh tap: browsers refuse one, and
+      // the refusal would read as a failure.
+      expect(browser.startRegistration).not.toHaveBeenCalled();
+      expect(verifyCalls()).toHaveLength(0);
+      expect(result.current.error).toBeNull();
+      expect(result.current.pending).toBe(false);
+      expect(result.current.notice).toBe("Confirmed. Tap Add a passkey to continue.");
+    });
+
+    it("adds the passkey on the next tap and drops the notice", async () => {
+      refuseFirstOptions();
+      const { result } = renderHook(() => usePasskeyCeremony());
+
+      await act(async () => {
+        await result.current.register({ confirmIdentity: async () => true });
+      });
+      expect(result.current.notice).not.toBeNull();
+
+      let added = false;
+      await act(async () => {
+        added = await result.current.register({ confirmIdentity: async () => true });
+      });
+
       expect(added).toBe(true);
+      expect(browser.startRegistration).toHaveBeenCalledTimes(1);
       expect(verifyCalls()).toHaveLength(1);
+      expect(result.current.notice).toBeNull();
     });
 
     it("abandons quietly when the person cancels the confirmation", async () => {
@@ -146,6 +172,7 @@ describe("adding a passkey", () => {
 
       expect(added).toBe(false);
       expect(result.current.error).toBeNull();
+      expect(result.current.notice).toBeNull();
       expect(browser.startRegistration).not.toHaveBeenCalled();
     });
 
@@ -162,7 +189,7 @@ describe("adding a passkey", () => {
       expect(result.current.error).toBe("Confirm it's you to continue.");
     });
 
-    it("asks only once, even when the second attempt is refused again", async () => {
+    it("asks once and never re-runs the ceremony by itself", async () => {
       request.mockImplementation((url: string) =>
         url === "/api/auth/webauthn/options"
           ? Promise.reject(reauth())
@@ -176,7 +203,10 @@ describe("adding a passkey", () => {
       });
 
       expect(confirm).toHaveBeenCalledTimes(1);
-      expect(result.current.error).toBe("Confirm it's you to continue.");
+      expect(
+        request.mock.calls.filter(([url]) => url === "/api/auth/webauthn/options"),
+      ).toHaveLength(1);
+      expect(browser.startRegistration).not.toHaveBeenCalled();
     });
   });
 });

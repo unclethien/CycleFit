@@ -275,6 +275,12 @@ touching compose.
 writable: the media volume (`/app/data/media`) and a `/tmp` tmpfs (ffmpeg's frame
 scratch space). Nothing in the image can be modified at runtime.
 
+`web` is also capped at `mem_limit: 1536m` and `pids_limit: 256`, so a crafted
+upload that makes ffmpeg allocate or fork without bound is killed inside the
+container instead of exhausting the VM (the service uses about 115 MiB and a
+dozen processes at rest). ffprobe and ffmpeg are additionally bounded in time and
+bytes read, and may only open the container formats the inbox accepts.
+
 If a future change needs another writable path, add a `tmpfs:` entry for it
 rather than removing `read_only`. The symptom is an `EROFS` or "read-only file
 system" error in `docker compose logs web`.

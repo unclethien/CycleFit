@@ -285,6 +285,16 @@ export function SecurityScreen({
           </p>
         ) : null}
 
+        {ceremony.notice ? (
+          <p
+            className="nx-boxnote"
+            role="status"
+            data-testid="passkey-confirmed-notice"
+          >
+            {ceremony.notice}
+          </p>
+        ) : null}
+
         {isAdmin ? (
           <>
             {freshInviteUrl ? (
