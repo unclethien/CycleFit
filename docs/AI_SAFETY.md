@@ -76,6 +76,13 @@ approval):
    ranking excludes every exercise the fortnight flagged pain on (gate 13), and
    Kai's direct edits refuse to raise or re-add one ("Deterministic edit
    permissions"). The number is kept so the other gates keep theirs.
+
+   Residual risk: a plan the model writes whole (a reset, a rewrite, or the
+   next cycle) has history behind it, and its candidate pool is not filtered by
+   pain, so it can include an exercise the user flagged pain on. Nothing between
+   the model and the user stops that; the user's review of the draft before it
+   goes live is the only gate.
+
 7. Modality-appropriate fields only (DATA_MODEL `planned_exercises` note —
    e.g. no `target_load_kg` requirement on a pure `timed` exercise; no
    fabricated reps for `distance`/`cardio`).
@@ -515,14 +522,17 @@ per planned exercise, the options a person may be shown:
   your request".
 - **Pain holds the whole row, not only its weight.** An exercise is pain-flagged
   when the newest finished session of it inside the engine's history window
-  (42 days, the window the weight hold reads) carries the flag; a newer session
-  without it, or a flag older than the window, lifts the hold. On such a row an
-  edit may not raise the sets or either end of the rep range, and may hold or
-  lower them. Kai may not add the exercise to a day, and it is left out of the
-  candidate lists the coach adds and replaces from, so a name outside them is a
-  forged proposal like any other. A refusal is the server's own sentence, appended
-  to the reply, and the same rules run again under the lock at approval, so a
-  flag raised after a proposal stops it. A target edit that is allowed on such a
+  (42 days, the window the weight hold reads) carries the flag, whether or not
+  any set was ticked off in it: a user who flags pain and stops has flagged the
+  exercise. A newer session without the flag, or a flag older than the window,
+  lifts the hold. On such a row an edit may not raise the sets or either end of
+  the rep range, and may hold or lower them. Kai may not add the exercise to a
+  day or swap it in, and it is left out of the candidate lists the coach adds and
+  replaces from. A proposal that names it anyway is answered with the server's
+  own sentence ("Pain was flagged on X last time ..."), appended to the reply,
+  rather than failing the turn. A refusal is that sentence, and the same rules
+  run again under the lock at approval, so a flag raised after a proposal stops
+  it. A target edit that is allowed on such a
   row carries a warning on its review card. Removing the exercise is always
   allowed.
 - **Structure is protected.** Sets and removal are refused on a row inside a
@@ -744,8 +754,10 @@ server itself will fetch. Both are checked before anything is stored.
   involved) and end-to-end through a plan draft.
 - Coach pain guard: sets or reps raised on a row whose newest session flagged
   pain are refused while a hold or a decrease is allowed; a pain-flagged exercise
-  is neither offered nor accepted as an addition or a replacement; a flag a newer
-  session cleared, or one past the window, blocks nothing; approval re-checks
+  is neither offered nor accepted as an addition or a replacement, and naming one
+  is answered with the reason; a flagged session with no set performed holds like
+  any other; a flag a newer session cleared, or one past the window, blocks
+  nothing; approval re-checks
   (`tests/unit/coach-edit-bounds.test.ts`,
   `tests/integration/coach-day-edits.test.ts`).
 - Insufficient-history guard: same pattern — allowed-action absence, not an

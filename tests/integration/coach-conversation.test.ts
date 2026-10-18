@@ -1540,6 +1540,10 @@ describe("proposals", () => {
       expect(response.status).toBe(200);
       expect(json["proposal"]).toBeNull();
       expect(await requests()).toHaveLength(0);
+      // The plan did not move, so the reply must not tell the user it did.
+      const text = (json["message"] as { text: string }).text;
+      expect(text).toContain("I could not draft that change.");
+      expect(text).not.toContain("The plan changed while I was answering");
     });
 
     it("fails the turn when the model names a date it was never shown", async () => {

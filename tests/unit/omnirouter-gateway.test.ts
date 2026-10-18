@@ -26,7 +26,11 @@ import {
   EXERCISE_MEDIA_ANALYSIS_SCHEMA_VERSION,
   MEDIA_ANALYSIS_SCHEMA_NAME,
 } from "@/server/ai/schemas/media-analysis";
-import type { MediaAnalysisInput } from "@/server/ai/gateway/types";
+import {
+  isPlannerDefect,
+  PlannerContractError,
+  type MediaAnalysisInput,
+} from "@/server/ai/gateway/types";
 import type {
   AiRunWriter,
   FinishRunInput,
@@ -697,11 +701,27 @@ describe("OmniRouterGateway.generateWorkoutPlan", () => {
     const { gateway, started } = gatewayWith([]);
     const { review: _review, ...withoutReview } = REVIEW_INPUT;
 
-    await expect(gateway.generateWorkoutPlan(withoutReview)).rejects.toThrow(
-      /`review` block/,
-    );
+    const refusal = await gateway
+      .generateWorkoutPlan(withoutReview)
+      .catch((error: unknown) => error);
+
+    expect(refusal).toBeInstanceOf(PlannerContractError);
+    expect((refusal as Error).message).toMatch(/`review` block/);
+    // The caller's planner ladder must not read this as a model that missed.
+    expect(isPlannerDefect(refusal)).toBe(true);
     // And it refuses before opening a run, so there is no row left running.
     expect(started).toEqual([]);
+  });
+
+  it("tells a defect from a gateway or database fault", () => {
+    for (const defect of [
+      new TypeError("x"),
+      new ReferenceError("x"),
+      new RangeError("x"),
+    ])
+      expect(isPlannerDefect(defect)).toBe(true);
+    for (const fault of [new Error("connection reset"), "boom", null])
+      expect(isPlannerDefect(fault)).toBe(false);
   });
 
   it("refuses the roles this slice does not implement", async () => {

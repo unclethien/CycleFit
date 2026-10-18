@@ -132,8 +132,9 @@ describe("planOrAwaitDraft", () => {
     const send = vi.fn().mockRejectedValue(new HttpError(524, "timeout"));
     const read = vi
       .fn<() => Promise<PlannerStatus>>()
+      .mockResolvedValueOnce({ planning: true, cycleId: "old" })
       .mockResolvedValueOnce(idle("old"))
-      .mockResolvedValueOnce(idle("old"))
+      .mockResolvedValueOnce({ planning: true, cycleId: "old" })
       .mockResolvedValueOnce(idle("fresh"));
 
     await expect(planOrAwaitDraft(send, read, "old", pace)).resolves.toEqual({
@@ -148,7 +149,58 @@ describe("planOrAwaitDraft", () => {
     const read = vi.fn<() => Promise<PlannerStatus>>().mockResolvedValue(idle(null));
 
     await expect(planOrAwaitDraft(send, read, null, pace)).rejects.toBe(failure);
-    expect(read).toHaveBeenCalledTimes(pace.attempts);
+    // Idle with nothing new, then one grace read, then the failure: not the whole budget.
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes a draft that lands on the grace read", async () => {
+    const send = vi.fn().mockRejectedValue(new HttpError(524, "timeout"));
+    const read = vi
+      .fn<() => Promise<PlannerStatus>>()
+      .mockResolvedValueOnce(idle(null))
+      .mockResolvedValueOnce(idle("written"));
+
+    await expect(planOrAwaitDraft(send, read, null, pace)).resolves.toEqual({
+      cycleId: "written",
+      existing: false,
+    });
+  });
+
+  it("keeps waiting for as long as the planner is busy", async () => {
+    const send = vi.fn().mockRejectedValue(new HttpError(524, "timeout"));
+    const read = vi
+      .fn<() => Promise<PlannerStatus>>()
+      .mockResolvedValueOnce(idle(null))
+      .mockResolvedValueOnce({ planning: true, cycleId: null })
+      .mockResolvedValueOnce({ planning: true, cycleId: null })
+      .mockResolvedValueOnce(idle("written"));
+
+    await expect(planOrAwaitDraft(send, read, null, pace)).resolves.toEqual({
+      cycleId: "written",
+      existing: false,
+    });
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
+  it("takes the draft of the run that finished between the conflict and the first read", async () => {
+    const send = vi.fn().mockRejectedValue(new HttpError(409, "planning"));
+    const read = vi
+      .fn<() => Promise<PlannerStatus>>()
+      .mockResolvedValue(idle("written"));
+
+    await expect(planOrAwaitDraft(send, read, null, pace)).resolves.toEqual({
+      cycleId: "written",
+      existing: false,
+    });
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("does not take the draft being replaced for the answer to a conflict", async () => {
+    const conflict = new HttpError(409, "planning");
+    const send = vi.fn().mockRejectedValue(conflict);
+    const read = vi.fn<() => Promise<PlannerStatus>>().mockResolvedValue(idle("old"));
+
+    await expect(planOrAwaitDraft(send, read, "old", pace)).rejects.toBe(conflict);
   });
 
   it("waits through a conflict only while the planner is busy", async () => {
@@ -164,10 +216,10 @@ describe("planOrAwaitDraft", () => {
     });
   });
 
-  it("lets a conflict stand when nothing is being planned", async () => {
+  it("lets a conflict stand when nothing is being planned and no new draft waits", async () => {
     const conflict = new HttpError(409, "already active");
     const send = vi.fn().mockRejectedValue(conflict);
-    const read = vi.fn<() => Promise<PlannerStatus>>().mockResolvedValue(idle("other"));
+    const read = vi.fn<() => Promise<PlannerStatus>>().mockResolvedValue(idle(null));
 
     await expect(planOrAwaitDraft(send, read, null, pace)).rejects.toBe(conflict);
     expect(read).toHaveBeenCalledOnce();

@@ -2168,6 +2168,49 @@ export async function findRowHistory(
   );
 }
 
+/** One exercise log of a finished session, as the pain read sees it. */
+export type PainFlagRow = {
+  exerciseId: string;
+  sessionId: string;
+  startedAt: Date;
+  painFlag: boolean;
+};
+
+/**
+ * The pain flag of every finished session in the window that logged one of
+ * these exercises, with no regard for whether any set was ticked off. A user who
+ * flags pain and stops has a flagged session with nothing performed, which
+ * `findRowHistory` drops; this read keeps it, so the newest flag per exercise is
+ * never lost to an empty session. A repeated plan day folds to its latest
+ * session through the same predicate the history reads use.
+ */
+export async function findPainFlagRows(
+  userId: string,
+  exerciseIds: string[],
+  since: Date,
+  tx: TransactionRunner = db,
+): Promise<PainFlagRow[]> {
+  if (exerciseIds.length === 0) return [];
+  return tx
+    .select({
+      exerciseId: exerciseLogs.exerciseId,
+      sessionId: workoutSessions.id,
+      startedAt: workoutSessions.startedAt,
+      painFlag: exerciseLogs.painFlag,
+    })
+    .from(exerciseLogs)
+    .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
+    .where(
+      and(
+        eq(workoutSessions.userId, userId),
+        eq(workoutSessions.status, "completed"),
+        gte(workoutSessions.startedAt, since),
+        inArray(exerciseLogs.exerciseId, exerciseIds),
+        latestOfRepeatedDay(tx),
+      ),
+    );
+}
+
 export type ActiveSessionRow = {
   startContext?: SessionStartContext | null | undefined;
   id: string;

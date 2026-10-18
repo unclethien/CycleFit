@@ -13,7 +13,7 @@ import {
   checkVolume,
   coachLoadAnchor,
   loadRange,
-  painFlaggedLast,
+  painFlaggedExerciseIds,
   workingSetsOf,
   type CoachEditRefusalResult,
   type LoadAnchorResult,
@@ -84,7 +84,7 @@ import {
   findPlanningCandidates,
   type PlanningCandidatePool,
 } from "@/server/repositories/planning-candidates";
-import { findRowHistory } from "@/server/repositories/sessions";
+import { findPainFlagRows, findRowHistory } from "@/server/repositories/sessions";
 import {
   markApplied,
   markStale,
@@ -254,9 +254,10 @@ type EditInputs = {
   restrictedPatterns: ReadonlySet<string>;
   restrictedExercises: Set<string>;
   /**
-   * The exercises, among the planner's pool and the ones being added, whose newest
-   * finished session in the history window flagged pain. A planned row reads its
-   * own sessions instead; both go through `painFlaggedLast`.
+   * The exercises, among the plan's rows, the planner's pool and the ones being
+   * added, whose newest finished session in the history window flagged pain. One
+   * read decides the sets and reps hold on a row and the exercises Kai may offer
+   * or add, and it counts a flagged session that performed nothing.
    */
   painFlagged: ReadonlySet<string>;
   /** `exerciseId:evidenceFingerprint` keys already used by an applied edit. */
@@ -418,6 +419,7 @@ async function loadEditInputs(
     userId,
     [
       ...new Set([
+        ...exerciseIds,
         ...pool.candidates.map((candidate) => candidate.exerciseId),
         ...additions.map((item) => item.exerciseId),
       ]),
@@ -456,9 +458,11 @@ async function loadEditInputs(
 }
 
 /**
- * The exercises among `exerciseIds` whose newest finished session flagged pain.
- * Read through the history the weight hold reads, over the same window, one
- * session per exercise, so a flag older than the window holds nothing.
+ * The exercises among `exerciseIds` whose newest finished session flagged pain,
+ * over the same window the history reads use, so a flag older than the window
+ * holds nothing. Read from the exercise logs directly, not from the history the
+ * weight hold reads: that history leaves out a session in which nothing was
+ * performed, and a flagged exercise the user stopped is the case that matters.
  */
 async function loadPainFlagged(
   tx: TransactionRunner,
@@ -466,17 +470,34 @@ async function loadPainFlagged(
   exerciseIds: readonly string[],
   now: Date,
 ): Promise<Set<string>> {
-  const history = await findRowHistory(
-    userId,
-    null,
-    [...exerciseIds],
-    { since: historySinceOf(now), sessionsPerExercise: 1 },
-    tx,
+  return painFlaggedExerciseIds(
+    await findPainFlagRows(userId, [...exerciseIds], historySinceOf(now), tx),
   );
-  return new Set(
-    [...history]
-      .filter(([, entry]) => painFlaggedLast(entry.sessions))
-      .map(([exerciseId]) => exerciseId),
+}
+
+/**
+ * The refusal sentence for the first of `exerciseIds` that pain was flagged on,
+ * or null when none was. For a proposal that named an exercise the offers left
+ * out: pain is the reason a coach edit is kept from offering one, and the user
+ * is told so rather than the turn failing.
+ */
+export async function painRefusalFor(
+  userId: string,
+  exerciseIds: readonly string[],
+  use: "add" | "replace",
+  now: Date,
+): Promise<string | null> {
+  if (exerciseIds.length === 0) return null;
+  const flagged = await loadPainFlagged(db, userId, exerciseIds, now);
+  const hit = exerciseIds.find((id) => flagged.has(id));
+  if (hit === undefined) return null;
+  const [row] = await db
+    .select({ name: exercises.name })
+    .from(exercises)
+    .where(eq(exercises.id, hit));
+  return (
+    checkAddedExercise({ name: row?.name ?? "that exercise", painFlagged: true }, use)
+      ?.message ?? null
   );
 }
 
@@ -981,7 +1002,23 @@ function resolveItems(
       const replacement = candidates.find(
         (c) => c.exerciseId === item.replacementExerciseId,
       );
-      if (!replacement) return { ok: false, reason: "invalid_edit" };
+      if (!replacement) {
+        // Pain keeps an exercise out of the offers, so naming it is a refusal
+        // that says why, not an unknown name.
+        const named = inputs.pool.candidates.find(
+          (entry) => entry.exerciseId === item.replacementExerciseId,
+        );
+        const painful =
+          named &&
+          checkAddedExercise(
+            {
+              name: named.name,
+              painFlagged: inputs.painFlagged.has(named.exerciseId),
+            },
+            "replace",
+          );
+        return painful ? refused(painful) : { ok: false, reason: "invalid_edit" };
+      }
       // A new exercise starts the way the template starts one: the slot's sets
       // and reps, no load. The first working weight is the user's to log.
       resolved.push({
@@ -1141,7 +1178,7 @@ function resolveTargets(
       hasSetSequence: row.plannedSets !== null,
       grouped: row.groupId !== null,
       repBased: variantHasField(setVariantFor({ modality: facts.modality }), "reps"),
-      painHold: painFlaggedLast(inputs.sessions.get(row.id) ?? []),
+      painHold: inputs.painFlagged.has(row.exerciseId),
     },
     change,
   );
@@ -1690,7 +1727,7 @@ function warningsFor(item: Resolved, inputs: EditInputs): string[] {
   if (
     item.change.mode === "coach_targets" &&
     item.op === "update" &&
-    painFlaggedLast(inputs.sessions.get(item.row.id) ?? [])
+    inputs.painFlagged.has(item.row.exerciseId)
   )
     warnings.push(
       `${item.row.exerciseName}: pain was flagged last time, so its sets, reps and weight can stay or go down here, not up.`,
@@ -1700,7 +1737,7 @@ function warningsFor(item: Resolved, inputs: EditInputs): string[] {
       `${item.change.exerciseName}: the new exercise starts without a target load; log the first working weight.`,
     );
   if (item.change.mode === "user_explicit" && item.op === "update") {
-    if (painFlaggedLast(inputs.sessions.get(item.row.id) ?? []))
+    if (inputs.painFlagged.has(item.row.exerciseId))
       warnings.push(
         `${item.row.exerciseName}: pain was flagged last time. This is your own target, not a prescription.`,
       );

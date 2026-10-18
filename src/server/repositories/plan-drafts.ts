@@ -183,6 +183,34 @@ export async function supersede(
 }
 
 /**
+ * Takes the row lock on a draft cycle, true while it is still a draft.
+ *
+ * Activating, rejecting and cancelling a draft lock its cycle row first and then
+ * the plan draft behind it. A commit that retires a draft takes them in that
+ * order too, so two of them meeting can only wait for each other, never each
+ * hold what the other needs next. False means the cycle is gone or no longer a
+ * draft, and the caller abandons what it was about to write.
+ */
+export async function lockDraftCycle(
+  tx: TransactionRunner,
+  userId: string,
+  cycleId: string,
+): Promise<boolean> {
+  const locked = await tx
+    .select({ id: trainingCycles.id })
+    .from(trainingCycles)
+    .where(
+      and(
+        eq(trainingCycles.id, cycleId),
+        eq(trainingCycles.userId, userId),
+        eq(trainingCycles.status, "draft"),
+      ),
+    )
+    .for("update");
+  return locked.length > 0;
+}
+
+/**
  * What the review banner shows above a generated cycle.
  *
  * Read back through a lenient schema rather than cast: the column is `jsonb`

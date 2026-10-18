@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { and, asc, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import type { ReviewPromptData } from "@/domain/planning/contract";
@@ -41,7 +41,7 @@ import {
   insertCandidates,
   rollUpInspirationStatus,
 } from "@/server/repositories/inspirations";
-import { readDraftDigest } from "@/server/repositories/plan-drafts";
+import { lockDraftCycle, readDraftDigest } from "@/server/repositories/plan-drafts";
 import { setFlags } from "@/server/repositories/user-exercise-preferences";
 import { aiRunWriter } from "@/server/repositories/ai-runs";
 import { activateCycle } from "@/server/services/cycle-activation";
@@ -632,7 +632,7 @@ describe("the model-written next cycle", () => {
     }
     await trainAndReview();
     setAiGatewayForTests(new ThrowingGateway({ runs: aiRunWriter }));
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     const outcome = await generateNextCycle(userId, previousCycleId);
     if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
@@ -640,6 +640,25 @@ describe("the model-written next cycle", () => {
     expect(outcome.source).toBe("deterministic");
     expect(outcome.fallbackReason).toBe("model_unavailable");
     expect(await draftCycles()).toEqual([{ id: outcome.cycleId }]);
+    expect(logged).toHaveBeenCalledWith(
+      expect.stringContaining("[planner-fallback]"),
+      expect.any(Error),
+    );
+  });
+
+  it("does not hide a defect in the planner call behind the engine's own plan", async () => {
+    class BrokenGateway extends FakeGateway {
+      override generateWorkoutPlan(): Promise<AiResult<PlanDraftPayload>> {
+        return Promise.reject(new TypeError("cannot read properties of undefined"));
+      }
+    }
+    await trainAndReview();
+    setAiGatewayForTests(new BrokenGateway({ runs: aiRunWriter }));
+
+    await expect(generateNextCycle(userId, previousCycleId)).rejects.toBeInstanceOf(
+      TypeError,
+    );
+    expect(await draftCycles()).toEqual([]);
   });
 
   it("turns a second request away while the first is planning, and never writes two plans", async () => {
@@ -750,6 +769,38 @@ describe("the model-written next cycle", () => {
       "superseded",
       "draft",
     ]);
+  });
+
+  it("takes the draft's cycle before its plan draft, so a decision made meanwhile waits instead of deadlocking", async () => {
+    await trainAndReview();
+    bindGateway();
+    const first = await generateNextCycle(userId, previousCycleId);
+    if (!first.ok) throw new Error("planning refused");
+
+    let regenerating!: ReturnType<typeof generateNextCycle>;
+    await db.transaction(async (tx) => {
+      // The deciding side's order: the draft's cycle first.
+      expect(await lockDraftCycle(tx, userId, first.cycleId)).toBe(true);
+      regenerating = generateNextCycle(userId, previousCycleId, { regenerate: true });
+      // The commit is queued once a backend is blocked on a lock.
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const blocked = await db.execute<{ blocked: string }>(
+          sql`select count(*)::text as blocked from pg_stat_activity
+              where datname = current_database() and wait_event_type = 'Lock'`,
+        );
+        if (Number(blocked.rows[0]?.blocked ?? 0) > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      // Then the draft behind it; a commit already holding the draft would
+      // deadlock with this.
+      await tx
+        .update(planDrafts)
+        .set({ status: "rejected" })
+        .where(eq(planDrafts.userId, userId));
+    });
+
+    expect(await regenerating).toEqual({ ok: false, reason: "draft_changed" });
+    expect(await draftCycles()).toEqual([{ id: first.cycleId }]);
   });
 
   it("says so plainly when this deployment has no model", async () => {
