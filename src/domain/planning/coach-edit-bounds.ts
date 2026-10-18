@@ -119,7 +119,7 @@ export type EditableRow = {
   grouped: boolean;
   /** The exercise records reps; a held position or an interval does not. */
   repBased: boolean;
-  /** The exercise's newest finished session flagged pain (`painFlaggedLast`). */
+  /** The exercise's newest finished session flagged pain (`painFlaggedExerciseIds`). */
   painHold: boolean;
 };
 
@@ -143,12 +143,47 @@ export function workingSetsOf(row: {
 
 /**
  * Whether pain was flagged on the newest finished session of an exercise, read
- * from its history oldest first. One reading serves every pain rule here (the
- * weight hold, the sets and reps hold, the exercises Kai may add), so they can
- * never disagree about which session counts.
+ * from its history oldest first. This is the weight anchor's hold; it reads the
+ * sessions the anchor itself reads. The sets and reps hold and the exercises
+ * Kai may add come from `painFlaggedExerciseIds`, which also sees a flagged
+ * session with no set ticked off.
  */
 export function painFlaggedLast(sessions: readonly HistorySession[]): boolean {
   return sessions.at(-1)?.painFlag === true;
+}
+
+/** One exercise log of a finished session: which exercise, which session, and its pain flag. */
+export type PainFlagLog = {
+  exerciseId: string;
+  sessionId: string;
+  startedAt: Date;
+  painFlag: boolean;
+};
+
+/**
+ * The exercises whose newest finished session flagged pain, from the logs of
+ * every finished session in the window. A session counts whether or not it
+ * performed anything: pain flagged on a lift the user then stopped is exactly
+ * the flag that must hold. Newest is by start time with the session id as the
+ * tiebreak, the order every history read uses; an exercise logged twice in the
+ * newest session is flagged when either log is.
+ */
+export function painFlaggedExerciseIds(logs: readonly PainFlagLog[]): Set<string> {
+  const newest = new Map<string, { at: number; sessionId: string; flagged: boolean }>();
+  for (const log of logs) {
+    const at = log.startedAt.getTime();
+    const held = newest.get(log.exerciseId);
+    if (held && (at < held.at || (at === held.at && log.sessionId < held.sessionId)))
+      continue;
+    if (held && at === held.at && log.sessionId === held.sessionId) {
+      held.flagged ||= log.painFlag;
+      continue;
+    }
+    newest.set(log.exerciseId, { at, sessionId: log.sessionId, flagged: log.painFlag });
+  }
+  return new Set(
+    [...newest].filter(([, entry]) => entry.flagged).map(([exerciseId]) => exerciseId),
+  );
 }
 
 function checkSets(sets: number): CoachEditRefusalResult | null {
@@ -228,15 +263,20 @@ function raisesVolume(row: EditableRow, change: TargetsChange): boolean {
   );
 }
 
-/** Whether an exercise may be added to a day: not one pain was flagged on last time. */
-export function checkAddedExercise(exercise: {
-  name: string;
-  painFlagged: boolean;
-}): CoachEditRefusalResult | null {
+/**
+ * Whether an exercise may come onto a day, as an addition or as another
+ * exercise's replacement: not one pain was flagged on last time.
+ */
+export function checkAddedExercise(
+  exercise: { name: string; painFlagged: boolean },
+  use: "add" | "replace" = "add",
+): CoachEditRefusalResult | null {
   return exercise.painFlagged
     ? refusal(
         "pain_exercise",
-        `Pain was flagged on ${exercise.name} last time, so it is not added back to a day.`,
+        `Pain was flagged on ${exercise.name} last time, so it is not ${
+          use === "add" ? "added back to a day" : "swapped back in"
+        }.`,
       )
     : null;
 }

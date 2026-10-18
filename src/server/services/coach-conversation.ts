@@ -52,6 +52,7 @@ import {
   computeEditOffers,
   draftCarriesCoachEdits,
   draftEditProposal,
+  painRefusalFor,
   type DayEditOffers,
   type PlanEditPreview,
 } from "@/server/services/coach-plan-proposal";
@@ -318,18 +319,24 @@ export async function sendCoachMessage(
       return { ok: true, replayed: false, message: toView(refused), proposal: null };
     }
 
-    const accepted = acceptProposal(
+    const verdict = acceptProposal(
       result.data.proposal,
       offers,
       assembled.context.today,
     );
-    if (!accepted.ok) {
+    // An exercise pain was flagged on is kept out of the offers, so a proposal
+    // that names one reads as forged. It is a refusal that says why instead.
+    const painNote = verdict.ok
+      ? null
+      : await painRefusalOf(userId, result.data.proposal, now());
+    if (!verdict.ok && painNote === null) {
       await failCoachTurn(userId, threadId, requestId, "failed");
       return refuse("failed", pending.id);
     }
+    const accepted = verdict.ok ? verdict : { ok: true as const, offer: null };
 
     let recorded: RecordedProposal | null = null;
-    let refusalNote: string | null = null;
+    let refusalNote: string | null = painNote;
     if (accepted.offer !== null && assembled.cycle !== null && result.data.proposal) {
       try {
         recorded = await recordProposal(
@@ -350,6 +357,7 @@ export async function sendCoachMessage(
           // The reply was written about a plan that is no longer the one on
           // screen, so it may promise a card that is not coming.
           refusalNote = PLAN_MOVED_NOTE;
+        else if (error instanceof ProposalNotDrafted) refusalNote = NOT_DRAFTED_NOTE;
         else throw error;
         // The plan moved under the conversation, or an edit went past what the
         // coach may set; the reply stands, the proposal does not.
@@ -1160,6 +1168,44 @@ function canonicalStartWith(
  */
 class EditRefusal extends Error {}
 
+/**
+ * The server could not turn an accepted proposal into a card for a reason that
+ * is not the plan having moved: the live plan refuses the move, or the offer was
+ * not the kind the proposal needs. The reply stands and the proposal does not.
+ */
+class ProposalNotDrafted extends Error {}
+
+/**
+ * What a failed preview or draft means for the proposal: the plan moved under
+ * the reply (a stale revision or context), which is the one case "ask me again"
+ * is true for, or the server declined the change itself.
+ */
+function notRecorded(reason: string): CoachRepositoryError | ProposalNotDrafted {
+  return reason === "stale_revision" || reason === "context_changed"
+    ? new CoachRepositoryError("conflict")
+    : new ProposalNotDrafted();
+}
+
+/**
+ * The refusal sentence for a proposal that names an exercise pain was flagged
+ * on as an addition or a replacement, or null when it names none.
+ */
+async function painRefusalOf(
+  userId: string,
+  proposal: CoachProposal | null,
+  now: Date,
+): Promise<string | null> {
+  if (proposal?.kind === "edit_days") {
+    const added = (coachEditItemsOf(proposal.items) ?? []).flatMap((item) =>
+      item.mode === "add_exercise" ? [item.exerciseId] : [],
+    );
+    return painRefusalFor(userId, added, "add", now);
+  }
+  if (proposal?.kind === "substitute_exercise")
+    return painRefusalFor(userId, [proposal.replacementExerciseId], "replace", now);
+  return null;
+}
+
 type RecordedProposal = {
   id: string;
   request: PlanChangeRequest;
@@ -1188,18 +1234,17 @@ async function recordProposal(
   ) {
     let items: EnvelopeItem[];
     if (proposal.kind === "edit_days") {
-      if (accepted.offer.kind !== "day_edits")
-        throw new CoachRepositoryError("conflict");
+      if (accepted.offer.kind !== "day_edits") throw new ProposalNotDrafted();
       // Well-formed by the time it is accepted; a list that is not is a refusal.
       const edits = coachEditItemsOf(proposal.items);
-      if (edits === null) throw new CoachRepositoryError("conflict");
+      if (edits === null) throw new ProposalNotDrafted();
       items = edits;
     } else {
       if (
         accepted.offer.kind !== "target_option" &&
         accepted.offer.kind !== "substitute"
       )
-        throw new CoachRepositoryError("conflict");
+        throw new ProposalNotDrafted();
       items = [
         proposal.kind === "apply_target_option"
           ? {
@@ -1222,7 +1267,7 @@ async function recordProposal(
     });
     if (!drafted.ok) {
       if (drafted.reason === "out_of_bounds") throw new EditRefusal(drafted.message);
-      throw new CoachRepositoryError("conflict");
+      throw notRecorded(drafted.reason);
     }
     return {
       id: drafted.proposalId,
@@ -1254,8 +1299,8 @@ async function recordProposal(
       expectedRevision: cycle.revision,
       requestedDates: [proposal.firstDate, proposal.secondDate],
     });
-    if (!previewed.ok || previewed.preview.kind !== "swap")
-      throw new CoachRepositoryError("conflict");
+    if (!previewed.ok) throw notRecorded(previewed.reason);
+    if (previewed.preview.kind !== "swap") throw new ProposalNotDrafted();
     const swapPreview = previewed.preview;
     const swapRequest: PlanChangeRequest = {
       schemaVersion: 1,
@@ -1285,8 +1330,8 @@ async function recordProposal(
       expectedRevision: cycle.revision,
       assignments: proposal.assignments,
     });
-    if (!previewed.ok || previewed.preview.kind !== "reschedule")
-      throw new CoachRepositoryError("conflict");
+    if (!previewed.ok) throw notRecorded(previewed.reason);
+    if (previewed.preview.kind !== "reschedule") throw new ProposalNotDrafted();
     const reschedulePreview = previewed.preview;
     const rescheduleRequest: PlanChangeRequest = {
       schemaVersion: 1,
@@ -1322,11 +1367,11 @@ async function recordProposal(
       },
       now,
     );
-    if (!previewed.ok || previewed.preview.kind !== "reschedule")
-      throw new CoachRepositoryError("conflict");
+    if (!previewed.ok) throw notRecorded(previewed.reason);
+    if (previewed.preview.kind !== "reschedule") throw new ProposalNotDrafted();
     const catchUpPreview = previewed.preview;
     const catchUpDetails = catchUpPreview.catchUp;
-    if (catchUpDetails === undefined) throw new CoachRepositoryError("conflict");
+    if (catchUpDetails === undefined) throw new ProposalNotDrafted();
     const catchUpRequest: PlanChangeRequest = {
       schemaVersion: 1,
       requestId: uuidv7(),
@@ -1357,8 +1402,8 @@ async function recordProposal(
       { kind: "extend", expectedRevision: cycle.revision, weeks: proposal.weeks },
       now,
     );
-    if (!previewed.ok || previewed.preview.kind !== "extend")
-      throw new CoachRepositoryError("conflict");
+    if (!previewed.ok) throw notRecorded(previewed.reason);
+    if (previewed.preview.kind !== "extend") throw new ProposalNotDrafted();
     const extendPreview = previewed.preview;
     const extendRequest: PlanChangeRequest = {
       schemaVersion: 1,
@@ -1378,7 +1423,7 @@ async function recordProposal(
   }
 
   let preview = accepted.preview;
-  if (preview === null) throw new CoachRepositoryError("conflict");
+  if (preview === null) throw new ProposalNotDrafted();
   // A named start day or opening session is previewed on its own, as a swap's
   // pair is: the card must show what the proposal names, and the server judges
   // that exact day against the plan it reads now.
@@ -1398,7 +1443,7 @@ async function recordProposal(
       },
       now,
     );
-    if (!previewed.ok) throw new CoachRepositoryError("conflict");
+    if (!previewed.ok) throw notRecorded(previewed.reason);
     preview = previewed.preview;
   }
 
@@ -1438,7 +1483,7 @@ async function recordProposal(
       break;
     default:
       // A swap or a reschedule was recorded above; no other offer has a preview.
-      throw new CoachRepositoryError("conflict");
+      throw new ProposalNotDrafted();
   }
   const recorded = await recordPlanChangeRequest(userId, request);
   return { id: recorded.request.id, request, preview };
@@ -1500,17 +1545,20 @@ async function recordedProposalView(
 // --- text -------------------------------------------------------------------
 
 /**
- * The stored message is what the coach said, as one message. The proposal's
- * reason is shown on the review card, and the boundary sentence is validated
- * and logged but not repeated here: the coach says the boundary inside its
- * reply.
- */
-/**
  * Said after a reply whose proposal could not be recorded because the plan
  * moved while the model was answering.
  */
 const PLAN_MOVED_NOTE = "The plan changed while I was answering — ask me again.";
 
+/** Said after a reply whose proposal the server could not turn into a card. */
+const NOT_DRAFTED_NOTE = "I could not draft that change.";
+
+/**
+ * The stored message is what the coach said, as one message. The proposal's
+ * reason is shown on the review card, and the boundary sentence is validated
+ * and logged but not repeated here: the coach says the boundary inside its
+ * reply.
+ */
 function assistantText(reply: CoachReply, refusalNote: string | null): string {
   const parts = [reply.reply];
   // The server's own words for why an edit was not drafted, so the boundary is

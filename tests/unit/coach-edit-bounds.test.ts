@@ -11,9 +11,11 @@ import {
   coachLoadAnchor,
   loadRange,
   numbersWithinLimits,
+  painFlaggedExerciseIds,
   painFlaggedLast,
   workingSetsOf,
   type EditableRow,
+  type PainFlagLog,
   type VolumeRow,
 } from "@/domain/planning/coach-edit-bounds";
 import type {
@@ -356,6 +358,58 @@ describe("the weight band", () => {
     expect(painFlaggedLast([session(0, 60, { pain: true }), session(1, 60)])).toBe(
       false,
     );
+  });
+
+  describe("exercises held for pain", () => {
+    const OTHER = "0192f2c2-9f3a-7000-8000-000000000a02";
+    const log = (
+      day: number,
+      painFlag: boolean,
+      overrides: Partial<PainFlagLog> = {},
+    ): PainFlagLog => ({
+      exerciseId: EXERCISE,
+      sessionId: `0192f2c2-9f3a-7000-8000-0000000b00${String(day).padStart(2, "0")}`,
+      startedAt: new Date(Date.UTC(2026, 8, day, 17)),
+      painFlag,
+      ...overrides,
+    });
+
+    it("holds an exercise whose newest session flagged pain, with no set performed", () => {
+      // The log carries no sets at all: a flagged session the user stopped is
+      // still the newest word on that exercise.
+      expect(painFlaggedExerciseIds([log(1, false), log(5, true)])).toEqual(
+        new Set([EXERCISE]),
+      );
+      expect(painFlaggedExerciseIds([log(5, true)])).toEqual(new Set([EXERCISE]));
+    });
+
+    it("reads the newest session alone, whatever order the logs arrive in", () => {
+      expect(painFlaggedExerciseIds([log(5, false), log(1, true)])).toEqual(new Set());
+      expect(painFlaggedExerciseIds([log(1, true), log(5, false)])).toEqual(new Set());
+    });
+
+    it("breaks a start-time tie by session id, and keeps each exercise apart", () => {
+      const tied = { startedAt: new Date(Date.UTC(2026, 8, 5, 17)) };
+      expect(
+        painFlaggedExerciseIds([
+          log(5, true, tied),
+          log(6, false, { ...tied, sessionId: "0192f2c2-9f3a-7000-8000-0000000b0099" }),
+        ]),
+      ).toEqual(new Set());
+      expect(
+        painFlaggedExerciseIds([log(5, true), log(2, true, { exerciseId: OTHER })]),
+      ).toEqual(new Set([EXERCISE, OTHER]));
+    });
+
+    it("holds an exercise logged twice in the newest session when either log flagged pain", () => {
+      expect(painFlaggedExerciseIds([log(5, false), log(5, true)])).toEqual(
+        new Set([EXERCISE]),
+      );
+    });
+
+    it("holds nothing for no logs", () => {
+      expect(painFlaggedExerciseIds([])).toEqual(new Set());
+    });
   });
 
   it("holds the weight to twenty percent either side, edges included", () => {

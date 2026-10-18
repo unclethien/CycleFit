@@ -444,8 +444,9 @@ most one in flight. The gateways open their `plan_generation` run with
 per-user advisory lock: a second request finds the first's `running` row and is
 refused with `PlannerBusyError`, which the services report as
 `planning_in_progress` (HTTP 409) instead of racing to a second draft. A
-`running` row older than `PLANNER_RUN_LEASE_MS` (3 min, past the planner's own
-request budget) no longer counts, and the next claim closes it as `timeout`, so
+`running` row older than `PLANNER_RUN_LEASE_MS` (the planner's whole 210-second
+exchange deadline plus a 30-second margin, so a live call is never overtaken) no
+longer counts, and the next claim closes it as `timeout`, so
 a process that died mid-call cannot lock its user out. The lock is held only
 while claiming the run and while committing the draft, never across the model
 call; the `running` row is what stands in for it meanwhile.

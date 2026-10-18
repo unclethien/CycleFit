@@ -42,7 +42,11 @@ import { db, type TransactionRunner } from "@/server/db/client";
 import { trainingCycles } from "@/server/db/schema";
 import { lockPlanner } from "@/server/repositories/ai-runs";
 import { createCycle } from "@/server/repositories/cycle-editor";
-import { insertDraft, supersede } from "@/server/repositories/plan-drafts";
+import {
+  insertDraft,
+  lockDraftCycle,
+  supersede,
+} from "@/server/repositories/plan-drafts";
 import { findPlanningCandidatesByIds } from "@/server/repositories/planning-candidates";
 import { findReviewEvidence, type ReviewEvidence } from "@/server/repositories/reviews";
 import { readCycleReview } from "@/server/services/cycle-review";
@@ -549,6 +553,10 @@ async function discardDraftCycle(
   userId: string,
   draft: WaitingDraftCycle,
 ): Promise<boolean> {
+  // The cycle row before its plan draft, the order activation, rejection and
+  // cancellation take them in, so a decision landing now waits instead of
+  // deadlocking with this commit.
+  if (!(await lockDraftCycle(tx, userId, draft.cycleId))) return false;
   // Only a draft still waiting can be replaced; one decided meanwhile is left alone.
   if (draft.planDraftId !== null && !(await supersede(tx, userId, draft.planDraftId)))
     return false;

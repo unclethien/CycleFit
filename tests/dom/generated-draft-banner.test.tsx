@@ -142,6 +142,17 @@ describe("GeneratedDraftBanner", () => {
     expect(screen.getByTestId("regenerate-cycle")).not.toBeNull();
   });
 
+  it("moves focus into the confirm, and back to Regenerate when the changes are kept", async () => {
+    const user = userEvent.setup();
+    renderBanner({ aiEnabled: true, edited: true });
+
+    await user.click(screen.getByTestId("regenerate-cycle"));
+    expect(document.activeElement).toBe(screen.getByTestId("regenerate-keep"));
+
+    await user.click(screen.getByTestId("regenerate-keep"));
+    expect(document.activeElement).toBe(screen.getByTestId("regenerate-cycle"));
+  });
+
   it("does not ask about a draft nobody touched", async () => {
     const user = userEvent.setup();
     const { onRegenerate } = renderBanner({ aiEnabled: true, edited: false });

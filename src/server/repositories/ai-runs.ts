@@ -1,9 +1,10 @@
 import "server-only";
-import { and, eq, gt, lte, sql } from "drizzle-orm";
+import { and, eq, gt, gte, lte, ne, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
+import { PLANNER_TOTAL_DEADLINE_MS } from "@/server/ai/gateway/omnirouter-gateway";
 import { db, type TransactionRunner } from "@/server/db/client";
-import { aiRuns } from "@/server/db/schema";
+import { aiRuns, planDrafts } from "@/server/db/schema";
 
 /**
  * The audit trail behind every model call (docs/AI_ARCHITECTURE.md: one
@@ -76,11 +77,12 @@ export type AiRunWriter = {
 
 /**
  * How long a planner run may stay `running` before it stops counting as in
- * flight. Longer than the planner's own request budget plus one repair, so a
- * live call is never overtaken, and short enough that a process that died
- * mid-call does not lock its user out of planning.
+ * flight: the planner's whole exchange deadline (every request, retry and the
+ * repair share it) plus a margin for the writes around the call. A live call is
+ * therefore never overtaken, and a process that died mid-call locks its user
+ * out of planning for four minutes at most.
  */
-export const PLANNER_RUN_LEASE_MS = 3 * 60_000;
+export const PLANNER_RUN_LEASE_MS = PLANNER_TOTAL_DEADLINE_MS + 30_000;
 
 /** Another planner run is already in flight for this user. */
 export class PlannerBusyError extends Error {
@@ -193,12 +195,15 @@ export async function isPlannerRunning(
  *
  * A request that arrives again with an id that already ran is a replay of a
  * call the connection dropped, and answers from what that run produced.
+ * `wroteDraft` says whether anything was drafted from the run's start on: a run
+ * that ended without writing (the model answered and the commit was refused, or
+ * the write threw) has nothing to answer from, and a retry plans afresh.
  */
 export async function findPlannerRunByRequestId(
   userId: string,
   requestId: string,
   now: Date = new Date(),
-): Promise<{ inFlight: boolean } | null> {
+): Promise<{ inFlight: boolean; wroteDraft: boolean } | null> {
   const [run] = await db
     .select({ status: aiRuns.status, startedAt: aiRuns.startedAt })
     .from(aiRuns)
@@ -211,11 +216,25 @@ export async function findPlannerRunByRequestId(
     )
     .limit(1);
   if (!run) return null;
-  return {
-    inFlight:
-      run.status === "running" &&
-      run.startedAt.getTime() > now.getTime() - PLANNER_RUN_LEASE_MS,
-  };
+  const inFlight =
+    run.status === "running" &&
+    run.startedAt.getTime() > now.getTime() - PLANNER_RUN_LEASE_MS;
+  if (inFlight) return { inFlight, wroteDraft: false };
+
+  // `invalid` is a plan the gates refused, kept for the run history; it is not
+  // something a replay can hand back.
+  const [written] = await db
+    .select({ id: planDrafts.id })
+    .from(planDrafts)
+    .where(
+      and(
+        eq(planDrafts.userId, userId),
+        gte(planDrafts.createdAt, run.startedAt),
+        ne(planDrafts.status, "invalid"),
+      ),
+    )
+    .limit(1);
+  return { inFlight, wroteDraft: written !== undefined };
 }
 
 /**

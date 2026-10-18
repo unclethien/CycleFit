@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import type * as CycleEditor from "@/server/repositories/cycle-editor";
@@ -23,6 +23,11 @@ import {
   type FinishRunInput,
 } from "@/server/repositories/ai-runs";
 import { deleteDraftCycle } from "@/server/repositories/cycle-editor";
+import {
+  PLANNER_TOTAL_DEADLINE_MS,
+  PLANNER_TRANSPORT_POLICY,
+} from "@/server/ai/gateway/omnirouter-gateway";
+import { lockDraftCycle } from "@/server/repositories/plan-drafts";
 import { activateCycle } from "@/server/services/cycle-activation";
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import {
@@ -191,15 +196,45 @@ describe("one planner run at a time", () => {
     expect(await runsOf()).toEqual([expect.objectContaining({ status: "succeeded" })]);
   });
 
-  it("leaves one draft and one cycle when two requests arrive together", async () => {
-    setAiGatewayForTests(new FakeGateway({ runs: aiRunWriter }));
+  it("calls the model once when two requests claim the planner at the same instant", async () => {
+    // Both requests are held at the claim until both have arrived, so only the
+    // per-user lock stands between them and two model calls. The run stays open
+    // until the turned-away request has been answered.
+    let arrived = 0;
+    let bothArrived!: () => void;
+    const together = new Promise<void>((resolve) => {
+      bothArrived = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const writer: AiRunWriter = {
+      async startRun(input) {
+        arrived += 1;
+        if (arrived === 2) bothArrived();
+        await together;
+        return aiRunWriter.startRun(input);
+      },
+      async finishRun(runId: string, input: FinishRunInput) {
+        await released;
+        await aiRunWriter.finishRun(runId, input);
+      },
+    };
+    setAiGatewayForTests(new FakeGateway({ runs: writer }));
 
-    const outcomes = await Promise.all([
-      generateFirstCycle(userId, { requestId: "request-1" }),
-      generateFirstCycle(userId, { requestId: "request-2" }),
+    const first = generateFirstCycle(userId, { requestId: "request-1" });
+    const second = generateFirstCycle(userId, { requestId: "request-2" });
+    // Whichever lost the claim is answered while the winner is still planning.
+    setTimeout(release, 400);
+    const outcomes = await Promise.all([first, second]);
+
+    expect(outcomes.filter((outcome) => outcome.ok)).toHaveLength(1);
+    expect(outcomes.filter((outcome) => !outcome.ok)).toEqual([
+      { ok: false, reason: "planning_in_progress" },
     ]);
-
-    expect(outcomes.some((outcome) => outcome.ok)).toBe(true);
+    // One run row is one model call.
+    expect(await runsOf()).toHaveLength(1);
     expect(await draftsOf()).toHaveLength(1);
     expect(await cyclesOf()).toHaveLength(1);
   });
@@ -219,6 +254,46 @@ describe("one planner run at a time", () => {
 
     expect(outcome).toMatchObject({ ok: true, source: "ai" });
     expect((await runsOf()).map((run) => run.status)).toEqual(["timeout", "succeeded"]);
+  });
+
+  it("still counts a run that is past the planner's own deadline but inside its lease", async () => {
+    expect(PLANNER_TRANSPORT_POLICY.totalDeadlineMs).toBe(PLANNER_TOTAL_DEADLINE_MS);
+    await db.insert(aiRuns).values({
+      id: uuidv7(),
+      userId,
+      task: "plan_generation",
+      requestedModel: "planner",
+      status: "running",
+      startedAt: new Date(Date.now() - (PLANNER_TOTAL_DEADLINE_MS + 10_000)),
+    });
+    const counted = countingRuns();
+    setAiGatewayForTests(new FakeGateway({ runs: counted.writer }));
+
+    expect(await generateFirstCycle(userId)).toEqual({
+      ok: false,
+      reason: "planning_in_progress",
+    });
+    expect(await runsOf()).toEqual([expect.objectContaining({ status: "running" })]);
+  });
+
+  it("plans afresh for a request id whose earlier run wrote no draft", async () => {
+    const waiting = await generateFirstCycle(userId);
+    if (!waiting.ok) throw new Error("expected a cycle");
+
+    // The model answers, the write fails, and nothing is drafted.
+    failures.nextCreate = true;
+    await expect(
+      generateFirstCycle(userId, { requestId: "request-1", regenerate: true }),
+    ).rejects.toThrow("write failed");
+
+    const retried = await generateFirstCycle(userId, {
+      requestId: "request-1",
+      regenerate: true,
+    });
+
+    if (!retried.ok || retried.existing) throw new Error("expected a fresh plan");
+    expect(retried.cycleId).not.toBe(waiting.cycleId);
+    expect(await cyclesOf()).toEqual([{ id: retried.cycleId, status: "draft" }]);
   });
 
   it("does not plan twice for a request id that already ran", async () => {
@@ -248,12 +323,26 @@ describe("one planner run at a time", () => {
       }
     }
     setAiGatewayForTests(new ThrowingGateway({ runs: aiRunWriter }));
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     const outcome = await generateFirstCycle(userId);
 
     expect(outcome).toMatchObject({ ok: true, source: "deterministic" });
     expect(await cyclesOf()).toHaveLength(1);
+  });
+
+  it("does not turn a defect in the planner call into a template plan", async () => {
+    class BrokenGateway extends FakeGateway {
+      override generateWorkoutPlan(
+        _input: PlanGenerationInput,
+      ): ReturnType<FakeGateway["generateWorkoutPlan"]> {
+        return Promise.reject(new TypeError("cannot read properties of undefined"));
+      }
+    }
+    setAiGatewayForTests(new BrokenGateway({ runs: aiRunWriter }));
+
+    await expect(generateFirstCycle(userId)).rejects.toBeInstanceOf(TypeError);
+    expect(await cyclesOf()).toEqual([]);
   });
 });
 
@@ -302,6 +391,43 @@ describe("regenerating a waiting draft", () => {
 
     expect(await regenerating).toEqual({ ok: false, reason: "already_active" });
     expect(await cyclesOf()).toEqual([{ id: waiting.cycleId, status: "active" }]);
+  });
+});
+
+describe("a regenerate commit meeting a decision on the draft it replaces", () => {
+  /** Waits until some backend is blocked on a lock, so the commit is known to be queued. */
+  async function untilSomeoneWaitsOnALock(): Promise<void> {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const waiting = await db.execute<{ waiting: string }>(
+        sql`select count(*)::text as waiting from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'`,
+      );
+      if (Number(waiting.rows[0]?.waiting ?? 0) > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error("the regenerate commit never queued behind the draft's cycle");
+  }
+
+  it("takes the cycle before the draft, so a decision made meanwhile waits instead of deadlocking", async () => {
+    const waiting = await generateFirstCycle(userId);
+    if (!waiting.ok) throw new Error("expected a cycle");
+
+    let regenerating!: ReturnType<typeof generateFirstCycle>;
+    await db.transaction(async (tx) => {
+      // The deciding side's order: the draft's cycle first.
+      expect(await lockDraftCycle(tx, userId, waiting.cycleId)).toBe(true);
+      regenerating = generateFirstCycle(userId, { regenerate: true });
+      await untilSomeoneWaitsOnALock();
+      // Then the draft behind it. Were the commit holding the draft already,
+      // this would wait on it while it waits on the cycle: a deadlock.
+      await tx
+        .update(planDrafts)
+        .set({ status: "rejected" })
+        .where(eq(planDrafts.userId, userId));
+    });
+
+    expect(await regenerating).toEqual({ ok: false, reason: "draft_changed" });
+    expect((await draftsOf()).map((draft) => draft.status)).toEqual(["rejected"]);
   });
 });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button, FieldError } from "@/components/nx";
@@ -60,6 +60,19 @@ export function GeneratedDraftBanner({
 }) {
   const label = TRAINING_CYCLE_SOURCE_LABELS[source];
   const [confirming, setConfirming] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const wasConfirming = useRef(false);
+
+  // The confirm replaces the button that was pressed, which would drop focus
+  // with it. Focus moves to the safe answer when it opens, and back to the
+  // button when the user keeps their changes.
+  useEffect(() => {
+    if (confirming)
+      body.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    else if (wasConfirming.current)
+      body.current?.querySelector<HTMLElement>("[data-regenerate-trigger]")?.focus();
+    wasConfirming.current = confirming;
+  }, [confirming]);
 
   // A cycle the user wrote needs no banner, and there is nothing to say about
   // one whose draft cannot be read.
@@ -74,7 +87,7 @@ export function GeneratedDraftBanner({
         </span>
       </h2>
 
-      <div className="nx-draft-body">
+      <div className="nx-draft-body" ref={body}>
         {draft === null ? null : (
           <>
             <p data-testid="draft-summary">{draft.summary}</p>
@@ -148,6 +161,7 @@ export function GeneratedDraftBanner({
               if (edited) setConfirming(true);
               else onRegenerate();
             }}
+            data-regenerate-trigger
             data-testid="regenerate-cycle"
           >
             {regenerating ? "Planning…" : "Regenerate"}

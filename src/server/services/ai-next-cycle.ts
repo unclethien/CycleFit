@@ -34,6 +34,7 @@ import type {
   NextCycleFallbackReason,
 } from "@/lib/reviews/contract";
 import { getAiGateway, type AiGateway } from "@/server/ai/gateway";
+import { isPlannerDefect } from "@/server/ai/gateway/types";
 import { MAX_PLAN_DRAFT_WARNINGS } from "@/server/ai/schemas/plan-draft";
 import { db } from "@/server/db/client";
 import { planDrafts, trainingCycles } from "@/server/db/schema";
@@ -153,8 +154,9 @@ export async function generateNextCycle(
     if (earlier?.inFlight === true)
       return { ok: false, reason: "planning_in_progress" };
     // The run this id opened is over, so what it wrote is already waiting:
-    // asking again would replace it with a plan nobody reviewed.
-    if (earlier !== null) regenerate = false;
+    // asking again would replace it with a plan nobody reviewed. A run that
+    // wrote nothing has nothing to hand back, so the retry plans afresh.
+    if (earlier?.wroteDraft === true) regenerate = false;
   }
 
   const gated = await gateNextCycle(userId, cycleId, options.now ?? new Date(), {
@@ -349,9 +351,15 @@ async function askTheModel(
   } catch (error) {
     // Another plan in flight is a refusal to wait on, not a model that failed.
     if (error instanceof PlannerBusyError) throw error;
+    // A defect in the code is not a model that failed; hiding it behind the
+    // engine's fortnight would leave it unfixed.
+    if (isPlannerDefect(error)) throw error;
     // A gateway or database fault is the model not answering, and the engine's
     // own fortnight answers in its place like any other miss.
-    console.warn("the planner call failed; planning without the model", error);
+    console.error(
+      "[planner-fallback] the planner call failed; planning without the model",
+      error,
+    );
     return { ok: false, fallbackReason: "model_unavailable" };
   }
 

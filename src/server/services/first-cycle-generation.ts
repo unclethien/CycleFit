@@ -17,6 +17,7 @@ import type { CyclePlan } from "@/lib/cycles/plan-input";
 import { startDateIssue } from "@/lib/cycles/start-date";
 import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 import { getAiGateway } from "@/server/ai/gateway";
+import { isPlannerDefect } from "@/server/ai/gateway/types";
 import { MAX_PLAN_DRAFT_WARNINGS } from "@/server/ai/schemas/plan-draft";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { trainingCycles } from "@/server/db/schema";
@@ -30,6 +31,7 @@ import { createCycle, isFirstCycle } from "@/server/repositories/cycle-editor";
 import {
   findGeneratedDraftCycle,
   insertDraft,
+  lockDraftCycle,
   supersede,
 } from "@/server/repositories/plan-drafts";
 import type { PlanningCandidatePool } from "@/server/repositories/planning-candidates";
@@ -194,8 +196,9 @@ export async function generateFirstCycle(
     if (earlier?.inFlight === true)
       return { ok: false, reason: "planning_in_progress" };
     // The run this id opened is over, so what it wrote is already waiting:
-    // asking again would replace it with a plan nobody reviewed.
-    if (earlier !== null) regenerate = false;
+    // asking again would replace it with a plan nobody reviewed. A run that
+    // wrote nothing has nothing to hand back, so the retry plans afresh.
+    if (earlier?.wroteDraft === true) regenerate = false;
   }
 
   // Regenerating is an explicit ask. Without it, handing back the draft the
@@ -316,6 +319,10 @@ async function storeDraft(
   const current = await findGeneratedDraftCycle(userId, tx);
 
   if (context.waiting) {
+    // The draft's cycle first, then its plan draft: the order activation,
+    // rejection and cancellation take them in.
+    if (!(await lockDraftCycle(tx, userId, context.waiting.cycleId)))
+      return { ok: false, reason: "draft_changed" };
     // Still the draft the user was looking at, and still undecided.
     if (current?.planDraftId !== context.waiting.planDraftId)
       return { ok: false, reason: "draft_changed" };
@@ -604,9 +611,15 @@ async function askTheModel(
   } catch (error) {
     // Another plan in flight is a refusal to wait on, not a model that failed.
     if (error instanceof PlannerBusyError) throw error;
+    // A defect in the code is not a model that failed; hiding it behind the
+    // template would leave it unfixed.
+    if (isPlannerDefect(error)) throw error;
     // A gateway or database fault is the model not answering, and the template
     // answers in its place like any other miss.
-    console.warn("the planner call failed; planning without the model", error);
+    console.error(
+      "[planner-fallback] the planner call failed; planning without the model",
+      error,
+    );
     return { ok: false, reason: "model_unavailable" };
   }
 

@@ -387,6 +387,8 @@ async function seedHistory(input: {
   reps?: number;
   sessions?: number;
   pain?: boolean;
+  /** False leaves every set unticked, as when the user flags pain and stops. */
+  performed?: boolean;
 }) {
   for (let index = 0; index < (input.sessions ?? 3); index += 1) {
     const startedAt = new Date(FRIDAY.getTime() - (input.daysAgo + index) * DAY_MS);
@@ -417,11 +419,11 @@ async function seedHistory(input: {
         id: uuidv7(),
         exerciseLogId: logId,
         setNumber,
-        completed: true,
+        completed: input.performed !== false,
         isWarmup: false,
         loadKg: input.loadKg.toFixed(2),
         reps: input.reps ?? 12,
-        completedAt: startedAt,
+        completedAt: input.performed === false ? null : startedAt,
       })),
     );
   }
@@ -1784,6 +1786,63 @@ describe("an exercise pain was flagged on", () => {
     ok(await draft([ask(row.id, { sets, repMax: repMax - 1 })]));
   });
 
+  it("holds a row whose newest session flagged pain and ticked no set off", async () => {
+    const stopped = await loadRowOn(SECOND);
+    const earlier = await otherRowOn(THIRD, stopped.exerciseId);
+    // Nothing else is logged for the stopped lift: the flagged session is all there is.
+    await seedHistory({
+      exerciseId: stopped.exerciseId,
+      loadKg: 70,
+      daysAgo: 1,
+      sessions: 1,
+      pain: true,
+      performed: false,
+    });
+    // This lift has real work behind it, then a flagged session where it stopped.
+    await seedHistory({ exerciseId: earlier.exerciseId, loadKg: 50, daysAgo: 4 });
+    await seedHistory({
+      exerciseId: earlier.exerciseId,
+      loadKg: 50,
+      daysAgo: 1,
+      sessions: 1,
+      pain: true,
+      performed: false,
+    });
+
+    for (const row of [stopped, earlier]) {
+      const refused = await refusalOf([ask(row.id, { sets: row.sets! + 1 })]);
+      expect(refused.reason).toBe("out_of_bounds");
+      expect(refused.message).toMatch(/Pain was flagged/);
+    }
+    ok(await draft([ask(stopped.id, { sets: stopped.sets! - 1 })]));
+  });
+
+  it("leaves out of the pool an exercise whose only session flagged pain with nothing performed", async () => {
+    const exerciseId = await addableTo(SECOND);
+    await seedHistory({
+      exerciseId,
+      loadKg: 40,
+      daysAgo: 1,
+      sessions: 1,
+      pain: true,
+      performed: false,
+    });
+
+    for (const list of (await offersAt()).substitutesByPlanned.values())
+      expect(list.some((candidate) => candidate.exerciseId === exerciseId)).toBe(false);
+    const refused = await refusalOf([
+      {
+        mode: "add_exercise",
+        dayOffset: SECOND,
+        exerciseId,
+        sets: 3,
+        repMin: 10,
+        repMax: 12,
+      },
+    ]);
+    expect(refused.message).toMatch(/Pain was flagged on .* last time/);
+  });
+
   it("blocks nothing for an exercise nobody flagged, a flag a later session cleared, or one past the history window", async () => {
     const flagged = await loadRowOn(SECOND);
     const control = await otherRowOn(THIRD, flagged.exerciseId);
@@ -1867,7 +1926,8 @@ describe("an exercise pain was flagged on", () => {
         replacementExerciseId: exerciseId,
       },
     ]);
-    expect(refused.reason).toBe("invalid_edit");
+    expect(refused.reason).toBe("out_of_bounds");
+    expect(refused.message).toMatch(/Pain was flagged on .* last time/);
   });
 
   it("is checked again at approval: a flag raised after the proposal stops the raise", async () => {
@@ -1920,7 +1980,7 @@ describe("an exercise pain was flagged on", () => {
     expect(await editDrafts()).toHaveLength(0);
   });
 
-  it("fails a turn that names it as an addition, since it was never in the pool", async () => {
+  it("answers a turn that names it as an addition with the reason, since it was never in the pool", async () => {
     const exerciseId = await addableTo(SECOND);
     await seedHistory({ exerciseId, loadKg: 40, daysAgo: 3, pain: true });
     answerWith(() => ({
@@ -1938,11 +1998,61 @@ describe("an exercise pain was flagged on", () => {
       ],
     }));
 
-    const { response } = await send(await openThread(), "Add that back");
+    const { response, json } = await send(await openThread(), "Add that back");
+
+    expect(response.status).toBe(200);
+    expect(json["proposal"]).toBeNull();
+    expect((json["message"] as { text: string }).text).toMatch(
+      /Pain was flagged on .* last time, so it is not added back/,
+    );
+    expect(await requests()).toHaveLength(0);
+    expect(await editDrafts()).toHaveLength(0);
+  });
+
+  it("answers a turn that names it as a replacement with the reason", async () => {
+    const exerciseId = await addableTo(SECOND);
+    const holder = [...(await offersAt()).substitutesByPlanned.entries()].find(
+      ([, list]) => list.some((candidate) => candidate.exerciseId === exerciseId),
+    );
+    expect(holder).toBeDefined();
+    await seedHistory({ exerciseId, loadKg: 40, daysAgo: 3, pain: true });
+    answerWith(() => ({
+      kind: "substitute_exercise",
+      plannedExerciseId: holder![0],
+      replacementExerciseId: exerciseId,
+    }));
+
+    const { response, json } = await send(await openThread(), "Swap that in");
+
+    expect(response.status).toBe(200);
+    expect(json["proposal"]).toBeNull();
+    expect((json["message"] as { text: string }).text).toMatch(
+      /Pain was flagged on .* last time, so it is not swapped back in/,
+    );
+    expect(await requests()).toHaveLength(0);
+    expect(await editDrafts()).toHaveLength(0);
+  });
+
+  it("still fails a turn that names an exercise nobody flagged and the offers never listed", async () => {
+    answerWith(() => ({
+      kind: "edit_days",
+      items: [
+        {
+          mode: "add_exercise",
+          dayOffset: SECOND,
+          exerciseId: uuidv7(),
+          sets: 3,
+          repMin: 10,
+          repMax: 12,
+          targetLoad: null,
+        },
+      ],
+    }));
+
+    const { response } = await send(await openThread(), "Add that");
 
     expect(response.status).toBe(503);
     expect(await requests()).toHaveLength(0);
-    expect(await editDrafts()).toHaveLength(0);
   });
 });
 

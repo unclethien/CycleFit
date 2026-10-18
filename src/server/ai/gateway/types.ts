@@ -19,6 +19,33 @@
  */
 
 /**
+ * A caller assembled an input the gateway cannot build a prompt from. A bug on
+ * the calling side, thrown rather than returned: a fallback answers a model that
+ * misbehaved, not a caller that did.
+ */
+export class PlannerContractError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PlannerContractError";
+  }
+}
+
+/**
+ * Whether an error thrown by a planner call is a defect in the code rather than
+ * a gateway or database fault. A fault is the model not answering and the
+ * template answers in its place; a defect must surface, or it would read as a
+ * model that is merely unavailable and never be fixed.
+ */
+export function isPlannerDefect(error: unknown): boolean {
+  return (
+    error instanceof PlannerContractError ||
+    error instanceof TypeError ||
+    error instanceof ReferenceError ||
+    error instanceof RangeError
+  );
+}
+
+/**
  * Every AI call returns this envelope, success or failure.
  *
  * `runId` is always present because AI_ARCHITECTURE.md requires an `ai_runs`

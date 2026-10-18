@@ -46,20 +46,21 @@ import {
   type StructuredResult,
   type TransportPolicy,
 } from "./structured-output";
-import type {
-  AiGateway,
-  AiResult,
-  CoachReply,
-  CoachReplyInput,
-  CoachReplyOptions,
-  EmbeddingInput,
-  EmbeddingResult,
-  ExerciseMediaAnalysis,
-  MediaAnalysisInput,
-  PlanDraftPayload,
-  PlanGenerationInput,
-  SummaryInput,
-  WorkoutSummary,
+import {
+  PlannerContractError,
+  type AiGateway,
+  type AiResult,
+  type CoachReply,
+  type CoachReplyInput,
+  type CoachReplyOptions,
+  type EmbeddingInput,
+  type EmbeddingResult,
+  type ExerciseMediaAnalysis,
+  type MediaAnalysisInput,
+  type PlanDraftPayload,
+  type PlanGenerationInput,
+  type SummaryInput,
+  type WorkoutSummary,
 } from "./types";
 
 /**
@@ -143,8 +144,11 @@ export const MEDIA_OUTPUT_TOKEN_CAP = 4_000;
  * something left on it, which is not the same as enough to finish.
  * The per-request ceiling stays the transport's own default.
  */
+export const PLANNER_TOTAL_DEADLINE_MS = 210_000;
+
+/** The planner's transport: the deadline above, a transport retry, one repair. */
 export const PLANNER_TRANSPORT_POLICY: Omit<TransportPolicy, "signal"> = {
-  totalDeadlineMs: 210_000,
+  totalDeadlineMs: PLANNER_TOTAL_DEADLINE_MS,
   retryTransport: true,
   repair: true,
 };
@@ -216,7 +220,7 @@ export class OmniRouterGateway implements AiGateway {
     const reviewMode = input.cycleReviewId !== null;
 
     if (reviewMode && input.review === undefined) {
-      throw new Error(
+      throw new PlannerContractError(
         "generateWorkoutPlan was given a cycleReviewId with no `review` block; the next-cycle prompt cannot be built without it.",
       );
     }

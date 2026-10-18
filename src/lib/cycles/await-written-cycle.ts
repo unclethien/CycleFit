@@ -95,10 +95,19 @@ export async function awaitWrittenCycle(
 
 /**
  * How long a screen keeps asking for a draft whose request the connection gave
- * up on: three minutes of reads, five seconds apart, which outlasts the
- * planner's own request budget plus one repair.
+ * up on while the planner is still at it: three minutes of reads, five seconds
+ * apart. That covers a normal run, a minute or two; the planner's own worst
+ * case is longer, and a screen that gives up first leaves the draft waiting for
+ * the next visit rather than losing it.
  */
 export const DRAFT_POLL_PACE: PollPace = { attempts: 36, intervalMs: 5_000 };
+
+/**
+ * Reads that find the planner idle and no new draft before the wait is given up
+ * on. One more than the first, because a run that has just finished may not have
+ * written its draft yet.
+ */
+const IDLE_READS_BEFORE_GIVING_UP = 2;
 
 /** What the server says about planning: still at it, and which draft waits. */
 export type PlannerStatus = { planning: boolean; cycleId: string | null };
@@ -110,10 +119,14 @@ export type PlannerStatus = { planning: boolean; cycleId: string | null };
  * Planning with the model is one long request, and a tunnel answers 524 before
  * the server has finished. The server keeps going, so a failure of that shape is
  * read back until the planner is idle and a draft other than `replacing` is
- * waiting. A request refused with a conflict gets one read too: when the planner
- * is busy, that is another request of the user's still writing the draft this
- * one would have, and it is waited for the same way; when it is not, the
- * conflict was about something else and stands.
+ * waiting. The wait lasts while the planner is busy; once it reads idle with no
+ * new draft, one more read is allowed for a draft still being written and then
+ * the original failure is reported, instead of polling out the whole budget for
+ * a run that ended without writing anything. A request refused with a conflict
+ * gets the same reading: when the planner is busy, that is another request of
+ * the user's still writing the draft this one would have, and it is waited for;
+ * when it has just finished, its draft is taken; when neither, the conflict was
+ * about something else and stands.
  *
  * `replacing` is the draft on screen, which a regenerate leaves in place until
  * the new one lands and which would otherwise be read back as the answer.
@@ -133,6 +146,7 @@ export async function planOrAwaitDraft<T extends { cycleId: string }>(
     if (!dropped && !conflict) throw error;
 
     const account = activeAccount();
+    let idleReads = 0;
     for (let attempt = 0; attempt < pace.attempts; attempt += 1) {
       if (attempt > 0) await sleep(pace.intervalMs, signal);
       if (signal?.aborted) throw error;
@@ -147,11 +161,17 @@ export async function planOrAwaitDraft<T extends { cycleId: string }>(
         if (conflict) throw error;
         continue;
       }
-      // A conflict while nothing is being planned is a real refusal, whatever
-      // draft happens to be waiting.
-      if (conflict && attempt === 0 && !status.planning) throw error;
-      if (!status.planning && status.cycleId !== null && status.cycleId !== replacing)
+      if (status.planning) {
+        idleReads = 0;
+        continue;
+      }
+      if (status.cycleId !== null && status.cycleId !== replacing)
         return { cycleId: status.cycleId, existing: false };
+      // Idle, and nothing new waits. A conflict that finds this on its first
+      // read was about something else; a dropped request gets one more read.
+      idleReads += 1;
+      if ((conflict && attempt === 0) || idleReads >= IDLE_READS_BEFORE_GIVING_UP)
+        throw error;
     }
     throw error;
   }
