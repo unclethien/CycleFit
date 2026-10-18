@@ -163,6 +163,8 @@ export type SnapshotExerciseName = {
   slug: string;
   /** The catalog's YouTube demonstrations, links only; see snapshot.ts. */
   demoVideos: { url: string; position: number }[];
+  /** Present, and true, only for an exercise the library has retired. */
+  retired?: true;
 };
 
 /**
@@ -756,6 +758,7 @@ async function findExerciseNames(
       id: exercises.id,
       name: exercises.name,
       slug: exercises.slug,
+      active: exercises.active,
       modality: exercises.modality,
       laterality: exercises.laterality,
       // Correlated subqueries rather than two joins: `exercise_media` holds
@@ -769,7 +772,11 @@ async function findExerciseNames(
     .where(and(inArray(exercises.id, ids), visibleExercisesFor(userId)))
     .orderBy(exercises.name);
 
-  return rows.map((row) => ({ ...row, substitutionFor: [] }));
+  return rows.map(({ active, ...row }) => ({
+    ...row,
+    substitutionFor: [],
+    ...(active ? {} : { retired: true as const }),
+  }));
 }
 
 /**

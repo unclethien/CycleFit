@@ -4,15 +4,19 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button, Row, Section } from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { openConfirm } from "@/features/ui/confirm-sheet";
 import { openSheet, toast, type SheetHandle } from "@/features/ui/sheet-store";
 import { sessionQueueGroup } from "@/features/workouts/start-workout";
 import { activeAccount } from "@/lib/auth/active-account";
 import type { OfflineDb, PendingOp } from "@/lib/offline/db";
 import {
   discardOperation,
+  discardQueueGroup,
+  isStartBlockedByOpenSession,
   isUnconfirmedRepeat,
   keepAsSecondWorkout,
   listAllOps,
+  listGroupOps,
   retryFailedOperations,
 } from "@/lib/offline/queue";
 import type { SyncEngine } from "@/lib/offline/sync-engine";
@@ -40,7 +44,14 @@ import { isRecoverablePlannedStart, WorkoutRecovery } from "./workout-recovery";
  */
 
 function describe(op: PendingOp): string {
+  // Said as what it means for the person, not as the server's refusal.
+  if (isStartBlockedByOpenSession(op)) return "A workout is open on another device";
   return `${op.kind.replace(/_/g, " ")}${op.lastError ? ` — ${op.lastError}` : ""}`;
+}
+
+/** The sets this phone logged for a workout, which discarding it takes with it. */
+function loggedSetCount(ops: readonly PendingOp[]): number {
+  return ops.filter((op) => op.kind === "complete_set").length;
 }
 
 /**
@@ -189,6 +200,8 @@ function FailedOperationsSheet({
    * at exactly the moment it was asked for.
    */
   const [failed, setFailed] = useState(initial);
+  /** Everything queued for each workout whose start was refused, by queue group. */
+  const [held, setHeld] = useState<Record<string, PendingOp[]>>({});
   const [error, setError] = useState<string | null>(null);
   /**
    * The operation whose discard is awaiting confirmation, if any.
@@ -212,6 +225,9 @@ function FailedOperationsSheet({
           (op) => op.status === "failed" && (group === null || op.queueGroup === group),
         ),
       );
+      const byGroup: Record<string, PendingOp[]> = {};
+      for (const op of all) (byGroup[op.queueGroup] ??= []).push(op);
+      setHeld(byGroup);
     });
 
     return () => {
@@ -252,6 +268,59 @@ function FailedOperationsSheet({
     void engine?.triggerDrain();
   }
 
+  /**
+   * A start refused because a workout is already open. Both ways out end this
+   * phone's copy of the workout, together with every set logged behind its
+   * start, because none of them can land on a session the server never made;
+   * they differ in what the person is taken to. The sets are shown first and the
+   * discard names how many there are, since this device holds the only copy.
+   */
+  async function resolveOpenElsewhere(
+    op: PendingOp,
+    openTheOther: boolean,
+  ): Promise<void> {
+    // Read at the tap, not trusted from the list loaded on open: a discard that
+    // missed the sets behind this start would skip the question about them.
+    let queued: PendingOp[];
+    try {
+      if (db === null) throw new Error("no offline store");
+      queued = await listGroupOps(db, op.queueGroup);
+    } catch {
+      setError("This device could not read the queue. Nothing was discarded.");
+      return;
+    }
+    const sets = loggedSetCount(queued);
+    const go = (): void =>
+      void run(async (store) => {
+        await discardQueueGroup(store, op.queueGroup);
+        const snapshot = openTheOther
+          ? await engine?.refreshSnapshot().catch(() => null)
+          : null;
+        toast(
+          openTheOther && snapshot?.activeSession
+            ? "Opened the workout from your other device."
+            : openTheOther
+              ? "Discarded. Your open workout shows once this phone is online."
+              : "Discarded this workout.",
+        );
+      });
+
+    if (sets === 0) {
+      go();
+      return;
+    }
+
+    openConfirm({
+      title: "Discard this workout?",
+      body: `${sets === 1 ? "One set" : `${String(sets)} sets`} logged on this phone for it will be discarded. The server never received them, so no other device can bring them back.`,
+      confirmLabel: "Discard it",
+      cancelLabel: "Keep it for now",
+      danger: true,
+      testId: `open-elsewhere-confirm-${op.opId}`,
+      onConfirm: go,
+    });
+  }
+
   return (
     <div className="grid gap-4" data-testid="failed-operations-sheet">
       <div>
@@ -289,7 +358,53 @@ function FailedOperationsSheet({
               </pre>
             </details>
 
-            {isUnconfirmedRepeat(op) ? (
+            {isStartBlockedByOpenSession(op) ? (
+              <div className="grid gap-2" data-testid={`open-elsewhere-${op.opId}`}>
+                <p className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted">
+                  A workout is already open on another device, so this one could not
+                  start. Open that workout to carry on there, or discard this one. The
+                  sets logged here are waiting behind this start and cannot be saved
+                  while it is refused.
+                </p>
+                <details>
+                  <summary className="nx-failed-summary">
+                    Show everything this phone would discard
+                  </summary>
+                  <pre
+                    className="nx-failed-payload"
+                    data-testid={`open-elsewhere-payload-${op.opId}`}
+                  >
+                    {JSON.stringify(
+                      (held[op.queueGroup] ?? [op]).map(({ kind, payload }) => ({
+                        kind,
+                        payload,
+                      })),
+                      null,
+                      2,
+                    )}
+                  </pre>
+                </details>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={recovering}
+                  data-testid={`open-other-${op.opId}`}
+                  onClick={() => void resolveOpenElsewhere(op, true)}
+                >
+                  Open the other workout
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon="trash"
+                  disabled={recovering}
+                  data-testid={`discard-workout-${op.opId}`}
+                  onClick={() => void resolveOpenElsewhere(op, false)}
+                >
+                  Discard this workout
+                </Button>
+              </div>
+            ) : isUnconfirmedRepeat(op) ? (
               /*
                 Recovery would find nothing to review here: the plan has not
                 changed, the day was simply already finished. The only way to
@@ -336,7 +451,8 @@ function FailedOperationsSheet({
               />
             ) : null}
 
-            {confirming === op.opId ? (
+            {/* The workout's own two choices above replace discarding this row alone. */}
+            {isStartBlockedByOpenSession(op) ? null : confirming === op.opId ? (
               <div
                 className="nx-failed-acts"
                 data-testid={`discard-confirm-${op.opId}`}

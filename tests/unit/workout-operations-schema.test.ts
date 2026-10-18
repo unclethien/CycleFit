@@ -4,6 +4,7 @@ import {
   ENTRY_UNITS,
   EFFORT_SCALES,
   MAX_EXERCISE_LOGS_PER_SESSION,
+  MAX_SET_NUMBER,
   OPERATION_KINDS,
   SET_SIDES,
   workoutOperationSchema,
@@ -249,6 +250,54 @@ describe("an edit that changes nothing", () => {
     });
 
     expect(result.success).toBe(true);
+  });
+});
+
+describe("taking a recorded set back", () => {
+  const untick = (payload: unknown) =>
+    workoutOperationSchema.safeParse({
+      operationId: OPERATION_ID,
+      kind: "edit_set",
+      entityId: SET_LOG_ID,
+      payload,
+    });
+
+  it("is an edit that says the set is no longer completed", () => {
+    const result = untick({ completed: false });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.payload).toEqual({ completed: false });
+  });
+
+  it("can only ever say false: completing is its own operation", () => {
+    expect(untick({ completed: true }).success).toBe(false);
+  });
+
+  it("cannot also carry a completion time", () => {
+    expect(
+      untick({ completed: false, completedAt: "2026-08-29T15:20:00.000Z" }).success,
+    ).toBe(false);
+  });
+
+  it("may carry measurements alongside", () => {
+    expect(untick({ completed: false, reps: 9 }).success).toBe(true);
+  });
+});
+
+describe("the set number an added set may ask for", () => {
+  const add = (setNumber: number) =>
+    workoutOperationSchema.safeParse({
+      operationId: OPERATION_ID,
+      kind: "add_set",
+      entityId: SET_LOG_ID,
+      payload: { exerciseLogId: EXERCISE_LOG_ID, setNumber },
+    });
+
+  it("stops at the bound the server renumbers against", () => {
+    expect(add(MAX_SET_NUMBER).success).toBe(true);
+    expect(add(MAX_SET_NUMBER + 1).success).toBe(false);
+    expect(add(0).success).toBe(false);
   });
 });
 

@@ -6,6 +6,7 @@ import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
 
 import { scheduleRestNotification, topicRemembered } from "@/lib/push/client";
+import { playRestCue } from "@/lib/workouts/rest-cue";
 import {
   formatRest,
   restAnchorFor,
@@ -29,6 +30,13 @@ import type {
  */
 
 const ADJUST_SECONDS = 15;
+
+/**
+ * How far past due a rest may be and still be announced. The cue says "now"; a
+ * page that was suspended and found the rest long over has nothing to announce,
+ * and a reload mid-workout must not beep at a rest that ended minutes ago.
+ */
+const CUE_WINDOW_SECONDS = 3;
 
 /**
  * The user's changes to the rest being taken now.
@@ -114,6 +122,24 @@ export function useRestTimer({
     if (deadlineMs === null || !topicRemembered("rest_complete")) return;
     scheduleRestNotification(deadlineMs, "Rest is over");
   }, [deadlineMs]);
+
+  /*
+   * The cue, once per rest as it is being served: a restart or a ±15 s change
+   * makes a new rest end, so it is keyed on what the end depends on and not on
+   * the set alone.
+   */
+  const cueKey =
+    anchor === null || state === null
+      ? null
+      : `${overrideKey(anchor)}:${String(applied?.startedAtMs ?? 0)}:${String(state.totalSeconds)}`;
+  const due = showing && state !== null && state.isOver;
+  const withinWindow = state !== null && state.overrunSeconds <= CUE_WINDOW_SECONDS;
+  const cued = useRef<string | null>(null);
+  useEffect(() => {
+    if (!due || cueKey === null || cued.current === cueKey) return;
+    cued.current = cueKey;
+    if (withinWindow) playRestCue();
+  }, [due, cueKey, withinWindow]);
 
   const change = (patch: Partial<Omit<RestOverride, "key">>): void => {
     if (anchor === null) return;

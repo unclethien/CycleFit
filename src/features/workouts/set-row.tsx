@@ -8,12 +8,19 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { NO_DEVICE_STORAGE_MESSAGE } from "@/features/today/use-start-today";
+import { openConfirm } from "@/features/ui/confirm-sheet";
 import { toast } from "@/features/ui/sheet-store";
 import { FeelTaps, FeelWord } from "@/features/workouts/feel-taps";
-import { completeSet, editSet, editSetFeel } from "@/features/workouts/set-operations";
+import {
+  completeSet,
+  editSet,
+  editSetFeel,
+  uncompleteSet,
+} from "@/features/workouts/set-operations";
 import { activeAccount } from "@/lib/auth/active-account";
 import { nullableNumber } from "@/lib/forms/numbers";
 import { accountStillCurrent } from "@/lib/query/account-fetch";
+import { unlockRestCue } from "@/lib/workouts/rest-cue";
 import {
   formatLoad,
   loadIncrement,
@@ -26,6 +33,7 @@ import { feelOfSet, lastSetLabel, lastSetText } from "@/lib/workouts/set-summary
 import {
   emptyEntry,
   entryDiffers,
+  entryIsBlank,
   isMeasured,
   MEASURED_FIELDS,
   previousSetFor,
@@ -146,6 +154,8 @@ export type StoppedWork = {
   setId: string;
   stoppedAtMs: number;
   durationSeconds: number;
+  /** "Stop and complete set": the row records the set with this duration too. */
+  complete: boolean;
 };
 
 /** The cells' text exactly as typed; numbers are parsed only when a write is built. */
@@ -352,6 +362,10 @@ export function SetRow({
   ): Promise<void> {
     if (busy) return;
 
+    // From the tap itself, before any await: the browser lets a page make
+    // sound later only if the page made some noise of its own on a tap.
+    unlockRestCue();
+
     if (db === null) {
       setError(NO_DEVICE_STORAGE_MESSAGE);
       return;
@@ -397,17 +411,17 @@ export function SetRow({
   const checkState = set.completed ? (dirty ? "edit" : "done") : "todo";
 
   /** A PR is said once, from the entry just stored rather than the stale projection. */
-  function announceRecord(): void {
-    if (recordThresholdKg === null || entry.load === null) return;
-    if (toKilograms(entry.load, unit) <= recordThresholdKg) return;
-    toast(`New PR: ${exerciseName} · ${formatLoad(entry.load)} ${unit}`);
+  function announceRecord(recorded: SetEntry): void {
+    if (recordThresholdKg === null || recorded.load === null) return;
+    if (toKilograms(recorded.load, unit) <= recordThresholdKg) return;
+    toast(`New PR: ${exerciseName} · ${formatLoad(recorded.load)} ${unit}`);
   }
 
-  function record(): void {
+  function store(recorded: SetEntry): void {
     const payload = {
       sessionId,
       setLogId: set.id,
-      entry,
+      entry: recorded,
       unit,
       variant,
       bodyweightKg,
@@ -416,10 +430,53 @@ export function SetRow({
       (database) =>
         set.completed ? editSet(database, payload) : completeSet(database, payload),
       () => {
-        if (!set.completed) announceRecord();
+        if (!set.completed) announceRecord(recorded);
       },
     );
   }
+
+  /**
+   * One tap, three meanings. On a line with nothing typed into it the tick asks
+   * first, since a set recorded with nothing measured is rarely what the tap was
+   * for; on a recorded line it takes the tick back.
+   */
+  function record(): void {
+    if (checkState === "done") {
+      void write((database) =>
+        uncompleteSet(database, { sessionId, setLogId: set.id }),
+      );
+      return;
+    }
+
+    if (!set.completed && entryIsBlank(entry, variant)) {
+      openConfirm({
+        title: "Complete with nothing logged?",
+        body: "No numbers are filled in for this set. It will count as done with nothing recorded.",
+        confirmLabel: "Complete anyway",
+        cancelLabel: "Go back",
+        testId: `empty-set-${set.id}`,
+        onConfirm: () => store(entry),
+      });
+      return;
+    }
+
+    store(entry);
+  }
+
+  /*
+   * "Stop and complete set" on the work timer: the duration is already in the
+   * cell by the adjustment above, so the same render that carries it records
+   * the set. Once per stop, whatever re-renders follow.
+   */
+  const completedStop = useRef("");
+  useEffect(() => {
+    if (stoppedWork === null || !stoppedWork.complete || set.completed) return;
+    if (completedStop.current === stopKey) return;
+    completedStop.current = stopKey;
+    store(entry);
+    // `store` and `entry` are of the render that carried the stop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stopKey]);
 
   // Always read the current draft: a load and reps are entered in succession,
   // and a captured draft would let the second entry revert the first.
@@ -537,14 +594,16 @@ export function SetRow({
           <span className="nx-set-go" aria-hidden="true" />
         ) : null}
 
-        {/* One check, three states: record the set, save a correction, or done. */}
+        {/* One check, three states: record the set, save a correction, or done (a tap undoes it). */}
         <button
           type="button"
           className="nx-check nx-set-check"
           data-state={checkState}
           data-testid={`complete-set-${set.id}`}
           aria-describedby={aboutId}
-          disabled={busy || checkState === "done"}
+          // The visible word stays "Done"; a screen reader is also told a tap undoes it.
+          aria-label={checkState === "done" ? "Done, tap to undo" : undefined}
+          disabled={busy}
           onClick={record}
         >
           <span className="nx-check-box" aria-hidden="true">

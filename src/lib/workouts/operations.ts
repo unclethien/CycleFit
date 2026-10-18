@@ -58,6 +58,14 @@ export const EFFORT_SCALES = ["rir", "rpe"] as const;
 export const REPEAT_NOT_CONFIRMED_CODE = "repeat_not_confirmed";
 
 /**
+ * The error code of the 409 a start gets when this person already has a workout
+ * open, usually on another device. The phone keys its recovery on this and not
+ * on the message: the start and every set queued behind it have nowhere to go
+ * until the person chooses between the open workout and this one.
+ */
+export const SESSION_ALREADY_ACTIVE_CODE = "session_already_active";
+
+/**
  * Bounds that match the column precisions in DATA_MODEL.md.
  *
  * Without them a load of 100000 reaches `numeric(6,2)` and Postgres raises a
@@ -72,6 +80,8 @@ const MAX_NUMERIC_4_1 = 999.9;
 /** Guards against one request materializing an unbounded number of rows. */
 export const MAX_EXERCISE_LOGS_PER_SESSION = 40;
 export const MAX_SET_LOGS_PER_EXERCISE = 40;
+/** The highest number a set row may carry; one exercise holds far fewer rows. */
+export const MAX_SET_NUMBER = 100;
 
 const uuid = z.uuid();
 const instant = z.iso.datetime({ offset: true });
@@ -128,7 +138,7 @@ export type SetMeasurements = z.infer<typeof setMeasurements>;
 /** A set row as the client materializes it when the workout begins. */
 const plannedSetLog = setMeasurements.extend({
   id: uuid,
-  setNumber: z.int().min(1).max(100),
+  setNumber: z.int().min(1).max(MAX_SET_NUMBER),
   isWarmup: z.boolean().optional(),
   side: z.enum(SET_SIDES).optional(),
   completed: z.boolean().optional(),
@@ -237,24 +247,40 @@ const completeSetPayload = setMeasurements.extend({
 });
 
 /**
- * An edit changes measurements only — it never un-completes a set, because
- * removing one is what `remove_set` is for. An edit naming no field at all is
- * rejected rather than applied as a no-op: the ledger would record a write that
- * did nothing, and `UPDATE ... SET` with no assignments is not a statement.
+ * An edit changes measurements, or takes a tick back with `completed: false`.
+ *
+ * The one thing an edit can say about completion is "not done after all": an
+ * untick is an explicit user act recorded like any other correction, and it
+ * clears `completedAt` with `completed` so a set never claims a time it was not
+ * done at. A set is made done only by `complete_set`, and removing one is what
+ * `remove_set` is for. The field is additive: a client that predates it never
+ * sends it, and a server that predates it strips it as an unknown key.
+ *
+ * An edit naming no field at all is rejected rather than applied as a no-op:
+ * the ledger would record a write that did nothing, and `UPDATE ... SET` with
+ * no assignments is not a statement. An untick that also names a completion
+ * time contradicts itself and is rejected for the same reason.
  */
 const editSetPayload = setMeasurements
   .extend({
     isWarmup: z.boolean().optional(),
     side: z.enum(SET_SIDES).optional(),
     completedAt: instant.optional(),
+    completed: z.literal(false).optional(),
   })
   .refine((payload) => Object.values(payload).some((value) => value !== undefined), {
     message: "An edit must change at least one field.",
-  });
+  })
+  .refine(
+    (payload) => payload.completed !== false || payload.completedAt === undefined,
+    {
+      message: "A set taken back as not done cannot also name when it was done.",
+    },
+  );
 
 const addSetPayload = setMeasurements.extend({
   exerciseLogId: uuid,
-  setNumber: z.int().min(1).max(100),
+  setNumber: z.int().min(1).max(MAX_SET_NUMBER),
   /** The other row in a unilateral logical set, absent on bilateral/old ops. */
   siblingSetLogId: uuid.optional(),
   isWarmup: z.boolean().optional(),

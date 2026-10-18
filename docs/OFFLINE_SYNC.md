@@ -195,7 +195,7 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
   payloads and their replay semantics are unchanged. Keep these tolerant readers
   and the omission-preserving server during rollback; do not clear queues.
 - `key = 'exerciseNames'` —
-  `{id, name, modality, laterality, substitutionFor, mediaGifPath, mediaImagePath, slug?, demoVideos?}[]`.
+  `{id, name, modality, laterality, substitutionFor, mediaGifPath, mediaImagePath, slug?, demoVideos?, retired?}[]`.
   `modality` picks which controls a set row shows and `laterality` decides
   whether a set is one row or a left/right pair, so both have to be on the device
   before the network goes. The media paths, `slug` and `demoVideos` (the
@@ -203,7 +203,11 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
   videos themselves) feed the exercise preview Today opens from a row before a
   workout starts, and the logger's video buttons. `slug` and `demoVideos` are
   optional because a snapshot cached before them has neither; the preview then
-  omits the library link and offers only the YouTube search.
+  omits the library link and offers only the YouTube search. `retired` is
+  present, and `true`, only for an exercise the library has since retired; a plan
+  day may still carry one, the workout starts with it regardless (the server no
+  longer refuses a start over it), and the logger notes it on the card and leaves
+  the menu's substitute available. Absent reads as not retired.
   Rows cover the exercises today's plan references, the exercises the active
   session references (a substitution puts one in the workout the plan never
   mentioned), and a server-decided shortlist of substitutes — at most twelve per
@@ -583,6 +587,45 @@ A unilateral logical set is two physical operations carrying reciprocal
 transaction writes them, for add and remove alike. Either remaining operation
 projects the complete logical pair while queued; a storage failure commits
 neither side. Older operations without sibling metadata remain valid.
+
+**Corrections are new operations.** Taking a tick back is an `edit_set` whose
+payload is `{completed: false}`; the server clears `completed` and
+`completed_at` and leaves the measurements, and the projection does the same, so
+ticking the set again is an ordinary `complete_set`. The wire accepts only
+`false` there (an edit never makes a set done) and refuses it beside a
+`completedAt`. Undoing a removal is an `add_set` carrying the removed row's own
+id and values, queued behind the `remove_set`; the projection ignores an add
+whose id is still present, so an undo that outruns its removal is harmless. An
+old client that never sends `completed` keeps syncing unchanged.
+
+**Set numbers are unique per exercise log and side** (a unique index on
+`set_logs`). `add_set` is idempotent on the set id: a second delivery under
+another operation id answers success without a second row. An add whose number
+and side are already taken lands on the next number above the highest in use
+rather than failing, so a double tap or two devices never refuse a logged set;
+the second side of an added left/right pair takes the number its sibling landed
+on. An add with no number left (the bound is 100) is refused, and a start whose
+payload repeats a number and side is refused as a duplicate set row.
+
+**A start dated later than the server's clock plus 15 minutes is refused**
+(`409`, "start time is in the future"): the start time ranks the workout in
+history, and a start queued offline days ago is always in the past.
+
+**A refused start because a workout is open elsewhere does not strand the sets.**
+The partial unique index that allows one open workout answers `409` with the
+error code `session_already_active`, which the engine stores on the parked row
+like `repeat_not_confirmed`. The sets behind that start name a session the server
+never made, so none can land. The failed-change sheet recognises the code and
+offers two ways out for the whole workout: discard it, or discard it and refresh
+the snapshot to open the workout that is running. The sets logged on this phone
+are listed first, and discarding names how many there are, because this device
+holds the only copy.
+
+**The rest-over sound and buzz** is a device-local choice (localStorage, absent
+reads as on), not a profile column, so it never travels in the snapshot or the
+queue. The audio context is made from the tap that completes a set, because
+browsers only let a page play sound after one; the cue plays once when a rest
+ends while the page is open and not at all for a rest found long over.
 
 ## 5. Sync engine triggers
 

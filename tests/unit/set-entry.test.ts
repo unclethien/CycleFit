@@ -7,9 +7,12 @@ import type {
 } from "@/domain/workouts/exercise-target-snapshot";
 import {
   carriedLoadFor,
+  emptyEntry,
+  entryIsBlank,
   resolveDisplayedTargets,
   setEntryFor,
 } from "@/lib/workouts/set-entry";
+import { setVariantFor } from "@/lib/workouts/modality";
 import type {
   SnapshotActiveSessionPayload,
   SnapshotTodayPlanPayload,
@@ -756,5 +759,28 @@ it("records field-specific canonical sources without conflating effort scales", 
     reps: "progression",
     rir: "plan",
     rpe: "plan",
+  });
+});
+
+describe("entryIsBlank", () => {
+  const strength = setVariantFor({ modality: "strength" });
+
+  it("is true when nothing the variant shows is filled in", () => {
+    expect(entryIsBlank(emptyEntry(), strength)).toBe(true);
+  });
+
+  it("is false once any cell the variant shows has a value", () => {
+    expect(entryIsBlank({ ...emptyEntry(), reps: 5 }, strength)).toBe(false);
+    expect(entryIsBlank({ ...emptyEntry(), load: 60 }, strength)).toBe(false);
+  });
+
+  it("ignores a value in a cell the variant does not show", () => {
+    expect(entryIsBlank({ ...emptyEntry(), duration: 30 }, strength)).toBe(true);
+    expect(
+      entryIsBlank(
+        { ...emptyEntry(), duration: 30 },
+        setVariantFor({ modality: "isometric" }),
+      ),
+    ).toBe(false);
   });
 });

@@ -60,14 +60,24 @@ export type SheetHandle = {
   update: (render: SheetRender) => void;
 };
 
+/** One button on a toast, for a change the person may want to take back. */
+export type ToastAction = {
+  label: string;
+  /** Runs once; the toast goes with the tap. */
+  run: () => void;
+};
+
 export type UiState = {
   sheets: readonly SheetEntry[];
   toastMessage: string;
+  toastAction: ToastAction | null;
 };
 
 export const TOAST_MS = 2200;
+/** A toast carrying a button stays long enough to be read and then tapped. */
+export const TOAST_ACTION_MS = 6000;
 
-const INITIAL: UiState = { sheets: [], toastMessage: "" };
+const INITIAL: UiState = { sheets: [], toastMessage: "", toastAction: null };
 
 let state: UiState = INITIAL;
 let nextId = 1;
@@ -140,14 +150,30 @@ export function closeAll(): void {
   setState({ sheets: [] });
 }
 
-/** One line, replaced (not queued) by the next call; gone after `TOAST_MS`. */
-export function toast(message: string): void {
-  setState({ toastMessage: message });
+/**
+ * One line, replaced (not queued) by the next call; gone after `TOAST_MS`, or
+ * `TOAST_ACTION_MS` when it carries an action to take the change back.
+ */
+export function toast(message: string, action?: ToastAction): void {
+  setState({ toastMessage: message, toastAction: action ?? null });
   if (toastTimer !== null) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    toastTimer = null;
-    setState({ toastMessage: "" });
-  }, TOAST_MS);
+  toastTimer = setTimeout(
+    () => {
+      toastTimer = null;
+      setState({ toastMessage: "", toastAction: null });
+    },
+    action ? TOAST_ACTION_MS : TOAST_MS,
+  );
+}
+
+/** Runs the toast's action once and takes the toast down with it. */
+export function runToastAction(): void {
+  const action = state.toastAction;
+  if (action === null) return;
+  if (toastTimer !== null) clearTimeout(toastTimer);
+  toastTimer = null;
+  setState({ toastMessage: "", toastAction: null });
+  action.run();
 }
 
 /**
@@ -164,7 +190,7 @@ export function clearAccountUi(): void {
   if (toastTimer !== null) clearTimeout(toastTimer);
   toastTimer = null;
   if (state.sheets.length === 0 && state.toastMessage === "") return;
-  setState({ sheets: [], toastMessage: "" });
+  setState({ sheets: [], toastMessage: "", toastAction: null });
 }
 
 /** Test seam: back to the empty store between cases. */

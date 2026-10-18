@@ -679,7 +679,14 @@ describe("the feel line under a ticked set", () => {
     await cache(snapshot({ modality: "timed" }));
     renderLogger();
 
-    await tick(setIds[0]!);
+    // A timed set with no time entered asks before it counts as done.
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await userEvent.click(await screen.findByTestId(`empty-set-${setIds[0]}-confirm`));
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId(`set-row-${setIds[0]}`) as HTMLElement).dataset.completed,
+      ).toBe("true"),
+    );
 
     expect(line(setIds[0]!)).toBeNull();
     expect(screen.queryByText("How did it feel?")).toBeNull();

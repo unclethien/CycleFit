@@ -3,7 +3,10 @@ import { NextResponse } from "next/server";
 import type { z } from "zod";
 
 import { env } from "@/server/env";
-import type { REPEAT_NOT_CONFIRMED_CODE } from "@/lib/workouts/operations";
+import type {
+  REPEAT_NOT_CONFIRMED_CODE,
+  SESSION_ALREADY_ACTIVE_CODE,
+} from "@/lib/workouts/operations";
 
 import {
   declaredLengthExceeds,
@@ -43,6 +46,12 @@ export type ApiErrorCode =
    * 409 on the wire.
    */
   | typeof REPEAT_NOT_CONFIRMED_CODE
+  /**
+   * A start refused because another workout is already open, usually on another
+   * device. Still a 409 on the wire; the phone offers to open that workout or
+   * discard this one.
+   */
+  | typeof SESSION_ALREADY_ACTIVE_CODE
   | "payload_too_large"
   | "rate_limited"
   | "internal_error"
@@ -61,6 +70,7 @@ const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
   not_found: 404,
   conflict: 409,
   repeat_not_confirmed: 409,
+  session_already_active: 409,
   payload_too_large: 413,
   rate_limited: 429,
   internal_error: 500,

@@ -26,6 +26,7 @@ import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
 import { verifyPreparationProof } from "@/server/workouts/preparation-token";
 import { bucketFor } from "@/domain/planning/pattern-slugs";
 import { selectTimeBudgetVariant } from "@/domain/workouts/time-budget-variant";
+import { workoutSnapshotSchema } from "@/lib/workouts/snapshot";
 import { readPreparationFacts } from "@/lib/workouts/workout-preparation";
 import {
   CATALOG,
@@ -668,6 +669,28 @@ describe("exercise names", () => {
         ),
       );
     }
+  });
+
+  it("marks an exercise the library has retired, and only that one", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const [retired, kept] = plannedForDay(plan, 0);
+    if (!retired || !kept) throw new Error("fixture produced too few exercises");
+    await db
+      .update(exercises)
+      .set({ active: false })
+      .where(eq(exercises.id, retired.exerciseId));
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const names = new Map(snapshot.exerciseNames.map((row) => [row.id, row]));
+
+    expect(names.get(retired.exerciseId)?.retired).toBe(true);
+    // Absent, not false: a client that predates the field reads it the same way.
+    expect(names.get(kept.exerciseId)).not.toHaveProperty("retired");
+    // And the parse the offline cache applies keeps it.
+    const parsed = workoutSnapshotSchema.parse(JSON.parse(JSON.stringify(snapshot)));
+    expect(
+      parsed.exerciseNames.find((row) => row.id === retired.exerciseId)?.retired,
+    ).toBe(true);
   });
 
   it("names today's plan and nothing more of the catalog", async () => {

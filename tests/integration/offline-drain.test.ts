@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import { createOfflineDb, readSnapshot, type OfflineDb } from "@/lib/offline/db";
 import {
   countPendingOps,
+  discardQueueGroup,
   enqueueOperation,
   keepAsSecondWorkout,
 } from "@/lib/offline/queue";
@@ -412,7 +413,51 @@ describe("what the real endpoint refuses", () => {
     expect(outcome.retryGroups).toEqual([]);
     expect(await offline.pendingOps.get(queued.seq)).toMatchObject({
       status: "failed",
+      // Kept on the row, so the phone can offer the way out for this refusal
+      // instead of a retry that can never succeed.
+      lastErrorCode: "session_already_active",
     });
+  });
+
+  it("holds the sets logged behind a refused start until the workout is discarded as a whole", async () => {
+    const first = buildStartSession({ plan, dayOffset: 0 });
+    await enqueueOperation(offline, { operation: first, queueGroup: first.entityId });
+    await engine().drain();
+
+    const second = buildStartSession({ plan, dayOffset: 2 });
+    const setId = second.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    const start = await enqueueOperation(offline, {
+      operation: second,
+      queueGroup: second.entityId,
+    });
+    await enqueueOperation(offline, {
+      operation: {
+        operationId: uuidv7(),
+        kind: "complete_set",
+        entityId: setId!,
+        payload: { completedAt: "2026-08-27T17:05:00.000Z", reps: 9, loadKg: 62.5 },
+      },
+      queueGroup: second.entityId,
+    });
+
+    await engine().drain();
+
+    expect(await offline.pendingOps.get(start.seq)).toMatchObject({
+      status: "failed",
+      lastErrorCode: "session_already_active",
+    });
+    // The set waits behind the refused start; nothing of it reached the server.
+    expect(await countPendingOps(offline)).toBe(2);
+    expect(
+      await db.select({ id: setLogs.id }).from(setLogs).where(eq(setLogs.id, setId!)),
+    ).toHaveLength(0);
+
+    await discardQueueGroup(offline, second.entityId);
+
+    expect(await countPendingOps(offline)).toBe(0);
+    const outcome = await engine().drain();
+    expect(outcome.failedGroups).toEqual([]);
+    expect(outcome.retryGroups).toEqual([]);
   });
 
   it("holds the queue pending when the session has expired", async () => {

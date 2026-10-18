@@ -37,7 +37,7 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 
 import { db, type TransactionRunner } from "@/server/db/client";
-import { isUniqueViolation } from "@/server/db/errors";
+import { isUniqueViolation, uniqueViolationConstraint } from "@/server/db/errors";
 import {
   bodyweightEntries,
   dailyCheckins,
@@ -52,7 +52,9 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import {
+  MAX_SET_NUMBER,
   REPEAT_NOT_CONFIRMED_CODE,
+  SESSION_ALREADY_ACTIVE_CODE,
   type OperationOf,
   type SetMeasurements,
 } from "@/lib/workouts/operations";
@@ -95,7 +97,7 @@ export type ApplyFailure = {
   reason: "not_found" | "conflict";
   message: string;
   /** A conflict the client can act on, named so it need not read the message. */
-  code?: typeof REPEAT_NOT_CONFIRMED_CODE;
+  code?: typeof REPEAT_NOT_CONFIRMED_CODE | typeof SESSION_ALREADY_ACTIVE_CODE;
 };
 
 export type Applied<T> = { ok: true; detail: T } | ApplyFailure;
@@ -111,6 +113,17 @@ const conflict = (message: string): ApplyFailure => ({
   reason: "conflict",
   message,
 });
+
+/**
+ * How far past the server's clock a start may claim to have begun. A phone's
+ * clock can run a little ahead, and a workout started offline days ago is far
+ * in the past and always valid; only a start dated in the future is refused,
+ * because the start time decides where the workout ranks in history.
+ */
+const MAX_START_CLOCK_SKEW_MS = 15 * 60 * 1000;
+
+/** The partial unique index that holds a person to one open workout. */
+const ONE_ACTIVE_SESSION_INDEX = "workout_sessions_one_active_per_user_idx";
 
 /**
  * Turns wire numbers into the strings a `numeric` column takes.
@@ -413,6 +426,9 @@ async function resolveHistoricalPlannedRows(
       live.exerciseId !== row.exerciseId ||
       !exercise ||
       !original ||
+      // Recovery reconstructs a workout from evidence of what was done; an
+      // exercise retired since cannot confirm that evidence, so it stays
+      // unresolved. A live start of the same plan is allowed (see below).
       !exercise.active ||
       exercise.modality !== original.modality ||
       exercise.laterality !== original.laterality
@@ -438,6 +454,11 @@ async function validateStartSession(
   historical?: CycleRevisionSnapshot,
 ): Promise<ApplyFailure | null> {
   const { payload } = operation;
+  if (new Date(payload.startedAt).getTime() > Date.now() + MAX_START_CLOCK_SKEW_MS) {
+    return conflict(
+      "This workout's start time is in the future. Check this device's clock and date.",
+    );
+  }
   if (
     historical &&
     (historical.cycle.status !== "active" ||
@@ -544,11 +565,16 @@ async function validateStartSession(
     exerciseLogIds.add(log.id);
     positions.add(log.position);
 
+    // One row per number and side, which the table's unique index enforces: a
+    // payload repeating a pair would otherwise fail at insert as a raw error.
+    const setKeys = new Set<string>();
     for (const set of log.setLogs) {
-      if (setLogIds.has(set.id)) {
+      const key = `${String(set.setNumber)}:${set.side ?? "both"}`;
+      if (setLogIds.has(set.id) || setKeys.has(key)) {
         return conflict("The workout contains duplicate set rows.");
       }
       setLogIds.add(set.id);
+      setKeys.add(key);
     }
   }
 
@@ -872,9 +898,10 @@ async function validateStartSession(
     }
   }
 
-  if (planned.some((row) => !row.active)) {
-    return conflict("The plan contains an exercise that is no longer active.");
-  }
+  // A retired exercise a plan day still carries is startable: the plan is the
+  // person's own, the logger notes the exercise is retired, and it can be
+  // substituted or set aside there. Refusing the whole start over it would park
+  // a workout nobody can fix from the gym floor.
   if (
     planned.some((row) =>
       validatePlannedTargets(row, {
@@ -1198,6 +1225,12 @@ async function materializeSession(
     // a pre-read, is what decides that — or this session id has been used
     // before. Both are permanent for this operation; neither is a retry.
     if (isUniqueViolation(error)) {
+      if (uniqueViolationConstraint(error) === ONE_ACTIVE_SESSION_INDEX) {
+        return {
+          ...conflict("A workout session is already active."),
+          code: SESSION_ALREADY_ACTIVE_CODE,
+        };
+      }
       return conflict("A workout session is already active.");
     }
     throw error;
@@ -1331,9 +1364,11 @@ export async function completeSet(
 }
 
 /**
- * Corrects an already-recorded set. Never clears `completed` — removing a set
- * is what `remove_set` is for, and PRODUCT_SPEC's "never silently modified"
- * rule makes an edit an explicit, ledgered act rather than a side effect.
+ * Corrects an already-recorded set. An edit never makes a set done — that is
+ * `complete_set` — but `completed: false` takes a tick back, clearing
+ * `completedAt` with it. PRODUCT_SPEC's "never silently modified" rule makes
+ * either an explicit, ledgered act rather than a side effect, and removing a
+ * set is what `remove_set` is for.
  */
 export async function editSet(
   tx: TransactionRunner,
@@ -1373,6 +1408,7 @@ export async function editSet(
     .set({
       ...(payload.isWarmup === undefined ? {} : { isWarmup: payload.isWarmup }),
       ...(payload.side === undefined ? {} : { side: payload.side }),
+      ...(payload.completed === false ? { completed: false, completedAt: null } : {}),
       ...(payload.completedAt === undefined
         ? {}
         : { completedAt: new Date(payload.completedAt) }),
@@ -1425,13 +1461,44 @@ export async function addSet(
   );
   if (invalid) return conflict(invalid);
 
+  // The session row is locked, so no other write to this exercise's sets can
+  // land between this read and the insert.
+  const rows = await tx
+    .select({ id: setLogs.id, setNumber: setLogs.setNumber, side: setLogs.side })
+    .from(setLogs)
+    .where(eq(setLogs.exerciseLogId, payload.exerciseLogId));
+
+  // A second delivery of the same set under another operation id: it is
+  // already there, which is what the caller asked for.
+  if (rows.some((row) => row.id === operation.entityId)) {
+    return { ok: true, detail: { setLogId: operation.entityId } };
+  }
+
+  // Two adds that picked the same number (a double tap, or two devices on one
+  // workout) cannot both keep it. The later one takes the next free number
+  // rather than failing, so the set the lifter logged is never refused over a
+  // label. A left/right pair stays paired: when one side has already been
+  // placed, the other takes its number so long as that is free for its side.
+  const side = payload.side ?? "both";
+  const sibling =
+    payload.siblingSetLogId === undefined
+      ? undefined
+      : rows.find((row) => row.id === payload.siblingSetLogId && row.side !== side);
+  const wanted = sibling?.setNumber ?? payload.setNumber;
+  const setNumber = rows.some((row) => row.setNumber === wanted && row.side === side)
+    ? Math.max(...rows.map((row) => row.setNumber)) + 1
+    : wanted;
+  if (setNumber > MAX_SET_NUMBER) {
+    return conflict("This exercise has no set numbers left.");
+  }
+
   try {
     await tx.insert(setLogs).values({
       id: operation.entityId,
       exerciseLogId: payload.exerciseLogId,
-      setNumber: payload.setNumber,
+      setNumber,
       isWarmup: payload.isWarmup ?? false,
-      side: payload.side ?? "both",
+      side,
       completed: payload.completed ?? false,
       completedAt:
         payload.completedAt === undefined ? null : new Date(payload.completedAt),

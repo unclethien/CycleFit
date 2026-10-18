@@ -12,6 +12,7 @@ import { Sheets } from "@/features/ui/sheets";
 import { Toast } from "@/features/ui/toast";
 import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
+import { listAllOps } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 import { TestAccountProvider } from "../fixtures/account-provider";
@@ -363,6 +364,42 @@ describe("stopping a timed set", () => {
     ).toBe("12");
   });
 
+  it("stops the timer and completes the set in one tap, with the time it counted", async () => {
+    await cache(snapshot({ modality: "isometric" }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 45_000);
+    await userEvent.click(screen.getByTestId("work-stop-complete"));
+
+    await waitFor(async () => {
+      const ops = await listAllOps(getOfflineDb(userId));
+      expect(ops.map((op) => op.kind)).toEqual(["complete_set"]);
+      expect(ops[0]?.entityId).toBe(setIds[0]);
+      expect(ops[0]?.payload).toMatchObject({ durationSeconds: 45 });
+    });
+    expect(screen.queryByTestId("work-timer")).toBeNull();
+    expect(screen.queryByTestId(`empty-set-${setIds[0]}`)).toBeNull();
+  });
+
+  it("can be cancelled without filling in a time or recording anything", async () => {
+    await cache(snapshot({ modality: "isometric" }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 45_000);
+    await userEvent.click(screen.getByTestId("work-cancel"));
+
+    expect(screen.queryByTestId("work-timer")).toBeNull();
+    expect(durationBox(setIds[0]!).value).toBe("");
+    expect(await listAllOps(getOfflineDb(userId))).toHaveLength(0);
+    expect(
+      screen.getByTestId(`set-row-${setIds[0]}`).getAttribute("data-completed"),
+    ).toBe("false");
+  });
+
   it("does not complete the set", async () => {
     await cache(snapshot({ modality: "isometric" }));
     renderLogger();
@@ -430,7 +467,9 @@ describe("stopping a timed set", () => {
  */
 describe("work and rest together", () => {
   it("opens the work timer over a rest that is still running", async () => {
-    await cache(snapshot({ modality: "isometric", sets: 2 }));
+    await cache(
+      snapshot({ modality: "isometric", sets: 2, targetDurationSeconds: 30 }),
+    );
     renderLogger();
 
     await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
@@ -443,7 +482,9 @@ describe("work and rest together", () => {
   });
 
   it("hands the bar back to the rest when the set is stopped", async () => {
-    await cache(snapshot({ modality: "isometric", sets: 2 }));
+    await cache(
+      snapshot({ modality: "isometric", sets: 2, targetDurationSeconds: 30 }),
+    );
     renderLogger();
 
     await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
@@ -463,7 +504,7 @@ describe("work and rest together", () => {
    * on the one screen the user is looking at between sets.
    */
   it("stops timing a set that gets completed", async () => {
-    await cache(snapshot({ modality: "isometric" }));
+    await cache(snapshot({ modality: "isometric", targetDurationSeconds: 30 }));
     renderLogger();
 
     await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
@@ -491,7 +532,7 @@ describe("work and rest together", () => {
    * error path already follows.
    */
   it("stops offering to time a set that is already recorded", async () => {
-    await cache(snapshot({ modality: "isometric" }));
+    await cache(snapshot({ modality: "isometric", targetDurationSeconds: 30 }));
     renderLogger();
 
     await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));

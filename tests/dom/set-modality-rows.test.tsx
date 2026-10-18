@@ -364,7 +364,7 @@ describe("the controls a modality poses", () => {
 
 describe("what a row is allowed to record", () => {
   it("snapshots the best known bodyweight with bodyweight work", async () => {
-    await cache(snapshot({ modality: "bodyweight", bodyweightKg: "82.50" }));
+    await cache(snapshot({ modality: "bodyweight", bodyweightKg: "82.50", repMin: 8 }));
     renderLogger();
 
     await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
@@ -476,6 +476,7 @@ describe("a unilateral exercise", () => {
       modality: "strength",
       laterality: "unilateral",
       sides: ["left", "right"],
+      repMin: 8,
     });
 
   it("shows a left row and a right row for the one set", async () => {

@@ -14,6 +14,7 @@ import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
+import { playRestCue } from "@/lib/workouts/rest-cue";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 import { TestAccountProvider } from "../fixtures/account-provider";
 
@@ -31,6 +32,12 @@ import { TestAccountProvider } from "../fixtures/account-provider";
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
   usePathname: () => "/workout",
+}));
+
+// The cue itself is covered in rest-cue.test.ts; here it is only asked when.
+vi.mock("@/lib/workouts/rest-cue", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  playRestCue: vi.fn(),
 }));
 
 vi.mock("next/link", () => ({
@@ -713,6 +720,55 @@ describe("the rest between sets", () => {
  * the manual cycle builder can already save a superset day — this is a workout
  * a user can build today, not a rehearsal for D4's superset UI.
  */
+describe("the cue when a rest ends", () => {
+  beforeEach(() => {
+    vi.mocked(playRestCue).mockClear();
+  });
+
+  it("plays once as the rest runs out while the screen is watched", async () => {
+    await cache(snapshot({ restSeconds: 1 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+    expect(playRestCue).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(playRestCue).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(playRestCue).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays quiet while the rest is still running", async () => {
+    await cache(snapshot({ restSeconds: 120 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(playRestCue).not.toHaveBeenCalled();
+  });
+
+  it("does not announce a rest that was already over when the page was found", async () => {
+    const cached = snapshot({ restSeconds: 120 });
+    const [first] = cached.activeSession?.exerciseLogs[0]?.setLogs ?? [];
+    if (first) {
+      first.completed = true;
+      first.completedAt = new Date(Date.now() - 130_000).toISOString();
+    }
+
+    await cache(cached);
+    renderLogger();
+
+    await screen.findByTestId("rest-timer");
+    await waitFor(() => expect(screen.getByText("Rest over")).toBeTruthy());
+    expect(playRestCue).not.toHaveBeenCalled();
+  });
+});
+
 describe("a superset", () => {
   it("serves no rest between the exercises of the group", async () => {
     await cache(supersetSnapshot());

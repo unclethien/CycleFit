@@ -44,6 +44,7 @@ export default async function globalSetup(): Promise<void> {
           and tgenabled <> 'D'
       )
       and to_regclass('public.exercise_sources_one_user_idx') is not null
+      and to_regclass('public.set_logs_exercise_log_id_set_number_side_idx') is not null
       as ready
     `);
     if (current.rows[0]?.ready !== true) {

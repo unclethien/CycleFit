@@ -455,9 +455,15 @@ export const setLogs = pgTable(
     completedAt: timestampTz("completed_at"),
   },
   (table) => [
-    index("set_logs_exercise_log_id_set_number_idx").on(
+    /**
+     * One row per set number and side within an exercise. A unilateral set is
+     * two rows sharing a number, one per side, so the side belongs to the key.
+     * Leading with the exercise log keeps it the index the set listing reads.
+     */
+    uniqueIndex("set_logs_exercise_log_id_set_number_side_idx").on(
       table.exerciseLogId,
       table.setNumber,
+      table.side,
     ),
   ],
 );

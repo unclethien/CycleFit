@@ -427,7 +427,43 @@ describe("projecting queued set operations", () => {
     expect(server.exerciseLogs[0]?.setLogs[0]?.reps).toBeNull();
   });
 
-  it("applies an edit without ever un-completing a set", () => {
+  it("takes a completed set back when an untick is queued behind it", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[0]!;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "complete_set", target.id, { completedAt: COMPLETED_AT, reps: 5 }),
+        op(2, "edit_set", target.id, { completed: false }),
+      ],
+    );
+
+    const set = session?.exerciseLogs[0]?.setLogs[0];
+    expect(set?.completed).toBe(false);
+    expect(set?.completedAt).toBeNull();
+    expect(set?.reps).toBe(5);
+  });
+
+  it("completes the set again when a later tick follows the untick", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[0]!;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "complete_set", target.id, { completedAt: COMPLETED_AT, reps: 5 }),
+        op(2, "edit_set", target.id, { completed: false }),
+        op(3, "complete_set", target.id, { completedAt: COMPLETED_AT, reps: 6 }),
+      ],
+    );
+
+    const set = session?.exerciseLogs[0]?.setLogs[0];
+    expect(set?.completed).toBe(true);
+    expect(set?.reps).toBe(6);
+  });
+
+  it("applies an edit without un-completing a set that only had its numbers changed", () => {
     const server = serverSession();
     const target = server.exerciseLogs[0]!.setLogs[0]!;
 
@@ -543,6 +579,86 @@ describe("projecting queued set operations", () => {
     const sets = session?.exerciseLogs[0]?.setLogs ?? [];
     expect(sets).toHaveLength(1);
     expect(sets.some((set) => set.id === target.id)).toBe(false);
+  });
+
+  it("brings a removed set back, completed, when an add with its id is queued behind the removal", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[1]!;
+    const logId = server.exerciseLogs[0]!.id;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "remove_set", target.id),
+        op(2, "add_set", target.id, {
+          exerciseLogId: logId,
+          setNumber: 2,
+          reps: 8,
+          completed: true,
+          completedAt: COMPLETED_AT,
+        }),
+      ],
+    );
+
+    const sets = session?.exerciseLogs[0]?.setLogs ?? [];
+    expect(sets.map((set) => set.id)).toContain(target.id);
+    const restored = sets.find((set) => set.id === target.id);
+    expect(restored?.completed).toBe(true);
+    expect(restored?.reps).toBe(8);
+    expect(sets).toHaveLength(2);
+  });
+
+  it("ignores an add whose id the session still holds", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[0]!;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "add_set", target.id, {
+          exerciseLogId: server.exerciseLogs[0]!.id,
+          setNumber: 1,
+          reps: 99,
+        }),
+      ],
+    );
+
+    const sets = session?.exerciseLogs[0]?.setLogs ?? [];
+    expect(sets).toHaveLength(2);
+    expect(sets[0]?.reps).toBeNull();
+  });
+
+  it("gives each side of a restored unilateral pair its own numbers", () => {
+    const server = serverSession();
+    const logId = server.exerciseLogs[0]!.id;
+    const leftId = newOperationId();
+    const rightId = newOperationId();
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "add_set", leftId, {
+          exerciseLogId: logId,
+          setNumber: 3,
+          side: "left",
+          siblingSetLogId: rightId,
+          reps: 8,
+        }),
+        op(2, "add_set", rightId, {
+          exerciseLogId: logId,
+          setNumber: 3,
+          side: "right",
+          siblingSetLogId: leftId,
+          reps: 6,
+        }),
+      ],
+    );
+
+    const sets = session?.exerciseLogs[0]?.setLogs ?? [];
+    expect(sets.find((set) => set.id === leftId)?.reps).toBe(8);
+    expect(sets.find((set) => set.id === rightId)?.reps).toBe(6);
+    expect(sets.find((set) => set.id === rightId)?.side).toBe("right");
+    expect(sets).toHaveLength(4);
   });
 
   it("projects removal of a whole unilateral pair from either remaining operation", () => {

@@ -27,6 +27,7 @@ import { AppearanceSection } from "@/features/settings/appearance-section";
 import { openLicenceSheet } from "@/features/settings/licence-sheet";
 import { openInstallHelpSheet } from "@/features/pwa/install-help-sheet";
 import { NotificationsSection } from "@/features/settings/notifications-section";
+import { RestCueRow } from "@/features/settings/rest-cue-row";
 import { applyAppearance } from "@/features/ui/theme";
 import { activeAccount, isAccountCurrent } from "@/lib/auth/active-account";
 import {
@@ -588,6 +589,7 @@ function PreferencesForm({
             onChange={(checked) => form.setValue("wakeLockEnabled", checked, write)}
           />
         </Row>
+        <RestCueRow />
       </Section>
 
       <AppearanceSection

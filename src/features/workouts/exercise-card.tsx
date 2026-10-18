@@ -7,7 +7,8 @@ import { Button, Media } from "@/components/nx";
 import { ItemMenu, type ItemMenuAction } from "@/components/ui/item-menu";
 import { YoutubeLinks } from "@/features/exercises/youtube-links";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
-import { openSheet } from "@/features/ui/sheet-store";
+import { openConfirm } from "@/features/ui/confirm-sheet";
+import { openSheet, toast } from "@/features/ui/sheet-store";
 import { flagPain } from "@/features/workouts/exercise-operations";
 import {
   columnFor,
@@ -15,7 +16,7 @@ import {
   SetRow,
   type StoppedWork,
 } from "@/features/workouts/set-row";
-import { addSet, removeSet } from "@/features/workouts/set-operations";
+import { addSet, removeSet, restoreSets } from "@/features/workouts/set-operations";
 import { SubstitutePicker } from "@/features/workouts/substitute-picker";
 import type { PrescriptionKind } from "@/domain/progression/next-prescription";
 import {
@@ -93,6 +94,7 @@ export function ExerciseCard({
   laterality,
   partnerLabel,
   cue,
+  retired = false,
   joinedToPrevious = false,
   unitHidden = false,
   current = false,
@@ -107,6 +109,7 @@ export function ExerciseCard({
   stoppedWork,
   onStartWork,
   onStopWork,
+  onNext = null,
 }: {
   log: ExerciseLog;
   planned: PlannedExercise | null;
@@ -125,6 +128,8 @@ export function ExerciseCard({
   partnerLabel: string | null;
   /** The nudge to the next partner, shown only right after a set was completed. */
   cue: string | null;
+  /** The library has retired this exercise; the plan still carries it. */
+  retired?: boolean;
   /** Inside a superset, every partner after the first is joined by a `+`. */
   joinedToPrevious?: boolean;
   /**
@@ -157,6 +162,12 @@ export function ExerciseCard({
   stoppedWork: StoppedWork | null;
   onStartWork: (setId: string) => void;
   onStopWork: () => void;
+  /**
+   * Moves on to the next exercise, offered at the foot of a finished card that
+   * has one. Null when there is nothing to move to, or when the screen shows
+   * every exercise at once and there is no "next" to be taken to.
+   */
+  onNext?: (() => void) | null;
 }) {
   const { engine, db } = useSyncEngine();
   const [busy, setBusy] = useState(false);
@@ -291,33 +302,44 @@ export function ExerciseCard({
   /**
    * One write, then the refresh-and-nudge every mutation in the logger does. A
    * failure is said, not swallowed: a button that silently does nothing is how
-   * a user comes to distrust the whole screen.
+   * a user comes to distrust the whole screen. Resolves to whether the write
+   * was stored, for the caller that offers an undo.
+   *
+   * The busy flag is released whatever happens after the write: a queue read
+   * that throws must not leave every control of the card disabled.
    */
   async function run(
     action: (database: NonNullable<typeof db>) => Promise<unknown>,
     failure: string,
-  ): Promise<void> {
-    if (db === null || busy) return;
+  ): Promise<boolean> {
+    if (db === null || busy) return false;
 
     setBusy(true);
     setError(null);
 
     try {
-      await action(db);
-    } catch {
-      setError(failure);
+      try {
+        await action(db);
+      } catch {
+        setError(failure);
+        return false;
+      }
+
+      try {
+        await engine?.refreshState();
+      } catch {
+        // The change is on disk; the next queue read shows it.
+      }
+    } finally {
       setBusy(false);
-      return;
     }
 
-    await engine?.refreshState();
-    setBusy(false);
-
     void engine?.triggerDrain();
+    return true;
   }
 
-  function add(): Promise<void> {
-    return run(
+  async function add(): Promise<void> {
+    await run(
       (database) =>
         addSet(database, {
           sessionId,
@@ -331,11 +353,50 @@ export function ExerciseCard({
     );
   }
 
-  function remove(): Promise<void> {
-    return run(
-      (database) => removeSet(database, { sessionId, setLogIds: lastSetRowIds }),
+  /**
+   * Takes the last set off. A set that was marked done asks first, since what it
+   * holds is a performance; either way the removal can be taken back for a few
+   * seconds, which puts the same rows back with what they held.
+   */
+  function requestRemove(): void {
+    const rows = sets.filter((set) => lastSetRowIds.includes(set.id));
+    if (rows.length === 0) return;
+
+    if (rows.some((set) => set.completed)) {
+      openConfirm({
+        title: rows.length === 2 ? "Remove both sides?" : "Remove this set?",
+        body: "It is marked done. Removing it takes its numbers out of this workout.",
+        confirmLabel: "Remove",
+        cancelLabel: "Keep it",
+        danger: true,
+        testId: `remove-confirm-${log.id}`,
+        onConfirm: () => void remove(rows),
+      });
+      return;
+    }
+
+    void remove(rows);
+  }
+
+  async function remove(
+    rows: readonly ExerciseLog["setLogs"][number][],
+  ): Promise<void> {
+    const removed = await run(
+      (database) =>
+        removeSet(database, { sessionId, setLogIds: rows.map((set) => set.id) }),
       "This device could not store that removal. The set is unchanged.",
     );
+    if (!removed) return;
+
+    toast(rows.length === 2 ? "Both sides removed." : "Set removed.", {
+      label: "Undo",
+      run: () =>
+        void run(
+          (database) =>
+            restoreSets(database, { sessionId, exerciseLogId: log.id, sets: rows }),
+          "This device could not bring the set back. It stays removed.",
+        ),
+    });
   }
 
   /**
@@ -343,8 +404,8 @@ export function ExerciseCard({
    * the flag survives a reload and a failed write never leaves the screen
    * claiming it was recorded (PRODUCT_SPEC §17: progression reads it).
    */
-  function togglePain(): Promise<void> {
-    return run(
+  async function togglePain(): Promise<void> {
+    await run(
       (database) =>
         flagPain(database, {
           sessionId,
@@ -451,7 +512,7 @@ export function ExerciseCard({
             icon: "minus" as const,
             danger: true,
             disabled: busy,
-            onSelect: () => void remove(),
+            onSelect: requestRemove,
             testId: `remove-set-${lastSetRowIds[0]}`,
           },
         ]
@@ -604,6 +665,13 @@ export function ExerciseCard({
             </p>
           ) : null}
 
+          {retired ? (
+            <p className="nx-ex-note" data-testid={`retired-${log.id}`}>
+              This exercise has been retired from the library. You can still log it, or
+              substitute it from the menu.
+            </p>
+          ) : null}
+
           {/* A renamed box would leave a substitution looking like a mistake. */}
           {log.substituted ? (
             <p className="nx-ex-note" data-testid={`substituted-${log.id}`}>
@@ -688,6 +756,22 @@ export function ExerciseCard({
             >
               Add set
             </Button>
+            {/*
+              At the foot of the finished exercise, where the last tick leaves
+              the thumb: the focus bar above stays where it is, and this saves
+              the trip back up to it.
+            */}
+            {finished && onNext !== null ? (
+              <Button
+                variant="primary"
+                size="sm"
+                icon="chevronRight"
+                data-testid={`next-exercise-${log.id}`}
+                onClick={onNext}
+              >
+                Next exercise
+              </Button>
+            ) : null}
           </div>
         </div>
       </section>

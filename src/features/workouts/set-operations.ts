@@ -11,7 +11,7 @@ import { isMeasured, type SetEntry } from "@/lib/workouts/set-entry";
 import type { SET_SIDES } from "@/lib/workouts/operations";
 
 /**
- * The four set mutations, as the queue carries them (OFFLINE_SYNC.md §4).
+ * The set mutations, as the queue carries them (OFFLINE_SYNC.md §4).
  *
  * Each is one awaited write to disk and nothing else. Deciding when to send
  * belongs to the engine, and telling the user what happened belongs to the row
@@ -127,8 +127,8 @@ export async function completeSet(
 }
 
 /**
- * Corrects a set already recorded. Never clears `completed` — removing a set is
- * what `removeSet` is for, and the server applier holds the same rule.
+ * Corrects a set already recorded. Never clears `completed` — taking a tick back
+ * is `uncompleteSet`, and removing a set is what `removeSet` is for.
  *
  * Returns false without enqueuing when the row holds nothing to say. The
  * operation schema rejects an edit that names no field, so this would throw;
@@ -156,6 +156,29 @@ export async function editSet(
   });
 
   return true;
+}
+
+/**
+ * Takes a tick back: the set goes back to not done, and its completion time
+ * with it. What was typed stays in the row, so ticking it again records the same
+ * numbers unless the lifter changes them.
+ *
+ * An explicit, ledgered correction like any other edit, so a mistaken tick is
+ * undone by a new operation and no recorded one is rewritten.
+ */
+export async function uncompleteSet(
+  db: OfflineDb,
+  input: Pick<SetContext, "sessionId"> & { setLogId: string },
+): Promise<void> {
+  await enqueueOperation(db, {
+    operation: {
+      operationId: newOperationId(),
+      kind: "edit_set",
+      entityId: input.setLogId,
+      payload: { completed: false },
+    },
+    queueGroup: sessionQueueGroup(input.sessionId),
+  });
 }
 
 /**
@@ -244,6 +267,110 @@ export async function removeSet(
           kind: "remove_set",
           entityId: setLogId,
           payload: siblingSetLogId === undefined ? {} : { siblingSetLogId },
+        },
+        queueGroup: sessionQueueGroup(input.sessionId),
+      } as const;
+    }),
+  );
+}
+
+type RemovedSet = {
+  id: string;
+  setNumber: number;
+  isWarmup: boolean;
+  side: SetSide;
+  completed: boolean;
+  completedAt: string | null;
+  loadKg: string | null;
+  addedLoadKg: string | null;
+  assistedLoadKg: string | null;
+  bodyweightKg: string | null;
+  reps: number | null;
+  durationSeconds: number | null;
+  distanceM: string | null;
+  speedKmh: string | null;
+  inclinePct: string | null;
+  rir: number | null;
+  rpe: string | null;
+  effortScale: "rir" | "rpe" | null;
+  entryUnit: "lb" | "kg" | null;
+};
+
+/** A numeric column's text as the number the wire takes; absent when unset. */
+function numberOrAbsent(text: string | null): number | undefined {
+  if (text === null) return undefined;
+  const value = Number(text);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * Puts back sets that were just removed, as `add_set` operations carrying what
+ * the rows held: the same ids, so anything still referring to them lines up, and
+ * a completed set comes back completed with its numbers and time.
+ *
+ * Queued behind the removal, so it applies after it — whether the removal has
+ * reached the server or is still waiting beside it. The ids are free again once
+ * the removal has applied, and the projection drops an `add_set` whose id is
+ * still present, so an undo that outruns its removal is harmless.
+ *
+ * Effort and unit ride along only where they are consistent: the wire refuses a
+ * rating without its scale and a unit without a load.
+ */
+export async function restoreSets(
+  db: OfflineDb,
+  input: Pick<SetContext, "sessionId"> & {
+    exerciseLogId: string;
+    sets: readonly RemovedSet[];
+  },
+): Promise<void> {
+  await enqueueOperations(
+    db,
+    input.sets.map((set) => {
+      const loads = {
+        loadKg: numberOrAbsent(set.loadKg),
+        addedLoadKg: numberOrAbsent(set.addedLoadKg),
+        assistedLoadKg: numberOrAbsent(set.assistedLoadKg),
+      };
+      const hasLoad = Object.values(loads).some((value) => value !== undefined);
+      const siblingSetLogId =
+        input.sets.length === 2
+          ? input.sets.find((other) => other.id !== set.id)?.id
+          : undefined;
+      const values = {
+        ...loads,
+        bodyweightKg: numberOrAbsent(set.bodyweightKg),
+        reps: set.reps ?? undefined,
+        durationSeconds: set.durationSeconds ?? undefined,
+        distanceM: numberOrAbsent(set.distanceM),
+        speedKmh: numberOrAbsent(set.speedKmh),
+        inclinePct: numberOrAbsent(set.inclinePct),
+        ...(set.effortScale === "rir" && set.rir !== null
+          ? { rir: set.rir, effortScale: "rir" as const }
+          : {}),
+        ...(set.effortScale === "rpe" && set.rpe !== null
+          ? { rpe: numberOrAbsent(set.rpe), effortScale: "rpe" as const }
+          : {}),
+        ...(hasLoad && set.entryUnit !== null ? { entryUnit: set.entryUnit } : {}),
+      };
+
+      return {
+        operation: {
+          operationId: newOperationId(),
+          kind: "add_set",
+          entityId: set.id,
+          payload: {
+            exerciseLogId: input.exerciseLogId,
+            setNumber: set.setNumber,
+            ...(set.isWarmup ? { isWarmup: true } : {}),
+            ...(set.side === "both" ? {} : { side: set.side }),
+            ...(siblingSetLogId === undefined ? {} : { siblingSetLogId }),
+            ...(set.completed && set.completedAt !== null
+              ? { completed: true, completedAt: set.completedAt }
+              : {}),
+            ...Object.fromEntries(
+              Object.entries(values).filter(([, value]) => value !== undefined),
+            ),
+          },
         },
         queueGroup: sessionQueueGroup(input.sessionId),
       } as const;

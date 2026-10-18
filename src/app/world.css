@@ -696,6 +696,22 @@
     padding: 0;
     border-width: 0;
   }
+  /* Only a toast with a button takes taps; the rest never get in the way. */
+  .nx-toast[data-actionable="true"] {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    pointer-events: auto;
+  }
+  .nx-toast-act {
+    flex: none;
+    min-height: 44px;
+    padding: 0 8px;
+    font-weight: 600;
+    color: var(--nx-now, var(--nx-fg));
+    background: none;
+    border: 0;
+  }
 
   /* ------------------------------------------------------------- button -- */
   .nx-btn {
@@ -1716,6 +1732,10 @@
   .nx-ex-foot .nx-btn[data-variant="danger"] {
     background: transparent;
     box-shadow: none;
+  }
+  /* The way on sits at the far end, away from the Add set it must not be mistaken for. */
+  .nx-ex-foot .nx-btn[data-variant="primary"] {
+    margin-left: auto;
   }
   .nx-ex-error {
     margin-top: 6px;
