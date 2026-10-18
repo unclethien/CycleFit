@@ -387,8 +387,8 @@ test.describe("onboarding and planning", () => {
         .poll(() =>
           page.evaluate(
             () =>
-              (window.history.state as { cyclefitGuardEntry?: boolean } | null)
-                ?.cyclefitGuardEntry === true,
+              typeof (window.history.state as { cyclefitGuardEntry?: unknown } | null)
+                ?.cyclefitGuardEntry === "string",
           ),
         )
         .toBe(false);
@@ -396,6 +396,53 @@ test.describe("onboarding and planning", () => {
 
       await page.goBack();
       await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+      await expect(page.getByTestId("unsaved-guard")).toHaveCount(0);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("a draft that already existed and was saved again leaves one Back to the screen before it", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Resaved");
+      await onboard(page);
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 30_000 });
+      await expect(page.getByTestId("cycle-form")).toBeVisible();
+      const editorUrl = page.url();
+
+      // An edit puts the guard's own entry in front of the page. The save then
+      // pushes the address the page is already on, which may drop that entry's
+      // tag, and a later Back would meet an untagged leftover and need two taps.
+      await page.getByTestId("cycle-goal-input").fill("Base building");
+      const [saved] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.request().method() === "PUT" &&
+            response.url().includes("/api/cycles/"),
+        ),
+        page.getByTestId("save-cycle").click(),
+      ]);
+      expect(saved.ok()).toBe(true);
+      await expect(page.getByTestId("unsaved-guard")).toHaveCount(0);
+
+      // Away by a tab, with nothing left to lose, and back again.
+      await page.getByTestId("nav-stats").click();
+      await expect(page).toHaveURL(/\/stats/, { timeout: 20_000 });
+      await expect(page.getByTestId("unsaved-guard")).toHaveCount(0);
+
+      await page.goBack();
+      await expect(page).toHaveURL(editorUrl, { timeout: 20_000 });
+      await expect(page.getByTestId("cycle-form")).toBeVisible();
+      await expect(page.getByTestId("unsaved-guard")).toHaveCount(0);
+
+      // The leftover entry was stepped over, so this Back leaves the editor
+      // instead of landing on the same address a second time.
+      await page.goBack();
+      await expect(page).not.toHaveURL(editorUrl, { timeout: 20_000 });
       await expect(page.getByTestId("unsaved-guard")).toHaveCount(0);
     } finally {
       await authenticator.dispose();

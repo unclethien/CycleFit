@@ -756,8 +756,16 @@ a request genuinely open for, because that runtime's lock is still held. It take
 back its own rows, rows whose owner holds no lock (a killed app or a closed tab
 releases it the moment it goes, which no stamp in the database could do), rows
 with no owner (written before owners existed) and rows open longer than
-`STALE_SEND_MS`, which no live request outlasts; a stamp from the future of this
-clock counts as stale. Where the browser has no Web Locks API nothing can be
+`STALE_SEND_MS` (90 seconds), which no live request outlasts; a stamp from the
+future of this clock counts as stale. The age cap exists because a frozen or
+discarded tab keeps its lock while it sends nothing, and the queue's head waits
+on that row until the cap passes, so it is the shortest bound that is still
+longer than any request the app makes (an operation or a batch is bounded on the
+server and answers in seconds). The owner-scoped reclaim and this cap are a
+deliberate change to when a row is taken back, not a behaviour-preserving
+cleanup: a drain used to take back every `sending` row, a second runtime's live
+one included, and now leaves that one alone until its owner goes or the cap
+passes. Where the browser has no Web Locks API nothing can be
 proven alive, so every other runtime's row is taken back, as it was before
 owners existed. If a request is reclaimed anyway the worst case is a second
 delivery, which is harmless by construction — it meets its own ledger row and is
@@ -887,12 +895,21 @@ The engine batches the consecutive ready operations of one queue group, in `seq`
 order, and treats the answer as the single-op results in sequence: applied ones
 are deleted and their group state refreshed once, `stopped` settles the failing
 operation as a single failure would (401/403 reauth, other 4xx failed, 5xx or
-network retryable) and nothing behind it is touched. A 404, a 405, or any 4xx
-other than 401/403/408/429 on the batch route marks batching unavailable for the
-engine's lifetime and the same operations are sent one at a time, so a server
-that predates the route keeps working; 5xx, network errors and unreadable answers
-retry. A phone running a client older than the route keeps posting singly, which
-still works. Fifty queued operations drain in two requests.
+network retryable) and nothing behind it is touched. A 404 or 405 on the batch
+route marks batching unavailable for the engine's lifetime, so a server that
+predates the route keeps working with the operations sent one at a time. Any
+other 4xx besides 401/403/408/429 (a 400 or 413 from a proxy, say) is taken to be
+about this request rather than the route: batching is skipped for the rest of
+that drain only, the same operations are sent one at a time where each is judged
+on its own, and the next drain tries a batch again. 5xx, network errors and
+unreadable answers retry. A phone running a client older than the route keeps
+posting singly, which still works. Fifty queued operations drain in two requests.
+
+The batch route is rate limited like the single-op route: it counts against
+`OPERATIONS_RATE_LIMIT` (1,200 a minute per address) under its own key,
+`workout-ops-batch`, so a drain's batches and singles do not share a bucket. A
+429 is retryable here exactly as it is singly (§6): the head operation goes back
+to `pending` and the drain backs off, so a throttled batch parks nothing.
 
 ### Subscribing to the engine without rendering on every change
 
@@ -905,323 +922,6 @@ hook, the failed-operations sheet, the snapshot hooks) use the handles; only the
 screen and header that show sync status subscribe to state. The pending-ops
 projection is shared structurally between renders, and the engine's listener
 hands the queue to the active-session query cache instead of re-reading it.
-
-### Why Route Handlers, not Server Actions
-
-[research]/ARCHITECTURE.md: Next.js Server Action IDs are per-build. A queued
-op created before a redeploy would reference an action ID that no longer
-exists after the deploy, breaking replay. Route Handlers are stable URLs —
-safe to retry across any number of deploys between enqueue and drain.
-
-## 8. Sync status state machine
-
-Per-session (surfaced in the logger header) and aggregate (Today's status row):
-
-```
-Saved        -- no pending ops for this entity, last write confirmed by server
-Saving       -- op in flight (status='sending')
-Offline      -- navigator.onLine=false (or last drain attempt network-failed)
-               and pendingOps non-empty
-Pending Sync -- pendingOps non-empty, online, waiting for next drain trigger
-Sync Failed  -- an op has status='failed' (4xx) — needs user attention/retry
-```
-
-Never claim "Saved" for local-only data (PRODUCT_SPEC §14). Today has one status
-row at the foot of the screen, not one block per concern. It carries the shared
-status with the queue's pending count across all sessions in its words, and says
-nothing when everything is saved. Its failed state offers **Review**, which opens
-the same retry/discard recovery surface as the logger. Before the first IndexedDB
-read completes the row stays silent rather than guess that an unread queue is
-empty (its `data-sync` reads `checking`). Logger says it once, in its header, for
-the whole workout; a set row carries no status of its own.
-
-The row speaks for one source at a time, most urgent first: a failed sync,
-then whether this device can open today's workout offline (§2 "Local
-readiness"), then the rest of the sync status above, then a plan that could not
-be refreshed after syncing, then the offline line, then a waiting app update
-(`PWA.md` §2, offered only between workouts), then the install hint, then the
-notification prompt. A readiness problem that is spoken while changes are
-still waiting appends their count to its line ("… 3 changes waiting to sync."),
-so offline readiness never hides them. A less urgent source waits until the more
-urgent one clears. Online, only a lasting
-readiness problem is spoken (a partial copy, or a check that failed): a missing
-or stale copy is what the next refresh fixes, so it is spoken when offline.
-[`pickTodayStatus`](../src/features/today/today-status-row.tsx) owns the order.
-
-The logger's line counts **changes** (DESIGN.md Vocabulary), not sets: every
-undelivered `complete_set`, `edit_set`, `add_set`, `remove_set`, `flag_pain` and
-`substitute_exercise` of the session that has not failed. Starting and ending
-the workout are not changes to it. Precedence on that line mirrors the table
-above but loses nothing: a failure is said first ("Sync failed · 1 change"), and
-when the phone is also offline the line carries on in the same breath ("Sync
-failed · 1 change · Offline · 2 changes on this phone"), so a parked change never
-hides that the rest of the workout exists only on the phone.
-
-## 9. Queue survival
-
-Dexie/IndexedDB persists across refresh, PWA close/reopen, and device
-reboot — this is standard IndexedDB durability, not a custom mechanism.
-`navigator.storage.persist()` requested on install to reduce eviction risk
-(see PWA.md for iOS storage caveats); queue design does not depend on it
-succeeding.
-
-## 10. 90-day ledger sweep
-
-`client_operations` rows swept after 90 days (DATA_MODEL.md). This is a
-server-side ledger cleanup, independent of the client Dexie queue (which is
-normally empty within minutes/hours of reconnect). A scheduled job/script
-(not yet named — implementation detail) deletes rows older than 90 days;
-never sweep before confirming no session references them for audit/history
-display purposes beyond that window.
-
-## 11. Failure modes
-
-| Scenario                                                           | Behavior                                                                                                                                                                                                                                                                                                                                                                                           |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Duplicate tap (double-submit same action)                          | Two distinct `opId`s if the client debounces incorrectly — mitigated by disabling the control immediately after enqueue (step 2, §4) before the async Dexie write even resolves for a second tap. If a genuine duplicate opId reaches the server, `ON CONFLICT DO NOTHING` returns the stored result — no double-apply.                                                                            |
-| Redeploy mid-queue                                                 | Route Handlers are stable URLs (§7) — queued ops drain normally post-deploy. DB migrations between enqueue and drain must stay additive (DATA_MODEL.md migration policy) so old payload shapes still validate.                                                                                                                                                                                     |
-| Partial drain (network drops mid-session)                          | Completed ops already removed from `pendingOps`; remaining ops stay queued with `status='pending'`; next trigger resumes from the first unsent op — FIFO order preserved.                                                                                                                                                                                                                          |
-| Clock skew (client clock wrong)                                    | uuidv7 timestamp portion may misorder relative to server wall-clock, but ordering only matters relative to other ops from the SAME device/queue (monotonic device clock during a session is enough); server does not use client timestamp for authorization or business logic — `completed_at`/`started_at` compared only in relative terms within a session. Server records its own `applied_at`. |
-| App closed before any drain ever runs                              | Queue persists (§9); drains on next open via app-open trigger.                                                                                                                                                                                                                                                                                                                                     |
-| Op fails permanently (4xx)                                         | Session queue halts (§6); status = Sync Failed; user sees retry action; manual retry re-attempts the same op (never regenerates a new opId for the same logical action).                                                                                                                                                                                                                           |
-| Auth expired mid-queue (401/403)                                   | Ops stay `pending` (never `failed`); UI enters reauth-required state and prompts sign-in with a password or passkey; drain resumes after auth. Session lifetime is long (60-90d, single user, own hardware — see ARCHITECTURE auth) precisely to make this rare.                                                                                                                                   |
-| Genuinely unresolvable op (e.g. conflict that retry can never fix) | Escape hatch: per-op **Discard** action (op removed from queue; its payload is shown to the user and copyable/exportable first — nothing silently lost) and **Abandon session locally** (discards the session's remaining queue the same way). Ops behind the discarded one then drain normally.                                                                                                   |
-
-## 12. Test list
-
-- Dexie schema: version migration from v1→v2 preserves existing pendingOps.
-- Enqueue-before-network: mutation resolves locally even with fetch mocked to
-  hang forever.
-- Drain FIFO ordering: ops inserted out of Promise-resolution order still
-  drain in `seq` insert order; simulated backwards clock jump does not reorder.
-- 401 handling: expired session → ops remain `pending`, reauth prompt state
-  set, drain resumes after simulated re-login, no op marked `failed`.
-- Discard escape hatch: discarding a failed op surfaces its payload, removes
-  it, and unblocks draining of subsequent ops.
-- Drain stop-on-4xx: subsequent queued ops for the same session are not sent
-  after a 4xx.
-- Drain retry-on-5xx/network error: op remains `pending`, attempts increments,
-  next trigger resends the same op.
-- Idempotency: two Route Handler calls with the same `operationId` return the
-  identical `result` and do not double-write `set_logs`/`workout_sessions`.
-- Duplicate-tap: rapid double-invocation of the same UI action produces one
-  applied mutation server-side.
-- Status derivation: unit tests over the Saved/Saving/Offline/Pending
-  Sync/Sync Failed transition table for representative queue states.
-- Reload survival: queue populated, simulate reload (new Dexie connection in
-  test), queue still present and drains.
-- Ledger sweep: rows older than 90 days removed; newer rows untouched.
-
-Where they live: `tests/dom/offline-db.test.ts` (schema, upgrade, reload
-survival, snapshot cache), `tests/dom/offline-queue.test.ts` (write-local-first,
-FIFO, clock jump, Discard), `tests/dom/offline-sync-engine.test.ts` (every §6
-status branch, backoff, triggers, reauth, coalescing),
-`tests/unit/offline-sync-status.test.ts` (the §8 table),
-`tests/dom/today-status-row.test.tsx` (which source the Today row speaks),
-`tests/unit/workout-snapshot-contract.test.ts` (the snapshot schema pinned
-against the server's own type), `tests/integration/offline-drain.test.ts` (a
-real queue draining into the real Route Handler over real Postgres, including a
-delivery whose reply is lost). The idempotency and ledger-sweep items are
-covered server-side by `tests/integration/workout-ops-{ledger,route}.test.ts`
-and `tests/integration/ledger-sweep.test.ts`.
-**The rest-over sound and buzz** is a device-local choice (localStorage, absent
-reads as on), not a profile column, so it never travels in the snapshot or the
-queue. The audio context is made from the tap that completes a set, because
-browsers only let a page play sound after one; the cue plays once when a rest
-ends while the page is open and not at all for a rest found long over.
-
-## 5. Sync engine triggers
-
-- `window.addEventListener('online', drain)`
-- `document.addEventListener('visibilitychange', () => !document.hidden &&
-drain())`
-- App open / route mount of `/today` and the logger.
-- Manual "Retry sync" tap (surfaced when status = Sync Failed).
-
-No Background Sync API — [research] confirms it remains unsupported on iOS
-Safari/WebKit as of Aug 2026, validating a reconnect/reopen-triggered design
-rather than a background-sync registration.
-
-`navigator.onLine`/online-offline events are flaky per [research] (esp. iOS
-Safari/WKWebView); triggers above are therefore redundant by design — the app
-never relies on a single connectivity signal.
-
-`SyncEngine.isDraining()` exists for exactly one caller: Today's manual snapshot
-refresh, which defers rather than race a drain that is about to refresh the
-snapshot itself. Nothing else consults it — a busy queue is not a reason to stop
-reading — and deferring never clears, merges or reorders queued work.
-
-## 6. Drain algorithm
-
-FIFO **per session** (`pendingOps.where('queueGroup').equals(id).sortBy('seq')`
-— auto-increment insert order, clock-jump-proof):
-
-```
-for op in pending ops (oldest first, per session):
-  if op.status == 'sending': skip (already in flight)
-  mark op.status = 'sending'
-  POST to op's Route Handler with { operationId: op.opId, ...op.payload }
-  on 2xx:
-    delete op from pendingOps
-    merge server-returned result into snapshot (if applicable)
-    continue to next op
-  on 401/403 (auth expired — NOT a permanent failure of the op):
-    keep op.status = 'pending'
-    STOP draining, set app state = reauth-required
-    UI prompts sign-in again; ordinary triggers remain gated
-    resume only after the returned session is verified as the queue owner
-  on other 4xx (permanent — validation/conflict/not-found):
-    mark op.status = 'failed', store lastError
-    STOP draining this session's queue (later ops may depend on this one's
-    entity state; do not skip ahead and risk out-of-order writes)
-  on network error or 5xx:
-    mark op.status = 'pending' (retry-eligible), store lastError, attempts++
-    STOP draining (backoff before next trigger fires again)
-```
-
-Stopping the queue on first failure (rather than skipping) preserves
-per-session ordering guarantees — a later `edit_set` op can depend on an
-earlier `complete_set` having applied. A truly independent op kind could
-special-case around this later, but MVP treats all failures as
-queue-blocking for safety per PRODUCT_SPEC's "never silently modified"
-history rule.
-
-Backoff: exponential per session (1s, 2s, 4s... capped ~30s) tracked in
-memory only, reset on any trigger event (§5) or explicit retry tap.
-
-### Three refinements the implementation makes
-
-`src/lib/offline/sync-engine.ts` follows the algorithm above with three
-departures, each closing a hole a literal reading leaves open, plus one
-substitution for the snapshot merge.
-
-**Every `sending` op is reclaimed to `pending` at the start of a drain.** The
-status is persisted, so a tab closed or a phone killed with a request open
-leaves one behind — and "skip anything already sending" would then step over
-that op, and everything queued behind it in its group, on every future drain
-forever. The engine coalesces drains behind one in-memory guard, so at the
-moment a drain begins nothing _this runtime_ sent is still in flight.
-
-That reclaim is scoped by owner. A row marked `sending` carries the runtime
-that is sending it and when it began, and each runtime holds a Web Lock named
-for its owner for as long as its document lives
-([`sender-liveness.ts`](../src/lib/offline/sender-liveness.ts)). A drain leaves
-alone a row a second runtime — a browser tab open beside the installed app — has
-a request genuinely open for, because that runtime's lock is still held. It takes
-back its own rows, rows whose owner holds no lock (a killed app or a closed tab
-releases it the moment it goes, which no stamp in the database could do), rows
-with no owner (written before owners existed) and rows open longer than
-`STALE_SEND_MS`, which no live request outlasts; a stamp from the future of this
-clock counts as stale. Where the browser has no Web Locks API nothing can be
-proven alive, so every other runtime's row is taken back, as it was before
-owners existed. If a request is reclaimed anyway the worst case is a second
-delivery, which is harmless by construction — it meets its own ledger row and is
-answered from the stored result rather than applied again (§7) — and
-`tests/integration/offline-drain.test.ts` proves that against real Postgres.
-
-A `sending` row encountered _after_ that reclaim is therefore one another
-runtime has open, and halts its group rather than being skipped, because
-skipping is what breaks order.
-
-**408 and 429 are retryable, not permanent.** §6 maps every 4xx to permanent
-failure, which is right for what the appliers actually return: a 404 or a 409
-will not resolve itself. These two are the server saying it could not deal
-with the request _now_. `POST /api/workouts/ops` is rate limited far above
-what a burst drain sends (see ARCHITECTURE.md "Auth"), and a proxy in front of
-it may limit too, so a 429 has to be a retry: treating it as permanent would
-park a real logged workout as unrecoverable.
-
-**Each op is re-read immediately before it is sent**, rather than trusted from
-the listing that opened the group. Sending one op takes as long as a request,
-and the queue stays writable throughout: the user can discard an entry from
-the sync sheet mid-drain, and another runtime can claim one. Deciding from the
-older snapshot means acting on what was true a request ago — and would
-re-send work the user had explicitly discarded.
-
-"Merge the server-returned result into the snapshot" is implemented as a
-wholesale refresh of the snapshot once a group has fully drained, not as a
-per-kind merge. Every id in an op's result was minted by the client, so a
-merge would mostly reconstruct what the phone already knows while risking a
-snapshot half from before the write and half from after; §2 overwrites the
-snapshot wholesale anyway.
-
-The reauthentication gate is enforced by the engine, not only by the prompt.
-Online and visibility events cannot reopen delivery after a 401/403; only the
-provider's same-user passkey flow calls `markReauthenticated()`. A discoverable
-passkey may select a different account, so the provider verifies
-`GET /api/auth/session` against the database owner first. A mismatch stops the
-old engine and leaves that user's IndexedDB untouched. That client check is not
-the authorization boundary: every operation POST carries the immutable queue
-owner in `x-cyclefit-queue-owner`, and both the operations and snapshot endpoints
-reject the request unless it matches the authenticated user. This closes the
-cross-tab windows where another tab changes the shared session cookie after
-verification but before delivery or reconciliation.
-
-Who "the signed-in user" is comes from the document's account lifecycle
-(`src/lib/auth/account-state.ts`, mounted by `src/features/auth/account-provider.tsx`),
-not from a screen's own session read. The engine's owner is that account's owner:
-the provider remounts every screen when the owner or its epoch changes, and
-`getSyncEngine` is the one place the engine is swapped. Reauthentication asks the
-lifecycle to verify; the same user keeps the account and its epoch, and only then
-does the prompt call `markReauthenticated()`. Anyone else — the passkey or password
-belonged to another account — is a departure: every screen is blocked at once, the
-old engine stops as its provider unmounts, and the document is replaced for the
-account now signed in. Sign-out is the same transition begun on purpose: it stops
-the engine and forgets its database handle before asking the server to end the
-session, then leaves for a fresh `/login` document only once the server confirms
-nobody is signed in. None of these paths deletes an IndexedDB database or clears
-site storage; the departing user's rows stay byte-for-byte as they were, and drain
-the next time that user signs in. In memory, the per-account query clients
-(`src/lib/query/client.ts`) and the owner-scoped keys for cached snapshots, live
-snapshots and pending operations keep one account's workout out of another's
-screens; per-user IndexedDB names keep them apart on disk.
-
-## 7. Idempotent Route Handler contract
-
-Every mutation Route Handler (`POST /api/sessions/[id]/sets`, etc.):
-
-```ts
-const existing = await db
-  .insert(clientOperations)
-  .values({ operationId, userId, kind, entityId, payloadHash })
-  .onConflictDoNothing({ target: clientOperations.operationId })
-  .returning();
-if (existing.length === 0) {
-  const prior = await db.query.clientOperations.findFirst({
-    where: eq(clientOperations.operationId, operationId),
-  });
-  return Response.json(prior.result); // replay-safe: same response, no re-apply
-}
-// apply the mutation, then:
-await db
-  .update(clientOperations)
-  .set({ appliedAt: new Date(), result })
-  .where(eq(clientOperations.operationId, operationId));
-return Response.json(result);
-```
-
-Matches `client_operations` table shape in DATA_MODEL.md §"offline sync &
-idempotency". `payload_hash` lets a future audit path detect a reused opId
-with a different payload (not enforced as a hard block in MVP — logged for
-now).
-
-**Implemented as one transaction** (`src/server/services/workout-ops.ts`). The
-sketch above is two statements, which leaves a window: a replay arriving while
-the first request is still applying reads a row whose `result` is still null and
-returns null as though that were the answer. Wrapping the claim, the apply and
-the result write in a single transaction closes it — the concurrent replay's
-`INSERT ... ON CONFLICT DO NOTHING` blocks on the primary key until the first
-transaction commits, then reads the committed result under a fresh statement
-snapshot; if the first transaction aborts instead, the row is gone and the
-replay applies normally. Consequence worth knowing: a rejected operation leaves
-NO ledger row, because the rejection rolls the claim back with it. That is what
-lets a manual retry of a permanently-failed operation re-attempt the write
-instead of reading back a claimed row with an empty result.
-
-The endpoint is `POST /api/workouts/ops` for every kind, per Phase 3's
-architecture — one ledger-backed handler rather than one per entity. It is
-rate limited far above a real session, and a 429 is retried; see
-ARCHITECTURE.md "Auth".
 
 ### Why Route Handlers, not Server Actions
 

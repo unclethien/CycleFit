@@ -524,6 +524,65 @@ describe("CoachScreen", () => {
     expect(document.activeElement).toBe(input());
   });
 
+  it("holds Send until the stopped turn is cancelled, and lets the text be edited meanwhile", async () => {
+    let claimed = false;
+    let releaseCancel!: () => void;
+    let sentRequest = REQUEST;
+    stubNetwork((url, method, init) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: [thread()] });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({
+          thread: thread(),
+          messages: claimed
+            ? [
+                { ...question("Long one?"), requestId: sentRequest },
+                { ...reply("", "pending"), requestId: sentRequest },
+              ]
+            : [],
+        });
+      if (url === `/api/coach/threads/${THREAD}/messages/${REPLY}/cancel`)
+        return new Promise<Response>((resolve) => {
+          releaseCancel = () => resolve(json({ message: reply("", "cancelled") }));
+        });
+      if (url === `/api/coach/threads/${THREAD}/messages` && method === "POST") {
+        sentRequest = (JSON.parse(String(init?.body)) as { requestId: string })
+          .requestId;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            claimed = true;
+            reject(new DOMException("aborted", "AbortError"));
+          });
+        });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const user = renderScreen();
+
+    await user.type(input(), "Long one?");
+    await user.click(send());
+    await user.click(await screen.findByTestId("coach-stop"));
+    await screen.findByTestId("coach-failure");
+    // The row has been found and its cancel is still on the wire.
+    await waitFor(() =>
+      expect(calls.some((call) => call.url.endsWith("/cancel"))).toBe(true),
+    );
+
+    // The server holds one turn per conversation: a send now would be refused.
+    expect(send().disabled).toBe(true);
+    expect(input().disabled).toBe(false);
+    await user.type(input(), " Shorter?");
+    expect(input().value).toBe("Long one? Shorter?");
+    expect(send().disabled).toBe(true);
+    await user.click(send());
+    expect(
+      calls.filter((call) => call.method === "POST" && call.url.endsWith("/messages")),
+    ).toHaveLength(1);
+
+    act(() => releaseCancel());
+    await waitFor(() => expect(send().disabled).toBe(false));
+  });
+
   it("keeps Stop on screen but disabled while it is taking hold", async () => {
     let release!: () => void;
     stubNetwork((url, method, init) => {
@@ -879,6 +938,38 @@ describe("CoachScreen without a connection", () => {
     // Nothing was asked of the network, and the box stays shut.
     expect(calls).toEqual([]);
     expect(input().disabled).toBe(true);
+  });
+
+  it("does not say nothing was asked when the conversation has only not been fetched yet", async () => {
+    // The list arrives, then the connection goes before the thread is read.
+    let listed = false;
+    stubNetwork((url, method) => {
+      if (url === "/api/coach/threads" && method === "GET") {
+        if (!listed) onlineManager.setOnline(false);
+        listed = true;
+        return json({ threads: [thread()] });
+      }
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({
+          thread: thread(),
+          messages: [question("What now?"), reply("Squats first.")],
+        });
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    renderScreen();
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.url === "/api/coach/threads")).toBe(true),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.queryByTestId("coach-empty")).toBeNull();
+    expect(screen.queryByText("Loading your conversation…")).toBeNull();
+
+    act(() => onlineManager.setOnline(true));
+    expect(await screen.findByTestId("coach-reply")).toBeTruthy();
+    expect(screen.queryByTestId("coach-empty")).toBeNull();
   });
 
   it("loads the conversation once the connection returns", async () => {

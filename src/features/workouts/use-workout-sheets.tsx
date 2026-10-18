@@ -118,6 +118,11 @@ export function useDaySheet({
   /**
    * Everything the three actions read, by value. They are rebuilt when it
    * changes rather than after every render.
+   *
+   * The key must name every value the actions' bodies read, directly or through
+   * `focusUnit`, `changeWalk` and `chooseUnit`: those callbacks are not in it, so
+   * a new input they come to depend on has to be added here, or the actions keep
+   * acting on the render in which it last changed.
    */
   const actionsKey = JSON.stringify([blockKeys, walkChoice, focusIndex, activeId]);
   useEffect(() => {

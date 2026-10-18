@@ -228,7 +228,10 @@ export function CycleEditor({
       // The start path navigates to /today once the cycle is actually live.
       if (submitted.intent === "start") return;
 
-      router.push(`/plan/${saved.cycleId}`);
+      // A save of the plan already on screen stays where it is: the push would
+      // be to the address the page is at, which the router turns into a rewrite
+      // of the current history entry and not a navigation.
+      if (cycle?.id !== saved.cycleId) router.push(`/plan/${saved.cycleId}`);
       router.refresh();
     },
   });

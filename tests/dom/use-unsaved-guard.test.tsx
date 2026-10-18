@@ -1,10 +1,14 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Link from "next/link";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useUnsavedGuard } from "@/features/cycles/use-unsaved-guard";
+import {
+  GUARD_ENTRY,
+  guardDocumentId,
+  useUnsavedGuard,
+} from "@/features/cycles/use-unsaved-guard";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 
@@ -180,7 +184,7 @@ describe("useUnsavedGuard", () => {
 
     expect(window.history.state).toMatchObject({
       __NA: true,
-      cyclefitGuardEntry: true,
+      [GUARD_ENTRY]: guardDocumentId(),
     });
   });
 
@@ -270,23 +274,123 @@ describe("useUnsavedGuard", () => {
   });
 
   it("steps over a leftover entry when a clean page opens on one", () => {
-    window.history.replaceState({ cyclefitGuardEntry: true }, "", "/plan/new");
+    window.history.replaceState({ [GUARD_ENTRY]: guardDocumentId() }, "", "/plan/new");
     render(<Harness initiallyUnsaved={false} />);
 
     expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("steps over it once, though a development render mounts the page twice", () => {
+    window.history.replaceState({ [GUARD_ENTRY]: guardDocumentId() }, "", "/plan/new");
+    render(
+      <StrictMode>
+        <Harness initiallyUnsaved={false} />
+      </StrictMode>,
+    );
+
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not step back from an entry a document before a reload tagged", () => {
+    // The entry behind it belongs to the document that is gone, so stepping
+    // onto it would be a full navigation to a page that is already here.
+    window.history.replaceState(
+      { [GUARD_ENTRY]: "an-earlier-document" },
+      "",
+      "/plan/new",
+    );
+    render(<Harness initiallyUnsaved={false} />);
+
+    expect(back).not.toHaveBeenCalled();
+
+    window.history.replaceState({ [GUARD_ENTRY]: true }, "", "/plan/new");
+    act(() => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(back).not.toHaveBeenCalled();
   });
 
   it("steps over a leftover entry Back lands on after the guard is gone", () => {
     render(<Harness initiallyUnsaved={false} />);
     expect(back).not.toHaveBeenCalled();
 
-    window.history.replaceState({ cyclefitGuardEntry: true }, "", "/plan/new");
+    window.history.replaceState({ [GUARD_ENTRY]: guardDocumentId() }, "", "/plan/new");
     act(() => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
 
     expect(back).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("tags its entry again when the router rewrites the state of the address it is on", () => {
+    const { rerender } = render(<Harness />);
+    expect(window.history.state).toMatchObject({ [GUARD_ENTRY]: guardDocumentId() });
+
+    // A save in place pushes and refreshes the same address, which the router
+    // turns into a rewrite of this entry's state, without our tag.
+    window.history.replaceState({ __NA: true }, "", "/plan/new");
+    rerender(<Harness />);
+
+    expect(window.history.state).toMatchObject({
+      __NA: true,
+      [GUARD_ENTRY]: guardDocumentId(),
+    });
+  });
+
+  it("does not tag an entry at another address after the page has moved on", () => {
+    const { rerender } = render(<Harness />);
+
+    window.history.replaceState({ __NA: true }, "", "/plan/someone-else");
+    rerender(<Harness />);
+
+    expect(window.history.state).toEqual({ __NA: true });
+    window.history.replaceState(null, "", "/plan/new");
+  });
+
+  it("steps over two entries by the Navigation API's own count when it has one", async () => {
+    const user = userEvent.setup();
+    historyLength(2);
+    Object.defineProperty(window, "navigation", {
+      configurable: true,
+      value: { currentEntry: { index: 2 } },
+    });
+    try {
+      render(<Harness />);
+      act(() => {
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await user.click(await screen.findByTestId("unsaved-guard-confirm"));
+
+      // The tab's length would say nothing is behind; the app's own entries say
+      // there are two.
+      expect(go).toHaveBeenCalledWith(-2);
+      expect(router.replace).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(window, "navigation");
+    }
+  });
+
+  it("goes to Today when the Navigation API says the app has nothing behind the page", async () => {
+    const user = userEvent.setup();
+    historyLength(9);
+    Object.defineProperty(window, "navigation", {
+      configurable: true,
+      value: { currentEntry: { index: 1 } },
+    });
+    try {
+      render(<Harness />);
+      act(() => {
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await user.click(await screen.findByTestId("unsaved-guard-confirm"));
+
+      // Entries of other sites fill the tab's history, and none of them is ours.
+      expect(go).not.toHaveBeenCalled();
+      expect(router.replace).toHaveBeenCalledWith("/today");
+    } finally {
+      Reflect.deleteProperty(window, "navigation");
+    }
   });
 
   it("does not step over its own entry while there are edits to lose", () => {

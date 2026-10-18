@@ -6,8 +6,8 @@ import { useEffect, useRef } from "react";
 import { openConfirm } from "@/features/ui/confirm-sheet";
 import { getUiState, type SheetHandle } from "@/features/ui/sheet-store";
 
-/** Marks a history entry as the guard's own, so any later page can step over it. */
-const GUARD_ENTRY = "cyclefitGuardEntry";
+/** The `history.state` key that marks an entry as one a guard added. */
+export const GUARD_ENTRY = "cyclefitGuardEntry";
 
 /**
  * How long after a Discard the page may still be on screen before the guard
@@ -16,22 +16,64 @@ const GUARD_ENTRY = "cyclefitGuardEntry";
  */
 const LEAVE_GRACE_MS = 400;
 
-function isGuardEntry(state: unknown): boolean {
+let documentId: string | null = null;
+
+/**
+ * Names this document, so an entry it wrote can be told from one an earlier
+ * document wrote at the same address. A reload keeps the history entries and
+ * their state but starts a new document, and the entry behind a reloaded page
+ * belongs to the document that is gone: stepping back onto it is a full
+ * navigation, not the quiet step over a leftover that it is within one document.
+ */
+export function guardDocumentId(): string {
+  documentId ??=
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  return documentId;
+}
+
+/** Whether this entry is one this document's guard added. */
+function isOwnGuardEntry(state: unknown): boolean {
   return (
     typeof state === "object" &&
     state !== null &&
-    (state as Record<string, unknown>)[GUARD_ENTRY] === true
+    (state as Record<string, unknown>)[GUARD_ENTRY] === guardDocumentId()
   );
 }
 
-/** One more entry at the current address, carrying the router's own marks and ours. */
-function pushGuardEntry(): void {
+/** The current entry's state with the router's own marks and ours. */
+function taggedState(): Record<string, unknown> {
   const current: unknown = window.history.state;
   const base =
     typeof current === "object" && current !== null
       ? (current as Record<string, unknown>)
       : {};
-  window.history.pushState({ ...base, [GUARD_ENTRY]: true }, "", window.location.href);
+  return { ...base, [GUARD_ENTRY]: guardDocumentId() };
+}
+
+/** One more entry at the current address, carrying the router's own marks and ours. */
+function pushGuardEntry(): void {
+  window.history.pushState(taggedState(), "", window.location.href);
+}
+
+/** The entry history is on now, tagged again after something rewrote its state. */
+function tagCurrentEntry(): void {
+  window.history.replaceState(taggedState(), "", window.location.href);
+}
+
+/**
+ * How many entries of this app lie behind the current one, when the browser can
+ * say. The Navigation API counts the app's own contiguous entries, so it is not
+ * thrown by entries of other sites or a launcher's hidden one the way the
+ * whole-tab `history.length` is.
+ */
+function entriesBehind(): number {
+  const navigation = (
+    window as { navigation?: { currentEntry?: { index?: number } | null } }
+  ).navigation;
+  const index = navigation?.currentEntry?.index;
+  return typeof index === "number" && index >= 0 ? index : window.history.length - 1;
 }
 
 /**
@@ -51,10 +93,14 @@ function pushGuardEntry(): void {
  *   same URL and changes nothing on screen; the guard puts the entry back and
  *   asks. Discard then steps over both entries, or replaces the page with Today
  *   when there is no history behind it to step to (a draft opened cold from a
- *   notification or a new tab). The entry is tagged in `history.state`, so one
- *   left behind — after the edits were saved, or after any push the screen made
- *   itself — is stepped over silently the next time Back lands on it, and a
- *   clean page still leaves in one Back.
+ *   notification or a new tab). The entry is tagged in `history.state` with
+ *   the id of the document that wrote it, so one left behind — after the edits
+ *   were saved, or after any push the screen made itself — is stepped over
+ *   silently the next time Back lands on it, and a clean page still leaves in one
+ *   Back. The router rewrites the state of the entry it is already on when the
+ *   screen saves in place, so the tag is put back after each render while the
+ *   entry is in front of the page. An entry another document tagged (the page was
+ *   reloaded since) is left alone: what lies behind it is not this document's.
  * - **Leaving the document** is the browser's own `beforeunload` prompt, whose
  *   wording is not ours to set.
  *
@@ -75,11 +121,20 @@ export function useUnsavedGuard(unsaved: boolean): void {
   const question = useRef<SheetHandle | null>(null);
   /** Whether the extra history entry is currently in front of this page. */
   const sentinel = useRef(false);
+  /** The address the extra entry was added at, which a re-tag must still be on. */
+  const sentinelHref = useRef("");
+  const arrived = useRef(false);
 
   useEffect(() => {
-    // Arriving on a tagged entry with nothing to lose: it is a leftover of an
-    // earlier visit, and the page is only the same address again.
-    if (isGuardEntry(window.history.state) && !unsavedRef.current) {
+    // Once per mount: a development double-invoke must not step back twice.
+    if (arrived.current) return;
+    arrived.current = true;
+
+    // Arriving on an entry this document tagged, with nothing to lose: it is a
+    // leftover of an earlier visit, and the page is only the same address again.
+    // An entry tagged by another document (before a reload) is not stepped over:
+    // what lies behind it is that document's, and going there is a full load.
+    if (isOwnGuardEntry(window.history.state) && !unsavedRef.current) {
       window.history.back();
     }
   }, []);
@@ -89,8 +144,24 @@ export function useUnsavedGuard(unsaved: boolean): void {
     if (unsaved && !sentinel.current) {
       pushGuardEntry();
       sentinel.current = true;
+      sentinelHref.current = window.location.href;
     }
   }, [unsaved]);
+
+  // The router rewrites the current entry's state on a push or refresh to the
+  // address it is already at, which drops the tag. An entry that is no longer
+  // tagged would be taken for an ordinary one and need a second Back to cross,
+  // so it is tagged again after every render while the extra entry is in front
+  // of the page and the address has not changed.
+  useEffect(() => {
+    if (
+      sentinel.current &&
+      window.location.href === sentinelHref.current &&
+      !isOwnGuardEntry(window.history.state)
+    ) {
+      tagCurrentEntry();
+    }
+  });
 
   useEffect(() => {
     const asking = (): boolean => {
@@ -121,7 +192,7 @@ export function useUnsavedGuard(unsaved: boolean): void {
 
     /** Over the sentinel and the page itself, or to Today when nothing is behind. */
     const discardBack = (): void => {
-      if (window.history.length > 2) window.history.go(-2);
+      if (entriesBehind() >= 2) window.history.go(-2);
       else router.replace("/today");
     };
 
@@ -155,8 +226,8 @@ export function useUnsavedGuard(unsaved: boolean): void {
       if (leaving.current) return;
 
       if (!sentinel.current) {
-        // Landed on an entry an earlier guard left behind.
-        if (isGuardEntry(window.history.state) && !unsavedRef.current) {
+        // Landed on an entry this document's guard left behind.
+        if (isOwnGuardEntry(window.history.state) && !unsavedRef.current) {
           window.history.back();
         }
         return;

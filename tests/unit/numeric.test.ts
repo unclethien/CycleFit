@@ -21,6 +21,8 @@ describe("parseNumeric", () => {
     expect(parseNumeric("NaN")).toBeNull();
     expect(parseNumeric("Infinity")).toBeNull();
     expect(parseNumeric("12 kg")).toBeNull();
+    expect(parseNumeric("")).toBeNull();
+    expect(parseNumeric("  ")).toBeNull();
     expect(parseNumeric(Number.NaN)).toBeNull();
   });
 });

@@ -587,7 +587,7 @@ export type BodyweightPoint = { measuredOn: string; weightKg: number };
  * is passed through as text for that reason: it is a calendar day, not an
  * instant, and turning it into one would move it.
  *
- * `weight_kg` is `parseNumeric(5,2)`, which Postgres hands back as text, so it is
+ * `weight_kg` is `numeric(5,2)`, which Postgres hands back as text, so it is
  * cast in SQL the way the volume sums are — one place knows the column's type,
  * instead of every screen parsing its own numbers.
  */
