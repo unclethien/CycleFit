@@ -1,5 +1,6 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
+import { z } from "zod";
 
 import { applyActionLoads } from "@/domain/planning/apply-action-loads";
 import { isCardioBlockRow, liftingCandidates } from "@/domain/planning/cardio-block";
@@ -37,6 +38,11 @@ import { MAX_PLAN_DRAFT_WARNINGS } from "@/server/ai/schemas/plan-draft";
 import { db } from "@/server/db/client";
 import { planDrafts, trainingCycles } from "@/server/db/schema";
 import { notifyLater } from "@/server/push/notify";
+import {
+  findPlannerRunByRequestId,
+  isPlannerRunning,
+  PlannerBusyError,
+} from "@/server/repositories/ai-runs";
 import { insertDraft, readDraftDigest } from "@/server/repositories/plan-drafts";
 import { findPlanningCandidatesByIds } from "@/server/repositories/planning-candidates";
 import {
@@ -80,7 +86,9 @@ import {
 export type NextCycleGenerationRefusal =
   | DeterministicPlanRefusal
   /** This deployment has no model bound, so only the deterministic plan exists. */
-  | "ai_disabled";
+  | "ai_disabled"
+  /** Another plan is being drafted for this user; this request planned nothing. */
+  | "planning_in_progress";
 
 export type NextCycleGeneration =
   | {
@@ -96,10 +104,38 @@ export type NextCycleGeneration =
     }
   | { ok: false; reason: NextCycleGenerationRefusal };
 
+/**
+ * Whether a plan is still being drafted, and the draft waiting for this review
+ * if there is one. For a screen whose request was cut and is asking whether the
+ * server finished anyway; it plans nothing.
+ */
+export async function readNextCycleDraft(
+  userId: string,
+  cycleId: string,
+): Promise<{ planning: boolean; cycleId: string | null }> {
+  if (!z.uuid().safeParse(cycleId).success) return { planning: false, cycleId: null };
+  const [planning, [waiting]] = await Promise.all([
+    isPlannerRunning(userId),
+    db
+      .select({ id: trainingCycles.id })
+      .from(trainingCycles)
+      .where(
+        and(
+          eq(trainingCycles.userId, userId),
+          eq(trainingCycles.status, "draft"),
+          eq(trainingCycles.previousCycleId, cycleId),
+        ),
+      )
+      .orderBy(desc(trainingCycles.createdAt), desc(trainingCycles.id))
+      .limit(1),
+  ]);
+  return { planning, cycleId: waiting?.id ?? null };
+}
+
 export async function generateNextCycle(
   userId: string,
   cycleId: string,
-  options: { regenerate?: boolean; now?: Date } = {},
+  options: { regenerate?: boolean; now?: Date; requestId?: string } = {},
 ): Promise<NextCycleGeneration> {
   const gateway = getAiGateway();
 
@@ -111,8 +147,18 @@ export async function generateNextCycle(
    */
   if (gateway === null) return { ok: false, reason: "ai_disabled" };
 
+  let regenerate = options.regenerate === true;
+  if (options.requestId !== undefined) {
+    const earlier = await findPlannerRunByRequestId(userId, options.requestId);
+    if (earlier?.inFlight === true)
+      return { ok: false, reason: "planning_in_progress" };
+    // The run this id opened is over, so what it wrote is already waiting:
+    // asking again would replace it with a plan nobody reviewed.
+    if (earlier !== null) regenerate = false;
+  }
+
   const gated = await gateNextCycle(userId, cycleId, options.now ?? new Date(), {
-    replaceWaiting: options.regenerate === true,
+    replaceWaiting: regenerate,
   });
 
   if (!gated.ok) return { ok: false, reason: gated.reason };
@@ -148,16 +194,24 @@ export async function generateNextCycle(
    */
   const symmetric = isSymmetricFortnight(previous.days);
 
-  const attempt = await askTheModel(
-    gateway,
-    userId,
-    offered,
-    actions,
-    previous,
-    offer,
-    refresh,
-    symmetric,
-  );
+  let attempt: ModelAttempt;
+  try {
+    attempt = await askTheModel(
+      gateway,
+      userId,
+      offered,
+      actions,
+      previous,
+      offer,
+      refresh,
+      symmetric,
+      options.requestId,
+    );
+  } catch (error) {
+    if (error instanceof PlannerBusyError)
+      return { ok: false, reason: "planning_in_progress" };
+    throw error;
+  }
 
   if (attempt.ok) {
     const stored = await storeNextCycle({
@@ -171,6 +225,9 @@ export async function generateNextCycle(
       diff: nextCycleDiff(offered, attempt.payload),
       replacing,
     });
+    if (!stored.ok) return { ok: false, reason: stored.reason };
+    // A concurrent request wrote this review's draft first; describe that one.
+    if (stored.existing && stored.waiting) return waitingDraft(userId, stored.waiting);
 
     notifyLater(
       userId,
@@ -178,15 +235,15 @@ export async function generateNextCycle(
       {
         title: "Your next cycle is ready",
         body: "The plan is drafted and waiting for your approval.",
-        url: `/plan/${stored}`,
-        tag: `draft:${stored}`,
+        url: `/plan/${stored.cycleId}`,
+        tag: `draft:${stored.cycleId}`,
       },
-      `draft:${stored}`,
+      `draft:${stored.cycleId}`,
     );
 
     return {
       ok: true,
-      cycleId: stored,
+      cycleId: stored.cycleId,
       existing: false,
       source: "ai",
       summary: attempt.payload.summary,
@@ -231,10 +288,12 @@ export async function generateNextCycle(
     replacing,
     fallbackReason,
   });
+  if (!stored.ok) return { ok: false, reason: stored.reason };
+  if (stored.existing && stored.waiting) return waitingDraft(userId, stored.waiting);
 
   return {
     ok: true,
-    cycleId: stored,
+    cycleId: stored.cycleId,
     existing: false,
     source: "deterministic",
     summary: planned.payload.summary,
@@ -273,16 +332,28 @@ async function askTheModel(
   offer: InspirationOffer | null,
   refresh: readonly RefreshOffer[],
   previousIsSymmetric: boolean,
+  requestId: string | undefined,
 ): Promise<ModelAttempt> {
-  const result = await gateway.generateWorkoutPlan({
-    userId,
-    cycleReviewId: context.review.id,
-    startsOn: context.startsOn,
-    profile: context.planning.profile,
-    candidates: liftingCandidates(context.planning.pool.candidates),
-    allowedActions: offeredActions(context.review.actions),
-    review: reviewPromptData(context, offer, refresh, previousIsSymmetric),
-  });
+  let result: Awaited<ReturnType<AiGateway["generateWorkoutPlan"]>>;
+  try {
+    result = await gateway.generateWorkoutPlan({
+      userId,
+      cycleReviewId: context.review.id,
+      startsOn: context.startsOn,
+      profile: context.planning.profile,
+      candidates: liftingCandidates(context.planning.pool.candidates),
+      allowedActions: offeredActions(context.review.actions),
+      review: reviewPromptData(context, offer, refresh, previousIsSymmetric),
+      ...(requestId === undefined ? {} : { requestId }),
+    });
+  } catch (error) {
+    // Another plan in flight is a refusal to wait on, not a model that failed.
+    if (error instanceof PlannerBusyError) throw error;
+    // A gateway or database fault is the model not answering, and the engine's
+    // own fortnight answers in its place like any other miss.
+    console.warn("the planner call failed; planning without the model", error);
+    return { ok: false, fallbackReason: "model_unavailable" };
+  }
 
   if (result.outcome !== "ok") {
     return {

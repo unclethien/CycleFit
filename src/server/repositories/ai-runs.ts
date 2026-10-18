@@ -1,5 +1,5 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { db, type TransactionRunner } from "@/server/db/client";
@@ -36,6 +36,19 @@ export type StartRunInput = {
   promptVersion?: string | null;
   schemaVersion?: number | null;
   inputHash?: string | null;
+  /**
+   * Open the run only when this user has no other planner run in flight. A
+   * planner call takes a minute or two and costs a model call, so a second one
+   * started beside it is refused with `PlannerBusyError` instead of racing it
+   * to a duplicate draft.
+   */
+  exclusive?: boolean;
+  /**
+   * The id the client minted for the request that asked for this run. Kept in
+   * the run's metadata so a request replayed after the connection dropped is
+   * recognised rather than planned again.
+   */
+  requestId?: string | undefined;
 };
 
 export type FinishRunInput = {
@@ -61,10 +74,51 @@ export type AiRunWriter = {
   finishRun(runId: string, input: FinishRunInput): Promise<void>;
 };
 
-export async function startRun(input: StartRunInput): Promise<string> {
-  const id = uuidv7();
+/**
+ * How long a planner run may stay `running` before it stops counting as in
+ * flight. Longer than the planner's own request budget plus one repair, so a
+ * live call is never overtaken, and short enough that a process that died
+ * mid-call does not lock its user out of planning.
+ */
+export const PLANNER_RUN_LEASE_MS = 3 * 60_000;
 
-  await db.insert(aiRuns).values({
+/** Another planner run is already in flight for this user. */
+export class PlannerBusyError extends Error {
+  constructor() {
+    super("A plan is already being drafted. Give it a moment.");
+    this.name = "PlannerBusyError";
+  }
+}
+
+/** Advisory-lock namespace for one person's planning, paired with `hashtext(user_id)`. */
+const PLANNER_LOCK_KEY = 4_172_093;
+
+/**
+ * Takes this person's planner lock for the rest of the transaction.
+ *
+ * Held only around claiming a run and committing a draft, never across the
+ * model call: the `running` row is what stands in for the lock while the model
+ * works. Written as a select FROM the lock function because a select with no
+ * source is never sent to Postgres at all.
+ */
+export async function lockPlanner(
+  tx: TransactionRunner,
+  userId: string,
+): Promise<void> {
+  await tx
+    .select({ locked: sql<number>`1` })
+    .from(sql`pg_advisory_xact_lock(${PLANNER_LOCK_KEY}, hashtext(${userId}))`);
+}
+
+const plannerRequestIdOf = (requestId: string | undefined) =>
+  requestId === undefined ? null : { plannerRequestId: requestId };
+
+export async function startRun(
+  input: StartRunInput,
+  now: Date = new Date(),
+): Promise<string> {
+  const id = uuidv7();
+  const row = {
     id,
     userId: input.userId,
     task: input.task,
@@ -72,10 +126,106 @@ export async function startRun(input: StartRunInput): Promise<string> {
     promptVersion: input.promptVersion ?? null,
     schemaVersion: input.schemaVersion ?? null,
     inputHash: input.inputHash ?? null,
-    status: "running",
+    costMetadata: plannerRequestIdOf(input.requestId),
+    status: "running" as const,
+  };
+
+  if (input.exclusive !== true) {
+    await db.insert(aiRuns).values(row);
+    return id;
+  }
+
+  await db.transaction(async (tx) => {
+    await lockPlanner(tx, input.userId);
+
+    const horizon = new Date(now.getTime() - PLANNER_RUN_LEASE_MS);
+    const [inFlight] = await tx
+      .select({ id: aiRuns.id })
+      .from(aiRuns)
+      .where(plannerRunInFlight(input.userId, horizon))
+      .limit(1);
+    if (inFlight) throw new PlannerBusyError();
+
+    // A run past its lease belongs to a process that is gone; closing it says
+    // so, instead of leaving a `running` row that never ends.
+    await tx
+      .update(aiRuns)
+      .set({ status: "timeout", completedAt: now })
+      .where(
+        and(
+          eq(aiRuns.userId, input.userId),
+          eq(aiRuns.task, "plan_generation"),
+          eq(aiRuns.status, "running"),
+          lte(aiRuns.startedAt, horizon),
+        ),
+      );
+
+    await tx.insert(aiRuns).values(row);
   });
 
   return id;
+}
+
+function plannerRunInFlight(userId: string, horizon: Date) {
+  return and(
+    eq(aiRuns.userId, userId),
+    eq(aiRuns.task, "plan_generation"),
+    eq(aiRuns.status, "running"),
+    gt(aiRuns.startedAt, horizon),
+  );
+}
+
+/** Whether a planner run for this user is in flight right now. */
+export async function isPlannerRunning(
+  userId: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const [inFlight] = await db
+    .select({ id: aiRuns.id })
+    .from(aiRuns)
+    .where(plannerRunInFlight(userId, new Date(now.getTime() - PLANNER_RUN_LEASE_MS)))
+    .limit(1);
+  return inFlight !== undefined;
+}
+
+/**
+ * The planner run a client request id opened, when there is one.
+ *
+ * A request that arrives again with an id that already ran is a replay of a
+ * call the connection dropped, and answers from what that run produced.
+ */
+export async function findPlannerRunByRequestId(
+  userId: string,
+  requestId: string,
+  now: Date = new Date(),
+): Promise<{ inFlight: boolean } | null> {
+  const [run] = await db
+    .select({ status: aiRuns.status, startedAt: aiRuns.startedAt })
+    .from(aiRuns)
+    .where(
+      and(
+        eq(aiRuns.userId, userId),
+        eq(aiRuns.task, "plan_generation"),
+        sql`${aiRuns.costMetadata}->>'plannerRequestId' = ${requestId}`,
+      ),
+    )
+    .limit(1);
+  if (!run) return null;
+  return {
+    inFlight:
+      run.status === "running" &&
+      run.startedAt.getTime() > now.getTime() - PLANNER_RUN_LEASE_MS,
+  };
+}
+
+/**
+ * Metadata the gateway reports is added to what the run opened with rather than
+ * replacing it, so the request id recorded at the start survives the finish.
+ */
+function mergedCostMetadata(recorded: unknown) {
+  if (recorded === undefined || recorded === null) return sql`${aiRuns.costMetadata}`;
+  if (typeof recorded !== "object" || Array.isArray(recorded)) return recorded;
+  return sql`coalesce(${aiRuns.costMetadata}, '{}'::jsonb) || ${JSON.stringify(recorded)}::jsonb`;
 }
 
 export async function finishRun(runId: string, input: FinishRunInput): Promise<void> {
@@ -90,7 +240,7 @@ export async function finishRun(runId: string, input: FinishRunInput): Promise<v
       validationErrorCount: input.validationErrorCount ?? 0,
       repairAttempted: input.repairAttempted ?? false,
       outputHash: input.outputHash ?? null,
-      costMetadata: input.costMetadata ?? null,
+      costMetadata: mergedCostMetadata(input.costMetadata),
     })
     .where(eq(aiRuns.id, runId));
 }

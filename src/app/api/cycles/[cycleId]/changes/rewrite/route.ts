@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import { PlannerBusyError } from "@/server/repositories/ai-runs";
 import {
   generateRewrite,
   readRewriteDraft,
@@ -45,7 +46,18 @@ export async function POST(
   if (!body.ok) return body.response;
   const { cycleId } = await context.params;
 
-  const outcome = await generateRewrite(auth.user.id, cycleId, body.data);
+  let outcome;
+  try {
+    outcome = await generateRewrite(auth.user.id, cycleId, body.data);
+  } catch (error) {
+    // The planner is already drafting another plan for this user; this request
+    // wrote nothing and can be sent again once that one lands.
+    if (error instanceof PlannerBusyError)
+      return apiError("conflict", error.message, {
+        details: { reason: "planning_in_progress" },
+      });
+    throw error;
+  }
   if (!outcome.ok) {
     return apiError(
       outcome.reason === "not_found" ? "not_found" : "conflict",

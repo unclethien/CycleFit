@@ -711,12 +711,17 @@ export function CycleEditor({
             error={regenerate.isError ? regenerate.error.message : null}
             showWarnings={previousCycleId === null || diff === null}
             isDraft={isDraft}
+            // A saved edit advances the draft's revision, and an unsaved one is
+            // only on screen; either is lost when the plan is drawn again.
+            edited={unsaved || cycle.revision > 0}
             onRegenerate={() => {
               if (!beginOperation()) return;
               regenerate
                 // A draft that follows a cycle is planned again from that
-                // cycle's review, which is where its allowed actions live.
-                .mutateAsync({ regenerate: true, previousCycleId })
+                // cycle's review, which is where its allowed actions live. The
+                // draft on screen is named so a request the connection cuts is
+                // read back as the new draft, not mistaken for this one.
+                .mutateAsync({ regenerate: true, previousCycleId, replacing: cycle.id })
                 .then((generated) => {
                   router.push(`/plan/${generated.cycleId}`);
                   router.refresh();

@@ -232,8 +232,14 @@ export class OmniRouterGateway implements AiGateway {
       promptVersion: reviewMode ? NEXT_CYCLE_PROMPT_VERSION : PROMPT_VERSION,
       schemaVersion: PLAN_DRAFT_SCHEMA_VERSION,
       inputHash: hashInput(input),
+      // One planner call per user at a time: a second is refused here, before
+      // any request is sent, so a double tap or a second tab is one model call.
+      exclusive: true,
+      requestId: input.requestId,
     });
 
+    // The run was opened as the in-flight marker; a call that throws must close
+    // it, or the user could not plan again until the lease ran out.
     const result = await callForJson(
       {
         baseUrl: config.baseUrl,
@@ -254,7 +260,10 @@ export class OmniRouterGateway implements AiGateway {
         ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
         policy: PLANNER_TRANSPORT_POLICY,
       },
-    );
+    ).catch(async (error: unknown) => {
+      await runs.finishRun(runId, { status: "failed_error" }).catch(() => undefined);
+      throw error;
+    });
 
     await runs.finishRun(runId, finishInput(result));
 

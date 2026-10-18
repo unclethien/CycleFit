@@ -8,11 +8,12 @@ import {
   advanceCycleRevision,
   captureCycleRevision,
 } from "@/server/repositories/cycle-revisions";
-import { markDecided, readDraftDigest } from "@/server/repositories/plan-drafts";
+import { readDraftDigest } from "@/server/repositories/plan-drafts";
 import { findSessionsOn } from "@/server/repositories/sessions";
 import { activateDraftCycle } from "@/server/services/cycle-activation";
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import {
+  discardRequestDraft,
   markApplied,
   markStale,
   PlanChangeRolledBack,
@@ -54,7 +55,11 @@ export type ReplacementFailure =
   | "unsupported_schedule"
   | "no_replacement"
   | "replacement_invalid"
-  | "replacement_changed";
+  | "replacement_changed"
+  /** Another plan is being drafted for this user; this request planned nothing. */
+  | "planning_in_progress"
+  /** The draft being replaced was decided or replaced while the new one was written. */
+  | "draft_changed";
 
 export type ReplacementGeneration =
   | {
@@ -140,15 +145,29 @@ export async function generateReplacementCycle(
     .where(
       and(eq(trainingCycles.id, generated.cycleId), eq(trainingCycles.userId, userId)),
     );
-  await db
-    .update(planChangeRequests)
-    .set({ draftId: draft?.planDraftId ?? null })
-    .where(
-      and(
-        eq(planChangeRequests.id, recorded.request.id),
-        eq(planChangeRequests.status, "pending"),
-      ),
-    );
+  const bound = await db.transaction(async (tx) => {
+    const updated = await tx
+      .update(planChangeRequests)
+      .set({ draftId: draft?.planDraftId ?? null })
+      .where(
+        and(
+          eq(planChangeRequests.id, recorded.request.id),
+          eq(planChangeRequests.status, "pending"),
+        ),
+      )
+      .returning({ id: planChangeRequests.id });
+    if (updated.length > 0) return true;
+    // The request was cancelled or closed while the plan was being drafted, so
+    // nothing will ever approve this draft. Left in place it would block
+    // planning the next cycle.
+    if (!generated.existing)
+      await discardRequestDraft(tx, userId, {
+        kind: "reset",
+        draftId: draft?.planDraftId ?? null,
+      });
+    return false;
+  });
+  if (!bound) return { ok: false, reason: "not_pending" };
 
   return generated.existing
     ? { ok: true, cycleId: generated.cycleId, existing: true }
@@ -306,7 +325,11 @@ export async function approveReplacementWithin(
   if (!activated.ok) {
     // Nothing the user can approve into: the old plan must come back as it was.
     throw new PlanChangeRolledBack(
-      activated.reason === "invalid" ? "replacement_invalid" : "no_replacement",
+      activated.reason === "invalid"
+        ? "replacement_invalid"
+        : activated.reason === "window_passed"
+          ? "invalid_start_date"
+          : "no_replacement",
     );
   }
 
@@ -370,27 +393,7 @@ export async function withdrawPendingRequest(
   recorded: Pick<RecordedPlanChange, "id" | "kind" | "draftId">,
   now: Date,
 ): Promise<string | null> {
-  let discardedCycleId: string | null = null;
-  if (recorded.draftId !== null) {
-    const [discarded] = await tx
-      .delete(trainingCycles)
-      .where(
-        and(
-          eq(trainingCycles.planDraftId, recorded.draftId),
-          eq(trainingCycles.userId, userId),
-          eq(trainingCycles.status, "draft"),
-        ),
-      )
-      .returning({ id: trainingCycles.id });
-    if (discarded) {
-      discardedCycleId = discarded.id;
-      await markDecided(tx, userId, recorded.draftId, "rejected");
-    }
-    // An edit's or a rewrite's draft is the proposal envelope itself: withdrawn
-    // with the request.
-    if (recorded.kind === "edit" || recorded.kind === "rewrite")
-      await markDecided(tx, userId, recorded.draftId, "rejected");
-  }
+  const discardedCycleId = await discardRequestDraft(tx, userId, recorded);
   await tx
     .update(planChangeRequests)
     .set({ status: "cancelled", decidedAt: now })

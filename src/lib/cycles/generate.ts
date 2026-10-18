@@ -1,7 +1,16 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import { z } from "zod";
 
+import {
+  DRAFT_POLL_PACE,
+  planOrAwaitDraft,
+  type PlannerStatus,
+  type PollPace,
+} from "@/lib/cycles/await-written-cycle";
+import { newOperationId } from "@/lib/offline/uuid";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { cycleKeys } from "@/lib/query/keys";
 import { postAiPlan } from "@/lib/reviews/review-client";
@@ -44,23 +53,80 @@ export type GenerateInput = {
    * its dates from that cycle rather than from a request.
    */
   startsOn?: string;
+  /**
+   * The draft being regenerated. A request the connection cuts is read back
+   * until a different draft is waiting, and this is what tells the old one from
+   * the new.
+   */
+  replacing?: string;
+  /**
+   * Whether a request the connection cut is read back here. The caller that
+   * keeps its own wait (onboarding's recovery screen) turns it off.
+   */
+  readBack?: boolean;
 };
 
-export function useGenerateFirstCycle() {
+const plannerStatusSchema = z.strictObject({
+  planning: z.boolean(),
+  cycleId: z.uuid().nullable(),
+});
+
+/** Whether a plan is still being drafted, and the generated draft waiting. */
+async function readFirstCycleStatus(signal?: AbortSignal): Promise<PlannerStatus> {
+  return plannerStatusSchema.parse(
+    await fetchJson<unknown>("/api/cycles/generate", { ...(signal ? { signal } : {}) }),
+  );
+}
+
+export function useGenerateFirstCycle(pace: PollPace = DRAFT_POLL_PACE) {
   const queryClient = useQueryClient();
+
+  /**
+   * Aborted when the screen that asked goes away. The request is a mutation,
+   * and a mutation runs on after its component has gone; the read-back would
+   * otherwise keep polling and hand its caller a draft to navigate to from
+   * wherever the user went next.
+   */
+  const leaving = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    leaving.current = controller;
+    return () => {
+      controller.abort();
+    };
+  }, []);
 
   return useMutation({
     mutationFn: ({
       regenerate = false,
       previousCycleId = null,
       startsOn,
-    }: GenerateInput = {}): Promise<GeneratedCycle> =>
-      previousCycleId === null
-        ? fetchJson<GeneratedCycle>("/api/cycles/generate", {
-            method: "POST",
-            body: JSON.stringify({ regenerate, ...(startsOn ? { startsOn } : {}) }),
-          })
-        : postAiPlan(previousCycleId, { regenerate }),
+      replacing,
+      readBack = true,
+    }: GenerateInput = {}): Promise<GeneratedCycle> => {
+      const signal = leaving.current?.signal;
+      if (previousCycleId !== null) {
+        return postAiPlan(
+          previousCycleId,
+          { regenerate, replacing: replacing ?? null },
+          signal,
+          pace,
+        );
+      }
+      const requestId = newOperationId();
+      const send = () =>
+        fetchJson<GeneratedCycle>("/api/cycles/generate", {
+          method: "POST",
+          body: JSON.stringify({
+            regenerate,
+            requestId,
+            ...(startsOn ? { startsOn } : {}),
+          }),
+        });
+      return readBack
+        ? planOrAwaitDraft(send, readFirstCycleStatus, replacing ?? null, pace, signal)
+        : send();
+    },
     onSuccess: () => {
       // The list changes and, on a regenerate, one detail disappears entirely.
       // The editor itself is server-rendered, so what makes the new plan appear

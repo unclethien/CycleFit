@@ -20,6 +20,10 @@ const FAILURES = {
   not_draft: ["conflict", "Only a draft cycle can be activated."],
   invalid: ["bad_request", "Fix the invalid cycle plan before activating it."],
   already_active: ["conflict", "You already have an active cycle."],
+  window_passed: [
+    "conflict",
+    "Every day of this plan has already passed. Change its start date or plan a new one.",
+  ],
 } as const;
 
 export async function POST(

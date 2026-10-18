@@ -13,6 +13,7 @@ import {
 } from "@/server/http/request";
 import {
   generateNextCycle,
+  readNextCycleDraft,
   type NextCycleGenerationRefusal,
 } from "@/server/services/ai-next-cycle";
 
@@ -31,6 +32,12 @@ export const dynamic = "force-dynamic";
 const requestSchema = z.strictObject({
   /** Throw the waiting draft away and plan again. */
   regenerate: z.boolean().default(false),
+  /**
+   * Minted by the client for this request. A request that arrives again with an
+   * id a planner run already used is a replay of a call the connection dropped,
+   * and is answered with what that run wrote rather than planned a second time.
+   */
+  requestId: z.uuid().optional(),
 });
 
 /**
@@ -52,6 +59,14 @@ const FAILURES = {
   already_active: ["conflict", "You already have an active cycle."],
   draft_exists: ["conflict", "Decide about the plan already waiting for you first."],
   ai_disabled: ["conflict", "This app is running without an AI planner."],
+  planning_in_progress: [
+    "conflict",
+    "A plan is already being drafted. Give it a moment.",
+  ],
+  draft_changed: [
+    "conflict",
+    "The plan you were replacing changed in the meantime. Reload and look again.",
+  ],
   invalid: ["bad_request", "The planned cycle no longer fits your profile."],
 } as const satisfies Record<
   NextCycleGenerationRefusal,
@@ -77,6 +92,7 @@ export async function POST(
   const { cycleId } = await context.params;
   const outcome = await generateNextCycle(auth.user.id, cycleId, {
     regenerate: body.data.regenerate,
+    ...(body.data.requestId === undefined ? {} : { requestId: body.data.requestId }),
   });
 
   if (!outcome.ok) return refusal(outcome.reason, FAILURES[outcome.reason][1]);
@@ -111,4 +127,28 @@ function refusal(reason: NextCycleGenerationRefusal, message: string): NextRespo
   const { status } = apiError(code, message);
 
   return NextResponse.json({ reason, error: { code, message } }, { status });
+}
+
+/**
+ * Whether a plan is still being drafted, and the draft waiting for this review
+ * if there is one.
+ *
+ * Planning with the model outlasts what a tunnel waits for, so the screen whose
+ * POST was cut reads here until its draft appears instead of asking again,
+ * which would start a second plan.
+ */
+export async function GET(
+  request: Request,
+  context: { params: Promise<{ cycleId: string }> },
+): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "cycle-ai-plan-read", MUTATION_RATE_LIMIT);
+  if (limited) return limited;
+
+  const auth = await requireApiUser();
+  if (!auth.ok) return auth.response;
+
+  const { cycleId } = await context.params;
+  return NextResponse.json(await readNextCycleDraft(auth.user.id, cycleId), {
+    headers: { "Cache-Control": "no-store" },
+  });
 }

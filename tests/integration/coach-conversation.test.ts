@@ -1,7 +1,9 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { z } from "zod";
+
+import type * as CoachRepository from "@/server/repositories/coach";
 
 import { db, pool } from "@/server/db/client";
 import {
@@ -63,6 +65,24 @@ vi.mock("@/server/auth/middleware", () => ({
         : { ok: false, response: apiError("unauthorized", "Sign in required.") },
     ),
 }));
+
+/** Makes the next turn fail while it is being stored, as a dropped connection would. */
+const storing = vi.hoisted(() => ({ failNext: false }));
+vi.mock("@/server/repositories/coach", async (importOriginal) => {
+  const original = await importOriginal<typeof CoachRepository>();
+  return {
+    ...original,
+    completeCoachTurn: (async (
+      ...args: Parameters<typeof original.completeCoachTurn>
+    ) => {
+      if (storing.failNext) {
+        storing.failNext = false;
+        throw new Error("connection terminated");
+      }
+      return original.completeCoachTurn(...args);
+    }) as typeof original.completeCoachTurn,
+  };
+});
 
 const threads = await import("@/app/api/coach/threads/route");
 const thread = await import("@/app/api/coach/threads/[threadId]/route");
@@ -1098,6 +1118,54 @@ describe("proposals", () => {
     ).toEqual(
       before.filter((day) => ![1, 8].includes(day.dayOffset)).map((day) => day.id),
     );
+  });
+
+  it("withdraws the proposal of a turn that fails after recording it", async () => {
+    const threadId = await openThread();
+    storing.failNext = true;
+
+    await expect(send(threadId, "Can I rest today?")).rejects.toThrow(
+      "connection terminated",
+    );
+
+    const requests = await db
+      .select({ status: planChangeRequests.status })
+      .from(planChangeRequests)
+      .where(eq(planChangeRequests.userId, ownerId));
+    expect(requests).toEqual([{ status: "cancelled" }]);
+    const stored = await readThread(threadId);
+    expect(stored.messages.some((row) => row.proposalId !== null)).toBe(false);
+  });
+
+  it("says so when the plan moved while the coach was answering and the proposal was dropped", async () => {
+    const fake = new FakeGateway({ runs: aiRunWriter });
+    setAiGatewayForTests({
+      ...fake,
+      coachReply: async (input, options) => {
+        const result = await fake.coachReply(input, options);
+        // Another device edits the plan while the model is still answering.
+        await db
+          .update(trainingCycles)
+          .set({ revision: sql`${trainingCycles.revision} + 1` })
+          .where(eq(trainingCycles.id, cycleId));
+        return result;
+      },
+    } as AiGateway);
+    const threadId = await openThread();
+
+    const { response, json } = await send(threadId, "Can I rest today?");
+
+    expect(response.status).toBe(200);
+    expect(json["proposal"]).toBeNull();
+    expect((json["message"] as { text: string }).text).toContain(
+      "The plan changed while I was answering",
+    );
+    expect(
+      await db
+        .select()
+        .from(planChangeRequests)
+        .where(eq(planChangeRequests.userId, ownerId)),
+    ).toHaveLength(0);
   });
 
   it("fails the turn when the model names a date the turn never offered", async () => {

@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { Button, FieldError } from "@/components/nx";
 import { Icon } from "@/components/icon";
 import { MISSING_DATA_LABELS } from "@/features/reviews/action-copy";
+import { DraftingProgress, draftingStateOf } from "@/features/cycles/drafting-progress";
 import { ReviewActions } from "@/features/reviews/review-actions";
 import { ReviewExerciseCard } from "@/features/reviews/review-exercise-card";
 import { ReviewSummaryTiles } from "@/features/reviews/review-summary-tiles";
@@ -333,6 +334,8 @@ export function ReviewScreen({
                 }
                 testId="ai-plan-error"
               />
+
+              <DraftingProgress state={draftingStateOf(aiPlan)} />
 
               {/* Asking twice must not plan a second cycle, so once a draft is
                   waiting the two offers become the one way into it. */}

@@ -202,7 +202,9 @@ describe("cycle revisions and original start provenance", () => {
 
   it("captures activation and accepts legacy starts without pretending draft revisions are active edits", async () => {
     const plan = await seedPlan({ userId, catalog, status: "draft" });
-    expect(await activateCycle(userId, plan.cycleId)).toMatchObject({ ok: true });
+    expect(
+      await activateCycle(userId, plan.cycleId, new Date("2026-08-25T18:00:00Z")),
+    ).toMatchObject({ ok: true });
     expect(
       (await history(plan.cycleId)).map((row) => [
         row.revision,

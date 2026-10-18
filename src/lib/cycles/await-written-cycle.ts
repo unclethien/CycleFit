@@ -92,3 +92,67 @@ export async function awaitWrittenCycle(
 
   return null;
 }
+
+/**
+ * How long a screen keeps asking for a draft whose request the connection gave
+ * up on: three minutes of reads, five seconds apart, which outlasts the
+ * planner's own request budget plus one repair.
+ */
+export const DRAFT_POLL_PACE: PollPace = { attempts: 36, intervalMs: 5_000 };
+
+/** What the server says about planning: still at it, and which draft waits. */
+export type PlannerStatus = { planning: boolean; cycleId: string | null };
+
+/**
+ * Sends a planning request and, when the connection gives up on it, waits for
+ * the draft the server is still writing instead of asking again.
+ *
+ * Planning with the model is one long request, and a tunnel answers 524 before
+ * the server has finished. The server keeps going, so a failure of that shape is
+ * read back until the planner is idle and a draft other than `replacing` is
+ * waiting. A request refused with a conflict gets one read too: when the planner
+ * is busy, that is another request of the user's still writing the draft this
+ * one would have, and it is waited for the same way; when it is not, the
+ * conflict was about something else and stands.
+ *
+ * `replacing` is the draft on screen, which a regenerate leaves in place until
+ * the new one lands and which would otherwise be read back as the answer.
+ */
+export async function planOrAwaitDraft<T extends { cycleId: string }>(
+  send: () => Promise<T>,
+  read: (signal?: AbortSignal) => Promise<PlannerStatus>,
+  replacing: string | null,
+  pace: PollPace,
+  signal?: AbortSignal,
+): Promise<T | { cycleId: string; existing: false }> {
+  try {
+    return await send();
+  } catch (error) {
+    const dropped = mayHaveLandedAnyway(error);
+    const conflict = error instanceof HttpError && error.status === 409;
+    if (!dropped && !conflict) throw error;
+
+    const account = activeAccount();
+    for (let attempt = 0; attempt < pace.attempts; attempt += 1) {
+      if (attempt > 0) await sleep(pace.intervalMs, signal);
+      if (signal?.aborted) throw error;
+      assertAccountCurrent(account);
+
+      let status: PlannerStatus;
+      try {
+        status = await read(signal);
+      } catch (readError) {
+        if (isStaleAccountError(readError)) throw readError;
+        // The read can fail the way the request did; the next one may not.
+        if (conflict) throw error;
+        continue;
+      }
+      // A conflict while nothing is being planned is a real refusal, whatever
+      // draft happens to be waiting.
+      if (conflict && attempt === 0 && !status.planning) throw error;
+      if (!status.planning && status.cycleId !== null && status.cycleId !== replacing)
+        return { cycleId: status.cycleId, existing: false };
+    }
+    throw error;
+  }
+}

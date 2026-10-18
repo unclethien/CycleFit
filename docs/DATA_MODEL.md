@@ -692,6 +692,10 @@ latency_ms int, status enum(`running`,`succeeded`,`failed_validation`,
 `failed_error`,`timeout`), validation_error_count int default 0,
 repair_attempted bool default false, input_hash text, output_hash text,
 user_approved bool nullable, cost_metadata jsonb nullable, created_at.
+A `running` planner row (`plan_generation`) is the in-flight marker that keeps a
+user to one planner call at a time while it is younger than three minutes; a
+client's request id for the call rides in `cost_metadata.plannerRequestId` (see
+AI_ARCHITECTURE "One planner run at a time").
 
 **plan_drafts** — id, user_id FK, cycle_review_id FK nullable, ai_run_id FK
 nullable (null = deterministic fallback draft), payload jsonb (PlanDraft,
@@ -709,7 +713,14 @@ and stamps training_cycles.plan_draft_id. For a first cycle the rows are
 written when the draft is created, so the cycle carries plan_draft_id from the
 start and approval is activation: the same transaction re-runs the gates, sets
 the draft to `approved` with decided_at, and flips training_cycles.status to
-`active`. Discarding the draft cycle marks the draft `rejected`.
+`active`. Discarding the draft cycle marks the draft `rejected`. Activation
+refuses a draft whose last day is already behind the user's local date
+(`window_passed`); a window that has only begun still starts, its past days being
+skipped days. A reset request that goes stale, is cancelled, or finds itself
+closed while its replacement is being planned deletes the replacement's draft
+cycle and rejects its draft, so a reset nobody can approve cannot block planning
+the next cycle. Regenerating replaces the waiting draft only while it is still
+`draft`; one decided meanwhile is never superseded or deleted.
 
 `cycle_review_id` is populated for every next-cycle draft: the review whose
 allowed actions the plan was built from. With `ai_run_id` null the engine

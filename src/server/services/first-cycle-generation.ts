@@ -18,8 +18,14 @@ import { startDateIssue } from "@/lib/cycles/start-date";
 import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 import { getAiGateway } from "@/server/ai/gateway";
 import { MAX_PLAN_DRAFT_WARNINGS } from "@/server/ai/schemas/plan-draft";
-import { db } from "@/server/db/client";
+import { db, type TransactionRunner } from "@/server/db/client";
 import { trainingCycles } from "@/server/db/schema";
+import {
+  findPlannerRunByRequestId,
+  isPlannerRunning,
+  lockPlanner,
+  PlannerBusyError,
+} from "@/server/repositories/ai-runs";
 import { createCycle, isFirstCycle } from "@/server/repositories/cycle-editor";
 import {
   findGeneratedDraftCycle,
@@ -70,7 +76,16 @@ export type FirstCycleGeneration =
       /** Set when the plan was asked to open on a named session and does not. */
       startWithUnmet?: { requested: string; actual: string | null };
     }
-  | { ok: false; reason: "not_onboarded" | "already_active" }
+  | {
+      ok: false;
+      reason:
+        | "not_onboarded"
+        | "already_active"
+        /** Another plan is being drafted for this user; this request planned nothing. */
+        | "planning_in_progress"
+        /** The draft being replaced was decided or replaced while the new one was written. */
+        | "draft_changed";
+    }
   | { ok: false; reason: "unsupported_schedule"; message: string }
   | { ok: false; reason: "invalid_start_date"; message: string };
 
@@ -96,6 +111,20 @@ export type Accepted = {
   /** The run that produced it, when a model did. */
   aiRunId: string | null;
 };
+
+/**
+ * What a screen whose generate request was cut needs to know: whether a plan is
+ * still being drafted, and which generated draft is waiting.
+ */
+export async function readFirstCycleDraft(
+  userId: string,
+): Promise<{ planning: boolean; cycleId: string | null }> {
+  const [planning, waiting] = await Promise.all([
+    isPlannerRunning(userId),
+    findGeneratedDraftCycle(userId),
+  ]);
+  return { planning, cycleId: waiting?.cycleId ?? null };
+}
 
 export async function generateFirstCycle(
   userId: string,
@@ -141,6 +170,13 @@ export async function generateFirstCycle(
      * caller, which takes whichever draft is waiting.
      */
     reuseDraftId?: string | null;
+    /**
+     * The id the client minted for this request. A request that comes again
+     * with an id a planner run already used is a replay of a call the
+     * connection dropped, and hands back what that run wrote instead of
+     * planning a second time.
+     */
+    requestId?: string;
   } = {},
 ): Promise<FirstCycleGeneration> {
   const planning = await loadPlanningContext(userId);
@@ -152,12 +188,22 @@ export async function generateFirstCycle(
 
   const waiting = await findGeneratedDraftCycle(userId);
 
+  let regenerate = options.regenerate === true;
+  if (options.requestId !== undefined) {
+    const earlier = await findPlannerRunByRequestId(userId, options.requestId);
+    if (earlier?.inFlight === true)
+      return { ok: false, reason: "planning_in_progress" };
+    // The run this id opened is over, so what it wrote is already waiting:
+    // asking again would replace it with a plan nobody reviewed.
+    if (earlier !== null) regenerate = false;
+  }
+
   // Regenerating is an explicit ask. Without it, handing back the draft the
   // user already has beats quietly producing a second one they never asked
   // for and would have to choose between.
   if (
     waiting &&
-    options.regenerate !== true &&
+    !regenerate &&
     (options.reuseDraftId === undefined || waiting.planDraftId === options.reuseDraftId)
   ) {
     return { ok: true, existing: true, cycleId: waiting.cycleId };
@@ -194,43 +240,28 @@ export async function generateFirstCycle(
       ...(options.wish === undefined ? {} : { scheduleWish: options.wish }),
       ...(options.startWith === undefined ? {} : { startWith: options.startWith }),
       ...(options.now === undefined ? {} : { now: options.now }),
+      ...(options.requestId === undefined ? {} : { requestId: options.requestId }),
     });
   } catch (error) {
     if (error instanceof UnsupportedScheduleError) {
       return { ok: false, reason: "unsupported_schedule", message: error.message };
     }
+    if (error instanceof PlannerBusyError) {
+      return { ok: false, reason: "planning_in_progress" };
+    }
     throw error;
   }
 
-  if (waiting) {
-    await db.transaction(async (tx) => {
-      // Superseded rather than rejected: the user did not turn this plan down,
-      // they asked for a different one.
-      await supersede(tx, userId, waiting.planDraftId);
-      await tx
-        .delete(trainingCycles)
-        .where(
-          and(
-            eq(trainingCycles.id, waiting.cycleId),
-            eq(trainingCycles.userId, userId),
-            eq(trainingCycles.status, "draft"),
-          ),
-        );
-    });
-  }
-
-  const planDraftId = await insertDraft({
-    userId,
-    aiRunId: chosen.aiRunId,
-    payload: chosen.payload,
-    status: "draft",
-  });
-
-  const cycleId = await createCycle(userId, chosen.plan, {
-    source: chosen.source,
-    planDraftId,
-    sizedAsFirstCycle: replacement,
-  });
+  const stored = await db.transaction((tx) =>
+    storeDraft(tx, userId, chosen, {
+      waiting,
+      replacement,
+      reuseDraftId: options.reuseDraftId,
+    }),
+  );
+  if (!stored.ok) return stored;
+  if (stored.existing) return { ok: true, existing: true, cycleId: stored.cycleId };
+  const cycleId = stored.cycleId;
 
   return {
     ok: true,
@@ -251,6 +282,87 @@ export async function generateFirstCycle(
   };
 }
 
+/**
+ * Writes the chosen draft, retiring the one it replaces, in one commit under the
+ * user's planner lock.
+ *
+ * The model call ran outside any lock, so what the world looked like when it
+ * began may not be what it looks like now. Read again here: a live cycle that
+ * appeared stops the write, a draft that was decided or replaced while this one
+ * was written is not overwritten, and a draft that a concurrent request wrote
+ * first is handed back instead of being joined by a second. Nothing is retired
+ * until the replacement is certain to be stored, and the retirement and the
+ * insert land together, so a failure leaves the previous draft exactly as it was.
+ */
+async function storeDraft(
+  tx: TransactionRunner,
+  userId: string,
+  chosen: Accepted,
+  context: {
+    waiting: Awaited<ReturnType<typeof findGeneratedDraftCycle>>;
+    replacement: boolean;
+    reuseDraftId: string | null | undefined;
+  },
+): Promise<
+  | { ok: true; existing: true; cycleId: string }
+  | { ok: true; existing: false; cycleId: string }
+  | { ok: false; reason: "already_active" | "draft_changed" }
+> {
+  await lockPlanner(tx, userId);
+
+  if (!context.replacement && (await hasActiveCycle(userId, tx)))
+    return { ok: false, reason: "already_active" };
+
+  const current = await findGeneratedDraftCycle(userId, tx);
+
+  if (context.waiting) {
+    // Still the draft the user was looking at, and still undecided.
+    if (current?.planDraftId !== context.waiting.planDraftId)
+      return { ok: false, reason: "draft_changed" };
+    // Superseded rather than rejected: the user did not turn this plan down,
+    // they asked for a different one.
+    if (!(await supersede(tx, userId, context.waiting.planDraftId)))
+      return { ok: false, reason: "draft_changed" };
+    await tx
+      .delete(trainingCycles)
+      .where(
+        and(
+          eq(trainingCycles.id, context.waiting.cycleId),
+          eq(trainingCycles.userId, userId),
+          eq(trainingCycles.status, "draft"),
+        ),
+      );
+  } else if (current) {
+    // A concurrent request wrote its draft while this one was planning. It is
+    // handed back when it answers the caller, and never joined by a second.
+    return context.reuseDraftId === undefined ||
+      current.planDraftId === context.reuseDraftId
+      ? { ok: true, existing: true, cycleId: current.cycleId }
+      : { ok: false, reason: "draft_changed" };
+  }
+
+  const planDraftId = await insertDraft(
+    {
+      userId,
+      aiRunId: chosen.aiRunId,
+      payload: chosen.payload,
+      status: "draft",
+    },
+    tx,
+  );
+  const cycleId = await createCycle(
+    userId,
+    chosen.plan,
+    {
+      source: chosen.source,
+      planDraftId,
+      sizedAsFirstCycle: context.replacement,
+    },
+    tx,
+  );
+  return { ok: true, existing: false, cycleId };
+}
+
 type CycleRequest = {
   userId: string;
   /** The day the cycle opens on; not checked here, the caller owns that rule. */
@@ -266,6 +378,8 @@ type CycleRequest = {
    * here. The current time when absent.
    */
   now?: Date;
+  /** The client's id for the request, recorded on the planner run. */
+  requestId?: string;
   /**
    * The plan is a rewrite of days that already exist, so the model is asked in
    * the rewrite wording: the lifter does have a history, and may name an
@@ -437,6 +551,7 @@ export async function askThePlanner(
     cycleContextOf(request, profile),
     request.scheduleWish,
     request.rewrite,
+    request.requestId,
   );
 }
 
@@ -462,6 +577,7 @@ async function askTheModel(
   context: FirstCycleContext,
   scheduleWish?: string,
   rewrite?: true,
+  requestId?: string,
 ): Promise<{ ok: true; draft: Accepted } | { ok: false; reason: PlannerMiss }> {
   const gateway = getAiGateway();
 
@@ -469,19 +585,30 @@ async function askTheModel(
   // supported configuration rather than a failure to report.
   if (gateway === null) return { ok: false, reason: "ai_off" };
 
-  const result = await gateway.generateWorkoutPlan({
-    userId,
-    // The first cycle is generated from onboarding answers; there is no
-    // previous cycle to review and no engine action to choose among.
-    cycleReviewId: null,
-    startsOn,
-    dayCount: context.dayCount,
-    profile,
-    candidates: liftingCandidates(pool.candidates),
-    allowedActions: [],
-    ...(scheduleWish === undefined ? {} : { scheduleWish }),
-    ...(rewrite === undefined ? {} : { rewrite }),
-  });
+  let result: Awaited<ReturnType<typeof gateway.generateWorkoutPlan>>;
+  try {
+    result = await gateway.generateWorkoutPlan({
+      userId,
+      // The first cycle is generated from onboarding answers; there is no
+      // previous cycle to review and no engine action to choose among.
+      cycleReviewId: null,
+      startsOn,
+      dayCount: context.dayCount,
+      profile,
+      candidates: liftingCandidates(pool.candidates),
+      allowedActions: [],
+      ...(scheduleWish === undefined ? {} : { scheduleWish }),
+      ...(rewrite === undefined ? {} : { rewrite }),
+      ...(requestId === undefined ? {} : { requestId }),
+    });
+  } catch (error) {
+    // Another plan in flight is a refusal to wait on, not a model that failed.
+    if (error instanceof PlannerBusyError) throw error;
+    // A gateway or database fault is the model not answering, and the template
+    // answers in its place like any other miss.
+    console.warn("the planner call failed; planning without the model", error);
+    return { ok: false, reason: "model_unavailable" };
+  }
 
   if (result.outcome !== "ok") return { ok: false, reason: "model_unavailable" };
 
@@ -546,8 +673,11 @@ function fromTemplate(
   };
 }
 
-async function hasActiveCycle(userId: string): Promise<boolean> {
-  const [active] = await db
+async function hasActiveCycle(
+  userId: string,
+  runner: TransactionRunner | typeof db = db,
+): Promise<boolean> {
+  const [active] = await runner
     .select({ id: trainingCycles.id })
     .from(trainingCycles)
     .where(and(eq(trainingCycles.userId, userId), eq(trainingCycles.status, "active")))

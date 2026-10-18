@@ -581,6 +581,8 @@ describe("FakeGateway run recording", () => {
         task: "plan_generation",
         requestedModel: "planner",
         schemaVersion: 2,
+        exclusive: true,
+        requestId: undefined,
       },
     ]);
     expect(result.runId).toBe("run-1");

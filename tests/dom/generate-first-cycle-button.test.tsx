@@ -69,6 +69,20 @@ describe("GenerateFirstCycleButton", () => {
     expect(router.refresh).toHaveBeenCalled();
   });
 
+  it("shows the drafting bar while the plan is being written", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>(() => undefined)),
+    );
+    const user = userEvent.setup();
+    renderButton();
+
+    expect(screen.queryByTestId("drafting-progress")).toBeNull();
+    await user.click(screen.getByTestId("generate-cycle"));
+
+    expect(await screen.findByTestId("drafting-progress")).not.toBeNull();
+  });
+
   it("sends the request without asking to regenerate", async () => {
     const sent: { url: string; body: unknown }[] = [];
     vi.stubGlobal(
@@ -96,7 +110,7 @@ describe("GenerateFirstCycleButton", () => {
     });
     expect(sent[0]).toEqual({
       url: "/api/cycles/generate",
-      body: { regenerate: false },
+      body: { regenerate: false, requestId: expect.any(String) },
     });
   });
 

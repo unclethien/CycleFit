@@ -40,6 +40,7 @@ import {
 } from "@/server/ai/schemas/plan-draft";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { trainingCycles } from "@/server/db/schema";
+import { lockPlanner } from "@/server/repositories/ai-runs";
 import { createCycle } from "@/server/repositories/cycle-editor";
 import { insertDraft, supersede } from "@/server/repositories/plan-drafts";
 import { findPlanningCandidatesByIds } from "@/server/repositories/planning-candidates";
@@ -80,6 +81,8 @@ export type DeterministicPlanRefusal =
   | "already_active"
   /** A draft for some other cycle is waiting; the user decides about that one first. */
   | "draft_exists"
+  /** The draft being replaced was decided or replaced while the new plan was written. */
+  | "draft_changed"
   | "invalid";
 
 export type DeterministicPlanOutcome =
@@ -114,7 +117,7 @@ export async function createDeterministicNextCycle(
     return { ok: false, reason: "invalid", message: planned.message };
   }
 
-  const nextCycleId = await storeNextCycle({
+  const stored = await storeNextCycle({
     userId,
     previousCycleId: cycleId,
     reviewId: gated.context.review.id,
@@ -131,8 +134,9 @@ export async function createDeterministicNextCycle(
     diff: nextCycleDiff(gated.context, planned.payload),
     replacing: gated.replacing,
   });
+  if (!stored.ok) return { ok: false, reason: stored.reason };
 
-  return { ok: true, cycleId: nextCycleId, existing: false };
+  return { ok: true, cycleId: stored.cycleId, existing: stored.existing };
 }
 
 export type PlannedNextCycle =
@@ -219,6 +223,17 @@ export function gateContextOf(context: NextCyclePlanContext): FirstCycleContext 
   return { ...context.planning.gates, startsOn: context.startsOn, newId: uuidv7 };
 }
 
+export type StoredNextCycle =
+  | {
+      ok: true;
+      cycleId: string;
+      /** A draft planned from the same review was already waiting; this plan was not stored. */
+      existing: boolean;
+      /** Set with `existing`, for a caller that describes the draft that was there. */
+      waiting?: WaitingDraftCycle;
+    }
+  | { ok: false; reason: "draft_exists" | "already_active" | "draft_changed" };
+
 /**
  * Writes the draft and the draft cycle that carries it, in one commit.
  *
@@ -226,6 +241,12 @@ export function gateContextOf(context: NextCyclePlanContext): FirstCycleContext 
  * cannot be decided on, a cycle whose draft rolled back cannot be read, and the
  * draft this plan replaces must not survive alongside it — the user asked for
  * one plan, not two.
+ *
+ * The planning that came before ran outside any lock, so the state it read is
+ * read again here under the user's planner lock. A plan whose draft was decided
+ * or replaced meanwhile does not overwrite that decision, a live cycle that
+ * appeared stops the write, and a draft a concurrent request wrote first is
+ * handed back rather than joined by a second.
  */
 export async function storeNextCycle(args: {
   userId: string;
@@ -244,9 +265,58 @@ export async function storeNextCycle(args: {
    * Kept in the payload so the plan screen can still say so after a reload.
    */
   fallbackReason?: NextCycleFallbackReason | null;
-}): Promise<string> {
-  return db.transaction(async (tx) => {
-    if (args.replacing) await discardDraftCycle(tx, args.userId, args.replacing);
+}): Promise<StoredNextCycle> {
+  return db.transaction(async (tx): Promise<StoredNextCycle> => {
+    await lockPlanner(tx, args.userId);
+
+    const drafts = await tx
+      .select({
+        cycleId: trainingCycles.id,
+        previousCycleId: trainingCycles.previousCycleId,
+        planDraftId: trainingCycles.planDraftId,
+      })
+      .from(trainingCycles)
+      .where(
+        and(eq(trainingCycles.userId, args.userId), eq(trainingCycles.status, "draft")),
+      )
+      .orderBy(asc(trainingCycles.createdAt), asc(trainingCycles.id));
+
+    if (args.replacing) {
+      const replacing = args.replacing;
+      if (!drafts.some((draft) => draft.cycleId === replacing.cycleId))
+        return { ok: false, reason: "draft_changed" };
+      if (drafts.some((draft) => draft.cycleId !== replacing.cycleId))
+        return { ok: false, reason: "draft_exists" };
+      if (!(await discardDraftCycle(tx, args.userId, replacing)))
+        return { ok: false, reason: "draft_changed" };
+    } else {
+      const sameReview = drafts.find(
+        (draft) => draft.previousCycleId === args.previousCycleId,
+      );
+      if (sameReview)
+        return {
+          ok: true,
+          existing: true,
+          cycleId: sameReview.cycleId,
+          waiting: draftCycleOf(sameReview),
+        };
+      if (drafts.length > 0) return { ok: false, reason: "draft_exists" };
+    }
+
+    // The reviewed cycle may still be live; it is completed when this plan is
+    // activated. Any other live cycle means the user started something else.
+    const [active] = await tx
+      .select({ id: trainingCycles.id })
+      .from(trainingCycles)
+      .where(
+        and(
+          eq(trainingCycles.userId, args.userId),
+          eq(trainingCycles.status, "active"),
+        ),
+      )
+      .limit(1);
+    if (active && active.id !== args.previousCycleId)
+      return { ok: false, reason: "already_active" };
 
     const planDraftId = await insertDraft(
       {
@@ -262,7 +332,7 @@ export async function storeNextCycle(args: {
       tx,
     );
 
-    return createCycle(
+    const cycleId = await createCycle(
       args.userId,
       args.plan,
       {
@@ -272,6 +342,7 @@ export async function storeNextCycle(args: {
       },
       tx,
     );
+    return { ok: true, existing: false, cycleId };
   });
 }
 
@@ -477,10 +548,12 @@ async function discardDraftCycle(
   tx: TransactionRunner,
   userId: string,
   draft: WaitingDraftCycle,
-): Promise<void> {
-  if (draft.planDraftId !== null) await supersede(tx, userId, draft.planDraftId);
+): Promise<boolean> {
+  // Only a draft still waiting can be replaced; one decided meanwhile is left alone.
+  if (draft.planDraftId !== null && !(await supersede(tx, userId, draft.planDraftId)))
+    return false;
 
-  await tx
+  const removed = await tx
     .delete(trainingCycles)
     .where(
       and(
@@ -488,7 +561,9 @@ async function discardDraftCycle(
         eq(trainingCycles.userId, userId),
         eq(trainingCycles.status, "draft"),
       ),
-    );
+    )
+    .returning({ id: trainingCycles.id });
+  return removed.length > 0;
 }
 
 /**

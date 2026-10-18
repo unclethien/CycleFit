@@ -1,8 +1,11 @@
 "use client";
 
+import { useState } from "react";
+
 import { Icon } from "@/components/icon";
 import { Button, FieldError } from "@/components/nx";
 import { TRAINING_CYCLE_SOURCE_LABELS } from "@/lib/cycles/labels";
+import { DraftingProgress } from "@/features/cycles/drafting-progress";
 import { StartWithUnmetNote } from "@/features/cycles/plan-change-preview";
 import type { PlanDraftDigest } from "@/server/repositories/plan-drafts";
 
@@ -27,6 +30,7 @@ export function GeneratedDraftBanner({
   error = null,
   showWarnings = true,
   isDraft = true,
+  edited = false,
 }: {
   source: "manual" | "deterministic" | "ai";
   /** Null when the draft's payload is from an older shape than this build. */
@@ -48,8 +52,14 @@ export function GeneratedDraftBanner({
   showWarnings?: boolean;
   /** False once the cycle is live: "nothing is live" is a draft's sentence. */
   isDraft?: boolean;
+  /**
+   * The user has changed this draft, on screen or saved. Regenerating throws
+   * those changes away, so it asks first.
+   */
+  edited?: boolean;
 }) {
   const label = TRAINING_CYCLE_SOURCE_LABELS[source];
+  const [confirming, setConfirming] = useState(false);
 
   // A cycle the user wrote needs no banner, and there is nothing to say about
   // one whose draft cannot be read.
@@ -94,15 +104,50 @@ export function GeneratedDraftBanner({
 
         <FieldError message={error ?? undefined} testId="regenerate-error" />
 
+        <DraftingProgress state={regenerating ? "drafting" : "idle"} />
+
         {/* Regenerating without a model would hand back the same template, so
             the offer only exists when there is something else to ask. */}
-        {aiEnabled ? (
+        {aiEnabled && confirming && !regenerating ? (
+          <div className="grid gap-2" data-testid="regenerate-confirm">
+            <p className="nx-draft-note">
+              Plan again? The changes you made to this plan are replaced by the new one.
+            </p>
+            <div className="flex gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                icon="reset"
+                disabled={disabled}
+                onClick={() => {
+                  setConfirming(false);
+                  onRegenerate();
+                }}
+                data-testid="regenerate-confirmed"
+              >
+                Replace my plan
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setConfirming(false)}
+                data-autofocus
+                data-testid="regenerate-keep"
+              >
+                Keep my changes
+              </Button>
+            </div>
+          </div>
+        ) : aiEnabled ? (
           <Button
             variant="ghost"
             size="sm"
             icon="reset"
             disabled={regenerating || disabled}
-            onClick={onRegenerate}
+            onClick={() => {
+              if (edited) setConfirming(true);
+              else onRegenerate();
+            }}
             data-testid="regenerate-cycle"
           >
             {regenerating ? "Planning…" : "Regenerate"}

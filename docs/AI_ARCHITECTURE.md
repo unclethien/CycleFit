@@ -435,6 +435,35 @@ before any caller sees the result:
 Every attempt — success, repair, or fallback — is one `ai_runs` row
 (`repair_attempted`, `validation_error_count`, `status`).
 
+### One planner run at a time
+
+A planner call takes a minute or two and costs a model call, so a user has at
+most one in flight. The gateways open their `plan_generation` run with
+`exclusive: true`, and `startRun`
+([`ai-runs.ts`](../src/server/repositories/ai-runs.ts)) claims it under a
+per-user advisory lock: a second request finds the first's `running` row and is
+refused with `PlannerBusyError`, which the services report as
+`planning_in_progress` (HTTP 409) instead of racing to a second draft. A
+`running` row older than `PLANNER_RUN_LEASE_MS` (3 min, past the planner's own
+request budget) no longer counts, and the next claim closes it as `timeout`, so
+a process that died mid-call cannot lock its user out. The lock is held only
+while claiming the run and while committing the draft, never across the model
+call; the `running` row is what stands in for it meanwhile.
+
+The draft is committed under the same lock in one transaction
+(`storeDraft` for a first cycle, `storeNextCycle` for a next one): a live cycle
+that appeared meanwhile stops the write, a waiting draft that was decided or
+replaced meanwhile is left alone (`draft_changed`), a draft a concurrent request
+wrote first is handed back instead of joined by a second, and the replaced
+draft is superseded and deleted in the same transaction as the insert of its
+successor, so a failed write leaves the previous draft as it was.
+
+A client may send a `requestId` on the generate and review `ai-plan` calls. It
+is kept in the run's `cost_metadata.plannerRequestId`, and a request replayed
+with an id that already ran answers from the draft that run wrote instead of
+planning again. A model attempt that throws (a dropped connection, a database
+error) falls back to the engine's plan exactly as an unreachable model does.
+
 ## Rewrite days ahead
 
 A started plan whose remaining days no longer fit the user's session can be
@@ -585,7 +614,12 @@ later using real data, not guesses.
     `DRAFT_POLL_PACE` in `src/lib/cycles/plan-change-client.ts`, 36 reads
     5 s apart) and show it when it appears. Planning a reset again reads back
     too, but only accepts a draft other than the one it replaces, which the
-    server keeps bound until the new one lands.
+    server keeps bound until the new one lands. The review screen's "Let the
+    coach plan it" and the editor's Regenerate do the same through
+    `planOrAwaitDraft` (`GET /api/cycles/generate` and
+    `GET /api/cycles/{id}/review/ai-plan` report whether the planner is busy and
+    which draft waits); a conflict is waited through only while the planner is
+    busy, since that is another request of the user's writing the draft.
 - Embedding endpoints use `AI_EMBEDDING_TIMEOUT_MS` independently for primary
   and fallback calls (default 30 seconds). A primary request failure (transport,
   non-2xx response, or endpoint-local timeout) may try the optional fallback.

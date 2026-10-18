@@ -423,6 +423,12 @@ export type PlanGenerationInput = {
    * has nothing to adapt.
    */
   review?: ReviewPromptData | undefined;
+  /**
+   * The id the client minted for the request that asked for this plan. It
+   * identifies the request, not what was asked, so it is kept off the input's
+   * hash and out of every prompt; only the run record carries it.
+   */
+  requestId?: string | undefined;
 };
 
 export type PlanDraftExercise = {

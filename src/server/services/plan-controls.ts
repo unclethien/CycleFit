@@ -216,6 +216,9 @@ const MESSAGES = {
     "The replacement no longer passes its checks. Plan it again before approving.",
   replacement_changed:
     "The replacement changed since you reviewed it. Review the new one before approving.",
+  planning_in_progress: "A plan is already being drafted. Give it a moment.",
+  draft_changed:
+    "The plan you were replacing changed in the meantime. Reload and look again.",
   invalid_edit: "That edit names something the plan does not offer.",
   not_editable: "Only future workouts that have not been started can be edited.",
   out_of_bounds:

@@ -22,8 +22,13 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import { resetRateLimits } from "@/server/http/rate-limit";
-import { aiRunWriter } from "@/server/repositories/ai-runs";
+import {
+  aiRunWriter,
+  type AiRunWriter,
+  type FinishRunInput,
+} from "@/server/repositories/ai-runs";
 import { recordPlanChangeRequest } from "@/server/repositories/coach";
+import { findGeneratedDraftCycle } from "@/server/repositories/plan-drafts";
 import { activateCycle } from "@/server/services/cycle-activation";
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import { applyPlanChange, previewPlanControl } from "@/server/services/plan-controls";
@@ -299,6 +304,45 @@ describe("planning the replacement", () => {
     expect((await storedRequest(requestId)).draftId).toBe(
       (await cycleRow(second))?.planDraftId,
     );
+  });
+
+  it("throws its draft away when the request was cancelled while it was being planned", async () => {
+    const { requestId } = await recordedReset();
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let opened!: () => void;
+    const open = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    const writer: AiRunWriter = {
+      async startRun(input) {
+        const id = await aiRunWriter.startRun(input);
+        opened();
+        return id;
+      },
+      async finishRun(runId: string, input: FinishRunInput) {
+        await released;
+        await aiRunWriter.finishRun(runId, input);
+      },
+    };
+    setAiGatewayForTests(new FakeGateway({ runs: writer }));
+
+    const planning = generateReplacementCycle(userId, cycleId, {
+      requestId,
+      regenerate: false,
+    });
+    await open;
+    expect(await cancelPlanChange(userId, cycleId, requestId)).toMatchObject({
+      ok: true,
+      status: "cancelled",
+    });
+    release();
+
+    expect(await planning).toEqual({ ok: false, reason: "not_pending" });
+    expect(await findGeneratedDraftCycle(userId)).toBeUndefined();
+    expect((await cycleRow())?.status).toBe("active");
   });
 
   it("hands back a draft only to the request it was planned for", async () => {
@@ -664,7 +708,10 @@ describe("approving the reset", () => {
       reason: "workout_in_progress",
     });
     expect((await cycleRow())?.status).toBe("active");
-    expect((await cycleRow(replacementId))?.status).toBe("draft");
+    // A reset nobody can approve any more takes its draft with it, so it cannot
+    // block planning the next cycle.
+    expect(await cycleRow(replacementId)).toBeUndefined();
+    expect(await findGeneratedDraftCycle(userId)).toBeUndefined();
     expect((await storedRequest(requestId)).status).toBe("stale");
   });
 
@@ -826,6 +873,53 @@ describe("approving the reset", () => {
       .from(workoutSessions)
       .where(eq(workoutSessions.cycleId, cycleId));
     expect(sessions).toHaveLength(sessionStarted ? 1 : 0);
+  });
+
+  it("answers two approvals sent together with one archive and one activation", async () => {
+    const { requestId, approval } = await recordedReset();
+    const replacementId = await generatedReplacement(requestId);
+
+    const [first, second] = await Promise.all([
+      applyPlanChange(userId, cycleId, approval),
+      applyPlanChange(userId, cycleId, approval),
+    ]);
+
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    expect(await cycleRow()).toMatchObject({ status: "archived" });
+    expect(await cycleRow(replacementId)).toMatchObject({ status: "active" });
+    expect((await storedRequest(requestId)).status).toBe("applied");
+    const live = await db
+      .select({ id: trainingCycles.id })
+      .from(trainingCycles)
+      .where(
+        and(eq(trainingCycles.userId, userId), eq(trainingCycles.status, "active")),
+      );
+    expect(live).toHaveLength(1);
+  });
+
+  it("never ends applied after it was cancelled when approval and cancel race", async () => {
+    const { requestId, approval } = await recordedReset();
+    const replacementId = await generatedReplacement(requestId);
+
+    const [applied, cancelled] = await Promise.all([
+      applyPlanChange(userId, cycleId, approval),
+      cancelPlanChange(userId, cycleId, requestId),
+    ]);
+
+    const stored = await storedRequest(requestId);
+    if (stored.status === "applied") {
+      expect(applied.ok).toBe(true);
+      expect(cancelled).toEqual({ ok: false, reason: "not_pending" });
+      expect(await cycleRow()).toMatchObject({ status: "archived" });
+      expect(await cycleRow(replacementId)).toMatchObject({ status: "active" });
+    } else {
+      expect(stored.status).toBe("cancelled");
+      expect(applied).toMatchObject({ ok: false, reason: "not_pending" });
+      expect(cancelled).toMatchObject({ ok: true, status: "cancelled" });
+      expect(await cycleRow()).toMatchObject({ status: "active" });
+      expect(await cycleRow(replacementId)).toBeUndefined();
+    }
   });
 
   it("refuses an approval that names a different fingerprint", async () => {
