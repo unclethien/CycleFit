@@ -47,6 +47,14 @@ reps return to the bottom of the range (`repsMin`: 8 for an 8 to 12 plan, not
 12), up to six sets — past that the prescription holds and
 says load or a harder variation is the next step. There is nothing to deload to.
 
+The reset reaches the workout too. The cycle review adds the set, and the next
+session still reads the clean session that earned it, which used fewer sets than
+the plan has now. When the plan's set count is above the one the last session
+used, the engine does not ask for another set: it starts the new count at
+`repsMin` (3 × 12 clean, review adds a set, the plan is 4 × 8 to 12, the first
+session is 4 × 8) and says the extra set was added. From the second session on
+the counts match and the reps climb as usual.
+
 **Increments.** An exercise's own `progression_config` wins (`incrementKg`,
 `incrementLb` — converted if the user's unit differs — or `incrementSeconds`).
 Otherwise the default is 2.5 kg / 5 lb, or 5 kg / 10 lb when a target muscle is
@@ -170,17 +178,35 @@ whose frozen target names a wave week: starting a workout freezes the
 prescription's `why` template and arguments into `displayPrescription`
 (`WAVE_FIRST_WHY`, `WAVE_UP_WHY`, `WAVE_REPEAT_WHY`, `WAVE_LIGHT_WHY`, read back
 by `waveWeekShown`), and `sessionIndex` is that week less one plus the sessions
-that went well from the anchor on. A session whose why names no week (a pain
-hold, a weight the lifter or Kai chose, a first wave session after another rule)
-is not an anchor but still counts if it went well, which is how the session after
-a pain hold carries on from the week pain held. With no anchor in the window the
-count starts at zero and counts the sessions shown. No stored counter and no
+that went well from the anchor on. A frozen week is recognised by the target's
+policy being `wave` with an integer 1 to 4 as the first argument of its why
+(`waveWeekShown`); the four wave templates are a secondary check. A session whose
+why names no week but whose frozen policy is still `wave` (a pain hold, a weight
+the lifter or Kai chose, a target that could not be graded, a wave row with no
+maximum) is not an anchor but still counts if it went well, which is how the
+session after a pain hold carries on from the week pain held.
+
+Another rule's sessions are not the wave's. Scanning back from the newest, a
+session frozen under a policy other than `wave` ends the scan, and it and
+everything before it count for nothing, so a first wave session after another
+rule starts at week 1 however many linear sessions went before it. With no anchor
+and no such session the count starts at zero and counts the sessions shown; this
+is also what a legacy history with no frozen target gets (the sessions in view
+that went well, nothing ended early). No stored counter and no
 migration: a corrected log still lands on the right week, because the newest
 session's outcome is recomputed from its sets. Every caller reaches this through
 `prescribe`, so the logger, the review, the plan editor's engine option and the
-rest read the week the same way from whatever sessions they hold; a wording change
-to a wave template must add the new text to `WAVE_WEEK_TEMPLATES`, because
-sessions already frozen carry the old one.
+rest run the same rule over whatever sessions they hold. They do not all hold the
+same ones: Kai and the plan editor read the 42-day day-name window, so their week
+can differ from the logger's, and the plan editor's wave rows have no reference
+max there and read "needs a reference" until one is passed. The week must stay
+the first argument of every wave template; `tests/unit/progression/wave-weeks.test.ts`
+pins the four literal strings so a reword fails there.
+
+A same-day "Start another" counts as its own session: each performed session that
+went well advances the wave by what was shown, so two good sessions in a day move
+it two weeks. The fold that merges same-day sessions elsewhere does not touch the
+wave.
 
 `workout-prescriptions.ts` reads both references for the day's rows; the review
 attaches them to every planned row once (`withReferenceMaxes` in
@@ -432,9 +458,11 @@ session rather than reimplementing the rules.
   and names its ramp in the why rather than prescribing the ramp sets.
 - The wave's week comes from the weeks frozen into the sessions the caller can
   see (_The wave's week_ above), so it keeps advancing past eight sessions and
-  across cycles. A history with no frozen week (sessions from before the wave, or
-  a wave begun after another rule) counts the sessions that went well from zero,
-  and then only the ones in view.
+  across cycles. A history with no frozen week (sessions from before the wave)
+  counts the sessions that went well from zero, and then only the ones in view; a
+  session frozen under another rule ends that count, so a wave begun after one
+  starts at week one. A missed light week repeats, and a new cycle continues the
+  wave rather than restarting it; both are open product questions.
 - Set growth is enacted by the cycle review only. `volume` and bodyweight work
   answer a clean session with one more set, and the plan's set count is what the
   logger and the server's start check keep for the whole cycle. The workout
@@ -442,8 +470,10 @@ session rather than reimplementing the rules.
   just reached) whose reason says the cycle review offers the extra set
   (`inCyclePrescription` in `in-cycle.ts`, applied in `workout-prescriptions.ts`),
   while the review, the plan editor's engine option and Kai read the engine's
-  answer and still propose `increase_sets`. Snapshots frozen earlier keep the old
-  "4 sets this time" wording. In-cycle set growth is not built.
+  answer and still propose `increase_sets`. A pain hold after such a session is
+  built from the same in-cycle answer, so it keeps the reps that were shown rather
+  than the engine's reset. Snapshots frozen earlier keep the old "4 sets this
+  time" wording. In-cycle set growth is not built.
 - A next cycle keeps the strategy but not the training max: no draft field
   carries one, so the rule falls back to 90 % of the best stored estimate until
   the number is entered again.
@@ -469,8 +499,9 @@ take each percentage rule through first, up, hold, deload, both units, the
 plan-target bounds and a missing reference. `wave-weeks.test.ts` runs the real
 `prescribe` session after session over the logger's window to pin the wave's
 week through misses, pain and more than eight sessions; `in-cycle.test.ts` pins
-the workout's hold for set growth beside the review's unchanged `increase_sets`. `tests/unit/progression/feel-rule.test.ts`
-pins the effort rule over `prescribe`.
+the workout's hold for set growth beside the review's unchanged `increase_sets`,
+the pain hold after it and the bodyweight reset once the set is in the plan.
+`tests/unit/progression/feel-rule.test.ts` pins the effort rule over `prescribe`.
 `tests/integration/progression-strategies.test.ts` puts a training-max exercise
 through two logged sessions and a review, with and without a stated max.
 `tests/integration/workout-prescriptions.test.ts` drives fixture

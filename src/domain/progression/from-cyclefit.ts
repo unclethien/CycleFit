@@ -14,6 +14,7 @@ import {
 } from "./next-prescription";
 import type { Policy, SessionMode, Unit } from "./policies";
 import { applyFeel } from "./feel-rule";
+import { inCyclePrescription } from "./in-cycle";
 import { mapStrategy } from "./strategy-map";
 
 /**
@@ -403,23 +404,31 @@ export function toExerciseConfig(
 }
 
 /**
- * The wave week a session's workout froze for this exercise, 1 to 4, or null
- * when its target carries none (a legacy session, another rule's reason, a pain
- * hold, a weight somebody chose). The first log of the exercise speaks for it,
- * as everywhere else a session's snapshot is read.
+ * What a session's workout froze for this exercise about the wave: the week it
+ * was shown, 1 to 4, or null when its target carries none (a legacy session,
+ * another rule's reason, a pain hold, a weight somebody chose), and the policy
+ * the frozen target was under, or null when the session froze no target. The
+ * first log of the exercise speaks for it, as everywhere else a session's
+ * snapshot is read, except that a later log naming a week is taken over a
+ * first that names none.
  */
-function frozenWaveWeek(session: HistorySession): number | null {
+function frozenWave(session: HistorySession): {
+  week: number | null;
+  policy: string | null;
+} {
   const seen = new Set<string>();
+  let policy: string | null = null;
   for (const row of session.sets) {
     const key = row.exerciseLogId ?? "legacy";
     if (seen.has(key)) continue;
     seen.add(key);
-    const week = waveWeekShown(
-      readExerciseTargetSnapshot(row.targetSnapshot)?.displayPrescription?.why,
-    );
-    if (week !== null) return week;
+    const shown = readExerciseTargetSnapshot(row.targetSnapshot)?.displayPrescription;
+    if (!shown) continue;
+    policy ??= shown.policy;
+    const week = waveWeekShown(shown);
+    if (week !== null) return { week, policy: shown.policy };
   }
-  return null;
+  return { week: null, policy };
 }
 
 /**
@@ -438,6 +447,15 @@ function frozenWaveWeek(session: HistorySession): number | null {
  * froze the week it showed into its target, and the newest session that did is
  * an anchor: its week, less the one it was shown for, plus the sessions that went
  * well from it on. With no such session the count starts from zero.
+ *
+ * Another rule's sessions are not the wave's. Scanning back from the newest, a
+ * session frozen under a policy other than `wave` ends the scan: it and
+ * everything before it count for nothing, so a wave started after seven linear
+ * hits begins on week one. A pain hold, a weight somebody chose and a target
+ * that could not be graded all keep the `wave` policy and so do not end it.
+ * Sessions with no frozen target at all (those from before it existed) are
+ * counted as a legacy history is: they count when they went well, back to the
+ * newest anchor or, with none, to the start of the sessions in hand.
  */
 function waveSessionIndex(
   sessions: readonly HistorySession[],
@@ -449,11 +467,17 @@ function waveSessionIndex(
   const wentWell = (session: HistorySession): boolean =>
     !session.painFlag && readSession(toGradingEntry(session, unit), target).ok;
 
+  let counted = 0;
   for (let i = performed.length - 1; i >= 0; i--) {
-    const week = frozenWaveWeek(performed[i]!);
-    if (week !== null) return week - 1 + performed.slice(i).filter(wentWell).length;
+    const frozen = frozenWave(performed[i]!);
+    if (frozen.week !== null)
+      return frozen.week - 1 + performed.slice(i).filter(wentWell).length;
+    if (frozen.policy !== null && frozen.policy !== "wave") {
+      counted = i + 1;
+      break;
+    }
   }
-  return performed.filter(wentWell).length;
+  return performed.slice(counted).filter(wentWell).length;
 }
 
 /** A session with nothing ticked off never happened as far as a policy is concerned. */
@@ -595,8 +619,15 @@ export function prescribe(
   const before = prescribe({ ...input, sessions: input.sessions.slice(0, -1) });
   if (before.kind === "off") return before;
   const shown = shownIn(last, input.unit);
+  /*
+   * What the lifter was shown before the painful session is what a workout
+   * showed, so it goes through `inCyclePrescription` first: a clean session that
+   * earned another set was shown a hold at its reps, and the engine's own
+   * answer (an extra set, back at the bottom of the range) would otherwise be
+   * spread into the hold and lower the reps the lifter was shown.
+   */
   return {
-    ...before,
+    ...inCyclePrescription(before),
     ...(shown.weight !== undefined ? { weight: shown.weight } : {}),
     ...(shown.seconds !== undefined ? { seconds: shown.seconds } : {}),
     kind: "hold",

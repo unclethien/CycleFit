@@ -85,9 +85,10 @@ export const REP_CLIMB_HOLD_WHY =
  * The four sentences a wave prescription says, exported because the week they
  * name is how a later session finds its place in the wave: the workout freezes
  * the template and its arguments into the session's target, and
- * `waveWeekShown` reads the week back out of it. A reworded template would stop
- * matching here, and sessions already frozen carry the old one, so a new
- * wording is added to `WAVE_WEEK_TEMPLATES` rather than replacing a line.
+ * `waveWeekShown` reads the week back out of it, by policy and argument rather
+ * than by wording. The week has to stay the first argument of every one of these,
+ * and sessions already frozen carry the old wording, which keeps rendering as
+ * written.
  */
 export const WAVE_FIRST_WHY =
   "Wave week {0}: ramp {1} of a {2} {3} training max, then {4} {3} for {5}+ reps.";
@@ -106,22 +107,40 @@ const WAVE_WEEK_TEMPLATES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The wave week (1 to 4) a frozen reason names, or null when it is not a wave
- * reason: another rule's, a pain hold, a weight the lifter or Kai chose, or a
- * session from before the exercise was on a wave.
+ * The wave week (1 to 4) a frozen prescription names, or null when it names
+ * none: another rule's reason, a pain hold, a weight the lifter or Kai chose, a
+ * wave row with no maximum to work from, or a session from before the exercise
+ * was on a wave.
+ *
+ * A wave answer is a prescription under the `wave` policy whose reason has the
+ * week, an integer from 1 to 4, as its first argument. The reasons that stand
+ * in for a wave answer (a pain hold, a chosen weight, a target that could not be
+ * graded, a missing maximum) keep the policy but carry no argument, so the
+ * week is read from the policy and the argument rather than from the wording,
+ * which can then change without every user losing their place. A reason that is
+ * one of the four templates is recognised on its own as well.
  */
 export function waveWeekShown(
-  why: readonly (string | number)[] | null | undefined,
+  shown:
+    | {
+        policy?: string | null | undefined;
+        why?: readonly (string | number)[] | null | undefined;
+      }
+    | null
+    | undefined,
 ): number | null {
-  if (!why || typeof why[0] !== "string" || !WAVE_WEEK_TEMPLATES.has(why[0]))
-    return null;
+  const why = shown?.why;
+  if (!shown || !why) return null;
   const week = why[1];
-  return typeof week === "number" &&
-    Number.isInteger(week) &&
-    week >= 1 &&
-    week <= WAVE_SCHEDULE.length
-    ? week
-    : null;
+  if (
+    typeof week !== "number" ||
+    !Number.isInteger(week) ||
+    week < 1 ||
+    week > WAVE_SCHEDULE.length
+  )
+    return null;
+  const named = typeof why[0] === "string" && WAVE_WEEK_TEMPLATES.has(why[0]);
+  return shown.policy === "wave" || named ? week : null;
 }
 
 /**
@@ -134,6 +153,15 @@ export function waveWeekShown(
 export const VOLUME_ADD_SET_WHY = "Every set clean — same weight, {0} sets this time.";
 export const BODYWEIGHT_ADD_SET_WHY =
   "{0} reps in every set — add a set and go back to {1}.";
+
+/**
+ * Said when the plan already has more sets than the session being read used,
+ * which is how an extra set the cycle review added arrives: the sets are there,
+ * so the reps start again at the bottom of the range instead of asking for
+ * another set. No em-dash, like the other wording added since.
+ */
+export const BODYWEIGHT_NEW_SET_WHY =
+  "Extra set added. {0} sets this time, back to {1} reps.";
 
 export type TargetEvaluation = "graded" | "legacy-unknown" | "non-evaluable";
 
@@ -867,7 +895,6 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
      */
     const top = num(config.repsMax) > 0 ? num(config.repsMax) : 0;
     if (top > 0 && goal >= top) {
-      const sets = Math.max(1, num(config.sets) || last.count || 1) + 1;
       // Back to the bottom of the range, not to its top: with the range 8-12
       // the reps that go with the extra set are eight. A plan that states no
       // bottom keeps the rep target it has.
@@ -875,6 +902,25 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
         1,
         Math.min(num(config.repsMin) || num(config.reps) || top, top),
       );
+      /*
+       * The extra set this ceiling asks for may already be in the plan: the
+       * cycle review adds it, and the next session still reads the clean
+       * session that earned it, which used fewer sets than the plan has now.
+       * Those sets are the answer, so the range starts again at the bottom for
+       * them. Asking for another one would stack a second set on the first.
+       * The plan's own count stays, so no `sets` is returned.
+       */
+      const planned = num(config.sets);
+      if (last.count > 0 && planned > last.count) {
+        return {
+          policy,
+          kind: "up",
+          weight,
+          reps: bottom,
+          why: [BODYWEIGHT_NEW_SET_WHY, planned, bottom],
+        };
+      }
+      const sets = Math.max(1, planned || last.count || 1) + 1;
       if (sets <= MAX_BW_SETS) {
         return {
           policy,

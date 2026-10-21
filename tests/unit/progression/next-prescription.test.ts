@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  BODYWEIGHT_NEW_SET_WHY,
   applyPrescription,
   nextPrescription,
   readSession,
@@ -349,8 +350,29 @@ describe("bodyweight exercises", () => {
     expect(p.reps).toBe(8);
   });
 
+  it("starts the reps at the bottom for a set the plan already has, without another", () => {
+    // 3 x 12 was clean, the review made the plan 4 x 8 to 12.
+    const at12 = hist([[0, 12, 12, 12]], { sets: 3, reps: 12 });
+    const p = ask(at12, {
+      ...config,
+      policy: "double",
+      sets: 4,
+      reps: 12,
+      repsMin: 8,
+      repsMax: 12,
+    });
+    expect(p.kind).toBe("up");
+    expect(p.reps).toBe(8);
+    expect(p.sets).toBeUndefined();
+    expect(p.why).toEqual([BODYWEIGHT_NEW_SET_WHY, 4, 8]);
+  });
+
   it("stops adding sets at the cap and says what to do instead", () => {
-    const at15 = hist([[0, 15, 15, 15]], { sets: 3, reps: 15 });
+    // The session used as many sets as the plan has, so the set is not new.
+    const at15 = hist([[0, ...Array.from({ length: MAX_BW_SETS }, () => 15)]], {
+      sets: MAX_BW_SETS,
+      reps: 15,
+    });
     const p = ask(at15, { ...config, sets: MAX_BW_SETS, reps: 10, repsMax: 15 });
     expect(p.kind).toBe("hold");
     expect(p.sets).toBeUndefined();
