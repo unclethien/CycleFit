@@ -30,6 +30,10 @@ const sharedResolve = {
 export default defineConfig({
   resolve: sharedResolve,
   test: {
+    // Root-only (a per-project value is ignored): "list" runs dom/setup.ts's
+    // cleanup() before a file-level afterEach resets the sync engine; "stack"
+    // runs it last. Unit and integration files never pair same-suite after-hooks.
+    sequence: { hooks: "list" },
     projects: [
       {
         resolve: sharedResolve,

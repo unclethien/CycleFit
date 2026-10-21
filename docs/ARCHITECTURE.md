@@ -340,3 +340,28 @@ Details: TRUENAS_DEPLOYMENT.md, BACKUP_RESTORE.md.
   different environments (node vs jsdom); both are hermetic, so the gate never
   needs a database. Integration tests need Postgres and run separately
   (`pnpm test:integration`).
+  Vitest runs hooks in list order (`sequence.hooks`, a root-config option), so
+  the DOM setup's `cleanup()` unmounts before a file's own `afterEach` resets the
+  sync engine; under the default stack order it ran last and a still-mounted
+  provider could rebuild the engine in the gap.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main`, every pull request to
+`main`, and on demand (`workflow_dispatch`). It uses a read-only token and no
+secrets. Two independent jobs:
+
+- **checks** — `pnpm verify` split into named steps so a failure names its
+  stage: `format:check`, `lint`, `typecheck`, `test` (unit + dom), then the
+  production compile as `next build` followed by `serwist build`. The compile
+  needs no application environment: `src/server/env.ts` substitutes
+  placeholders during Next's production build phase, exactly as the Dockerfile
+  builder stage relies on.
+- **integration** — the Vitest `integration` project against a disposable
+  `pgvector/pgvector:0.8.6-pg17` service container (the image the compose files
+  use) with throwaway credentials. The job sets `DATABASE_URL` to that container,
+  runs `pnpm db:migrate`, then `pnpm test:integration`. It can never reach a
+  shared or development database, and the container is gone when the job ends.
+
+Not in CI yet: the Playwright e2e suite (it needs the standalone production
+server) and gating the deploy on a green run.
