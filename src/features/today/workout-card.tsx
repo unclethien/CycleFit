@@ -14,6 +14,7 @@ import { usePlanRefresh } from "@/features/today/use-plan-refresh";
 import { useProfileNow } from "@/features/today/use-profile-day";
 import { useStartToday } from "@/features/today/use-start-today";
 import { WorkoutDurationControl } from "@/features/today/workout-duration-control";
+import { missesIfFinished } from "@/domain/progression/finish-misses";
 import { openSheet } from "@/features/ui/sheet-store";
 import { AbandonConfirm, FinishSheet } from "@/features/workouts/finish-workout";
 import { useActiveSession } from "@/features/workouts/use-active-session";
@@ -23,6 +24,7 @@ import { profileToday } from "@/lib/dates/profile-today";
 import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
 import type { TodayCompletion } from "@/lib/workouts/active-session";
 import { entryUnitFor, formatLoad, fromKilograms } from "@/lib/workouts/load-units";
+import { plannedExerciseFor, sessionPlanFor } from "@/lib/workouts/planned-exercise";
 import { todayCardFor, type TodayCard } from "@/lib/workouts/today-card";
 import {
   clockLabel,
@@ -131,11 +133,30 @@ function ActiveToday({
   const nothingLogged = completedSetCount(session) === 0;
 
   function end(): void {
+    // A forgotten workout is the likeliest to end with sets left unticked, so
+    // the sheet names the misses here as it does in the logger. Read once on
+    // open: nothing can be ticked from Today while the sheet is up.
+    const plan = sessionPlanFor(session, snapshot?.todayPlan ?? null);
+    const names = new Map(
+      (snapshot?.exerciseNames ?? []).map((row) => [row.id, row.name]),
+    );
+    const misses = missesIfFinished({
+      logs: session.exerciseLogs,
+      strategyOf: (log) => plannedExerciseFor(plan, log)?.progressionStrategy ?? null,
+      performedBefore: (log) =>
+        plannedExerciseFor(plan, log)?.previousPerformance != null,
+    }).map((miss) => ({
+      exerciseId: miss.exerciseId,
+      name: names.get(miss.exerciseId) ?? "Unnamed exercise",
+      effect: miss.effect,
+    }));
+
     openSheet(
       (close) => (
         <FinishSheet
           session={session}
           records={[]}
+          misses={misses}
           unit={unit}
           zone={zone}
           engine={engine}
