@@ -517,7 +517,8 @@ per planned exercise, the options a person may be shown:
   history (pain hold and effort applied), never the weight the row holds now, so
   repeated edits cannot walk a weight away. With no history, or a row whose sets
   are written one by one, the coach may not set a weight. When pain was flagged
-  the weight may not exceed the hold. An approved weight is stored as
+  the weight may not exceed the hold, or the row's own weight when the user or
+  Kai chose one below it. An approved weight is stored as
   `target_load_source = 'coach'` and the logger shows it as "Kai set this at
   your request".
 - **Pain holds the whole row, not only its weight.** An exercise is pain-flagged

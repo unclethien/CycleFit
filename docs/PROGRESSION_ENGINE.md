@@ -152,16 +152,29 @@ disagree about what the maximum was.
 
 PRODUCT_SPEC §17: pain blocks progression. When the most recent session of an
 exercise carried a pain flag, `prescribe` leaves that session out and holds the
-prescription it gave before it: the one the lifter was shown, effort rule
-included, so a weight held after a Hard last set stays held rather than going up.
-`prescribe` asks itself for that, so consecutive painful sessions peel back to the
-last target pain did not set and keep it. The result is kind `hold` with its own
-why. A pain flag is neither a hit nor a miss, so it neither raises the target nor
-counts toward a deload, and nothing is lowered automatically; the lifter can still
-type any weight in the logger. The why says nothing is added and suggests keeping
-it the same or going easier if it still hurts, with no numbers so it fits weight,
-reps and timed rows. With nothing before it the hold names no numbers and the row
-seeds from what was lifted.
+prescription it gave before it: the target the lifter was shown before the
+painful session, effort rule included, so a weight held after a Hard last set
+stays held rather than going up. `prescribe` asks itself for that, so consecutive
+painful sessions peel back to the last target pain did not set and keep it.
+
+The recomputed hold can drift from what was on screen (a raised increment, a
+higher estimated max), so when the painful session froze a weight, or for a timed
+row seconds, into its target snapshot (`displayPrescription`, converted to the
+user's unit), that frozen value is the hold: never above what was shown, and
+never lowered below it. Reps are not frozen this way, and a session with nothing
+frozen keeps the recomputed hold. The result is kind `hold` with its own why.
+
+A pain flag is neither a hit nor a miss, so it neither raises the target nor
+counts toward a deload, and nothing is lowered automatically: if the lifter went
+lighter in the painful session the held target is still the shown one, and the
+lifter can type any weight in the logger. A weight the lifter or Kai chose
+(`target_load_source` `user` or `coach`) that is lower than the hold wins over it
+and carries the pain why; a higher one gives way to the hold. The plan editor's
+engine option and Kai's weight ceiling follow the same rule, so neither offers a
+weight above the lower of the two. The why reads "Pain was flagged last time, so
+the target is held, not raised. Keep it, or go easier if it still hurts." with no
+numbers so it fits weight, reps and timed rows. With nothing before it the hold
+names no numbers and the row seeds from what was lifted.
 
 ## Effort
 
@@ -336,7 +349,8 @@ Pull days", "From your recent Row sessions"); the engine's pain, felt-hard and
 non-evaluable reasons keep their exact text. **An explicit source wins in the
 logger:** a `user` or `coach` row prescribes `hold` at the row's own target with
 "Your own target" or "Kai set this at your request", whatever the history says,
-except that an engine pain hold still wins. No new prescription kind exists, so
+except under a pain hold: there the lower of the row's target and the engine's
+held weight wins, and the pain why replaces the source label. No new prescription kind exists, so
 a cached client reads the same shape. This also fixes a gap: a user's own target
 used to be hidden whenever history existed, because the logger resolves
 prescription, then previous, then plan target.
