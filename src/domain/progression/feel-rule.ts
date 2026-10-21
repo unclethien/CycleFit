@@ -23,9 +23,10 @@ import { modeOf } from "./policies";
 /**
  * How the last set felt, on top of what the engine already decided.
  *
- * The engine raises the weight whenever every rep was hit. A set that was hit
- * but felt Hard is a different thing from one that was hit easily, and the
- * person who tapped Hard has said so; this rule is where that is listened to.
+ * The engine raises the weight when the policy's criterion is met: every rep
+ * hit, or for double progression every set at the top of the range. A set that
+ * was hit but felt Hard is a different thing from one that was hit easily, and
+ * the person who tapped Hard has said so; this rule is where that is listened to.
  * It only ever makes the engine's "up" more cautious — never more eager:
  *
  *   every rep + Hard                                → keep the weight

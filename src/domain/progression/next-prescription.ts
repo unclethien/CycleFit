@@ -72,6 +72,15 @@ export type SessionTarget = {
 export const NON_EVALUABLE_WHY =
   "Captured targets cannot be graded together — no progression or stall inferred.";
 
+/**
+ * The hold for a double-progression session that reached its own rep goal short
+ * of the top of the range. The cycle review recognises it by its exact text,
+ * like the other holds, to tell a rep climb from a miss. A miss keeps the
+ * older "Same weight" template below, which stored snapshots already carry.
+ */
+export const REP_CLIMB_HOLD_WHY =
+  "Every set reached its reps. Same weight, aim for {0} reps this time.";
+
 export type TargetEvaluation = "graded" | "legacy-unknown" | "non-evaluable";
 
 /** One finished session of a single exercise. */
@@ -906,7 +915,9 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
       kind: "hold",
       weight,
       reps: aim,
-      why: ["Same weight — aim for {0} reps this time.", aim],
+      why: last.ok
+        ? [REP_CLIMB_HOLD_WHY, aim]
+        : ["Same weight — aim for {0} reps this time.", aim],
     };
   }
 
