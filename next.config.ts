@@ -75,6 +75,13 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
 
+  // The app never renders `next/image`: exercise media is served as-is by its
+  // own private routes (re-encoding would flatten animations). `unoptimized`
+  // makes the server answer `/_next/image` with a 404 before it parses a
+  // request, so the optimizer — and the sharp decoder behind it — is not
+  // reachable from outside.
+  images: { unoptimized: true },
+
   async headers() {
     return [{ source: "/:path*", headers: SECURITY_HEADERS }];
   },
