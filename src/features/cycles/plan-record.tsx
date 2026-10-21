@@ -252,15 +252,18 @@ function RecordDay({
               <p className="nx-dayedit-empty">No exercises.</p>
             )}
 
-            <div className="nx-dayedit-foot">
-              <p
-                className="nx-dayedit-estimate"
-                data-testid={`day-estimate-${dayIndex}`}
-              >
-                Estimated {minutes} minutes, with warm-up and setup; a busy gym may add
-                to it.
-              </p>
-            </div>
+            {/* A day with nothing on it has no time to estimate. */}
+            {day.exercises.length > 0 ? (
+              <div className="nx-dayedit-foot">
+                <p
+                  className="nx-dayedit-estimate"
+                  data-testid={`day-estimate-${dayIndex}`}
+                >
+                  Estimated {minutes} minutes, with warm-up and setup; a busy gym may
+                  add to it.
+                </p>
+              </div>
+            ) : null}
           </>
         )}
       </section>
