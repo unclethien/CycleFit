@@ -177,6 +177,9 @@ export function useOfflineReadiness(): OfflineReadinessState {
     return () => {
       clearTimeout(start);
       probe.current?.abort();
+      // The probe is not the only wait: the database reads after it can land
+      // once Today has gone, and a retired id is what keeps them unpublished.
+      checkId.current += 1;
     };
   }, [runCheck]);
 

@@ -713,14 +713,14 @@
     padding: 0;
     border-width: 0;
   }
-  /* Only a toast with a button takes taps; the rest never get in the way. */
+  /* Only the button of a toast takes taps; the rest never gets in the way. */
   .nx-toast[data-actionable="true"] {
     display: flex;
     align-items: center;
     gap: 12px;
-    pointer-events: auto;
   }
   .nx-toast-act {
+    pointer-events: auto;
     flex: none;
     min-height: 44px;
     padding: 0 8px;
@@ -1191,10 +1191,14 @@
     justify-items: center;
     gap: 4px;
   }
+  /* A square box of its own, so the exercise's space is held before the file
+     arrives and the sets below it never move when it does. The dataset draws
+     every animation square; one that is not is letterboxed on the white. */
   .nx-media-play {
     position: relative;
     display: block;
     width: 180px;
+    aspect-ratio: 1 / 1;
     border: 1px solid var(--nx-border);
     border-radius: var(--nx-r);
     overflow: hidden;
@@ -1203,7 +1207,19 @@
   .nx-media-play img {
     display: block;
     width: 100%;
-    height: auto;
+    height: 100%;
+    object-fit: contain;
+  }
+  /* In the logger on a short screen (an SE-class phone with the rest dock up)
+     the full size would leave the open set under the dock, so it is drawn
+     smaller from the start. Decided by the screen and not by a tick, so
+     nothing resizes under a thumb mid-set. Not the Start tab's briefing, which
+     shares the page class and has no set to keep clear. The compact and mini
+     sizes below are smaller still. */
+  @media (max-height: 700px) {
+    .nx-workout:not(.nx-brief) .nx-media-play {
+      width: 128px;
+    }
   }
   .nx-media[data-compact="true"] .nx-media-play {
     width: 90px;
@@ -2636,6 +2652,17 @@
      itself by the dock's height so the last row scrolls clear of it. */
   .nx-page.nx-brief {
     padding-bottom: calc(24px + 72px + var(--sab));
+  }
+  /* A set's field reached by keyboard or scrolled to by the browser comes to
+     rest above the rest dock and the bar, as the briefing's does. */
+  html:has(.nx-workout) {
+    scroll-padding-bottom: calc(var(--bottom-nav-height) + var(--sab) + 96px);
+  }
+  /* With the rest dock up it is taller, and taller still with its actions open
+     (about 107px), so the scroll clears the same 128px the page itself pads
+     for the dock (`body.resting .app-shell`). */
+  html:has(body.resting .nx-workout) {
+    scroll-padding-bottom: calc(var(--bottom-nav-height) + var(--sab) + 128px);
   }
   /* A row or field reached by keyboard scrolls clear of the dock and bar. */
   html:has(.nx-brief) {
@@ -5777,6 +5804,19 @@
    below the rest dock's rule, which reserves more. */
 body:has(:where(#coach-bubble:not([hidden]))) .app-shell {
   padding-bottom: calc(var(--bottom-nav-height) + 84px);
+}
+
+/* The logger hides the tab bar (`BottomNav`). Its height goes with it, so the
+   page, the rest dock and the toasts that sit "on the bar" sit on the screen's
+   edge instead, and the dock takes over the home-indicator strip the bar's own
+   padding used to cover. Unlayered, like `:root` above it, and later, so it
+   wins at the same weight. */
+:root:has(:where(.nx-tabbar[hidden])) {
+  --bottom-nav-height: 0rem;
+}
+body:has(:where(.nx-tabbar[hidden])) .nx-restbar {
+  bottom: 0;
+  padding-bottom: var(--sab);
 }
 
 /* While the rest dock sits on the tab bar the page can scroll clear of it.

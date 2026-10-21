@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,7 +10,7 @@ import {
   getSyncEngine,
   resetSyncEngine,
 } from "@/features/offline/sync-engine-provider";
-import { resetUi } from "@/features/ui/sheet-store";
+import { resetUi, toast } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { Toast } from "@/features/ui/toast";
 import { WorkoutScreen } from "@/features/workouts/workout-screen";
@@ -940,6 +940,116 @@ describe("changing a set", () => {
     );
   });
 
+  it("keeps the tick-again toast up through a later toast and re-ticks with what the set held", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[0]!;
+    await tickAndSettle(target);
+    afterTheDoubleTapGuard();
+    await userEvent.click(screen.getByTestId(`complete-set-${target}`));
+    await waitFor(() =>
+      expect(screen.getByTestId("toast-action").textContent).toBe("Tick again"),
+    );
+
+    // A PR on another set lands while the undo is up.
+    act(() => toast("New PR: Squat · 140 kg"));
+    expect(screen.getByTestId("toast").textContent).toContain("Set unticked");
+    expect(screen.getByTestId("toast-action").textContent).toBe("Tick again");
+
+    await userEvent.click(screen.getByTestId("toast-action"));
+
+    await waitFor(async () => {
+      const ops = await listAllOps(getOfflineDb(userId));
+      expect(ops.map((op) => op.kind)).toEqual([
+        "complete_set",
+        "edit_set",
+        "complete_set",
+      ]);
+      const first = ops[0]!.payload as Record<string, unknown>;
+      const again = ops[2]!.payload as Record<string, unknown>;
+      const { completedAt: firstAt, ...firstKept } = first;
+      const { completedAt: againAt, ...againKept } = again;
+      expect(firstAt).toBeTruthy();
+      expect(againAt).toBeTruthy();
+      expect(againKept).toEqual(firstKept);
+    });
+    // The line that waited behind it is said next.
+    await waitFor(() =>
+      expect(screen.getByTestId("toast").textContent).toBe("New PR: Squat · 140 kg"),
+    );
+  });
+
+  it("drops the tick-again offer once the set is ticked by hand", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[0]!;
+    await tickAndSettle(target);
+    afterTheDoubleTapGuard();
+    await userEvent.click(screen.getByTestId(`complete-set-${target}`));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${target}`).getAttribute("data-completed"),
+      ).toBe("false"),
+    );
+    act(() => toast("Saved"));
+
+    await userEvent.click(screen.getByTestId(`complete-set-${target}`));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${target}`).getAttribute("data-completed"),
+      ).toBe("true"),
+    );
+    await waitFor(() => expect(screen.getByTestId("toast").textContent).toBe("Saved"));
+    expect(screen.queryByTestId("toast-action")).toBeNull();
+  });
+
+  it("drops the tick-again offer once the unticked set is typed into", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[0]!;
+    await tickAndSettle(target);
+    afterTheDoubleTapGuard();
+    await userEvent.click(screen.getByTestId(`complete-set-${target}`));
+    await waitFor(() =>
+      expect(screen.getByTestId("toast-action").textContent).toBe("Tick again"),
+    );
+
+    await userEvent.type(screen.getByTestId(`set-reps-${target}`), "9");
+
+    expect(screen.queryByTestId("toast-action")).toBeNull();
+    expect(screen.getByTestId("toast").textContent).toBe("");
+  });
+
+  it("does not offer tick-again for a set that was removed after it was unticked", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[1]!;
+    await tickAndSettle(target);
+    afterTheDoubleTapGuard();
+    await userEvent.click(screen.getByTestId(`complete-set-${target}`));
+    await waitFor(() =>
+      expect(screen.getByTestId("toast-action").textContent).toBe("Tick again"),
+    );
+
+    await openExerciseMenu();
+    await userEvent.click(await screen.findByTestId(`remove-set-${target}`));
+    await waitFor(() => expect(screen.queryByTestId(`set-row-${target}`)).toBeNull());
+    expect(screen.getByTestId("toast").textContent).toBe("Set removed.Undo");
+
+    // Let the removal's Undo run out; the older offer must not take its place.
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("toast").textContent).not.toContain("Set removed"),
+      { timeout: 10_000 },
+    );
+    expect(screen.getByTestId("toast").textContent).toBe("");
+    expect(screen.queryByTestId("toast-action")).toBeNull();
+  }, 20_000);
+
   it("releases the check even when refreshing the queue view throws", async () => {
     await cache(snapshot());
     renderLogger();
@@ -1185,6 +1295,24 @@ describe("removing a set", () => {
     );
   });
 
+  it("takes the Undo away once a set is added, so it cannot collide with the new number", async () => {
+    await cache(snapshot({ setCount: 4 }));
+    renderLogger();
+
+    const target = setIds[3]!;
+    await openExerciseMenu();
+    await userEvent.click(await screen.findByTestId(`remove-set-${target}`));
+    await waitFor(() => expect(screen.queryByTestId(`set-row-${target}`)).toBeNull());
+    expect((await screen.findByTestId("toast-action")).textContent).toBe("Undo");
+
+    await userEvent.click(screen.getByTestId(`add-set-${logId}`));
+    await waitFor(async () => {
+      const ops = await listAllOps(getOfflineDb(userId));
+      expect(ops.map((op) => op.kind)).toEqual(["remove_set", "add_set"]);
+    });
+    await waitFor(() => expect(screen.queryByTestId("toast-action")).toBeNull());
+  });
+
   it("offers Undo for a set that was never recorded, without asking first", async () => {
     await cache(snapshot());
     renderLogger();
@@ -1288,6 +1416,25 @@ describe("an operation the server refused", () => {
     expect(screen.getByTestId(`failed-payload-${opId}`).textContent).toContain(
       '"reps": 5',
     );
+  });
+
+  it("says what would be thrown away as a line of the log, with the JSON a fold deeper", async () => {
+    const opId = await withFailedOp();
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("failed-operations-review"));
+    await screen.findByTestId("failed-operations-sheet");
+
+    // The names come from the snapshot this phone already holds.
+    const line = await screen.findByText("Set 1 of Back Squat \u00b7 5 reps");
+    expect(line.getAttribute("data-testid")).toBe(`failed-summary-${opId}`);
+    expect(line.textContent).not.toMatch(/[{}"]/);
+
+    const outer = line.closest("details");
+    const technical = screen.getByTestId(`failed-payload-${opId}`).closest("details");
+    expect(technical).not.toBe(outer);
+    expect(outer?.contains(technical)).toBe(true);
+    expect(technical?.querySelector("summary")?.textContent).toBe("Technical details");
   });
 
   it("can retry it, keeping the same operation id", async () => {

@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { useForm, useWatch } from "react-hook-form";
 
 import {
@@ -19,6 +19,7 @@ import {
 } from "@/components/nx";
 import { withCoachDefaults } from "@/lib/coach/preferences";
 import { confirmSignOut } from "@/features/auth/confirm-sign-out";
+import { useUnsavedGuard } from "@/features/cycles/use-unsaved-guard";
 import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
 import { HeightFields } from "@/features/onboarding/height-fields";
 import { TrainingScheduleFields } from "@/features/onboarding/training-schedule-fields";
@@ -136,6 +137,8 @@ export function PreferencesScreen({
   pushEnabled?: boolean;
 }) {
   const router = useRouter();
+  /** The form's leave guard lets go for a sign-out, which has its own question. */
+  const releaseGuardRef = useRef<(() => () => void) | null>(null);
   const query = useQuery({
     queryKey: settingsKeys.preferences(),
     queryFn: () => fetchJson<PreferencesPayload>("/api/settings/preferences"),
@@ -173,7 +176,12 @@ export function PreferencesScreen({
             icon="signOut"
             title="Sign out"
             danger
-            onClick={() => confirmSignOut(router)}
+            onClick={() =>
+              confirmSignOut(
+                router,
+                () => releaseGuardRef.current?.() ?? (() => undefined),
+              )
+            }
             testId="sign-out"
           />
         </Section>
@@ -191,6 +199,7 @@ export function PreferencesScreen({
           </p>
         ) : (
           <PreferencesForm
+            releaseGuardRef={releaseGuardRef}
             initial={query.data.preferences}
             equipment={query.data.equipment}
           />
@@ -247,7 +256,10 @@ export function PreferencesScreen({
 function PreferencesForm({
   initial,
   equipment,
+  releaseGuardRef,
 }: {
+  /** Where the form puts the way to stop its leave guard asking. */
+  releaseGuardRef: RefObject<(() => () => void) | null>;
   initial: Preferences;
   equipment: EquipmentOption[];
 }) {
@@ -339,6 +351,21 @@ function PreferencesForm({
     },
   });
 
+  /**
+   * Asks before the page is left with changes the server has not been told
+   * about, by any way out: a tab, a link, Back or closing the app. The rest cue
+   * row is not part of this: it saves on its own the moment it is flipped.
+   */
+  const release = useUnsavedGuard(form.formState.isDirty, {
+    body: "This page has changes that are not saved. If you leave now they are lost.",
+  });
+  useEffect(() => {
+    releaseGuardRef.current = release;
+    return () => {
+      releaseGuardRef.current = null;
+    };
+  }, [release, releaseGuardRef]);
+
   // Custom controls write through `setValue`; the native coach-name input
   // uses `register`. Dirtying keeps the form honest about changes.
   const write = { shouldDirty: true, shouldValidate: form.formState.isSubmitted };
@@ -365,9 +392,19 @@ function PreferencesForm({
       onSubmit={(event) => {
         // The `.catch` discards the rejection at this call site only; the
         // mutation's own isError/error still drive the message below.
-        void form.handleSubmit((values) =>
-          save.mutateAsync(values).catch(() => undefined),
-        )(event);
+        void form.handleSubmit(async (values) => {
+          // What is on screen as the request leaves: once it is saved this is
+          // the baseline the page is clean against, and anything typed while it
+          // was in flight stays a change.
+          const sent = form.getValues();
+          try {
+            await save.mutateAsync(values);
+          } catch {
+            // Said by `save.isError` below; the changes are still unsaved.
+            return;
+          }
+          form.reset(sent, { keepValues: true, keepIsSubmitted: true });
+        })(event);
       }}
     >
       <Section
@@ -606,6 +643,7 @@ function PreferencesForm({
         selected={equipmentSlugs}
         onChange={(slugs) =>
           form.setValue("equipmentSlugs", slugs, {
+            shouldDirty: true,
             shouldValidate: form.formState.isSubmitted,
           })
         }

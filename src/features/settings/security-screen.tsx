@@ -229,7 +229,7 @@ export function SecurityScreen({
           <Row
             icon="person"
             title="Username"
-            subtitle="Used to sign in — can't be changed"
+            subtitle="Used to sign in. Can't be changed"
             value={username}
             testId="username-row"
           />
@@ -302,7 +302,7 @@ export function SecurityScreen({
             {freshInviteUrl ? (
               <section className="nx-box" data-testid="fresh-invite">
                 <p className="nx-box-text">
-                  Copy this now — it isn&rsquo;t shown again.
+                  Copy this now. It isn&rsquo;t shown again.
                 </p>
                 <code className="nx-invite-url">{freshInviteUrl}</code>
               </section>

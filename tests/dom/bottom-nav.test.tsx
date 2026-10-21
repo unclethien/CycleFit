@@ -173,6 +173,38 @@ describe("bottom nav", () => {
     expect(screen.getByTestId("nav-start").getAttribute("data-recording")).toBe("true");
   });
 
+  it("is hidden while a workout is open on the logger, so a mis-tap cannot leave it", async () => {
+    activeSession = { id: "session-1" };
+    pathname = "/workout";
+    renderNav();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("bottom-nav").hasAttribute("hidden")).toBe(true),
+    );
+    // Hidden from the tab order and the accessibility tree, not just the eye.
+    expect(screen.queryAllByRole("link")).toEqual([]);
+  });
+
+  it("stays when the workout is open but the screen is another one", async () => {
+    activeSession = { id: "session-1" };
+    pathname = "/today";
+    renderNav();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("nav-start").textContent).toBe("Resume"),
+    );
+    expect(screen.getByTestId("bottom-nav").hasAttribute("hidden")).toBe(false);
+  });
+
+  it("stays on the Start tab while there is nothing to log yet", async () => {
+    pathname = "/workout";
+    renderNav();
+
+    await waitFor(() => expect(screen.getAllByRole("link")).toHaveLength(5));
+    expect(screen.getByTestId("bottom-nav").hasAttribute("hidden")).toBe(false);
+    expect(screen.getByTestId("nav-start").getAttribute("aria-current")).toBe("page");
+  });
+
   it("says Start when nobody is signed in on this device", () => {
     cookieUserId = null;
     renderNav();

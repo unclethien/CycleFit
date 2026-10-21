@@ -9,7 +9,7 @@ import { Icon } from "@/components/icon";
 import { useSyncHandles } from "@/features/offline/sync-engine-provider";
 import { NO_DEVICE_STORAGE_MESSAGE } from "@/features/today/use-start-today";
 import { openConfirm } from "@/features/ui/confirm-sheet";
-import { toast } from "@/features/ui/sheet-store";
+import { dismissToastKey, toast } from "@/features/ui/sheet-store";
 import { FeelTaps, FeelWord } from "@/features/workouts/feel-taps";
 import {
   completeSet,
@@ -92,6 +92,11 @@ type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
  * phone lands twice well inside this; a lifter changing their mind does not.
  */
 export const DOUBLE_TAP_GUARD_MS = 1000;
+
+/** Names the "Tick again" offer for one set, so it can be found and withdrawn. */
+export function setUntickToastKey(setId: string): string {
+  return `set-untick:${setId}`;
+}
 
 export const SetRow = memo(function SetRow({
   set,
@@ -317,6 +322,8 @@ export const SetRow = memo(function SetRow({
   const timeable = variantHasField(variant, "duration");
   const checkState = set.completed ? (dirty ? "edit" : "done") : "todo";
 
+  const untickToastKey = setUntickToastKey(set.id);
+
   /** A PR is said once, from the entry just stored rather than the stale projection. */
   function announceRecord(recorded: SetEntry): void {
     if (recordThresholdKg === null || recorded.load === null) return;
@@ -325,6 +332,9 @@ export const SetRow = memo(function SetRow({
   }
 
   function store(recorded: SetEntry): void {
+    // A tick by hand leaves nothing for an earlier "Tick again" to put back,
+    // and it could be waiting its turn behind other toasts.
+    if (!set.completed) dismissToastKey(untickToastKey);
     const payload = {
       sessionId,
       setLogId: set.id,
@@ -383,6 +393,7 @@ export const SetRow = memo(function SetRow({
         () =>
           toast("Set unticked", {
             label: "Tick again",
+            key: untickToastKey,
             run: () => tickAgain(recorded),
           }),
       );
@@ -422,6 +433,9 @@ export const SetRow = memo(function SetRow({
   // Always read the current draft: a load and reps are entered in succession,
   // and a captured draft would let the second entry revert the first.
   const update = (field: MeasuredField, value: string): void => {
+    // Typing into an unticked set is working on it by hand: "Tick again" would
+    // file what the line held when it was unticked over what is typed now.
+    if (!set.completed) dismissToastKey(untickToastKey);
     touched.current.add(field);
     setDraft((current) => ({ ...current, [field]: value }));
   };

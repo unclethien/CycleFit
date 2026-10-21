@@ -10,9 +10,14 @@ import {
   type SheetRender,
 } from "@/features/ui/sheet-store";
 import { BodyweightSheet } from "@/features/workouts/bodyweight-sheet";
-import { AbandonConfirm, FinishSheet } from "@/features/workouts/finish-workout";
+import {
+  AbandonConfirm,
+  FinishSheet,
+  type FinishMissRow,
+} from "@/features/workouts/finish-workout";
 import { WorkoutDaySheet } from "@/features/workouts/workout-day-sheet";
 import type { WorkoutDayUnit } from "@/features/workouts/workout-day-sheet";
+import { missesIfFinished } from "@/domain/progression/finish-misses";
 import { profileToday } from "@/lib/dates/profile-today";
 import { hasBodyweightForDate } from "@/lib/workouts/active-session";
 import type { WorkoutBlock } from "@/lib/workouts/exercise-groups";
@@ -305,11 +310,29 @@ export function useFinishSheet({
           nameFor: (log) => nameFor(log.exerciseId),
         });
 
+  // Read through the engine's own grading, so the sheet names exactly the
+  // exercises the finished workout will be scored a miss on.
+  const finishMisses: FinishMissRow[] =
+    active === null
+      ? []
+      : missesIfFinished({
+          logs: active.exerciseLogs,
+          strategyOf: (log) =>
+            plannedExerciseFor(plan, log)?.progressionStrategy ?? null,
+          performedBefore: (log) =>
+            plannedExerciseFor(plan, log)?.previousPerformance != null,
+        }).map((miss) => ({
+          exerciseId: miss.exerciseId,
+          name: nameFor(miss.exerciseId),
+          effect: miss.effect,
+        }));
+
   const makeBody: SheetRender = (close) =>
     active === null ? null : (
       <FinishSheet
         session={active}
         records={finishRecords}
+        misses={finishMisses}
         unit={unit}
         zone={zone}
         engine={engine}
@@ -341,6 +364,7 @@ export function useFinishSheet({
           finishRecords
             .map((record) => `${record.exerciseLogId}:${String(record.loadKg)}`)
             .join(","),
+          finishMisses.map((miss) => `${miss.exerciseId}:${miss.effect}`).join(","),
         ].join("|");
 
   const finishSheet = useRef<SheetHandle | null>(null);

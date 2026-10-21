@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
@@ -10,6 +10,7 @@ import { useSyncHandles } from "@/features/offline/sync-engine-provider";
 import { PlannedToday, startablePlan } from "@/features/today/workout-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
 import { StartBriefing } from "@/features/workouts/start-briefing";
+import { revealUnit } from "@/features/workouts/reveal-unit";
 import { TimerBar } from "@/features/workouts/timer-bar";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { useStructuralSharing } from "@/features/workouts/use-structural-sharing";
@@ -213,6 +214,32 @@ function ActiveWorkout() {
     [walk, activeId],
   );
 
+  /**
+   * When the unit on screen changes, whichever way (Next, Previous, the foot of
+   * a finished card, the list sheet), the screen follows it: the new unit's head
+   * scrolls under the header and takes focus. The first unit of a workout is
+   * where the screen starts and is not moved to.
+   */
+  const logger = useRef<HTMLElement>(null);
+  const shownSession = forThisSession?.sessionId ?? null;
+  const shownKey = forThisSession?.key ?? null;
+  const lastShown = useRef<{ session: string; key: string } | null>(null);
+  useEffect(() => {
+    const previous = lastShown.current;
+    lastShown.current =
+      shownSession === null || shownKey === null
+        ? null
+        : { session: shownSession, key: shownKey };
+    if (
+      previous === null ||
+      lastShown.current === null ||
+      previous.session !== lastShown.current.session ||
+      previous.key === lastShown.current.key
+    )
+      return;
+    if (logger.current !== null) revealUnit(logger.current);
+  }, [shownSession, shownKey]);
+
   /** Built once rather than scanned per card, and read for three fields each. */
   const exerciseNames = snapshot?.exerciseNames ?? NO_EXERCISE_NAMES;
   const exercisesById = useMemo(
@@ -356,7 +383,7 @@ function ActiveWorkout() {
       .find((id) => id !== null) ?? null;
 
   return (
-    <main className="nx-page nx-workout">
+    <main ref={logger} className="nx-page nx-workout">
       <WorkoutHeader
         session={active}
         plan={plan}
@@ -447,6 +474,21 @@ function ActiveWorkout() {
             {wakeLockWanted ? "Screen stays awake" : "Screen may sleep"}
           </Button>
         ) : null}
+        {/*
+          The tab bar is hidden while a workout is open, so this is the plain
+          way to look at something else. The workout stays open, and Today and the
+          bar both offer to resume it.
+        */}
+        <Link
+          href="/today"
+          className="nx-btn"
+          data-variant="ghost"
+          data-size="sm"
+          data-testid="leave-workout"
+        >
+          <Icon name="house" />
+          <span>Back to Today</span>
+        </Link>
       </div>
     </main>
   );

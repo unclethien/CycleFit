@@ -19,10 +19,21 @@ import { WorkoutCard } from "@/features/today/workout-card";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { useCachedSnapshot } from "@/features/workouts/use-workout-snapshot";
 import { profileToday } from "@/lib/dates/profile-today";
+import { runWithDeadline } from "@/lib/offline/request-deadline";
 import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { onboardingKeys } from "@/lib/query/keys";
 import { greetingFor, greetingParts } from "@/lib/today/greeting";
+
+/**
+ * How long Today waits for the onboarding status before treating the read as
+ * failed. Shorter than the sync request deadline on purpose: with no saved copy
+ * the screen waits on the session check (10 s), then this, then the live
+ * snapshot read, in that order, and a status that has not answered in ten
+ * seconds is as good as failed — the workout is shown without the check-in
+ * either way. Retries are off, so this is the whole wait.
+ */
+export const ONBOARDING_STATUS_DEADLINE_MS = 10_000;
 
 type OnboardingStatus = {
   onboarded: boolean;
@@ -58,12 +69,26 @@ export function TodayScreen() {
    * set up. A query and not a server redirect, because the route is static;
    * and silent when it fails, because onboarding is a network write and an
    * offline user sent to it would lose the cached workout they opened for.
+   *
+   * Under a deadline, because "fails" has to include "never answers": a radio
+   * that dropped without telling the browser holds a plain `fetch` open for as
+   * long as the page lives, and the workout behind this read would wait with
+   * it. `networkMode: "always"` keeps the query from pausing on a stale
+   * `navigator.onLine`, which would read as neither an answer nor a failure.
    */
   const onboarding = useQuery({
     queryKey: onboardingKeys.status(),
-    queryFn: () => fetchJson<OnboardingStatus>("/api/onboarding/status"),
+    queryFn: ({ signal }) =>
+      runWithDeadline(
+        (deadlineSignal) =>
+          fetchJson<OnboardingStatus>("/api/onboarding/status", {
+            signal: deadlineSignal,
+          }),
+        { deadlineMs: ONBOARDING_STATUS_DEADLINE_MS, cancel: signal },
+      ),
     enabled: user !== null,
     retry: false,
+    networkMode: "always",
   });
   const needsOnboarding = onboarding.data?.onboarded === false;
   // The profile's zone as the saved snapshot carries it, so the screen and the
@@ -76,18 +101,41 @@ export function TodayScreen() {
   const endedCycle = useEndedCycle(onboarding.data?.onboarded === true, zone);
 
   const showCards = (onboarding.data?.onboarded ?? offline) && userId !== null;
+  // The server's last word is that nobody is signed in. Not "has not answered":
+  // that is `pending`, and an unreachable server is `offline`.
+  const signedOut = !pending && !offline && user === null;
+  /*
+   * The copy this device saved for its owner, drawn without waiting for anyone.
+   *
+   * Whose it is was settled before this screen mounted: the queue is one
+   * IndexedDB database per owner, opened for `account.ownerId` — the companion
+   * cookie's owner until the server answers — and `useCachedSnapshot` reads that
+   * database and no other. Unlike the logger, which holds its rows back for
+   * the live read, Today offers Start from this copy at once, before the
+   * account is confirmed. That is deliberate. A write made in that window goes
+   * to the cookie owner's queue and is held (a reauth halt) until that owner's
+   * session delivers it, exactly as it would offline; the server refuses a
+   * mismatched owner, so nothing is ever filed under the wrong account. A later
+   * answer that names someone else replaces the document and blocks every
+   * screen until it has gone (`AccountProvider`), and a server that has said
+   * nobody is signed in takes the copy away again, as it always did.
+   */
+  const showSaved = saved !== null && userId !== null && !signedOut;
   // The workout needs only to know whose it is. A status read that failed says
   // nothing about the workout on this device, so only a read still in flight
   // holds it back — long enough for a person who has not onboarded to be sent
-  // on, not long enough to hide a workout behind an error. The check-in below
-  // does need the answer, because the profile's unit comes with it.
-  const showWorkout = userId !== null && (showCards || onboarding.isError);
+  // on, not long enough to hide a workout behind an error. A device that
+  // already holds a saved copy does not wait at all; see `showSaved`. The
+  // check-in below does need the answer, because the profile's unit comes with
+  // it.
+  const showWorkout = userId !== null && (showCards || onboarding.isError || showSaved);
 
   // Whether a workout is open, as the workout card will say it: the saved copy
   // with this phone's queue laid over it, so a start nobody has delivered yet
   // counts, and the gap between a delivered start and the refresh that learns of
   // it does not read as "no workout". Asks the server only once the card does.
-  const workoutOpen = useActiveSession({ live: showWorkout }).session !== null;
+  const workoutOpen =
+    useActiveSession({ live: showWorkout, waitForLive: false }).session !== null;
   useEffect(() => {
     if (needsOnboarding) router.replace("/onboarding");
   }, [needsOnboarding, router]);
@@ -141,7 +189,9 @@ export function TodayScreen() {
               </>
             )}
           </h1>
-          {pending ? null : <p className="nx-todayhdr-date">{formatToday()}</p>}
+          {pending && !showWorkout ? null : (
+            <p className="nx-todayhdr-date">{formatToday()}</p>
+          )}
         </div>
         <Link
           href="/settings"
@@ -154,11 +204,11 @@ export function TodayScreen() {
       </header>
 
       <div className="nx-today">
-        {pending ? (
+        {pending && !showWorkout ? (
           <p className="text-[length:var(--nx-fs-secondary)] text-nx-muted">Loading…</p>
         ) : null}
 
-        {!pending && !offline && user === null ? (
+        {signedOut ? (
           <section className="nx-box">
             <div className="nx-day-body">
               <p>Sign in to see today’s workout and log your check-in.</p>
@@ -202,6 +252,11 @@ export function TodayScreen() {
  * a review.
  */
 function WorkoutSlot({ ended }: { ended: ListedCycle | null }) {
+  // Waits for the live read (the default), unlike the card inside it: a session
+  // started elsewhere is only known once it answers, and the review card must
+  // not cover that workout meanwhile. While it waits, `WorkoutCard` draws the
+  // saved copy, so nothing here reads "Loading…" over a cached workout. Only
+  // the first read is waited for; a later refetch does not flip the slot.
   const { session, isPending } = useActiveSession();
 
   if (ended !== null && !isPending && session === null) {

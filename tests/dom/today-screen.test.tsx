@@ -325,9 +325,10 @@ describe("today screen", () => {
         "Today's workout isn't saved on this phone yet.",
       ),
     );
-    // Missing readiness evidence never takes away the way into training.
-    expect(await screen.findByTestId("today-workout-none")).toBeDefined();
-    expect(screen.getByTestId("today-plan-link").getAttribute("href")).toBe("/plan");
+    // Nothing saved and nobody to ask is "could not load", never the server's
+    // "nothing planned": a person with a plan must not be told they have none.
+    expect(await screen.findByTestId("today-workout-load-failed")).toBeDefined();
+    expect(screen.queryByTestId("today-workout-none")).toBeNull();
   });
 
   it("greets the user by time of day and name, under a date the device wrote", async () => {
@@ -410,8 +411,9 @@ describe("today screen", () => {
 
     const card = await screen.findByTestId("cycle-ended");
     expect(card.textContent).toContain("Your cycle finished");
+    // The tap is the request to measure, so the review opens already asked.
     expect(screen.getByTestId("cycle-ended-link").getAttribute("href")).toBe(
-      `/review/${cycleId}`,
+      `/review/${cycleId}?measure=1`,
     );
   });
 
@@ -719,7 +721,7 @@ describe("today in four blocks", () => {
       { wrapper: accountWrapper(owner.id) },
     );
 
-    await expectBlocks(["today-workout-none", "today-status"]);
+    await expectBlocks(["today-workout-load-failed", "today-status"]);
     expect(screen.getByTestId("today-offline-notice").textContent).toContain(
       "Offline.",
     );

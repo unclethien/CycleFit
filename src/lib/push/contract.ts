@@ -36,7 +36,7 @@ export type PushTopic = (typeof PUSH_TOPICS)[number];
 export const PUSH_TOPIC_COPY: Record<PushTopic, { title: string; body: string }> = {
   rest_complete: {
     title: "Rest is over",
-    body: "Scheduled on this device when a rest starts. Best effort — iOS may suspend the timer before it fires.",
+    body: "Scheduled on this device when a rest starts. Best effort: iOS may suspend the timer before it fires.",
   },
   workout_reminder: {
     title: "Workout reminder",

@@ -89,7 +89,7 @@ export function StartStep({
               testId="onboarding-starts-on-error"
             />
             <p className="nx-form-note" data-testid="onboarding-cycle-length">
-              {firstCycleNote(startsOn)} Today is fine — nothing is planned before it.
+              {firstCycleNote(startsOn)} Today is fine. Nothing is planned before it.
             </p>
           </div>
         </div>

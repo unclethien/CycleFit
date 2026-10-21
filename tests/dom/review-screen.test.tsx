@@ -141,6 +141,10 @@ function renderScreen(
     computed?: CycleReviewView;
     unitSystem?: UnitSystem;
     conflict?: string;
+    /** Measuring is refused this many times before it works. */
+    computeFailures?: number;
+    /** Opened by the "Review this cycle" tap (`?measure=1`). */
+    measureOnArrival?: boolean;
     aiEnabled?: boolean;
     /** The `ai-plan` route's refusal message, when it refuses. */
     aiConflict?: string;
@@ -159,6 +163,7 @@ function renderScreen(
   } = {},
 ): { fetch: ReturnType<typeof vi.fn> } {
   let current = payload;
+  let computeFailures = options.computeFailures ?? 0;
 
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     if (url.endsWith("/ai-plan")) {
@@ -230,6 +235,15 @@ function renderScreen(
     }
 
     if (init?.method === "POST") {
+      if (computeFailures > 0) {
+        computeFailures -= 1;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ error: { code: "internal", message: "down" } }),
+            { status: 503, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
       const computed = options.computed ?? current.review ?? review();
       current = {
         eligibility: {
@@ -259,6 +273,7 @@ function renderScreen(
         cycleId={CYCLE_ID}
         unitSystem={options.unitSystem ?? "metric"}
         aiEnabled={options.aiEnabled ?? false}
+        measureOnArrival={options.measureOnArrival ?? false}
       />
     </QueryClientProvider>,
   );
@@ -269,6 +284,7 @@ function renderScreen(
 afterEach(() => {
   router.push.mockClear();
   router.refresh.mockClear();
+  router.replace.mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -329,17 +345,13 @@ describe("review screen", () => {
     expect(screen.queryByTestId("compute-review")).toBeNull();
   });
 
-  it("computes an ended cycle on request and then shows the numbers", async () => {
-    const { fetch } = renderScreen({ eligibility: { status: "ended" }, review: null });
+  it("measures an ended cycle as the screen opens when the tap asked for it, with no second question", async () => {
+    const { fetch } = renderScreen(
+      { eligibility: { status: "ended" }, review: null },
+      { measureOnArrival: true },
+    );
 
-    const button = await screen.findByTestId("compute-review");
-    expect(button.textContent).toBe("Review the cycle");
-    // Nothing is measured by opening the screen: computing completes the cycle,
-    // which is a decision and not a page load.
-    expect(fetch.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
-
-    button.click();
-
+    // The tap on "Review this cycle" was the decision: nothing asks again.
     expect((await screen.findByTestId("review-tile-adherence")).textContent).toBe(
       "67%",
     );
@@ -348,6 +360,161 @@ describe("review screen", () => {
     expect(screen.getByTestId("review-tile-records").textContent).toBe("2");
     // No time budget set anything aside, so there is nothing to say about it.
     expect(screen.queryByTestId("review-tile-deferred")).toBeNull();
+
+    expect(screen.queryByTestId("compute-review")).toBeNull();
+    expect(screen.queryByTestId("review-not-computed")).toBeNull();
+    // Once, even though the answer re-rendered the screen several times.
+    const posts = fetch.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(posts).toHaveLength(1);
+    // And the request leaves the address, so a reload or Back does not repeat it.
+    expect(router.replace).toHaveBeenCalledTimes(1);
+    expect(router.replace).toHaveBeenCalledWith(`/review/${CYCLE_ID}`, {
+      scroll: false,
+    });
+  });
+
+  it("measures nothing on a plain visit to an ended cycle, and asks with a button", async () => {
+    const { fetch } = renderScreen({ eligibility: { status: "ended" }, review: null });
+
+    const button = await screen.findByTestId("compute-review");
+    expect(button.textContent).toBe("Review the cycle");
+    expect(screen.getByTestId("review-not-computed").textContent).toContain(
+      "Ready to review",
+    );
+    expect(screen.queryByTestId("review-measuring")).toBeNull();
+    // Back, a reload and a bookmark are not decisions: computing completes the cycle.
+    expect(fetch.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
+    expect(router.replace).not.toHaveBeenCalled();
+
+    fireEvent.click(button);
+
+    expect(await screen.findByTestId("review-tile-adherence")).toBeDefined();
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(
+      1,
+    );
+  });
+
+  it("stops saying it is measuring once the answer is in, even if the cycle still reads as ended", async () => {
+    let posted = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) => {
+        if (init?.method === "POST") posted = true;
+        return Promise.resolve(
+          init?.method === "POST"
+            ? json({ review: review() })
+            : json({ eligibility: { status: "ended" }, review: null }),
+        );
+      }),
+    );
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({
+            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+          })
+        }
+      >
+        <ReviewScreen cycleId={CYCLE_ID} unitSystem="metric" measureOnArrival />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(posted).toBe(true));
+    await waitFor(() => expect(screen.queryByTestId("review-measuring")).toBeNull());
+  });
+
+  it("keeps saying it is measuring when the address loses the request mid-way", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) =>
+        init?.method === "POST"
+          ? new Promise<Response>(() => undefined)
+          : Promise.resolve(json({ eligibility: { status: "ended" }, review: null })),
+      ),
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const view = (measure: boolean) => (
+      <QueryClientProvider client={client}>
+        <ReviewScreen
+          cycleId={CYCLE_ID}
+          unitSystem="metric"
+          measureOnArrival={measure}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(true));
+    await screen.findByTestId("review-measuring");
+
+    // `router.replace` hands the screen the plain address: same screen, no request.
+    rerender(view(false));
+
+    expect(screen.getByTestId("review-measuring")).toBeDefined();
+    expect(screen.queryByTestId("compute-review")).toBeNull();
+  });
+
+  it("says it is measuring while the answer is on its way, not a button to press", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) =>
+        init?.method === "POST"
+          ? new Promise<Response>(() => undefined)
+          : Promise.resolve(json({ eligibility: { status: "ended" }, review: null })),
+      ),
+    );
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({
+            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+          })
+        }
+      >
+        <ReviewScreen cycleId={CYCLE_ID} unitSystem="metric" measureOnArrival />
+      </QueryClientProvider>,
+    );
+
+    expect((await screen.findByTestId("review-measuring")).textContent).toBe(
+      "Measuring this cycle\u2026",
+    );
+    expect(screen.queryByTestId("compute-review")).toBeNull();
+  });
+
+  it("asks only when measuring did not finish, and the same button measures it", async () => {
+    const { fetch } = renderScreen(
+      { eligibility: { status: "ended" }, review: null },
+      { computeFailures: 1, measureOnArrival: true },
+    );
+
+    const button = await screen.findByTestId("compute-review");
+    expect(button.textContent).toBe("Review the cycle");
+    expect(screen.getByTestId("review-not-computed").textContent).toContain(
+      "Measuring did not finish",
+    );
+    expect(screen.queryByTestId("review-measuring")).toBeNull();
+    // Not retried on its own: one request so far.
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(
+      1,
+    );
+
+    fireEvent.click(button);
+
+    expect(await screen.findByTestId("review-tile-adherence")).toBeDefined();
+    expect(screen.queryByTestId("compute-review")).toBeNull();
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(
+      2,
+    );
+  });
+
+  it("measures nothing for a cycle that is still running or was reset", async () => {
+    const { fetch } = renderScreen({
+      eligibility: { status: "open", endsOn: "2026-09-20", today: "2026-09-08" },
+      review: null,
+    });
+
+    await screen.findByTestId("review-window-open");
+    expect(fetch.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
   });
 
   it("says how many sets were skipped to fit the time, in the lifter's words", async () => {
