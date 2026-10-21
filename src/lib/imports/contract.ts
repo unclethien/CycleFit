@@ -42,6 +42,7 @@ export const WORKOUT_IMPORT_FAILURES = [
   "changed",
   "run_failed",
   "unknown_name",
+  "answered_differently",
 ] as const;
 
 export type WorkoutImportFailure = (typeof WORKOUT_IMPORT_FAILURES)[number];

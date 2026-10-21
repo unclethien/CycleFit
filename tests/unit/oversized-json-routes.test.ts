@@ -25,6 +25,7 @@ import {
 const stubs = vi.hoisted(() => ({
   generate: vi.fn(),
   resolve: vi.fn(),
+  resolveWeight: vi.fn(),
   submit: vi.fn(),
   name: vi.fn(),
   decide: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock("@/server/services/ai-next-cycle", () => ({
 }));
 vi.mock("@/server/services/workout-import", () => ({
   resolveMapping: stubs.resolve,
+  resolveAssistedWeight: stubs.resolveWeight,
 }));
 vi.mock("@/server/services/inspirations", async (importOriginal) => ({
   ...(await importOriginal<typeof InspirationService>()),
@@ -68,6 +70,8 @@ vi.mock("@/server/db/client", () => ({ db: {} }));
 const { POST: aiPlanRoute } =
   await import("@/app/api/cycles/[cycleId]/review/ai-plan/route");
 const { POST: mappingRoute } = await import("@/app/api/imports/[runId]/mappings/route");
+const { POST: assistedWeightRoute } =
+  await import("@/app/api/imports/[runId]/assisted-weight/route");
 const { PUT: preferenceRoute } =
   await import("@/app/api/exercises/[exerciseId]/preference/route");
 const { POST: submitRoute } = await import("@/app/api/inspirations/route");
@@ -94,6 +98,11 @@ const ROUTES: ReadonlyArray<{
     name: "import mapping",
     call: (request) => mappingRoute(request, params({ runId: ID })),
     malformedMessage: "That is not a mapping this endpoint accepts.",
+  },
+  {
+    name: "import assisted weight",
+    call: (request) => assistedWeightRoute(request, params({ runId: ID })),
+    malformedMessage: "That is not an answer this endpoint accepts.",
   },
   {
     name: "exercise preference",
