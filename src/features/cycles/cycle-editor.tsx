@@ -42,7 +42,13 @@ import {
 import { DiscardConfirm } from "./discard-confirm";
 import { GeneratedDraftBanner } from "./generated-draft-banner";
 import { PlanDiffPanel } from "./plan-diff-panel";
-import { StartPlanBox, StoredDraftActions } from "./start-plan-box";
+import { PlanRecord } from "./plan-record";
+import {
+  StartPlanBar,
+  StartPlanBox,
+  StoredDraftActions,
+  type StartErrors,
+} from "./start-plan-box";
 import { useExerciseLookups } from "./use-exercise-lookups";
 import { useUnsavedGuard } from "./use-unsaved-guard";
 
@@ -130,6 +136,13 @@ export function CycleEditor({
   const startsOn = useWatch({ control: form.control, name: "startsOn" });
 
   const isDraft = cycle === undefined || cycle.status === "draft";
+
+  /**
+   * A plan that is live or finished, drawn as a record rather than a form: its
+   * rows are what sessions were logged against, and a person changes it through
+   * the Change plan menu, never by typing into it.
+   */
+  const record = cycle !== undefined && cycle.status !== "draft" ? cycle : null;
 
   /**
    * How many days the plan has, kept beside the form rather than watched from
@@ -372,6 +385,14 @@ export function CycleEditor({
   const [starting, setStarting] = useState(false);
 
   /**
+   * Which Start was pressed last, or whether the last thing was a save. A start
+   * from the head of a long plan reports back at the head, and a start or save
+   * from the foot reports at the foot: one set of messages, shown where the
+   * person is looking, never both.
+   */
+  const [startFrom, setStartFrom] = useState<"top" | "bottom">("bottom");
+
+  /**
    * Starting the plan that is on screen: validate, save what is not saved, and
    * activate the cycle that was actually persisted.
    *
@@ -498,6 +519,20 @@ export function CycleEditor({
     );
   }
 
+  const startErrors: StartErrors = {
+    daysError: form.formState.errors.days?.message,
+    saveError: save.isError ? save.error.message : undefined,
+    activateError: activate.isError ? activate.error.message : undefined,
+    staleStart,
+  };
+  const noErrors: StartErrors = {
+    daysError: undefined,
+    saveError: undefined,
+    activateError: undefined,
+    staleStart: false,
+  };
+  const hasFormErrors = Object.keys(form.formState.errors).length > 0;
+
   return (
     <main className="nx-page">
       <CycleEditorHeader
@@ -511,6 +546,19 @@ export function CycleEditor({
       />
 
       <div className="grid gap-4">
+        {isDraft ? (
+          <StartPlanBar
+            errors={startFrom === "top" ? startErrors : noErrors}
+            formInvalid={startFrom === "top" && hasFormErrors}
+            busy={busy}
+            starting={starting}
+            onStart={() => {
+              setStartFrom("top");
+              void startPlan();
+            }}
+          />
+        ) : null}
+
         {cycle === undefined ? null : (
           <GeneratedDraftBanner
             source={cycle.source}
@@ -554,15 +602,17 @@ export function CycleEditor({
           />
         )}
 
-        {!isDraft && cycle !== undefined ? (
+        {record !== null ? (
           <section
             className="nx-box nx-editor-locked"
             data-testid="cycle-locked-notice"
           >
             <Icon name="lock" />
             <p>
-              This cycle is {TRAINING_CYCLE_STATUS_LABELS[cycle.status]}. Sessions are
-              logged against its exercises, so it can no longer be edited.
+              This cycle is {TRAINING_CYCLE_STATUS_LABELS[record.status]}.{" "}
+              {record.status === "active"
+                ? "To change it, use the Change plan menu at the top: swap days, rewrite the days ahead, reset the plan or end it."
+                : "It is a record of that plan, so it stays as it is."}
             </p>
           </section>
         ) : null}
@@ -571,81 +621,80 @@ export function CycleEditor({
 
         {cycle?.status === "archived" ? exitControl : null}
 
-        <FormProvider {...form}>
-          <form
-            noValidate
-            className="grid gap-4"
-            data-testid="cycle-form"
-            onSubmit={(event) => {
-              setStaleStart(false);
+        {record !== null ? (
+          <PlanRecord cycle={record} unitSystem={unitSystem} />
+        ) : (
+          <FormProvider {...form}>
+            <form
+              noValidate
+              className="grid gap-4"
+              data-testid="cycle-form"
+              onSubmit={(event) => {
+                setStaleStart(false);
+                setStartFrom("bottom");
 
-              // A save started while a start is mid-flight would land between
-              // that start's own save and its activation.
-              if (!beginOperation()) {
-                event.preventDefault();
-                return;
-              }
+                // A save started while a start is mid-flight would land between
+                // that start's own save and its activation.
+                if (!beginOperation()) {
+                  event.preventDefault();
+                  return;
+                }
 
-              // The `.catch` discards the rejection at this call site only; the
-              // mutation's own isError/error still drive the message below.
-              void form
-                .handleSubmit((values) =>
-                  save
-                    .mutateAsync({ plan: values, intent: "save" })
-                    .catch(() => undefined),
-                )(event)
-                // Released on a refused validation too, where no request was
-                // ever made and the user is expected to fix it and try again.
-                .finally(endOperation);
-            }}
-          >
-            {/*
+                // The `.catch` discards the rejection at this call site only; the
+                // mutation's own isError/error still drive the message below.
+                void form
+                  .handleSubmit((values) =>
+                    save
+                      .mutateAsync({ plan: values, intent: "save" })
+                      .catch(() => undefined),
+                  )(event)
+                  // Released on a refused validation too, where no request was
+                  // ever made and the user is expected to fix it and try again.
+                  .finally(endOperation);
+              }}
+            >
+              {/*
               Locked while a start runs, and not while an ordinary save does: a
               save leaves the user typing and keeps whatever they type, but a
               start is about to make this plan live and must not have the plan
               change underneath it.
             */}
-            <fieldset
-              disabled={!isDraft || starting}
-              data-locked={!isDraft || undefined}
-              className="grid gap-4"
-            >
-              <DatesAndGoalBox
-                firstCycle={firstCycle}
-                isDraft={isDraft}
-                dayCount={dayCount}
-                onStartDateChange={startDateChanged}
-              />
+              <fieldset disabled={starting} className="grid gap-4">
+                <DatesAndGoalBox
+                  firstCycle={firstCycle}
+                  isDraft={isDraft}
+                  dayCount={dayCount}
+                  onStartDateChange={startDateChanged}
+                />
 
-              <PlanWeeks
-                weeks={weeks}
-                layout={layout}
-                startsOn={startsOn}
-                unitSystem={unitSystem}
-                exerciseNames={exerciseNames}
-                lateralities={lateralities}
-                modalities={modalities}
-                assisteds={assisteds}
-                loadNotes={loadNotes}
-                patternSlugs={patternSlugs}
-                onOpenSheet={trackSheet}
-                onNameExercise={nameExercise}
-              />
-            </fieldset>
+                <PlanWeeks
+                  weeks={weeks}
+                  layout={layout}
+                  startsOn={startsOn}
+                  unitSystem={unitSystem}
+                  exerciseNames={exerciseNames}
+                  lateralities={lateralities}
+                  modalities={modalities}
+                  assisteds={assisteds}
+                  loadNotes={loadNotes}
+                  patternSlugs={patternSlugs}
+                  onOpenSheet={trackSheet}
+                  onNameExercise={nameExercise}
+                />
+              </fieldset>
 
-            {isDraft ? (
               <StartPlanBox
                 unsaved={unsaved}
                 saved={cycleId !== null}
-                hasFormErrors={Object.keys(form.formState.errors).length > 0}
-                daysError={form.formState.errors.days?.message}
-                saveError={save.isError ? save.error.message : undefined}
-                activateError={activate.isError ? activate.error.message : undefined}
-                staleStart={staleStart}
+                hasFormErrors={hasFormErrors}
+                {...(startFrom === "top" ? noErrors : startErrors)}
                 busy={busy}
                 starting={starting}
                 saving={save.isPending && !starting}
-                onStart={() => void startPlan()}
+                onStart={() => {
+                  setStartFrom("bottom");
+                  void startPlan();
+                }}
               >
                 {cycle !== undefined && cycle.status === "draft" ? (
                   <StoredDraftActions
@@ -671,9 +720,9 @@ export function CycleEditor({
                   />
                 ) : null}
               </StartPlanBox>
-            ) : null}
-          </form>
-        </FormProvider>
+            </form>
+          </FormProvider>
+        )}
       </div>
     </main>
   );
