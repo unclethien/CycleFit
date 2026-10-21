@@ -19,6 +19,7 @@
   color-scheme: dark;
 
   --nx-bg: #0d1117;
+  --nx-statusbar: #0d1117; /* behind the iOS status bar's white text, in both themes */
   --nx-surface: #151b23; /* box headers, inputs at rest, the stepper */
   --nx-raised: #1b222c; /* pressed, pills, tracks */
   --nx-border: #30363d;
@@ -462,6 +463,23 @@
        would push every screen down by two notch heights. */
     padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom)
       env(safe-area-inset-left);
+  }
+  /* The installed iOS app draws under its status bar (`black-translucent`),
+     whose clock and icons are white in either theme, so on the light ground
+     they vanish. Only the top inset is capped, in the dark ground, which reads
+     as the notch area itself. It is zero in a browser tab, on desktop and in
+     landscape, so the cap shows only where the bar does. The dark theme needs
+     none: its ground is already dark. */
+  :root[data-theme="light"] body::before {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: var(--sat);
+    background: var(--nx-statusbar);
+    pointer-events: none;
+    z-index: 300;
   }
   /* Only a button blocks text selection; anything else tappable that a long
      press must not select sets it on its own class. */
