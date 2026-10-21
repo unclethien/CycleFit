@@ -16,7 +16,9 @@ vi.mock("@/features/ui/prepaint", () => ({ Prepaint: () => null }));
 vi.mock("@/app/providers", () => ({ Providers: () => null }));
 vi.mock("@/app/globals.css", () => ({}));
 
-const CSS = readFileSync("src/app/world.css", "utf8");
+// Comments go first: a rule's comment would otherwise read as part of its
+// selector, and one that mentions "input" would pass for a field.
+const CSS = readFileSync("src/app/world.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
 /** The declarations of the first rule whose selector is exactly `selector`. */
 function declarations(selector: string): string {
