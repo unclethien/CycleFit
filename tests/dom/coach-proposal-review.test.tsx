@@ -114,7 +114,14 @@ function editProposal(overrides: Partial<KnownCoachProposal> = {}): KnownCoachPr
           mode: "permission",
           before: bundle(60),
           after: bundle(62.5),
-          why: ["linear", 2.5],
+          why: [
+            "Missed reps at {0} %. Same {1} {2} again ({3} of {4} to go).",
+            85,
+            60,
+            "kg",
+            1,
+            2,
+          ],
         },
       ],
       warnings: ["Back Squat: pain was flagged last time."],
@@ -532,7 +539,10 @@ describe("CoachProposalReview", () => {
     expect(screen.getByTestId("plan-edit-after-load").textContent).toBe("62.5 kg");
     // The app computed it; the coach could only pick it.
     expect(diff.textContent).toContain("App’s computed option");
-    expect(screen.getByTestId("plan-edit-why").textContent).toContain("linear");
+    // The engine's template with its numbers filled in, never the raw slots.
+    expect(screen.getByTestId("plan-edit-why").textContent).toBe(
+      "Missed reps at 85 %. Same 60 kg again (1 of 2 to go).",
+    );
     expect(screen.getByTestId("plan-edit-warnings").textContent).toContain(
       "pain was flagged",
     );
