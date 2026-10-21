@@ -6,9 +6,16 @@ import { Button, Row, Section } from "@/components/nx";
 import { useSyncHandles } from "@/features/offline/sync-engine-provider";
 import { openConfirm } from "@/features/ui/confirm-sheet";
 import { openSheet, toast, type SheetHandle } from "@/features/ui/sheet-store";
+import {
+  buildLookup,
+  EMPTY_LOOKUP,
+  isRatingOnly,
+  summarizeOperation,
+  type OperationLookup,
+} from "@/features/workouts/failed-operation-summary";
 import { sessionQueueGroup } from "@/features/workouts/start-workout";
 import { activeAccount } from "@/lib/auth/active-account";
-import type { OfflineDb, PendingOp } from "@/lib/offline/db";
+import { readSnapshot, type OfflineDb, type PendingOp } from "@/lib/offline/db";
 import {
   discardOperation,
   discardQueueGroup,
@@ -35,8 +42,9 @@ import { isRecoverablePlannedStart, WorkoutRecovery } from "./workout-recovery";
  *
  * A toast says that something failed, the moment it does; a row says what and
  * stays until it is dealt with; the sheet behind the row shows each failed
- * change with its payload before offering to throw it away — which §11
- * requires and PRODUCT_SPEC's "nothing silently lost" is the reason for.
+ * change, as a line of the log and with its payload one fold deeper, before
+ * offering to throw it away — which §11 requires and PRODUCT_SPEC's "nothing
+ * silently lost" is the reason for.
  * Throwing it away takes a second, deliberate tap that names what is lost,
  * because the server never received the operation and nothing else holds it. The
  * sheet closes after either action so what the row then says is derived from a
@@ -101,15 +109,6 @@ function changesBehindStart(ops: readonly PendingOp[]): PendingOp[] {
  * like undoing an edit when for a logged set it is the loss of work nobody else
  * has a copy of.
  */
-const RATING_KEYS = new Set(["rir", "rpe", "effortScale"]);
-
-/** An `edit_set` that carries only a rating: the Hard, Right or Easy tap. */
-function isRatingOnly(payload: unknown): boolean {
-  if (typeof payload !== "object" || payload === null) return false;
-  const keys = Object.keys(payload);
-  return keys.length > 0 && keys.every((key) => RATING_KEYS.has(key));
-}
-
 function discardWarning(op: PendingOp): string {
   const subject =
     op.kind === "edit_set" && isRatingOnly(op.payload)
@@ -242,6 +241,8 @@ function FailedOperationsSheet({
   const [failed, setFailed] = useState(initial);
   /** Everything queued for each workout whose start was refused, by queue group. */
   const [held, setHeld] = useState<Record<string, PendingOp[]>>({});
+  /** The names and set numbers the changes refer to, once they have been read. */
+  const [lookup, setLookup] = useState<OperationLookup>(EMPTY_LOOKUP);
   const [error, setError] = useState<string | null>(null);
   /**
    * The operation whose discard is awaiting confirmation, if any.
@@ -258,17 +259,23 @@ function FailedOperationsSheet({
     if (db === null) return;
     let cancelled = false;
 
-    void listAllOps(db).then((all) => {
-      if (cancelled) return;
-      setFailed(
-        all.filter(
-          (op) => op.status === "failed" && (group === null || op.queueGroup === group),
-        ),
-      );
-      const byGroup: Record<string, PendingOp[]> = {};
-      for (const op of all) (byGroup[op.queueGroup] ??= []).push(op);
-      setHeld(byGroup);
-    });
+    // The snapshot only names things: without it the changes still read, with
+    // their numbers and no exercise.
+    void Promise.all([listAllOps(db), readSnapshot(db).catch(() => null)]).then(
+      ([all, snapshot]) => {
+        if (cancelled) return;
+        setLookup(buildLookup(snapshot, all));
+        setFailed(
+          all.filter(
+            (op) =>
+              op.status === "failed" && (group === null || op.queueGroup === group),
+          ),
+        );
+        const byGroup: Record<string, PendingOp[]> = {};
+        for (const op of all) (byGroup[op.queueGroup] ??= []).push(op);
+        setHeld(byGroup);
+      },
+    );
 
     return () => {
       cancelled = true;
@@ -383,27 +390,38 @@ function FailedOperationsSheet({
             </p>
 
             {/*
-              Collapsed rather than hidden: the payload has to be readable
-              before it can be thrown away, but it is not what the user is
-              looking at the screen to read.
+              Collapsed rather than hidden: what would be lost has to be
+              readable before it can be thrown away, but it is not what the
+              user is looking at the screen to read. It is said as the line of
+              the logbook it is; the operation's name, the server's words and
+              the payload are one more fold down, for whoever needs them.
             */}
             <details>
               <summary className="nx-failed-summary">
                 Show what would be discarded
               </summary>
               <p
-                className="py-1.5 text-[length:var(--nx-fs-caption)] break-words text-nx-muted"
-                data-testid={`failed-reason-${op.opId}`}
+                className="py-1.5 text-[length:var(--nx-fs-secondary)] leading-snug"
+                data-testid={`failed-summary-${op.opId}`}
               >
-                {op.kind.replace(/_/g, " ")}
-                {op.lastError ? ` — ${op.lastError}` : ""}
+                {summarizeOperation(op, lookup)}
               </p>
-              <pre
-                className="nx-failed-payload"
-                data-testid={`failed-payload-${op.opId}`}
-              >
-                {JSON.stringify(op.payload, null, 2)}
-              </pre>
+              <details>
+                <summary className="nx-failed-summary">Technical details</summary>
+                <p
+                  className="py-1.5 text-[length:var(--nx-fs-caption)] break-words text-nx-muted"
+                  data-testid={`failed-reason-${op.opId}`}
+                >
+                  {op.kind.replace(/_/g, " ")}
+                  {op.lastError ? ` — ${op.lastError}` : ""}
+                </p>
+                <pre
+                  className="nx-failed-payload"
+                  data-testid={`failed-payload-${op.opId}`}
+                >
+                  {JSON.stringify(op.payload, null, 2)}
+                </pre>
+              </details>
             </details>
 
             {isStartBlockedByOpenSession(op) ? (
@@ -419,19 +437,30 @@ function FailedOperationsSheet({
                   <summary className="nx-failed-summary">
                     Show everything this phone would discard
                   </summary>
-                  <pre
-                    className="nx-failed-payload"
-                    data-testid={`open-elsewhere-payload-${op.opId}`}
+                  <ul
+                    className="grid gap-1 py-1.5 text-[length:var(--nx-fs-secondary)] leading-snug"
+                    data-testid={`open-elsewhere-summary-${op.opId}`}
                   >
-                    {JSON.stringify(
-                      (held[op.queueGroup] ?? [op]).map(({ kind, payload }) => ({
-                        kind,
-                        payload,
-                      })),
-                      null,
-                      2,
-                    )}
-                  </pre>
+                    {(held[op.queueGroup] ?? [op]).map((queued) => (
+                      <li key={queued.opId}>{summarizeOperation(queued, lookup)}</li>
+                    ))}
+                  </ul>
+                  <details>
+                    <summary className="nx-failed-summary">Technical details</summary>
+                    <pre
+                      className="nx-failed-payload"
+                      data-testid={`open-elsewhere-payload-${op.opId}`}
+                    >
+                      {JSON.stringify(
+                        (held[op.queueGroup] ?? [op]).map(({ kind, payload }) => ({
+                          kind,
+                          payload,
+                        })),
+                        null,
+                        2,
+                      )}
+                    </pre>
+                  </details>
                 </details>
                 <Button
                   size="sm"

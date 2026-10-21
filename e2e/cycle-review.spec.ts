@@ -68,7 +68,7 @@ test.describe("reviewing a cycle and planning the next one", () => {
       await expect(ended).toContainText("Your cycle finished");
       await expect(page.getByTestId("cycle-ended-link")).toHaveAttribute(
         "href",
-        `/review/${cycleId}`,
+        `/review/${cycleId}?measure=1`,
       );
 
       // --- the plan list offers the same way in, as its one primary --------
@@ -153,6 +153,31 @@ test.describe("reviewing a cycle and planning the next one", () => {
       await page.goto("/today");
       await expect(page.getByTestId("cycle-progress")).toBeVisible({ timeout: 20_000 });
       await expect(page.getByTestId("cycle-ended")).toHaveCount(0);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("the tap on a finished cycle measures it with no second question", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Tapper");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      await logAndFinishToday(page);
+      await ageCycle(cycleId);
+
+      // --- the entry tap is the request ---------------------------------------
+      await page.goto("/plan");
+      await page.getByTestId(`cycle-review-${cycleId}`).click();
+      await expect(page.getByTestId("review-tiles")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("compute-review")).toHaveCount(0);
+      // The request leaves the address, so a reload or Back cannot repeat it.
+      await expect(page).toHaveURL(new RegExp(`/review/${cycleId}$`));
+      expect(await cycleStatuses()).toMatchObject({ [cycleId]: "completed" });
     } finally {
       await authenticator.dispose();
     }

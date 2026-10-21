@@ -95,7 +95,8 @@ export function CycleRow({ cycle, today }: { cycle: CycleRowData; today: string 
       {stage === "ended" ? (
         <div className="nx-merge-acts">
           <Link
-            href={`/review/${cycle.id}`}
+            // The tap is the request to measure: see the review screen.
+            href={`/review/${cycle.id}?measure=1`}
             className="nx-btn nx-go"
             data-variant="primary"
             data-testid={`cycle-review-${cycle.id}`}

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { Icon } from "@/components/icon";
@@ -123,6 +124,19 @@ export function WorkoutHeader({
   return (
     <header className="nx-workhdr" data-testid="workout-header">
       <div className="nx-workhdr-bar">
+        {/*
+          The tab bar is hidden in the logger, so the way out is in the header
+          where it stays in reach however far the page has scrolled. The workout
+          stays open; Today offers to resume it.
+        */}
+        <Link
+          href="/today"
+          className="nx-iconbtn"
+          aria-label="Back to Today"
+          data-testid="header-leave-workout"
+        >
+          <Icon name="house" />
+        </Link>
         <button
           type="button"
           className="nx-iconbtn"

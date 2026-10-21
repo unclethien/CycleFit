@@ -321,7 +321,7 @@ function PickBox({
   return (
     <section>
       <div className="nx-box">
-        <h4 className="nx-box-head">{title}</h4>
+        <h2 className="nx-box-head">{title}</h2>
         <div className="nx-picks" data-testid={testId}>
           {options.map((option) => {
             const on = picked.includes(option.slug);

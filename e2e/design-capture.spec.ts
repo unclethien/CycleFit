@@ -1042,6 +1042,7 @@ test.describe("plan editor", () => {
 test.describe("review", () => {
   let page: Page;
   let computed = false;
+  let cycleId = "";
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
@@ -1054,17 +1055,13 @@ test.describe("review", () => {
     await onboard(page);
     // A cycle with one workout logged at its target, so the engine has a
     // move to offer, then moved into the past so its review is waiting.
-    const cycleId = await buildAndActivate(page, {
+    cycleId = await buildAndActivate(page, {
       progression: "linear",
       reps: 8,
       targetLoadKg: 60,
     });
     await logAndFinishToday(page);
     await ageCycle(cycleId);
-    await page.goto(`/review/${cycleId}`);
-    await expect(page.getByTestId("review-not-computed")).toBeVisible({
-      timeout: 20_000,
-    });
   });
 
   test.afterAll(async () => {
@@ -1073,6 +1070,7 @@ test.describe("review", () => {
 
   async function ensureComputed(): Promise<void> {
     if (computed) return;
+    await page.goto(`/review/${cycleId}`);
     await page.getByTestId("compute-review").click();
     await expect(page.getByTestId("review-tiles")).toBeVisible({ timeout: 30_000 });
     computed = true;
@@ -1091,14 +1089,16 @@ test.describe("review", () => {
     await page.goto("/today");
     await expect(page.getByTestId("cycle-ended")).toBeVisible({ timeout: 20_000 });
     await capture(page, "review", "today");
-    await page.getByTestId("cycle-ended-link").click();
-    await expect(page.getByTestId("review-not-computed")).toBeVisible({
-      timeout: 20_000,
-    });
+    // Not clicked: the entry link asks for the measuring, and the next test
+    // needs the cycle as a plain visit finds it, still unmeasured.
   });
 
   test("review ready", async () => {
     test.skip(computed, "needs the review before it is measured");
+    await page.goto(`/review/${cycleId}`);
+    await expect(page.getByTestId("review-not-computed")).toBeVisible({
+      timeout: 20_000,
+    });
     await capture(page, "review", "ready");
   });
 
@@ -1765,6 +1765,8 @@ test.describe("settings", () => {
     });
     await scrollTo("rest-seconds-error");
     await capture(page, "settings", "errors");
+    // The refused value is still unsaved, so leaving the page asks first.
+    page.once("dialog", (dialog) => void dialog.accept());
     await page.reload();
   });
 

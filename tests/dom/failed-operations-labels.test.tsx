@@ -117,6 +117,29 @@ describe("a parked change in plain words", () => {
     );
   });
 
+  it("says what would be discarded as a line of the log, before any machinery", async () => {
+    const queued = await parked(completeSet(), "Request failed (400)");
+
+    const sheet = await openSheet();
+
+    const outer = within(sheet).getAllByRole("listitem")[0]!.querySelector("details")!;
+    const line = screen.getByTestId(`failed-summary-${queued.opId}`);
+    expect(outer.contains(line)).toBe(true);
+    // No snapshot names the set or the unit, and the change names none either:
+    // the 60 kg is left out rather than shown in a unit that may be the wrong one.
+    expect(line.textContent).toBe("A set \u00b7 8 reps");
+    expect(line.textContent).not.toMatch(/complete|loadKg|[{}"]/);
+    // The operation's name, the status line and the JSON sit one fold deeper.
+    const technical = screen
+      .getByTestId(`failed-payload-${queued.opId}`)
+      .closest("details");
+    expect(technical).not.toBe(outer);
+    expect(
+      technical?.contains(screen.getByTestId(`failed-reason-${queued.opId}`)),
+    ).toBe(true);
+    expect(technical?.querySelector("summary")?.textContent).toBe("Technical details");
+  });
+
   it("keeps the server's own sentence when it wrote one", async () => {
     await parked(completeSet(), "That set does not exist.");
 

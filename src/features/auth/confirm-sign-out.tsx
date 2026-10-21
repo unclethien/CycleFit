@@ -56,8 +56,16 @@ function SignOutBody() {
  * and changes that have not reached the server yet are exactly what they would
  * worry about. So the count comes first, and what happens to those changes
  * second.
+ *
+ * `beforeLeaving` runs once the question is answered Yes and before the session
+ * is touched, for a screen that guards its own unsaved edits: the browser's
+ * "Leave site?" would otherwise appear after the session is already gone. It
+ * hands back what to run if signing out did not happen and the page stays.
  */
-export function confirmSignOut(router: ReturnType<typeof useRouter>): void {
+export function confirmSignOut(
+  router: ReturnType<typeof useRouter>,
+  beforeLeaving?: () => () => void,
+): void {
   openConfirm({
     title: "Sign out?",
     body: <SignOutBody />,
@@ -65,6 +73,11 @@ export function confirmSignOut(router: ReturnType<typeof useRouter>): void {
     cancelLabel: "Stay signed in",
     testId: "sign-out-sheet",
     danger: true,
-    onConfirm: () => void signOut(router),
+    onConfirm: () => {
+      const stay = beforeLeaving?.();
+      void signOut(router).then((result) => {
+        if (!result.signedOut) stay?.();
+      });
+    },
   });
 }

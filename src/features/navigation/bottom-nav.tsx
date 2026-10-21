@@ -17,6 +17,14 @@ import { resolveActiveSession } from "@/lib/workouts/active-session";
  *
  * History has no tab: it is a segment of Stats and `/history` redirects there.
  * `library-link` keeps its old id because the specs click it.
+ *
+ * While a workout is open on `/workout` the bar is hidden, not merely dimmed: a
+ * mis-tap on a sweaty screen would leave the logger, and a typed but unticked
+ * cell is component state that the move would lose. The logger carries its own
+ * ways out (abandon, finish, and a plain way back to Today), and the stylesheet
+ * hands the bar's height back so the rest dock and the page sit at the screen's
+ * edge. Everywhere else, and on `/workout` with nothing under way (the Start
+ * briefing), the bar is the way around the app.
  */
 
 type Tab = {
@@ -130,12 +138,14 @@ function TabLink({ tab, pathname }: { tab: Tab; pathname: string }) {
 export function BottomNav() {
   const pathname = usePathname();
   const underWay = useWorkoutUnderWay();
+  const inLogger = underWay && within(pathname, "/workout");
 
   return (
     <nav
       id="tabbar"
       className="nx-tabbar"
       aria-label="Primary"
+      hidden={inLogger}
       data-testid="bottom-nav"
     >
       <div className="nx-tabbar-row">

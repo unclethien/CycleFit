@@ -410,8 +410,9 @@ describe("today screen", () => {
 
     const card = await screen.findByTestId("cycle-ended");
     expect(card.textContent).toContain("Your cycle finished");
+    // The tap is the request to measure, so the review opens already asked.
     expect(screen.getByTestId("cycle-ended-link").getAttribute("href")).toBe(
-      `/review/${cycleId}`,
+      `/review/${cycleId}?measure=1`,
     );
   });
 

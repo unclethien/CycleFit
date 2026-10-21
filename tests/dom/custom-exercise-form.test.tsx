@@ -116,7 +116,26 @@ afterEach(() => {
     });
 });
 
+/** Every heading level on the page, in reading order. */
+function outline(): number[] {
+  return screen.getAllByRole("heading").map((heading) => Number(heading.tagName[1]));
+}
+
+/** No level is skipped on the way down: each heading is at most one deeper than the last. */
+function hasNoGap(levels: number[]): boolean {
+  return levels.every((level, index) => index === 0 || level <= levels[index - 1]! + 1);
+}
+
 describe("custom exercise form", () => {
+  it("has no gap in its heading outline: the pick lists sit directly under the title", () => {
+    renderForm();
+
+    const levels = outline();
+    expect(levels[0]).toBe(1);
+    expect(levels.length).toBeGreaterThan(1);
+    expect(hasNoGap(levels)).toBe(true);
+  });
+
   it("refuses to submit an exercise with no name", async () => {
     const user = userEvent.setup();
     renderForm();
