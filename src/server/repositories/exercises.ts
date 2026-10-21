@@ -73,6 +73,12 @@ export type ExerciseListRow = {
    */
   primaryPatternSlug?: string | null;
   /**
+   * A set of it records assistance, never a load. Optional on the type, like the
+   * pattern above, so a row built without it (a fixture) stays valid; absent
+   * reads as not assisted.
+   */
+  assisted?: boolean;
+  /**
    * `exercise_media.storage_path` for the still, or null for the great majority
    * of rows that have no picture (docs/DATA_SOURCES.md).
    */
@@ -420,6 +426,7 @@ export async function listExercises(
         category: exercises.category,
         bodyRegion: exercises.bodyRegion,
         active: exercises.active,
+        assisted: exercises.assisted,
         custom: IS_CUSTOM,
       })
       .from(exercises)
@@ -472,6 +479,7 @@ export async function findExercisesByIds(
       category: exercises.category,
       bodyRegion: exercises.bodyRegion,
       active: exercises.active,
+      assisted: exercises.assisted,
       custom: IS_CUSTOM,
     })
     .from(exercises)

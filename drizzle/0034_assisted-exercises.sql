@@ -38,6 +38,7 @@
 -- the backup, because a set that was moved is indistinguishable from one that
 -- was logged as assistance:
 --   ALTER TABLE exercises DROP COLUMN assisted;
+--   DELETE FROM drizzle.__drizzle_migrations WHERE id = (SELECT max(id) FROM drizzle.__drizzle_migrations);
 ALTER TABLE "exercises" ADD COLUMN "assisted" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 UPDATE "exercises"
 SET "assisted" = true

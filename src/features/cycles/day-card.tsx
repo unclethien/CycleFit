@@ -78,6 +78,7 @@ export function DayCard({
   lateralities,
   patternSlugs,
   modalities,
+  assisteds,
   loadNotes,
   unitSystem,
   onOpenSheet,
@@ -95,6 +96,12 @@ export function DayCard({
    * has not been read for yet, which the sheet reads as "no restriction".
    */
   modalities?: Map<string, string | null>;
+  /**
+   * Which exercises on this day record assistance rather than a load, so the
+   * settings sheet leaves the load field out. Absent for a row the catalog has
+   * not been read for, which the sheet reads as "takes a load".
+   */
+  assisteds?: Map<string, boolean>;
   /**
    * Where a seeded load came from, by planned-exercise id, with the load the
    * line describes. The line is dropped as soon as the row's load is no longer
@@ -122,6 +129,7 @@ export function DayCard({
     name: string;
     laterality?: string | null;
     modality?: string | null;
+    assisted?: boolean | undefined;
     primaryPatternSlug?: string | null;
   }) => void;
 }) {
@@ -249,6 +257,7 @@ export function DayCard({
     exerciseIndex: number,
     name: string,
     modality: string | null | undefined,
+    assisted: boolean | undefined,
   ): void {
     onOpenSheet?.(
       openExerciseSettings({
@@ -257,6 +266,7 @@ export function DayCard({
         exerciseIndex,
         name,
         modality,
+        assisted,
         unitSystem,
         onRemove: () => removeExercise(exerciseIndex),
         // Its rule, group and share selectors each open a sheet of their own
@@ -389,6 +399,10 @@ export function DayCard({
                     exercise === undefined
                       ? undefined
                       : modalities?.get(exercise.exerciseId);
+                  const assisted =
+                    exercise === undefined
+                      ? undefined
+                      : assisteds?.get(exercise.exerciseId);
                   const groupId = exercise?.groupId ?? null;
                   const groupIndex =
                     groupId === null ? undefined : groupIndexById.get(groupId);
@@ -448,7 +462,9 @@ export function DayCard({
                           </>
                         }
                         accessory="chevron"
-                        onClick={() => openExercise(exerciseIndex, name, modality)}
+                        onClick={() =>
+                          openExercise(exerciseIndex, name, modality, assisted)
+                        }
                         testId={`exercise-row-${dayIndex}-${exerciseIndex}`}
                       />
                       <FieldError

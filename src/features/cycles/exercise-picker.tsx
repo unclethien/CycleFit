@@ -35,6 +35,8 @@ export type ExerciseMatch = {
   name: string;
   modality: string;
   laterality?: string | null;
+  /** A set of it records assistance, never a load; absent reads as not assisted. */
+  assisted?: boolean | undefined;
   /** Rank-1 movement pattern, which decides the exercise's warm-up allowance in the estimate. */
   primaryPatternSlug?: string | null;
 };

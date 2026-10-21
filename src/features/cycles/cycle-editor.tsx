@@ -110,6 +110,7 @@ export function CycleEditor({
     exerciseNames,
     lateralities,
     modalities,
+    assisteds,
     patternSlugs,
     loadNotes,
     nameExercise,
@@ -624,6 +625,7 @@ export function CycleEditor({
                 exerciseNames={exerciseNames}
                 lateralities={lateralities}
                 modalities={modalities}
+                assisteds={assisteds}
                 loadNotes={loadNotes}
                 patternSlugs={patternSlugs}
                 onOpenSheet={trackSheet}

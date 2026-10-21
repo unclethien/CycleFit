@@ -110,6 +110,12 @@ export type ExerciseSettingsSheetProps = {
    */
   modality?: string | null | undefined;
   /**
+   * Whether a set of this exercise records assistance, never a load. Undefined
+   * when the caller has not resolved it, which keeps the load field on offer —
+   * the same behaviour as before the flag was threaded through.
+   */
+  assisted?: boolean | undefined;
+  /**
    * The unit the lifter chose. The plan stores kilograms; the load and the
    * training max are read and typed in this unit and converted at the field.
    */
@@ -131,6 +137,7 @@ export function ExerciseSettingsSheet({
   exerciseIndex,
   name,
   modality,
+  assisted,
   unitSystem,
   onRemove,
   close,
@@ -267,18 +274,20 @@ export function ExerciseSettingsSheet({
             />
           </>
         )}
-        <Stepper
-          label={`Load (${unit})`}
-          testId={`load-${id}`}
-          value={shown(exercise.targetLoadKg)}
-          step={loadStep}
-          nullable
-          onChange={(value) => {
-            form.setValue(`${base}.targetLoadKg`, stored(value), write);
-            // A number typed here is an ordinary plan load, whoever supplied the last one.
-            form.setValue(`${base}.targetLoadSource`, null, write);
-          }}
-        />
+        {assisted === true ? null : (
+          <Stepper
+            label={`Load (${unit})`}
+            testId={`load-${id}`}
+            value={shown(exercise.targetLoadKg)}
+            step={loadStep}
+            nullable
+            onChange={(value) => {
+              form.setValue(`${base}.targetLoadKg`, stored(value), write);
+              // A number typed here is an ordinary plan load, whoever supplied the last one.
+              form.setValue(`${base}.targetLoadSource`, null, write);
+            }}
+          />
+        )}
         <Stepper
           label="Rest (s)"
           testId={`rest-${id}`}

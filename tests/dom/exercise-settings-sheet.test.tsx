@@ -40,6 +40,14 @@ const PUSH_UP = {
   modality: "bodyweight",
 };
 
+/** A band-assisted move: a set records assistance, so no load is planned for it. */
+const ASSISTED_PULL_UP = {
+  id: "01936b3c-0000-7000-8000-0000000000a3",
+  name: "Assisted Pull-Up",
+  modality: "strength",
+  assisted: true,
+};
+
 type SentExercise = {
   plannedSets?: PlannedSets | null;
   sets: number | null;
@@ -108,7 +116,7 @@ beforeEach(() => {
       });
       if (url.startsWith("/api/exercises")) {
         return Promise.resolve(
-          new Response(JSON.stringify({ rows: [SQUAT, PUSH_UP] }), {
+          new Response(JSON.stringify({ rows: [SQUAT, PUSH_UP, ASSISTED_PULL_UP] }), {
             status: 200,
             headers: { "content-type": "application/json" },
           }),
@@ -420,6 +428,25 @@ describe("exercise settings sheet", () => {
     const exercise = await savedExercise(user);
     expect(exercise.progressionStrategy).toBe("bodyweight_progression");
     expect(exercise.trainingMaxKg).toBeNull();
+  });
+
+  it("offers a load field for a plain strength exercise and none for an assisted one", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSettings(user, SQUAT);
+    expect(screen.getByTestId("load-0-0")).toBeDefined();
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    await user.click(screen.getByTestId("add-exercise-0"));
+    await user.type(screen.getByTestId("exercise-search-input"), ASSISTED_PULL_UP.name);
+    await user.click(await screen.findByTestId(`pick-exercise-${ASSISTED_PULL_UP.id}`));
+    await user.click(screen.getByTestId("exercise-row-0-1"));
+
+    expect(screen.getByTestId("exercise-settings")).toBeDefined();
+    // Typed here it would be saved, then read back empty by the editor.
+    expect(screen.queryByTestId("load-0-1")).toBeNull();
+    expect(screen.getByTestId("sets-0-1")).toBeDefined();
+    expect(screen.getByTestId("rest-0-1")).toBeDefined();
   });
 
   it("says when a search matches nothing rather than showing an empty list", async () => {

@@ -495,22 +495,23 @@ docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USE
   < scripts/audit-assisted-sets.sql
 # 2. Back up: see docs/BACKUP_RESTORE.md.
 ./scripts/backup.sh
-# 3. Stop web, migrate, start.
+# 3. Stop web and migrate.
 docker compose stop web
 docker compose run --rm web node scripts/db-migrate.ts
-docker compose up -d
-# 4. Write the least-assistance records. No -1: the script holds its own
-#    transaction. It prints the rows it inserted.
+# 4. Write the least-assistance records while web is still stopped. No -1: the
+#    script holds its own transaction. It prints the rows it inserted.
 docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
   < scripts/repair-assisted-records.sql
+# 5. Start.
+docker compose up -d
 ```
 
 The repair script is idempotent: it inserts a record only where the person has
 none for that exercise, so a second run prints nothing and changes nothing, and
-it takes the same per-person records lock a finishing workout takes, so it is
-safe with the app running. Between the start and the script an assisted lift
-simply has no record yet; a workout finished in that gap writes its own, and the
-script leaves it alone.
+it takes the same per-person records lock a finishing workout takes. Run it
+before starting web: it never replaces an existing record, so a workout finished
+between the start and the script would write a record from that session alone,
+and the script would keep it even if an older set had less assistance.
 
 What people will notice, and what to tell them:
 
