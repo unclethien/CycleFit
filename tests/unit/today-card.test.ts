@@ -103,6 +103,59 @@ describe("with no plan for today", () => {
     expect(card).toEqual({ kind: "ended-cycle", endsOn: "2026-08-23" });
   });
 
+  it("is a draft when the only plan was built and never started", () => {
+    const draft = {
+      id: newOperationId(),
+      startsOn: "2026-09-01",
+      endsOn: "2026-09-14",
+      goal: "Build strength",
+      dayCount: 14,
+    };
+
+    expect(
+      todayCardFor({
+        snapshot: snapshot(null, { draftCycle: draft }),
+        completion: null,
+        now: NOW,
+      }),
+    ).toEqual({ kind: "draft", draft });
+  });
+
+  it("reads a copy cached before drafts were carried as nothing planned", () => {
+    expect(
+      todayCardFor({
+        snapshot: snapshot(null, { draftCycle: undefined }),
+        completion: null,
+        now: NOW,
+      }),
+    ).toEqual({ kind: "none" });
+  });
+
+  it("prefers a waiting or finished cycle over a draft", () => {
+    const draftCycle = {
+      id: newOperationId(),
+      startsOn: "2026-09-01",
+      endsOn: "2026-09-14",
+      goal: null,
+      dayCount: 14,
+    };
+
+    expect(
+      todayCardFor({
+        snapshot: snapshot(null, { upcomingCycleStartsOn: "2026-09-01", draftCycle }),
+        completion: null,
+        now: NOW,
+      }).kind,
+    ).toBe("upcoming");
+    expect(
+      todayCardFor({
+        snapshot: snapshot(null, { endedCycleEndsOn: "2026-08-23", draftCycle }),
+        completion: null,
+        now: NOW,
+      }).kind,
+    ).toBe("ended-cycle");
+  });
+
   it("prefers a cycle that is coming over one that ended", () => {
     const card = todayCardFor({
       snapshot: snapshot(null, {
