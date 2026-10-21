@@ -125,28 +125,60 @@ This is intentionally destructive and is what makes an older backup exact:
 objects from newer or failed migrations to survive. Confirm the target database
 name at the prompt.
 
-Order of a restore: decode the dump and check the media archive, start
-Postgres, confirm, stop web, write the safety copy, replace the schemas, load
-the dump, migrate, repair, restore media, start the stack.
+Order of a restore: check the media archive, start Postgres, wait for it,
+decode the whole dump, count the tables, confirm (non-empty target only), stop
+web, write the safety copy, replace the schemas, load the dump, migrate, repair,
+restore media, start the stack.
+
+Run a restore under `tmux` or `screen` on TrueNAS, so a dropped shell does not
+interrupt it. If it is interrupted anyway (Ctrl-C, hang-up, `kill`), the script
+prints the same put-back message as for a failure.
 
 **Safety copy.** When the target database is not empty, the script writes
 `cyclefit-pre-restore-<timestamp>.dump` (mode `0600`) into
 `CYCLEFIT_BACKUP_PATH` (default `./backups`) and reads it back in full before
 dropping anything. If that copy cannot be written or read, nothing has been
-changed: the script starts web again and exits non-zero. An empty target gets no
-copy. The final output prints the copy's path; delete it once the restore is
+changed: the script starts web again (if it was running) and exits non-zero. An
+empty target gets no copy. The final output prints the copy's path; delete it once the restore is
 verified, since it holds every user's data.
 
-**If the restore fails after the schemas were replaced** (load, migrate, repair
-or media), the script exits non-zero with web stopped and prints the safety
-copy's path and the command that puts the previous data back:
+**If the restore stops after the schemas may have been replaced** (a failure or
+a signal during the drop, load, migrate, repair or media step), the script exits
+non-zero with web stopped. It prints which step stopped and how to get the
+previous data back. For an ordinary restore:
 
-```bash
-CYCLEFIT_RESTORE_YES=1 ./scripts/restore.sh /path/to/cyclefit-pre-restore-<timestamp>.dump
+```text
+ERROR: the restore stopped during the 'migrate' step (exit 1); the application schemas may have been replaced.
+The web service is stopped.
+The database is incomplete.
+The previous database was saved to: <backups>/cyclefit-pre-restore-<timestamp>.dump
+Put it back with:
+  CYCLEFIT_RESTORE_YES=1 <repo>/scripts/restore.sh "<backups>/cyclefit-pre-restore-<timestamp>.dump"
 ```
 
-Against an empty target it says there was nothing to put back; fix the cause and
-run the restore again.
+If the step was repair or media, the dump was loaded and migrated, so the message
+says so and asks you to finish that step and run `docker compose up -d` before
+rolling anything back; the put-back command is then offered only as the
+alternative. Against an empty target it says there was nothing to put back; fix
+the cause and run the restore again.
+
+A put-back is itself a restore of a non-empty database, so it takes a new safety
+copy first. If a put-back (a dump named `cyclefit-pre-restore-*.dump`) fails, the
+message names the dump you were putting back as the unchanged one to retry:
+
+```text
+The dump you were putting back is unchanged: <that dump>. Fix the cause and run the same command again:
+  CYCLEFIT_RESTORE_YES=1 <repo>/scripts/restore.sh "<that dump>"
+A copy of the state before this attempt was saved to: <backups>/cyclefit-pre-restore-<timestamp>.dump
+```
+
+The new copy holds the half-restored database, not your old data. Delete it once
+the put-back has succeeded.
+
+If the safety copy cannot be written or read back, nothing has been changed: the
+script says "Nothing was changed", starts web again only if it was running before
+the restore began (otherwise it says web stays stopped), and exits non-zero. A
+failed put-back names the dump you were putting back in that case too.
 
 **Assisted-records repair.** After migrating, the script runs
 `scripts/repair-assisted-records.sql`. A dump taken before the
@@ -237,6 +269,12 @@ data blocks and fails on the missing end of file.
 - Always keep the last dump taken immediately before any schema migration,
   regardless of the rotation above, until the migration has been running
   cleanly for a few days.
+- `restore.sh` writes its safety copies as `cyclefit-pre-restore-*.dump` in the
+  same directory as the regular backups. A prune glob of `cyclefit-*.dump` also
+  matches them, and "latest by name" (`ls cyclefit-*.dump | tail -1`) picks one,
+  because `p` sorts after the digits of `cyclefit-2…`. Prune and pick with
+  `cyclefit-2*.dump` so a safety copy is neither deleted by a rotation nor
+  restored by mistake. Delete safety copies by hand once a restore is verified.
 
 ## TrueNAS ZFS snapshots — supplement, not a replacement
 
