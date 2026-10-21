@@ -59,6 +59,18 @@ fi
 : "${POSTGRES_USER:?POSTGRES_USER is not set (check .env)}"
 : "${POSTGRES_DB:?POSTGRES_DB is not set (check .env)}"
 
+# The lock scripts/backup.sh takes: the nightly backup never dumps a database
+# this script is halfway through replacing. flock is util-linux; without it (a
+# Mac), runs are not serialized.
+lock_dir="${CYCLEFIT_LOCK_DIR:-${HOME:-/tmp}/.local/state/cyclefit}"
+if command -v flock > /dev/null && mkdir -p "${lock_dir}"; then
+  exec 8> "${lock_dir}/backup.lock"
+  if ! flock -w 900 8; then
+    echo "ERROR: a backup is still running after 15 minutes; restore not started." >&2
+    exit 1
+  fi
+fi
+
 echo "Starting postgres…"
 docker compose up -d postgres
 
