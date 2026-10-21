@@ -16,6 +16,7 @@ import { countsAsTrained } from "@/domain/workouts/trained-session";
 import { findCycleSessionStates } from "@/server/repositories/trained-sessions";
 import {
   findActiveCycle,
+  findLatestDraftCycle,
   hasEarlierCycle,
   findExerciseGroups,
   findPlannedExercises,
@@ -218,6 +219,21 @@ export type SnapshotPreferences = {
    * Null whenever there is a plan for today or no such cycle.
    */
   endedCycleEndsOn: string | null;
+  /**
+   * The user's newest saved-but-unstarted plan, when they have no live cycle
+   * and nothing is planned today. Offline there is no plan list to ask, so this
+   * is what lets Today summarise the draft and link to it instead of saying
+   * "nothing planned". Null whenever a live cycle exists or there is no draft.
+   */
+  draftCycle: SnapshotDraftCycle | null;
+};
+
+export type SnapshotDraftCycle = {
+  id: string;
+  startsOn: string;
+  endsOn: string;
+  goal: string | null;
+  dayCount: number;
 };
 
 export type WorkoutSnapshot = {
@@ -241,6 +257,7 @@ const DEFAULT_PREFERENCES: SnapshotPreferences = {
   upcomingCycleStartsOn: null,
   upcomingCycleHasEarlierPlan: false,
   endedCycleEndsOn: null,
+  draftCycle: null,
 };
 
 /** How far back the week streak looks: a year of weeks is as long as it shows. */
@@ -299,6 +316,13 @@ async function buildWorkoutSnapshot(
       ? await hasEarlierCycle(userId, upcoming.id, tx)
       : false;
 
+  // Only with no live cycle at all: a cycle that is waiting or has run out is
+  // already what Today says, and the draft is then one of several plans.
+  const draftCycle =
+    todayPlan === null && upcoming === undefined
+      ? ((await findLatestDraftCycle(userId, tx)) ?? null)
+      : null;
+
   const referenced = new Set<string>();
   for (const planned of todayPlan?.plannedExercises ?? []) {
     referenced.add(planned.exerciseId);
@@ -331,6 +355,7 @@ async function buildWorkoutSnapshot(
           upcomingCycleStartsOn,
           upcomingCycleHasEarlierPlan,
           endedCycleEndsOn,
+          draftCycle,
         }
       : {
           ...DEFAULT_PREFERENCES,
@@ -340,6 +365,7 @@ async function buildWorkoutSnapshot(
           upcomingCycleStartsOn,
           upcomingCycleHasEarlierPlan,
           endedCycleEndsOn,
+          draftCycle,
         },
   };
 }

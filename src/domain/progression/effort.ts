@@ -203,10 +203,10 @@ export const FEEL_TAPS_SINCE = "2026-10-15T19:00:00.000Z";
 
 /** Said instead of the engine's reason when a Hard last set holds the weight. */
 export const FEEL_HOLD_WHY =
-  "Your last set felt hard — same weight until it feels right.";
+  "Your last set felt hard. Same weight until it feels right.";
 
 /**
  * The template for the drop; `{0}` is the step and `{1}` the unit. Matched by
  * identity in the review, like `PAIN_HOLD_WHY`, so keep the one string.
  */
-export const FEEL_DROP_WHY = "Hard two workouts running — down {0} {1}.";
+export const FEEL_DROP_WHY = "Hard two workouts running. Down {0} {1}.";

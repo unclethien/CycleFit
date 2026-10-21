@@ -693,6 +693,51 @@ describe("reps-only progression (adapted for repetition_progression)", () => {
     expect(p.why?.[0]).toMatch(/^Bodyweight/);
   });
 
+  describe("a session with nothing ticked", () => {
+    const untouched = (weight: number): LoggedEntry[] => [
+      {
+        date: "2026-01-01",
+        evaluation: "graded",
+        target: { sets: 3, reps: 10 },
+        sets: [1, 2, 3].map(() => ({ weight, reps: 0, done: false })),
+      },
+    ];
+
+    it("keeps a loaded lift at its load, with a missed-reps reason, not a bodyweight one", () => {
+      const p = ask(untouched(60), { sets: 3, reps: 10 });
+      expect(p).toMatchObject({ kind: "hold", weight: 60 });
+      expect(p.why?.[0]).toMatch(/^Missed reps/);
+    });
+
+    it("still calls a bodyweight movement bodyweight", () => {
+      const p = ask(untouched(0), { sets: 3, reps: 10 });
+      expect(p).toMatchObject({ kind: "hold", weight: 0 });
+      expect(p.why?.[0]).toMatch(/^Bodyweight/);
+    });
+
+    it("still calls a repsOnly exercise 'Fixed load'", () => {
+      const p = ask(untouched(20), { sets: 3, reps: 10, repsOnly: true });
+      expect(p).toMatchObject({ kind: "hold", weight: 20 });
+      expect(p.why?.[0]).toMatch(/^Fixed load/);
+    });
+
+    it("still reads a ticked set logged at 0 as bodyweight", () => {
+      const entries: LoggedEntry[] = [
+        {
+          date: "2026-01-01",
+          evaluation: "graded",
+          target: { sets: 3, reps: 10 },
+          sets: [
+            { weight: 0, reps: 10, done: true },
+            { weight: 60, reps: 0, done: false },
+            { weight: 60, reps: 0, done: false },
+          ],
+        },
+      ];
+      expect(readSession(entries[0]!).weight).toBe(0);
+    });
+  });
+
   it("calls a repsOnly exercise with logged weight 0 'Fixed load', not 'Bodyweight'", () => {
     const p = ask(hist([[0, 10, 10, 10]], { sets: 3, reps: 10 }), config);
     expect(p).toMatchObject({ kind: "up", weight: 0, reps: 11 });

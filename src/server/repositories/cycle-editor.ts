@@ -94,6 +94,8 @@ export type EditableExercise = {
   id: string;
   exerciseId: string;
   exerciseName: string;
+  /** The catalog page's address, so a read-only view can link to the exercise. */
+  exerciseSlug?: string | undefined;
   groupId: string | null;
   sets: number | null;
   repMin: number | null;
@@ -488,6 +490,7 @@ export async function findEditableCycle(
               workoutDayId: plannedExercises.workoutDayId,
               exerciseId: plannedExercises.exerciseId,
               exerciseName: exercises.name,
+              exerciseSlug: exercises.slug,
               laterality: exercises.laterality,
               modality: exercises.modality,
               assisted: exercises.assisted,

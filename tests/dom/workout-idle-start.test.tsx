@@ -413,13 +413,13 @@ describe("the Start tab's briefing", () => {
       },
     });
     const stalled = prescribed("deload", [
-      "Stalled {0} sessions — deload to {1} {2}.",
+      "Stalled {0} sessions. Deload to {1} {2}.",
       3,
       90,
       "kg",
     ]);
     const stepped = {
-      ...prescribed("deload", ["Hard two workouts running — down {0} {1}.", 2.5, "kg"]),
+      ...prescribed("deload", ["Hard two workouts running. Down {0} {1}.", 2.5, "kg"]),
       exerciseId: OTHER_ID,
       position: 1,
     };

@@ -1,5 +1,6 @@
 import { readExerciseTargetSnapshot } from "@/domain/workouts/exercise-target-snapshot";
 import { fromKilograms, toKilograms } from "@/lib/workouts/load-units";
+import { setVariantFor } from "@/lib/workouts/modality";
 
 import {
   configTarget,
@@ -257,7 +258,28 @@ export function toGradingEntry(session: HistorySession, unit: Unit): LoggedEntry
       sets.push({
         done: matched.every((row) => row?.completed === true),
         weight: Math.min(
-          ...matched.map((row) => (row ? fromKilograms(loggedWeightKg(row), unit) : 0)),
+          ...matched.map((row, index) => {
+            const logged = row ? fromKilograms(loggedWeightKg(row), unit) : 0;
+            // A set never ticked has typed nothing, so its row holds no load.
+            // The load it was asked for says whether the lift is loaded, which
+            // `readSession` needs when no set at all was performed.
+            if (row?.completed === true || logged > 0) return logged;
+            // Only the field the row shows: a captured progression load fills
+            // both `loadKg` and `addedLoadKg`, so a sum would double it.
+            const { loadKg, addedLoadKg, assistedLoadKg } = targets[index]!.values;
+            const { kind } = setVariantFor({
+              modality: snapshot.modality!,
+              targetAssistedLoadKg:
+                assistedLoadKg == null ? null : String(assistedLoadKg),
+            });
+            const asked =
+              kind === "assisted"
+                ? -num(assistedLoadKg)
+                : kind === "bodyweight"
+                  ? num(addedLoadKg)
+                  : num(loadKg);
+            return fromKilograms(asked, unit);
+          }),
         ),
         reps: Math.min(...matched.map((row) => row?.reps ?? 0)),
         seconds: Math.min(...matched.map((row) => row?.durationSeconds ?? 0)),

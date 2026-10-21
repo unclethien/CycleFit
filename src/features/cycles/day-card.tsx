@@ -521,13 +521,16 @@ export function DayCard({
                   Add group
                 </Button>
               ) : null}
-              <p
-                className="nx-dayedit-estimate"
-                data-testid={`day-estimate-${dayIndex}`}
-              >
-                Estimated {minutes} minutes, with warm-up and setup; a busy gym may add
-                to it.
-              </p>
+              {/* A day with nothing on it has no time to estimate. */}
+              {exercises.fields.length > 0 || groupValues.length > 0 ? (
+                <p
+                  className="nx-dayedit-estimate"
+                  data-testid={`day-estimate-${dayIndex}`}
+                >
+                  Estimated {minutes} minutes, with warm-up and setup; a busy gym may
+                  add to it.
+                </p>
+              ) : null}
             </div>
           </>
         )}

@@ -41,11 +41,13 @@ export function isTimedTarget(exercise: DescribedExercise): boolean {
  * `3 × 8–12 · 60 kg · rest 1:30`, dropping whatever is not set.
  *
  * Loads are stored in kilograms and read back in the user's own unit, so the
- * row says the same number the exercise sheet shows.
+ * row says the same number the exercise sheet shows. `empty` is what a row with
+ * no targets says: the editor invites a tap, a read-only view cannot.
  */
 export function exerciseLine(
   exercise: DescribedExercise,
   unitSystem: UnitSystem = "metric",
+  empty = "Tap to set targets",
 ): string {
   const parts: string[] = [];
   const sets = exercise.sets ?? null;
@@ -91,7 +93,7 @@ export function exerciseLine(
     parts.push(`rest ${formatRest(exercise.restSeconds)}`);
   }
 
-  return parts.length === 0 ? "Tap to set targets" : parts.join(" · ");
+  return parts.length === 0 ? empty : parts.join(" · ");
 }
 
 function utcDate(localDate: string): Date | null {
