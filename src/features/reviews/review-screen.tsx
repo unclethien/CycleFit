@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 
 import { Button, FieldError } from "@/components/nx";
 import { Icon } from "@/components/icon";
@@ -29,7 +30,13 @@ import { entryUnitFor, type UnitSystem } from "@/lib/workouts/load-units";
  * The review is computed on demand from this screen (no cron runs anywhere), so
  * the button that asks for it is the same user action that completes an ended
  * cycle. That is why a review is never fetched lazily on render: measuring the
- * cycle changes its status, and a screen load is not a decision.
+ * cycle changes its status, and a screen load is not a decision. Back, a reload,
+ * a bookmark and a tab left open must stay inert.
+ *
+ * The entry tap is the decision. "Review this cycle" (Today, the plan list) links
+ * here with `?measure=1`, so the screen measures once on arrival and then
+ * replaces the address with the plain one; a visit without it shows the
+ * "Review the cycle" button and waits for the lifter to press it.
  *
  * A stale review — a workout recovered from a disconnected device after the
  * numbers were taken — is shown with a Refresh, not hidden. The next cycle it
@@ -102,11 +109,18 @@ export function ReviewScreen({
   cycleId,
   unitSystem,
   aiEnabled = false,
+  measureOnArrival = false,
 }: {
   cycleId: string;
   unitSystem: UnitSystem;
   /** Whether there is a model to ask for the next fortnight; a server fact. */
   aiEnabled?: boolean;
+  /**
+   * The lifter tapped "Review this cycle" to get here (`?measure=1`), which is
+   * the request to measure. Read once: the address is replaced as the screen
+   * opens, and the screen must not change its mind when the prop follows it.
+   */
+  measureOnArrival?: boolean;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -170,6 +184,28 @@ export function ReviewScreen({
   const view = review.data?.review ?? null;
   const stale = view?.stale ?? false;
   const measured = view?.metrics.window ?? null;
+
+  const ended = eligibility?.status === "ended";
+  const [arrivedToMeasure] = useState(measureOnArrival);
+  const { mutate: measure } = compute;
+
+  /**
+   * Measures an ended cycle that was asked for on the way in, then drops the
+   * request from the address so a reload or Back does not ask again.
+   *
+   * The ref only keeps a development double effect, or a re-run while the
+   * request is in flight, from asking twice; it does not survive a real
+   * remount, which is what the plain address is for. A failure is not retried
+   * on its own: the button below is the way to ask again. Idempotent on the
+   * server either way.
+   */
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!arrivedToMeasure || !ended || asked.current === cycleId) return;
+    asked.current = cycleId;
+    router.replace(`/review/${cycleId}`, { scroll: false });
+    measure();
+  }, [arrivedToMeasure, ended, cycleId, measure, router]);
 
   const planError =
     (plan.isError && !isStaleAccountError(plan.error)) ||
@@ -240,7 +276,33 @@ export function ReviewScreen({
         </section>
       ) : null}
 
-      {eligibility?.status === "ended" ? (
+      {ended && arrivedToMeasure && (compute.isIdle || compute.isPending) ? (
+        <p className="nx-review-note" role="status" data-testid="review-measuring">
+          Measuring this cycle…
+        </p>
+      ) : null}
+
+      {ended && arrivedToMeasure && compute.isError ? (
+        <section className="nx-box" data-testid="review-not-computed">
+          <h2 className="nx-box-head">Not measured yet</h2>
+          <div className="nx-review-body">
+            <p>
+              Measuring did not finish. It finishes the cycle and shows you what moved,
+              and it needs a connection.
+            </p>
+            <Button
+              variant="primary"
+              icon="chartLine"
+              onClick={() => measure()}
+              data-testid="compute-review"
+            >
+              Review the cycle
+            </Button>
+          </div>
+        </section>
+      ) : null}
+
+      {ended && !arrivedToMeasure ? (
         <section className="nx-box" data-testid="review-not-computed">
           <h2 className="nx-box-head">Ready to review</h2>
           <div className="nx-review-body">

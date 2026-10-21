@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,8 +23,13 @@ import { bindFakeAccount, type FakeAccount } from "../fixtures/fake-account";
  * the logger and `/today` read from are invalidated when the save lands.
  */
 
+const router = vi.hoisted(() => ({
+  push: vi.fn(),
+  replace: vi.fn(),
+  refresh: vi.fn(),
+}));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  useRouter: () => router,
 }));
 
 vi.mock("@/features/offline/sync-engine-provider", () => ({
@@ -33,6 +38,9 @@ vi.mock("@/features/offline/sync-engine-provider", () => ({
     state: { initialized: true, pendingCount: 1, failedCount: 0 },
   }),
 }));
+
+const signOut = vi.hoisted(() => vi.fn());
+vi.mock("@/features/auth/sign-out", () => ({ signOut }));
 
 vi.mock("next/link", () => ({
   default: ({
@@ -782,5 +790,157 @@ describe("preferences screen", () => {
       screen.getByTestId("preferences-wake-lock").getAttribute("aria-checked"),
     ).toBe(before);
     expect(sent).toEqual([]);
+  });
+});
+
+/**
+ * Clicks and reports whether the unsaved-changes guard held the click. The
+ * guard stops the event in the capture phase at the document; the observer sits
+ * beside it (registered later, so it runs after) and then stops jsdom from
+ * trying to navigate.
+ */
+function clickHeld(target: HTMLElement): boolean {
+  let held = false;
+  const observe = (event: MouseEvent) => {
+    held = event.defaultPrevented;
+    event.preventDefault();
+  };
+  document.addEventListener("click", observe, true);
+  fireEvent.click(target);
+  document.removeEventListener("click", observe, true);
+  return held;
+}
+
+describe("leaving the settings page", () => {
+  beforeEach(() => {
+    router.push.mockClear();
+    window.history.replaceState(null, "", "/settings");
+    vi.spyOn(window.history, "back").mockImplementation(() => undefined);
+    vi.spyOn(window.history, "go").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("lets a clean page go without asking", async () => {
+    renderScreen();
+
+    await screen.findByTestId("preferences-wake-lock");
+
+    expect(clickHeld(screen.getByTestId("training-setup-link"))).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const unloading = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unloading);
+    expect(unloading.defaultPrevented).toBe(false);
+  });
+
+  it("asks before a link takes unsaved changes away, and keeps them on Keep editing", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click(await screen.findByTestId("pick-preferences-unit-system-metric"));
+
+    expect(clickHeld(screen.getByTestId("training-setup-link"))).toBe(true);
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(dialog.textContent).toContain("This page has changes that are not saved");
+    expect(dialog.textContent).not.toContain("plan");
+    expect(router.push).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId("unsaved-guard-cancel"));
+    expect(router.push).not.toHaveBeenCalled();
+    expect(
+      screen
+        .getByTestId("pick-preferences-unit-system-metric")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    expect(clickHeld(screen.getByTestId("training-setup-link"))).toBe(true);
+    await user.click(await screen.findByTestId("unsaved-guard-confirm"));
+    expect(router.push).toHaveBeenCalledWith("/onboarding");
+  });
+
+  it("counts a changed equipment pick as a change", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click(await screen.findByTestId("pick-equipment-barbell"));
+
+    expect(clickHeld(screen.getByTestId("training-setup-link"))).toBe(true);
+    const unloading = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unloading);
+    expect(unloading.defaultPrevented).toBe(true);
+  });
+
+  it("stops asking once the changes are saved", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click(await screen.findByTestId("pick-preferences-unit-system-metric"));
+    expect(await screen.findByTestId("training-setup-unsaved")).toBeDefined();
+    await user.click(screen.getByTestId("save-preferences"));
+    await screen.findByTestId("preferences-saved");
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("training-setup-unsaved")).toBeNull(),
+    );
+    expect(clickHeld(screen.getByTestId("training-setup-link"))).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps asking when the save is refused", async () => {
+    const user = userEvent.setup();
+    putStatus = 500;
+    renderScreen();
+
+    await user.click(await screen.findByTestId("pick-preferences-unit-system-metric"));
+    await user.click(screen.getByTestId("save-preferences"));
+    await screen.findByTestId("submit-error");
+
+    expect(clickHeld(screen.getByTestId("training-setup-link"))).toBe(true);
+  });
+
+  describe("signing out with unsaved changes", () => {
+    beforeEach(() => signOut.mockReset());
+
+    /** Whether the browser's own "Leave site?" would be asked right now. */
+    function leaveSitePrompt(): boolean {
+      const unloading = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(unloading);
+      return unloading.defaultPrevented;
+    }
+
+    async function confirmSignOut(): Promise<void> {
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByTestId("pick-preferences-unit-system-metric"),
+      );
+      expect(leaveSitePrompt()).toBe(true);
+      await user.click(screen.getByTestId("sign-out"));
+      await user.click(await screen.findByTestId("sign-out-sheet-confirm"));
+    }
+
+    it("does not ask the browser's question on top of its own, which the document is about to leave", async () => {
+      let promptedAsItLeft: boolean | null = null;
+      signOut.mockImplementation(() => {
+        promptedAsItLeft = leaveSitePrompt();
+        return Promise.resolve({ signedOut: true });
+      });
+      renderScreen();
+
+      await confirmSignOut();
+
+      await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));
+      expect(promptedAsItLeft).toBe(false);
+    });
+
+    it("asks again if signing out did not happen and the page stays", async () => {
+      signOut.mockResolvedValue({ signedOut: false, message: "offline" });
+      renderScreen();
+
+      await confirmSignOut();
+
+      await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(leaveSitePrompt()).toBe(true));
+    });
   });
 });

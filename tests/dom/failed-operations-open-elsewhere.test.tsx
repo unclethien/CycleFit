@@ -149,6 +149,23 @@ describe("a start refused because another workout is already open", () => {
     expect(within(sheet).getByTestId("retry-failed")).toBeDefined();
   });
 
+  it("lists what the phone would discard as lines of the log, with the JSON behind a second fold", async () => {
+    const queued = await queueSession("all", SESSION_ALREADY_ACTIVE_CODE);
+
+    const sheet = await openSheet();
+
+    const list = within(sheet).getByTestId(`open-elsewhere-summary-${queued.opId}`);
+    await waitFor(() =>
+      expect(list.textContent).toContain("Started the workout \u00b7"),
+    );
+    await waitFor(() => expect(list.textContent).toContain("Set 1"));
+    expect(list.textContent).not.toMatch(/start_session|complete_set|[{}"]/);
+    // The raw payload is still there for whoever needs it, one fold deeper.
+    const payload = within(sheet).getByTestId(`open-elsewhere-payload-${queued.opId}`);
+    expect(list.closest("details")?.contains(payload)).toBe(true);
+    expect(payload.closest("details")).not.toBe(list.closest("details"));
+  });
+
   it("lists everything the phone would discard, sets included", async () => {
     const queued = await queueSession("all", SESSION_ALREADY_ACTIVE_CODE);
 

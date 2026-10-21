@@ -190,7 +190,10 @@ and the snapshot carries a single nullable `activeSession`). `/workout` means
 force-quit needs to resolve with nothing but a cached document. Per-session URLs
 live at `/history/[sessionId]`, which is read-only, server-rendered and has no
 offline requirement. `/~offline` remains the fallback for every OTHER
-document request. e2e gate: cold-open in airplane mode must render today's
+document request. The in-app 404 (`src/app/not-found.tsx`,
+`src/app/(app)/not-found.tsx`) is an online answer to a link that points at
+nothing and is deliberately not precached: offline, that same navigation fails
+and gets `/~offline`, which already leads back to Today. e2e gate: cold-open in airplane mode must render today's
 workout and allow logging (Phase 3 success criterion).
 
 ### Exercise media — `CacheFirst`

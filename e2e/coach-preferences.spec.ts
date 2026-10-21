@@ -139,6 +139,8 @@ test.describe("coach preferences", () => {
       await expect(page.locator("#coach-name-error")).toBeVisible({
         timeout: 20_000,
       });
+      // The refused name is still unsaved, so leaving the page asks first.
+      page.once("dialog", (dialog) => void dialog.accept());
       await page.reload();
       await expect(page.locator("#coach-name")).toHaveValue("Kai", {
         timeout: 20_000,
