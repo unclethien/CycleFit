@@ -439,7 +439,7 @@ function Summary({ run }: { run: WorkoutImportRun }) {
       {run.problems.length === 0 ? null : (
         <div data-testid="import-problems">
           <p className="nx-box-text">
-            These rows produced no set. Nothing was dropped — each one is kept with the
+            These rows produced no set. Nothing was dropped: each one is kept with the
             reason.
           </p>
           {run.problems.map((problem) => (
@@ -1123,8 +1123,8 @@ export function ImportScreen({
         <div>
           <h1>Import a workout history</h1>
           <p className="nx-pagehdr-sub">
-            A CSV export from Strong. Every row is imported, queued for a name, or
-            reported — never dropped.
+            A CSV export from Strong. Every row is imported, queued for a name or
+            reported. None is dropped.
           </p>
         </div>
       </header>

@@ -170,7 +170,7 @@ export function useWorkTimer({
         />
       ),
       // No heading to be named after: the label it opens with names it.
-      { kind: "center", locked: true, title: `Working — ${work.exerciseName}` },
+      { kind: "center", locked: true, title: `Working on ${work.exerciseName}` },
     );
     // `workKey` is the value identity of `work`, which is rebuilt every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps

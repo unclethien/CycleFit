@@ -102,8 +102,8 @@ export function InstallWalkthrough() {
 
       {onPhone ? null : (
         <p className="nx-boxnote" data-testid="install-phone-note">
-          This is meant for the phone you train with — open CycleFit there to install
-          it. The steps for both are below.
+          This is meant for the phone you train with. Open CycleFit there to install it.
+          The steps for both are below.
         </p>
       )}
 

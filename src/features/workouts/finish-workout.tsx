@@ -468,7 +468,7 @@ export function AbandonConfirm({
         <p className="text-[length:var(--nx-fs-secondary)] leading-normal text-nx-muted">
           {discard
             ? "Nothing was logged. This day stays open to swap or train."
-            : "Everything you logged is kept — the workout just closes without counting as finished."}
+            : "Everything you logged is kept. The workout just closes without counting as finished."}
         </p>
       </div>
       {error ? (

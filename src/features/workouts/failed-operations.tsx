@@ -89,7 +89,7 @@ function operationMessage(op: PendingOp): string {
 
 function describe(op: PendingOp): string {
   if (isStartBlockedByOpenSession(op)) return operationMessage(op);
-  return `${operationLabel(op)} — ${operationMessage(op)}`;
+  return `${operationLabel(op)}: ${operationMessage(op)}`;
 }
 
 /**
@@ -386,7 +386,7 @@ function FailedOperationsSheet({
           <li key={op.opId} className="nx-failed">
             <p className="text-[length:var(--nx-fs-secondary)] leading-snug">
               <b className="font-semibold">{operationLabel(op)}</b>
-              <span className="text-nx-muted"> — {operationMessage(op)}</span>
+              <span className="text-nx-muted">: {operationMessage(op)}</span>
             </p>
 
             {/*
@@ -413,7 +413,7 @@ function FailedOperationsSheet({
                   data-testid={`failed-reason-${op.opId}`}
                 >
                   {op.kind.replace(/_/g, " ")}
-                  {op.lastError ? ` — ${op.lastError}` : ""}
+                  {op.lastError ? `: ${op.lastError}` : ""}
                 </p>
                 <pre
                   className="nx-failed-payload"

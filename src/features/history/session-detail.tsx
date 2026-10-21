@@ -157,7 +157,7 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
     ? snapshot.exerciseId !== exercise.exerciseId
       ? "Targets inherited from the original exercise; not grading the replacement."
       : "Targets captured at workout start. Completed values are shown separately."
-    : "Historical targets unknown — this workout did not capture its prescription.";
+    : "Historical targets unknown. This workout did not capture its prescription.";
 
   return (
     <section data-testid={`detail-exercise-${exercise.id}`}>
@@ -170,7 +170,7 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
             {exercise.substituted ? (
               <p data-testid={`detail-substituted-${exercise.id}`}>
                 Substituted
-                {exercise.substitutionReason ? ` — ${exercise.substitutionReason}` : ""}
+                {exercise.substitutionReason ? `: ${exercise.substitutionReason}` : ""}
               </p>
             ) : null}
           </div>

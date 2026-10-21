@@ -103,7 +103,7 @@ export function WorkoutExerciseList({
     const cue =
       next === null || entry.log.id !== anchorLogId
         ? null
-        : `Go to ${next.partnerLabel ?? "the next exercise"} now — ${nameFor(next.log.exerciseId)}`;
+        : `Go to ${next.partnerLabel ?? "the next exercise"} now: ${nameFor(next.log.exerciseId)}`;
 
     return (
       <ExerciseCard
