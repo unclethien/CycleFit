@@ -198,18 +198,31 @@ A backup you've never restored is unverified. Drill on a throwaway
 volume/dataset, not production:
 
 ```bash
-# spin up an isolated postgres against a scratch data dir/volume
-docker compose -f docker-compose.yml run --rm \
-  -v /tmp/cyclefit-restore-drill:/var/lib/postgresql/data \
-  postgres &  # or a separate compose project name to avoid touching prod volumes
+cd ~/cyclefit
+drill=$(mktemp -d /tmp/cyclefit-drill.XXXXXX)
+./scripts/backup-nightly.sh --restore-offsite "$drill"     # or copy a local dump
+dump=$(ls -1 "$drill"/backups/cyclefit-2*.dump | sed -n 1p)
 
-# restore the latest dump into it, then sanity-check row counts / a few
-# known records, then tear the scratch instance down
+# A throwaway postgres from the prod image, with no network and no prod volume.
+image=$(docker compose config --images | grep -iE 'postgres|pgvector' | sed -n 1p)
+docker run -d --name cyclefit-drill --network none \
+  -e POSTGRES_PASSWORD="$(openssl rand -hex 16)" "$image"
+docker exec cyclefit-drill createdb -U postgres drill   # once pg_isready passes
+docker exec -i cyclefit-drill pg_restore -U postgres -d drill \
+  --no-owner --no-acl --exit-on-error < "$dump"
+
+# Exact row counts per table; run the same query against prod and diff the two.
+q="select table_schema||'.'||table_name, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text from information_schema.tables where table_schema not in ('pg_catalog','information_schema') and table_type='BASE TABLE' order by 1"
+docker exec cyclefit-drill psql -U postgres -d drill -At -c "$q" > "$drill/drill.txt"
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "$1"' sh "$q" > "$drill/prod.txt"
+diff "$drill/prod.txt" "$drill/drill.txt" && echo "row counts match"
+
+docker rm -f cyclefit-drill && rm -rf -- "$drill"
 ```
 
-The exact throwaway-instance mechanics depend on the final compose setup from
-M0 — the invariant that must hold is: restore into something that is not the
-production volume/dataset, verify data, then discard.
+The invariant: restore into something that is not the production volume or
+dataset, verify the data, then discard it. Prod rows written after the dump
+show up as small differences; compare against a fresh dump if that matters.
 
 ## Never `TRUNCATE ... CASCADE` on this schema
 
@@ -315,6 +328,35 @@ restic runs from its pinned Docker image (`CYCLEFIT_RESTIC_IMAGE`, default
 everything with the repository password and stores repeated data only once.
 
 1. Create a bucket. Create an access key whose policy allows only that bucket.
+   restic needs to list, read, write and delete in it:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["s3:GetBucketLocation", "s3:ListBucket"],
+         "Resource": ["arn:aws:s3:::<bucket>"]
+       },
+       {
+         "Effect": "Allow",
+         "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+         "Resource": ["arn:aws:s3:::<bucket>/*"]
+       }
+     ]
+   }
+   ```
+
+   The MinIO community console only browses objects; it has no key or policy
+   screens. Use `mc` instead: `mc alias set <alias> <url>` (it prompts for the
+   admin user and password), `mc mb --ignore-existing <alias>/<bucket>`, then
+   `mc admin user svcacct add <alias> <admin user> --policy policy.json --json`.
+   MinIO no longer ships `mc` images or binaries, so build it once with
+   `go install github.com/minio/mc@latest` in a `golang` container and delete
+   it afterwards. Write the key from the JSON output straight into the env file
+   in step 3 rather than printing it.
+
 2. Generate the restic password and **save it in a password manager first**.
    Without it the repository cannot be read. A copy that exists only on the VM
    is lost with the VM.
@@ -348,6 +390,19 @@ arguments. Keep `offsite.env` out of every backup and every repository.
 If MinIO runs on the same TrueNAS box as the VM, this copy survives losing the
 VM but not losing the box. A TrueNAS Cloud Sync task or MinIO replication to
 another site covers that.
+
+### Prod record
+
+- **Schedule installed:** 2026-10-21 on `cyclefit-vm`, crontab above.
+- **Off-host repository:** the owner's MinIO on the LAN, `s3:http://192.168.0.199:9000/cyclefit-backup`.
+  - The S3 API has no TLS, so there is no `ca.pem`. restic encrypts the data before it leaves the VM, and S3 request signing never sends the secret key.
+  - The console is on port 9002.
+  - The bucket key is a MinIO service account described as "cyclefit nightly backups (restic)".
+- **Seed:** snapshot of the 76 files on the host, 2026-10-21.
+- **First full nightly run:** 2026-10-21 21:42Z, `status=ok offsite=ok prune=ok`. The local prune went from 78 files to 52, and `restic check` found no errors.
+- **Restore drill:** 2026-10-21. The latest nightly snapshot was restored from MinIO into a throwaway `pgvector/pgvector:0.8.6-pg17`. It held 60 tables and 39,522 rows, every table's count equal to prod.
+
+Re-run the drill after any Postgres image change and at least every few months.
 
 ### Restoring from the off-host copy
 
