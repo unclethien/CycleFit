@@ -4,11 +4,19 @@ import { useState } from "react";
 
 import { useSyncHandles } from "@/features/offline/sync-engine-provider";
 import { openConfirm } from "@/features/ui/confirm-sheet";
-import { toast } from "@/features/ui/sheet-store";
+import {
+  dismissToastKey,
+  dismissToastKeyPrefix,
+  toast,
+} from "@/features/ui/sheet-store";
 import type { ExerciseLog } from "@/features/workouts/exercise-card-types";
 import { flagPain } from "@/features/workouts/exercise-operations";
 import { addSet, removeSet, restoreSets } from "@/features/workouts/set-operations";
+import { setUntickToastKey } from "@/features/workouts/set-row";
 import type { sidesFor } from "@/lib/workouts/modality";
+
+/** Every "Set removed" Undo of one exercise box starts with this. */
+const removeToastPrefix = (logId: string): string => `set-remove:${logId}:`;
 
 /**
  * The writes one exercise box makes: add a set, take the last one off (with an
@@ -84,7 +92,7 @@ export function useExerciseCardWrites({
   }
 
   async function add(): Promise<void> {
-    await run(
+    const added = await run(
       (database) =>
         addSet(database, {
           sessionId,
@@ -96,6 +104,9 @@ export function useExerciseCardWrites({
         }),
       "This device could not store that set. Nothing was added.",
     );
+    // The new set may take the number a removed one would be put back under, so
+    // those Undos would collide with it.
+    if (added) dismissToastKeyPrefix(removeToastPrefix(log.id));
   }
 
   /**
@@ -133,8 +144,16 @@ export function useExerciseCardWrites({
     );
     if (!removed) return;
 
+    // A "Tick again" for a row that is gone would file a tick the server
+    // answers with not-found.
+    for (const row of rows) dismissToastKey(setUntickToastKey(row.id));
+
     toast(rows.length === 2 ? "Both sides removed." : "Set removed.", {
       label: "Undo",
+      key: `${removeToastPrefix(log.id)}${rows
+        .map((row) => row.id)
+        .sort()
+        .join(",")}`,
       run: () =>
         void run(
           (database) =>

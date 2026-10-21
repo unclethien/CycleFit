@@ -130,6 +130,37 @@ the safe one under it, with `data-autofocus` on the safe one. The browser
 activates a focused button on a repeating Enter keydown, so a key still held
 from the press that opened the confirmation would otherwise land on the delete.
 
+The toast is one line in a polite, atomic live region (the button, when there
+is one, is inside it, so a line and its button are read once together; each
+line is its own keyed fragment, so a repeat of the same words is read again
+once the earlier one has gone). Only the button of a toast takes taps; the
+rest of it never gets in the way of what is under it. Priority and time:
+
+- A toast that offers to take a change back (Undo, Tick again) is never
+  replaced by a plain line. A plain line (a PR, "Saved") waits behind it, one at
+  a time (the newest), and shows when the action toast ends. A plain line on
+  screen is replaced by the next plain line.
+- An action toast goes up at once, over whatever is showing. A plain line it
+  pushed aside comes back after all the stacked actions with the time it had
+  left, but only if that was 1.5 s or more; otherwise it is dropped. Two action
+  toasts for different changes both stay (newer first, older after it, at most
+  four waiting; past that the plain line goes first, then the oldest action);
+  one that names the same change (`ToastAction.key`) replaces the older, even
+  one that is on screen and held. `dismissToastKey` and `dismissToastKeyPrefix`
+  take actions away once the change is made some other way (a set ticked or
+  typed into by hand after "Tick again" was offered, a set removed, a set added
+  where a removed one would be put back), and `dismissActionToast` takes all of
+  them away when a screen closes the door on the change (finish, leaving the
+  plan editor).
+- A toast that someone is holding (finger, pointer or keyboard focus) does not
+  expire, and a newcomer with a different key never takes its button out from
+  under a tap. The clock restarts when the last hold lets go, with at least two
+  seconds left.
+- Time on screen is a floor plus reading time: 1.8 s for a plain line, 5 s for
+  one with a button, plus 250 ms per word (the button's label counts), at most
+  12 s. An action pushed aside is topped up to two seconds. The fade is covered
+  by the global reduced-motion rule.
+
 Input flows are sheets (pickers, finish workout, check-in, weigh-in, exercise
 and group settings, confirmations); detail pages (`/history/[sessionId]`,
 `/library/[slug]`) stay routes.
