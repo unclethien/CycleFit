@@ -869,8 +869,14 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
   }
 
   if (policy === "double") {
-    const { bottom } = doubleRange(config, last.goal);
-    if (last.ok) {
+    const { top, bottom } = doubleRange(config, last.goal);
+    /*
+     * A session can be a hit without earning load. The target a workout
+     * captures is the rep count for that day — the bottom of the range on a
+     * fresh weight, the hold aim after that — so `ok` only says the lifter got
+     * there. Load is earned at the top of the range, in every set.
+     */
+    if (last.ok && last.low >= top) {
       return {
         policy,
         kind: "up",
