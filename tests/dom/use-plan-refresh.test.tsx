@@ -145,6 +145,39 @@ describe("usePlanRefresh with auto", () => {
   });
 });
 
+describe("usePlanRefresh after the screen is gone", () => {
+  it("does not touch state when a request lands after unmount", async () => {
+    let answer: (value: { status: string }) => void = () => {};
+    world.refresh.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const { result, unmount } = renderHook(() => usePlanRefresh());
+
+    let pending: Promise<void> = Promise.resolve();
+    act(() => {
+      pending = result.current.refresh();
+    });
+    unmount();
+
+    // React reads window.event to schedule any state update, even one for an
+    // unmounted hook. Make that read fail the way a torn-down test window does.
+    Object.defineProperty(window, "event", {
+      configurable: true,
+      get() {
+        throw new ReferenceError("window is not defined");
+      },
+    });
+    try {
+      answer({ status: "committed" });
+      await expect(pending).resolves.toBeUndefined();
+    } finally {
+      Reflect.deleteProperty(window, "event");
+    }
+  });
+});
+
 describe("usePlanRefresh confirmed", () => {
   it("is the server's word once a refresh commits, and not before", async () => {
     const { result } = renderHook(() => usePlanRefresh({ zone: "America/Chicago" }));

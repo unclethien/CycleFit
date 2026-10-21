@@ -53,6 +53,19 @@ export function usePlanRefresh(
   const [confirmedOn, setConfirmedOn] = useState<string | null>(null);
   const inFlight = useRef(false);
   const asked = useRef(false);
+  // A request outlives the screen that sent it (it is left running on a
+  // timeout, and nothing cancels it on unmount). Its answer must not update a
+  // hook that is gone: React reads the window to schedule even a discarded
+  // update, and a test environment that has already torn the window down
+  // reports that as an error.
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const refresh = useCallback(async (): Promise<void> => {
     if (inFlight.current || db === null || queueOwnerId === null) return;
@@ -67,16 +80,17 @@ export function usePlanRefresh(
           timer = setTimeout(() => resolve("timeout"), PLAN_REFRESH_TIMEOUT_MS);
         }),
       ]);
+      if (!mounted.current) return;
       // A response this build cannot read is no more usable than no response.
       setFailed(result === "timeout" || result.status === "invalid");
       if (result !== "timeout" && result.status === "committed")
         setConfirmedOn(profileToday(zone));
     } catch {
-      setFailed(true);
+      if (mounted.current) setFailed(true);
     } finally {
       clearTimeout(timer);
       inFlight.current = false;
-      setRefreshing(false);
+      if (mounted.current) setRefreshing(false);
     }
   }, [db, queueOwnerId, zone]);
 
