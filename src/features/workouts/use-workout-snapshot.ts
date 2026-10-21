@@ -66,11 +66,12 @@ export type WorkoutSnapshotResult = {
 export function refreshWorkoutSnapshot(
   db: OfflineDb,
   queueOwnerId: string,
+  signal?: AbortSignal,
 ): Promise<SnapshotRefreshResult> {
   return refreshSnapshot({
     db,
     owner: queueOwnerId,
-    fetchSnapshot: () => fetchWorkoutSnapshotWithDeadline(queueOwnerId),
+    fetchSnapshot: () => fetchWorkoutSnapshotWithDeadline(queueOwnerId, signal),
   });
 }
 
@@ -84,8 +85,9 @@ export function refreshWorkoutSnapshot(
 async function fetchLiveSnapshot(
   db: OfflineDb,
   queueOwnerId: string,
+  signal: AbortSignal,
 ): Promise<WorkoutSnapshotPayload | null> {
-  const result = await refreshWorkoutSnapshot(db, queueOwnerId);
+  const result = await refreshWorkoutSnapshot(db, queueOwnerId, signal);
 
   if (result.status === "invalid") {
     // An error rather than a null result, so the cached query below is what the
@@ -216,7 +218,8 @@ export function useWorkoutSnapshot(
 
   const fetched = useQuery({
     queryKey: workoutKeys.liveSnapshot(queueOwnerId ?? "unavailable"),
-    queryFn: () => (db && queueOwnerId ? fetchLiveSnapshot(db, queueOwnerId) : null),
+    queryFn: ({ signal }) =>
+      db && queueOwnerId ? fetchLiveSnapshot(db, queueOwnerId, signal) : null,
     enabled: live && db !== null && queueOwnerId !== null,
     // Offline this rejects, and that is the expected state rather than an error
     // worth retrying into — the cached copy below is what the screen shows.

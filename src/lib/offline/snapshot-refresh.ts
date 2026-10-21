@@ -36,12 +36,18 @@ export function fetchWorkoutSnapshot(
  * the page lives — the Today control showing "Refreshing", the live query
  * loading. Failing at the deadline reads as an ordinary network failure there:
  * the cached copy stays, and the next refresh asks again.
+ *
+ * `cancel` is the caller's own withdrawal (a query that lost its last
+ * observer). It is combined with the deadline by `runWithDeadline` rather than
+ * `AbortSignal.any`, which iOS 16.4 does not have.
  */
 export function fetchWorkoutSnapshotWithDeadline(
   queueOwnerId: string,
+  cancel?: AbortSignal,
 ): Promise<unknown> {
   return runWithDeadline((signal) => fetchWorkoutSnapshot(queueOwnerId, signal), {
     deadlineMs: requestDeadlineMs(),
+    ...(cancel ? { cancel } : {}),
   });
 }
 
