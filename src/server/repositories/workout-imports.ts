@@ -696,6 +696,65 @@ export async function markRecordsSkipped(
   }
 }
 
+/**
+ * Records how a run's weight for one name is read.
+ *
+ * Kept on the run's own `report`, not on the user: the answer belongs to this
+ * file's numbers, and the next upload of the same name asks again. The caller
+ * holds the run's lock, so the read-merge-write below cannot lose a concurrent
+ * answer for another name.
+ */
+export async function setAssistedWeightAnswer(
+  tx: TransactionRunner,
+  runId: string,
+  normalizedName: string,
+  answer: "help" | "omit",
+): Promise<void> {
+  await tx
+    .update(importRuns)
+    .set({
+      report: sql`jsonb_set(
+        coalesce(${importRuns.report}, '{}'::jsonb),
+        '{assistedWeight}',
+        coalesce(${importRuns.report} -> 'assistedWeight', '{}'::jsonb)
+          || jsonb_build_object(${normalizedName}::text, ${answer}::text)
+      )`,
+    })
+    .where(eq(importRuns.id, runId));
+}
+
+export type ImportTargetExercise = {
+  id: string;
+  name: string;
+  modality: string;
+  assisted: boolean;
+};
+
+/** The traits of the exercises names resolved to that decide how a set is written. */
+export async function findImportTargetExercises(
+  userId: string,
+  ids: readonly string[],
+  tx: TransactionRunner = db,
+): Promise<ImportTargetExercise[]> {
+  const rows: ImportTargetExercise[] = [];
+
+  for (const batch of bindBatches([...new Set(ids)], 1, 8)) {
+    rows.push(
+      ...(await tx
+        .select({
+          id: exercises.id,
+          name: exercises.name,
+          modality: exercises.modality,
+          assisted: exercises.assisted,
+        })
+        .from(exercises)
+        .where(and(inArray(exercises.id, batch), visibleExercisesFor(userId)))),
+    );
+  }
+
+  return rows;
+}
+
 /** Records a name the person answered, so the next upload never asks again. */
 export async function rememberNameMapping(
   tx: TransactionRunner,
@@ -783,6 +842,8 @@ export type ImportedSetInput = {
   distanceM: string | null;
   rpe: string | null;
   entryUnit: "kg" | "lb";
+  /** Help taken off the movement, for an assisted exercise; never alongside a load. */
+  assistedLoadKg: string | null;
   /** The record this set answers, so the two can be linked afterwards. */
   recordId: string;
 };
@@ -918,6 +979,7 @@ export async function writeImportedSession(
         completed: true,
         side: "both" as const,
         loadKg: set.loadKg,
+        assistedLoadKg: set.assistedLoadKg,
         reps: set.reps,
         durationSeconds: set.durationSeconds,
         distanceM: set.distanceM,

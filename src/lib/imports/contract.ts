@@ -41,6 +41,7 @@ export const WORKOUT_IMPORT_FAILURES = [
   "unknown_taxonomy",
   "changed",
   "run_failed",
+  "unknown_name",
 ] as const;
 
 export type WorkoutImportFailure = (typeof WORKOUT_IMPORT_FAILURES)[number];
@@ -113,6 +114,46 @@ export const pendingNameSchema = z.object({
 
 export type PendingName = z.infer<typeof pendingNameSchema>;
 
+/**
+ * How a file's weight is read for an assisted exercise, where the app records
+ * the help a band or machine gave and never a weight lifted.
+ *
+ * `help`: the number, whatever its sign, is the help, so it is saved as help.
+ * `omit`: the weight is left out and the sets keep their reps.
+ */
+export const ASSISTED_WEIGHT_ANSWERS = ["help", "omit"] as const;
+
+export type AssistedWeightAnswer = (typeof ASSISTED_WEIGHT_ANSWERS)[number];
+
+export const assistedWeightAnswerSchema = z.enum(ASSISTED_WEIGHT_ANSWERS);
+
+/**
+ * A name that resolved to an assisted exercise and carries a weight, waiting for
+ * the person to say how to read it. Asked once per name per run.
+ */
+export const assistedWeightQuestionSchema = z.object({
+  /** The name exactly as the file spelled it. */
+  sourceName: z.string(),
+  /** Its normalized form, which is what the test ids and the answer's key use. */
+  slug: z.string(),
+  /** The assisted exercise the name resolved to. */
+  exerciseName: z.string(),
+  /** How many waiting sets of this name list a weight. */
+  rows: z.number().int(),
+  /** The first such weight as the file gave it, with the unit it was read in. */
+  sampleWeight: z.object({ kg: z.number(), unit: z.enum(WORKOUT_IMPORT_UNITS) }),
+});
+
+export type AssistedWeightQuestion = z.infer<typeof assistedWeightQuestionSchema>;
+
+/** One answer to "how is this name's weight read?". */
+export const assistedWeightDecisionSchema = z.strictObject({
+  sourceName: z.string().trim().min(1).max(200),
+  answer: assistedWeightAnswerSchema,
+});
+
+export type AssistedWeightDecision = z.infer<typeof assistedWeightDecisionSchema>;
+
 export const importProblemSchema = z.object({
   row: z.number().int(),
   reason: z.string(),
@@ -138,6 +179,8 @@ export const workoutImportRunSchema = z.object({
   startedAt: z.string(),
   counts: importCountsSchema,
   pendingNames: z.array(pendingNameSchema),
+  /** Defaulted so a screen served before this field existed still parses. */
+  pendingAssisted: z.array(assistedWeightQuestionSchema).default([]),
   problems: z.array(importProblemSchema),
   sessions: z.array(importedSessionSchema),
 });

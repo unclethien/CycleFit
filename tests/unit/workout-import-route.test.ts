@@ -37,6 +37,7 @@ const stubs = vi.hoisted(() => ({
   list: vi.fn(),
   read: vi.fn(),
   resolve: vi.fn(),
+  resolveWeight: vi.fn(),
   remove: vi.fn(),
   settings: vi.fn(),
   auth: vi.fn(),
@@ -47,6 +48,7 @@ vi.mock("@/server/services/workout-import", () => ({
   listWorkoutImports: stubs.list,
   readWorkoutImport: stubs.read,
   resolveMapping: stubs.resolve,
+  resolveAssistedWeight: stubs.resolveWeight,
   deleteWorkoutImport: stubs.remove,
 }));
 
@@ -66,6 +68,8 @@ const { GET: listRoute, POST: uploadRoute } =
 const { GET: runRoute, DELETE: deleteRoute } =
   await import("@/app/api/imports/[runId]/route");
 const { POST: mappingRoute } = await import("@/app/api/imports/[runId]/mappings/route");
+const { POST: assistedWeightRoute } =
+  await import("@/app/api/imports/[runId]/assisted-weight/route");
 
 const RUN_ID = "0192f2f0-0000-7000-8000-00000000000a";
 const EXERCISE_ID = "0192f2f0-0000-7000-8000-00000000000b";
@@ -78,6 +82,7 @@ const RUN = {
   startedAt: "2026-09-08T10:00:00.000Z",
   counts: { rowsSeen: 3, imported: 2, pending: 1, skipped: 0, failed: 0 },
   pendingNames: [],
+  pendingAssisted: [],
   problems: [],
   sessions: [],
 };
@@ -135,6 +140,14 @@ function runParams() {
 
 function mappingRequest(body: unknown): Request {
   return new Request(`https://cyclefit.test/api/imports/${RUN_ID}/mappings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function assistedWeightRequest(body: unknown): Request {
+  return new Request(`https://cyclefit.test/api/imports/${RUN_ID}/assisted-weight`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -658,6 +671,89 @@ describe("POST /api/imports/[runId]/mappings", () => {
       expect(response.status).toBe(status);
       expect(await response.json()).toMatchObject({ reason });
     }
+  });
+});
+
+describe("POST /api/imports/[runId]/assisted-weight", () => {
+  it("answers the refreshed run", async () => {
+    stubs.resolveWeight.mockResolvedValue({ ok: true, run: RUN });
+
+    const response = await assistedWeightRoute(
+      assistedWeightRequest({ sourceName: "Band Assisted Pull Up", answer: "help" }),
+      runParams(),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ run: RUN });
+    expect(stubs.resolveWeight).toHaveBeenCalledWith("user-id", RUN_ID, {
+      sourceName: "Band Assisted Pull Up",
+      answer: "help",
+    });
+  });
+
+  it("accepts the answer that leaves the weight out", async () => {
+    stubs.resolveWeight.mockResolvedValue({ ok: true, run: RUN });
+
+    const response = await assistedWeightRoute(
+      assistedWeightRequest({ sourceName: "Band Assisted Pull Up", answer: "omit" }),
+      runParams(),
+    );
+
+    expect(response.status).toBe(200);
+  });
+
+  it("refuses an answer that is neither of the two, or has a stray field", async () => {
+    for (const body of [
+      { sourceName: "Band Assisted Pull Up", answer: "load" },
+      { sourceName: "Band Assisted Pull Up" },
+      { answer: "help" },
+      { sourceName: "   ", answer: "help" },
+      { sourceName: "Band Assisted Pull Up", answer: "help", exerciseId: EXERCISE_ID },
+    ]) {
+      const response = await assistedWeightRoute(
+        assistedWeightRequest(body),
+        runParams(),
+      );
+
+      expect(response.status).toBe(400);
+    }
+    expect(stubs.resolveWeight).not.toHaveBeenCalled();
+  });
+
+  it("names the reason an answer was refused", async () => {
+    const expected = [
+      ["not_found", 404],
+      ["unknown_name", 400],
+      ["changed", 409],
+      ["run_failed", 409],
+    ] as const;
+
+    for (const [reason, status] of expected) {
+      stubs.resolveWeight.mockResolvedValue({ ok: false, reason });
+
+      const response = await assistedWeightRoute(
+        assistedWeightRequest({ sourceName: "Band Assisted Pull Up", answer: "help" }),
+        runParams(),
+      );
+
+      expect(response.status).toBe(status);
+      expect(await response.json()).toMatchObject({ reason });
+    }
+  });
+
+  it("is refused for a request from another account before the service runs", async () => {
+    stubs.auth.mockResolvedValue({
+      ok: false,
+      response: new Response(null, { status: 401 }),
+    });
+
+    const response = await assistedWeightRoute(
+      assistedWeightRequest({ sourceName: "Band Assisted Pull Up", answer: "help" }),
+      runParams(),
+    );
+
+    expect(response.status).toBe(401);
+    expect(stubs.resolveWeight).not.toHaveBeenCalled();
   });
 });
 

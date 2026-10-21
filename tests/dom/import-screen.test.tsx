@@ -62,6 +62,7 @@ const api = vi.hoisted(() => ({
   postWorkoutImport: vi.fn(),
   findWorkoutImport: vi.fn(),
   postWorkoutImportMapping: vi.fn(),
+  postWorkoutImportAssistedWeight: vi.fn(),
   deleteWorkoutImportRun: vi.fn(),
   listWorkoutImportRuns: vi.fn(),
 }));
@@ -152,6 +153,7 @@ function run(overrides: Partial<WorkoutImportRun> = {}): WorkoutImportRun {
         ],
       },
     ],
+    pendingAssisted: [],
     problems: [{ row: 5, reason: "rest_timer", error: "A rest timer, not a set." }],
     sessions: [
       {
@@ -760,6 +762,163 @@ describe("the summary", () => {
 
     expect(screen.getByTestId("import-nothing-pending")).toBeDefined();
     expect(screen.queryByTestId("import-mapping-cable-woodchopper-pro")).toBeNull();
+  });
+});
+
+describe("reading an assisted exercise's weight", () => {
+  const QUESTION = {
+    sourceName: "Band Assisted Pull Up",
+    slug: "band-assisted-pull-up",
+    exerciseName: "Superband Assisted Bar Chin Up",
+    rows: 3,
+    sampleWeight: { kg: 20.41, unit: "lb" as const },
+  };
+
+  /** A run whose only wait is the weight of one assisted name. */
+  function asking(overrides: Partial<WorkoutImportRun> = {}): WorkoutImportRun {
+    return run({
+      counts: { rowsSeen: 13, imported: 7, pending: 3, skipped: 0, failed: 3 },
+      pendingNames: [],
+      pendingAssisted: [QUESTION],
+      ...overrides,
+    });
+  }
+
+  function answered(): WorkoutImportRun {
+    return run({
+      counts: { rowsSeen: 13, imported: 10, pending: 0, skipped: 0, failed: 3 },
+      pendingNames: [],
+      pendingAssisted: [],
+    });
+  }
+
+  beforeEach(() => {
+    api.postWorkoutImportAssistedWeight.mockResolvedValue(answered());
+  });
+
+  it("asks which exercise the name became, how many sets list a weight, and an example", () => {
+    visit(`/history/import?run=${RUN_ID}`);
+    renderScreen({ initialRun: served(RUN_ID, asking()) });
+
+    const row = screen.getByTestId("import-assisted-band-assisted-pull-up");
+    expect(row.textContent).toContain("Band Assisted Pull Up");
+    expect(row.textContent).toContain("Superband Assisted Bar Chin Up");
+    expect(row.textContent).toContain("3 sets list a weight, such as 45 lb.");
+    expect(
+      within(row).getByTestId("import-assisted-help-band-assisted-pull-up"),
+    ).toBeDefined();
+    expect(
+      within(row).getByTestId("import-assisted-omit-band-assisted-pull-up"),
+    ).toBeDefined();
+  });
+
+  it("does not say the file is all in the library while a weight is still unread", () => {
+    visit(`/history/import?run=${RUN_ID}`);
+    renderScreen({ initialRun: served(RUN_ID, asking()) });
+
+    expect(screen.queryByTestId("import-nothing-pending")).toBeNull();
+    expect(screen.queryByTestId("import-pending")).toBeNull();
+    expect(screen.getByTestId("import-pending-assisted")).toBeDefined();
+  });
+
+  it("asks nothing when no assisted name is waiting", () => {
+    visit(`/history/import?run=${RUN_ID}`);
+    renderScreen({ initialRun: served(RUN_ID, run()) });
+
+    expect(screen.queryByTestId("import-pending-assisted")).toBeNull();
+  });
+
+  it("posts that the number is the help", async () => {
+    const user = userEvent.setup();
+    visit(`/history/import?run=${RUN_ID}`);
+    renderScreen({ initialRun: served(RUN_ID, asking()) });
+
+    await user.click(screen.getByTestId("import-assisted-help-band-assisted-pull-up"));
+
+    await waitFor(() => {
+      expect(api.postWorkoutImportAssistedWeight).toHaveBeenCalledWith(RUN_ID, {
+        sourceName: "Band Assisted Pull Up",
+        answer: "help",
+      });
+    });
+  });
+
+  it("posts that the weight is left out", async () => {
+    const user = userEvent.setup();
+    visit(`/history/import?run=${RUN_ID}`);
+    renderScreen({ initialRun: served(RUN_ID, asking()) });
+
+    await user.click(screen.getByTestId("import-assisted-omit-band-assisted-pull-up"));
+
+    await waitFor(() => {
+      expect(api.postWorkoutImportAssistedWeight).toHaveBeenCalledWith(RUN_ID, {
+        sourceName: "Band Assisted Pull Up",
+        answer: "omit",
+      });
+    });
+  });
+
+  it("shows the run the answer produced without asking the server again", async () => {
+    const user = userEvent.setup();
+    visit(`/history/import?run=${RUN_ID}`);
+    renderScreen({ initialRun: served(RUN_ID, asking()) });
+    api.findWorkoutImport.mockClear();
+
+    await user.click(screen.getByTestId("import-assisted-help-band-assisted-pull-up"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("import-counts").textContent).toContain("10 imported");
+    });
+    expect(screen.queryByTestId("import-assisted-band-assisted-pull-up")).toBeNull();
+    expect(api.findWorkoutImport).not.toHaveBeenCalled();
+  });
+
+  it("answers once when the button is pressed twice before the screen catches up", async () => {
+    visit(`/history/import?run=${RUN_ID}`);
+    renderScreen({ initialRun: served(RUN_ID, asking()) });
+
+    const button = screen.getByTestId("import-assisted-help-band-assisted-pull-up");
+    act(() => {
+      button.click();
+      button.click();
+    });
+
+    await settle();
+    expect(api.postWorkoutImportAssistedWeight).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a refused answer be tried again", async () => {
+    const user = userEvent.setup();
+    api.postWorkoutImportAssistedWeight.mockRejectedValueOnce(
+      new WorkoutImportError(503, "The server is busy.", null),
+    );
+    visit(`/history/import?run=${RUN_ID}`);
+    renderScreen({ initialRun: served(RUN_ID, asking()) });
+
+    await user.click(screen.getByTestId("import-assisted-help-band-assisted-pull-up"));
+    const row = screen.getByTestId("import-assisted-band-assisted-pull-up");
+    await waitFor(() => {
+      expect(row.textContent).toContain("The server is busy.");
+    });
+
+    await user.click(screen.getByTestId("import-assisted-help-band-assisted-pull-up"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("import-counts").textContent).toContain("10 imported");
+    });
+  });
+
+  it("shows a run discarded in another tab as not here", async () => {
+    const user = userEvent.setup();
+    api.postWorkoutImportAssistedWeight.mockRejectedValueOnce(
+      new WorkoutImportError(404, "That import does not exist.", "not_found"),
+    );
+    visit(`/history/import?run=${RUN_ID}`);
+    renderScreen({ initialRun: served(RUN_ID, asking()) });
+
+    await user.click(screen.getByTestId("import-assisted-omit-band-assisted-pull-up"));
+
+    expect(await screen.findByTestId("import-run-missing")).toBeDefined();
   });
 });
 
