@@ -27,7 +27,7 @@ import { relayWeekByWeekday } from "@/lib/cycles/relay-week";
 import { profileToday } from "@/lib/dates/profile-today";
 import { useGenerateFirstCycle } from "@/lib/cycles/generate";
 import { fetchJson } from "@/lib/query/fetch-json";
-import { cycleKeys } from "@/lib/query/keys";
+import { cycleKeys, workoutKeys } from "@/lib/query/keys";
 import { postDeterministicPlan } from "@/lib/reviews/review-client";
 import { entryUnitFor, type UnitSystem } from "@/lib/workouts/load-units";
 import type { EditableCycle } from "@/server/repositories/cycle-editor";
@@ -111,6 +111,12 @@ export function CycleEditor({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  // Today's card reads the plan from the workout snapshot (the draft summary,
+  // then the live plan), so every change to a plan refreshes both.
+  const plansChanged = () => {
+    void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
+    void queryClient.invalidateQueries({ queryKey: workoutKeys.snapshots() });
+  };
 
   const {
     exerciseNames,
@@ -219,7 +225,7 @@ export function CycleEditor({
           }),
     onSuccess: (saved, submitted) => {
       setCycleId(saved.cycleId);
-      void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
+      plansChanged();
 
       /**
        * A save is a baseline for the values it SENT, and for nothing else.
@@ -267,7 +273,7 @@ export function CycleEditor({
         method: "POST",
       }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
+      plansChanged();
       router.push("/today");
       router.refresh();
     },
@@ -293,7 +299,7 @@ export function CycleEditor({
     mutationFn: (previous: string) =>
       postDeterministicPlan(previous, { replaceDraft: true }),
     onSuccess: (result) => {
-      void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
+      plansChanged();
       router.push(`/plan/${result.cycleId}`);
       router.refresh();
     },
@@ -303,7 +309,7 @@ export function CycleEditor({
     mutationFn: () =>
       fetchJson<{ cycleId: string }>(`/api/cycles/${cycle?.id}`, { method: "DELETE" }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
+      plansChanged();
       router.push("/plan");
       router.refresh();
     },
@@ -403,8 +409,11 @@ export function CycleEditor({
    * plan the user has not touched could only refuse a cycle they were
    * previously able to start.
    */
-  async function startPlan(): Promise<void> {
+  async function startPlan(from: "top" | "bottom"): Promise<void> {
+    // A tap the lock refuses changes nothing, so the messages stay beside the
+    // button whose operation is still running.
     if (!beginOperation()) return;
+    setStartFrom(from);
     setStarting(true);
     setStaleStart(false);
 
@@ -552,10 +561,7 @@ export function CycleEditor({
             formInvalid={startFrom === "top" && hasFormErrors}
             busy={busy}
             starting={starting}
-            onStart={() => {
-              setStartFrom("top");
-              void startPlan();
-            }}
+            onStart={() => void startPlan("top")}
           />
         ) : null}
 
@@ -631,7 +637,6 @@ export function CycleEditor({
               data-testid="cycle-form"
               onSubmit={(event) => {
                 setStaleStart(false);
-                setStartFrom("bottom");
 
                 // A save started while a start is mid-flight would land between
                 // that start's own save and its activation.
@@ -639,6 +644,7 @@ export function CycleEditor({
                   event.preventDefault();
                   return;
                 }
+                setStartFrom("bottom");
 
                 // The `.catch` discards the rejection at this call site only; the
                 // mutation's own isError/error still drive the message below.
@@ -691,10 +697,7 @@ export function CycleEditor({
                 busy={busy}
                 starting={starting}
                 saving={save.isPending && !starting}
-                onStart={() => {
-                  setStartFrom("bottom");
-                  void startPlan();
-                }}
+                onStart={() => void startPlan("bottom")}
               >
                 {cycle !== undefined && cycle.status === "draft" ? (
                   <StoredDraftActions
