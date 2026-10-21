@@ -15,6 +15,7 @@ export type NamedExercise = {
   name: string;
   laterality?: string | null;
   modality?: string | null;
+  assisted?: boolean | undefined;
   primaryPatternSlug?: string | null;
 };
 
@@ -24,7 +25,8 @@ export type NamedExercise = {
  * The plan carries only ids, which is what the tables store. So a saved cycle
  * reads as exercise names rather than uuids, the day cards know whether a set is
  * one line or a pair, and the settings sheet knows the catalog's modality and
- * movement pattern to decide which progression rules an exercise can carry. All
+ * movement pattern to decide which progression rules an exercise can carry, and
+ * whether it takes a load at all. All
  * are seeded from the server's join and added to as the picker resolves new
  * exercises.
  */
@@ -32,6 +34,8 @@ export function useExerciseLookups(cycle: EditableCycle | undefined): {
   exerciseNames: Map<string, string>;
   lateralities: Map<string, string | null>;
   modalities: Map<string, string | null>;
+  /** Which exercises record assistance rather than a load. */
+  assisteds: Map<string, boolean>;
   patternSlugs: Map<string, string | null>;
   /** Where each seeded load came from, as the server read it when the plan loaded. */
   loadNotes: Map<string, LoadNote>;
@@ -70,6 +74,17 @@ export function useExerciseLookups(cycle: EditableCycle | undefined): {
       ),
   );
 
+  const [assisteds, setAssisteds] = useState(
+    () =>
+      new Map(
+        (cycle?.days ?? []).flatMap((day) =>
+          day.exercises.map(
+            (exercise) => [exercise.exerciseId, exercise.assisted === true] as const,
+          ),
+        ),
+      ),
+  );
+
   const loadNotes = new Map(
     (cycle?.days ?? []).flatMap((day) =>
       day.exercises.flatMap((exercise) =>
@@ -100,6 +115,9 @@ export function useExerciseLookups(cycle: EditableCycle | undefined): {
     setModalities((current) =>
       new Map(current).set(exercise.id, exercise.modality ?? null),
     );
+    setAssisteds((current) =>
+      new Map(current).set(exercise.id, exercise.assisted === true),
+    );
     setPatternSlugs((current) =>
       new Map(current).set(exercise.id, exercise.primaryPatternSlug ?? null),
     );
@@ -109,6 +127,7 @@ export function useExerciseLookups(cycle: EditableCycle | undefined): {
     exerciseNames,
     lateralities,
     modalities,
+    assisteds,
     patternSlugs,
     loadNotes,
     nameExercise,

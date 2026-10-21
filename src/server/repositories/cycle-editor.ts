@@ -84,6 +84,11 @@ export type EditableExercise = {
    * row with both a weight and reps on it.
    */
   modality?: string | null | undefined;
+  /**
+   * The catalog's assisted flag: a set of it records assistance, never a load,
+   * so the editor offers no load field. Absent reads as not assisted.
+   */
+  assisted?: boolean | undefined;
   /** The rank-1 movement pattern, for the editor's own duration estimate. */
   primaryPatternSlug?: string | null | undefined;
   id: string;
@@ -544,6 +549,7 @@ export async function findEditableCycle(
         .map(
           ({ workoutDayId: _ignored, progressionConfig, assisted, ...exercise }) => ({
             ...exercise,
+            assisted,
             primaryPatternSlug: patternSlugs.get(exercise.exerciseId) ?? null,
             // An assisted exercise records assistance, never a load: any load a
             // plan still holds for it is carried in the row but not shown, and an

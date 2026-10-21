@@ -136,6 +136,7 @@ export function PlanWeeks({
   exerciseNames,
   lateralities,
   modalities,
+  assisteds,
   loadNotes,
   patternSlugs,
   onOpenSheet,
@@ -149,6 +150,7 @@ export function PlanWeeks({
   exerciseNames: Map<string, string>;
   lateralities: Map<string, string | null>;
   modalities: Map<string, string | null>;
+  assisteds: Map<string, boolean>;
   loadNotes: ReadonlyMap<string, { text: string; loadKg: number }>;
   patternSlugs: Map<string, string | null>;
   onOpenSheet: (handle: SheetHandle) => void;
@@ -177,6 +179,7 @@ export function PlanWeeks({
               exerciseNames={exerciseNames}
               lateralities={lateralities}
               modalities={modalities}
+              assisteds={assisteds}
               loadNotes={loadNotes}
               patternSlugs={patternSlugs}
               onOpenSheet={onOpenSheet}

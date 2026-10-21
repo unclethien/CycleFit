@@ -656,6 +656,54 @@ describe("an explicit target outranks the engine", () => {
     ]);
   });
 
+  it.each(["user", "coach"] as const)(
+    "names no weight for an assisted exercise holding a %s load target",
+    async (source) => {
+      const plan = await seedPlan({ userId, catalog, startsOn: "2026-08-24" });
+      const row = await strengthRow(plan, 2, "Pull");
+      await db
+        .update(exercises)
+        .set({ assisted: true })
+        .where(eq(exercises.id, row.exerciseId));
+      await db
+        .update(plannedExercises)
+        .set({ targetLoadKg: "52.50", targetLoadSource: source })
+        .where(eq(plannedExercises.id, row.id));
+
+      const prescription = await prescriptionFor(row, "Pull");
+
+      expect(prescription?.weight ?? null).toBeNull();
+      expect(prescription?.why ?? []).not.toContain("Your own target");
+      expect(prescription?.why ?? []).not.toContain("Kai set this at your request");
+    },
+  );
+
+  it("hands the editor the assisted flag and no load for an assisted exercise", async () => {
+    const plan = await seedPlan({ userId, catalog, startsOn: "2026-08-24" });
+    const row = await strengthRow(plan, 2, "Pull");
+    await db
+      .update(exercises)
+      .set({ assisted: true })
+      .where(eq(exercises.id, row.exerciseId));
+    await db
+      .update(plannedExercises)
+      .set({ targetLoadKg: "52.50", targetLoadSource: "user" })
+      .where(eq(plannedExercises.id, row.id));
+
+    const rows = (await findEditableCycle(userId, plan.cycleId))?.days.flatMap(
+      (day) => day.exercises,
+    );
+
+    expect(rows?.find((exercise) => exercise.id === row.id)).toMatchObject({
+      assisted: true,
+      targetLoadKg: null,
+      loadSourceNote: null,
+    });
+    expect(
+      rows?.filter((exercise) => exercise.id !== row.id && exercise.assisted),
+    ).toEqual([]);
+  });
+
   it("still yields to a pain hold", async () => {
     const row = await withHistoryAndTarget("user", true);
 

@@ -216,7 +216,9 @@ export async function getPrescriptions(
       unit,
     });
 
-    const explicit = explicitPrescription(row, prescription, unit);
+    const explicit = fact.assisted
+      ? null
+      : explicitPrescription(row, prescription, unit);
     if (explicit !== null) {
       out.set(row.id, explicit);
       continue;
@@ -255,6 +257,10 @@ const isSeeded = (row: Pick<PlannedExerciseRow, "targetLoadSource">): boolean =>
  * The prescription for a row whose load the user or Kai chose: a hold at that
  * load, saying whose it is. Null when the row has no such load, and when last
  * time's pain flag has the engine holding the target instead.
+ *
+ * Never for an assisted exercise (the caller skips it): its sets record
+ * assistance, so a load target left on the row is carried but inert and no
+ * prescription may name it.
  *
  * A hold rather than a new kind of prescription, because a cached client
  * snapshot validates the kind against a closed list; reps, sets and seconds stay
