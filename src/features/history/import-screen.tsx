@@ -76,7 +76,7 @@ import { entryUnitFor, fromKilograms } from "@/lib/workouts/load-units";
  * takes focus and a screen reader says where the person now is.
  *
  * The summary leads with the counts, and the counts add up: every row of the
- * file is a set, a row waiting for a name, a repeat of an earlier upload, or a
+ * file is a set, a row waiting for an answer, a repeat of an earlier upload, or a
  * row with a sentence about it. That is the promise the feature is judged on,
  * so it is the first thing the screen says rather than a detail behind a
  * disclosure.
@@ -241,6 +241,16 @@ function answerCallbacks(queryClient: QueryClient, runId: string) {
       void queryClient.invalidateQueries({ queryKey: importKeys.lists() });
     },
     onError: (error: unknown) => {
+      // Answered another way, or no longer asked, in another tab: what this
+      // screen shows is stale, so read the run again rather than leave a
+      // question that cannot be answered.
+      if (
+        error instanceof WorkoutImportError &&
+        (error.reason === "answered_differently" || error.reason === "unknown_name")
+      ) {
+        void queryClient.invalidateQueries({ queryKey: importKeys.run(runId) });
+        return;
+      }
       // Discarded in another tab since this screen read it. The run is gone,
       // so the screen says so rather than leaving a question nobody can answer.
       if (!isImportNotFound(error)) return;
@@ -304,10 +314,13 @@ function MappingRow({
         The sets carrying THIS name, which is not the same as the number of
         rows waiting: a workout is written whole, so one unanswered exercise
         holds back every set of the workout it appears in. The summary's
-        "waiting for a name" is that larger number, and answering here releases
-        it.
+        "waiting for an answer" is that larger number, and answering here
+        releases it.
       */}
-      <p className="tabular-nums">{countLabel(pending.rows, "set")} carry this name.</p>
+      <p className="tabular-nums">
+        {countLabel(pending.rows, "set")} {pending.rows === 1 ? "carries" : "carry"}{" "}
+        this name.
+      </p>
 
       {matches.length === 0 && created === null ? (
         <p>Nothing in the library resembles this name closely enough to suggest.</p>
@@ -406,9 +419,9 @@ function MappingRow({
 /**
  * One assisted exercise's weight, and how to read it.
  *
- * An assisted exercise records the help a band or machine gave, and Strong's
- * sign for that number is not known, so the person says whether the number is
- * the help or is left out. Its own component for the reason `MappingRow` is:
+ * An assisted exercise records the assistance a band or machine gave, and
+ * Strong's sign for that number is not known, so the person says whether the
+ * number is the assistance or is left out. Its own component for the reason `MappingRow` is:
  * its pending and error state belong to that name.
  */
 function AssistedWeightRow({
@@ -442,21 +455,25 @@ function AssistedWeightRow({
     });
   }
 
+  const titleId = useId();
   const { kg, unit } = question.sampleWeight;
   const sample = `${String(fromKilograms(kg, unit))} ${unit}`;
 
   return (
     <div className="nx-imp-name" data-testid={`import-assisted-${question.slug}`}>
-      <h3>{question.sourceName}</h3>
+      <h3 id={titleId}>{question.sourceName}</h3>
       <p>
-        Matched to {question.exerciseName}, which records the help a band or machine
-        gave and not a weight lifted.
+        Matched to {question.exerciseName}, which records the assistance a band or
+        machine gave and not a weight lifted.
       </p>
       <p className="tabular-nums">
-        {countLabel(question.rows, "set")} list a weight, such as {sample}.
+        {countLabel(question.rows, "set")} {question.rows === 1 ? "lists" : "list"} a
+        weight, such as {sample}.
       </p>
 
-      <div className="nx-box">
+      {/* The two buttons answer for this exercise: a group named by its title,
+          so a screen reader hears which one when several are waiting. */}
+      <div className="nx-box" role="group" aria-labelledby={titleId}>
         <button
           type="button"
           className="nx-row"
@@ -468,9 +485,9 @@ function AssistedWeightRow({
           }}
         >
           <span className="nx-row-main">
-            <span className="nx-row-title">The number is the help</span>
+            <span className="nx-row-title">The number is the assistance</span>
             <span className="nx-row-sub">
-              Saved as help on each set, with no weight lifted.
+              Saved as assistance on each set, with no weight lifted.
             </span>
           </span>
           <Icon name="check" className="nx-row-mark" />
@@ -488,7 +505,7 @@ function AssistedWeightRow({
           <span className="nx-row-main">
             <span className="nx-row-title">Leave the weight out</span>
             <span className="nx-row-sub">
-              The reps are imported, and no weight or help is saved.
+              The reps are imported, and no weight or assistance is saved.
             </span>
           </span>
           <Icon name="check" className="nx-row-mark" />
@@ -509,7 +526,7 @@ function Summary({ run }: { run: WorkoutImportRun }) {
     <Section title="What the import read" testId="import-summary">
       <p className="nx-box-text tabular-nums" data-testid="import-counts">
         {countLabel(run.counts.rowsSeen, "row")} read · {String(run.counts.imported)}{" "}
-        imported · {String(run.counts.pending)} waiting for a name ·{" "}
+        imported · {String(run.counts.pending)} waiting for an answer ·{" "}
         {String(run.counts.skipped)} already imported · {String(run.counts.failed)}{" "}
         reported
       </p>
@@ -606,7 +623,7 @@ function runSubtitle(run: WorkoutImportRunSummary): string {
   const waiting =
     run.counts.pending === 0
       ? "nothing waiting"
-      : `${String(run.counts.pending)} waiting for a name`;
+      : `${String(run.counts.pending)} waiting for an answer`;
   return `${run.startedAt.slice(0, 10)} · ${countLabel(run.workouts, "workout")} · ${waiting}`;
 }
 
@@ -812,7 +829,7 @@ function discardErrorCopy(error: unknown): string {
  * "Discard this import?", with what it would delete.
  *
  * The counts are the workouts and sets the run has written — what the delete
- * removes — and never the file's rows: a row waiting for a name or reported
+ * removes — and never the file's rows: a row waiting for an answer or reported
  * with a reason is not in the history to lose. They are read from the run's
  * cache entry, so an answer saved while this is open updates them, and the
  * discard waits while one is still being saved or the run is being read again.
@@ -1125,9 +1142,9 @@ function RunView({
       {run.pendingAssisted.length === 0 ? null : (
         <Section title="How is the weight read?" testId="import-pending-assisted">
           <p className="nx-box-text">
-            These exercises record help, not a weight lifted. Say how to read the weight
-            the file lists for each. Answering writes every workout that was waiting on
-            it, and the answer applies to this import only.
+            These exercises record assistance, not a weight lifted. Say how to read the
+            weight the file lists for each. Answering writes every workout that was
+            waiting on it, and the answer applies to this import only.
           </p>
           {run.pendingAssisted.map((question) => (
             <AssistedWeightRow key={question.slug} runId={run.id} question={question} />
@@ -1321,7 +1338,7 @@ export function ImportScreen({
             <>
               <RunList
                 filter="pending"
-                title="Waiting for a name"
+                title="Waiting for an answer"
                 testId="import-pending-runs"
               />
               <RunList

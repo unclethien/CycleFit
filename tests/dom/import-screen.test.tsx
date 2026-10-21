@@ -552,7 +552,7 @@ describe("finding an import again", () => {
     const pending = await screen.findByTestId("import-pending-runs");
     const waiting = within(pending).getByTestId(`import-pending-run-${RUN_ID}`);
     expect(waiting.textContent).toContain("strong.csv");
-    expect(waiting.textContent).toContain("5 waiting for a name");
+    expect(waiting.textContent).toContain("5 waiting for an answer");
     expect(waiting.getAttribute("href")).toBe(`/history/import?run=${RUN_ID}`);
 
     const recent = screen.getByTestId("import-recent-runs");
@@ -732,7 +732,7 @@ describe("the summary", () => {
     expect(within(session).getByTestId(`history-imported-${SESSION_ID}`)).toBeDefined();
 
     // One row per written workout and nothing else under that prefix: the
-    // workouts still waiting for a name are not in this list, and counting by
+    // workouts still waiting for an answer are not in this list, and counting by
     // the prefix is how the browser journey tells the two apart.
     expect(screen.getAllByTestId(/^import-session-/)).toHaveLength(1);
   });
@@ -748,7 +748,7 @@ describe("the summary", () => {
     );
   });
 
-  it("says so when nothing is waiting for a name", async () => {
+  it("says so when nothing is waiting for an answer", async () => {
     const user = userEvent.setup();
     const complete = run({
       counts: { rowsSeen: 13, imported: 10, pending: 0, skipped: 0, failed: 3 },
@@ -810,6 +810,53 @@ describe("reading an assisted exercise's weight", () => {
     expect(
       within(row).getByTestId("import-assisted-omit-band-assisted-pull-up"),
     ).toBeDefined();
+  });
+
+  it("says one set lists a weight, not that one set list it", () => {
+    visit(`/history/import?run=${RUN_ID}`);
+    renderScreen({
+      initialRun: served(
+        RUN_ID,
+        asking({ pendingAssisted: [{ ...QUESTION, rows: 1 }] }),
+      ),
+    });
+
+    const row = screen.getByTestId("import-assisted-band-assisted-pull-up");
+    expect(row.textContent).toContain("1 set lists a weight, such as 45 lb.");
+  });
+
+  it("uses the app's word for the help an assisted exercise records", () => {
+    visit(`/history/import?run=${RUN_ID}`);
+    renderScreen({ initialRun: served(RUN_ID, asking()) });
+
+    const row = screen.getByTestId("import-assisted-band-assisted-pull-up");
+    expect(row.textContent).toContain("The number is the assistance");
+    expect(row.textContent).not.toMatch(/\bhelp\b/);
+    expect(row.textContent).not.toContain("\u2014");
+  });
+
+  it("ties each question's buttons to its own exercise", () => {
+    const second = {
+      ...QUESTION,
+      sourceName: "Machine Assisted Dip",
+      slug: "machine-assisted-dip",
+      exerciseName: "Assisted Triceps Dip",
+    };
+    visit(`/history/import?run=${RUN_ID}`);
+    renderScreen({
+      initialRun: served(RUN_ID, asking({ pendingAssisted: [QUESTION, second] })),
+    });
+
+    for (const question of [QUESTION, second]) {
+      const row = screen.getByTestId(`import-assisted-${question.slug}`);
+      const group = within(row).getByRole("group", { name: question.sourceName });
+      expect(
+        within(group).getByTestId(`import-assisted-help-${question.slug}`),
+      ).toBeDefined();
+      expect(
+        within(group).getByTestId(`import-assisted-omit-${question.slug}`),
+      ).toBeDefined();
+    }
   });
 
   it("does not say the file is all in the library while a weight is still unread", () => {
@@ -908,6 +955,36 @@ describe("reading an assisted exercise's weight", () => {
     });
   });
 
+  it.each([
+    ["answered_differently", 409, "That weight was already answered another way."],
+    ["unknown_name", 400, "That name is not waiting on an answer in this import."],
+  ] as const)(
+    "reads the run again, with the server's own sentence, when the refusal is %s",
+    async (reason, status, message) => {
+      const user = userEvent.setup();
+      api.postWorkoutImportAssistedWeight.mockRejectedValueOnce(
+        new WorkoutImportError(status, message, reason),
+      );
+      visit(`/history/import?run=${RUN_ID}`);
+      renderScreen({ initialRun: served(RUN_ID, asking()) });
+      api.findWorkoutImport.mockClear();
+      api.findWorkoutImport.mockResolvedValue(asking());
+
+      await user.click(
+        screen.getByTestId("import-assisted-omit-band-assisted-pull-up"),
+      );
+
+      const row = screen.getByTestId("import-assisted-band-assisted-pull-up");
+      await waitFor(() => {
+        expect(row.textContent).toContain(message);
+      });
+      expect(row.textContent).not.toContain("confirm again");
+      await waitFor(() => {
+        expect(api.findWorkoutImport).toHaveBeenCalled();
+      });
+    },
+  );
+
   it("shows a run discarded in another tab as not here", async () => {
     const user = userEvent.setup();
     api.postWorkoutImportAssistedWeight.mockRejectedValueOnce(
@@ -931,8 +1008,21 @@ describe("answering a waiting name", () => {
 
     const row = screen.getByTestId("import-mapping-cable-woodchopper-pro");
     expect(row.textContent).toContain("Cable Woodchopper Pro");
-    expect(row.textContent).toContain("2 sets");
+    expect(row.textContent).toContain("2 sets carry this name.");
     expect(within(row).getByTestId(`import-match-${EXERCISE_ID}`)).toBeDefined();
+  });
+
+  it("says one set carries a name, not that one set carry it", () => {
+    visit(`/history/import?run=${RUN_ID}`);
+    const base = run();
+    const [only] = base.pendingNames;
+    if (only === undefined) throw new Error("The fixture run has a waiting name.");
+    renderScreen({
+      initialRun: served(RUN_ID, { ...base, pendingNames: [{ ...only, rows: 1 }] }),
+    });
+
+    const row = screen.getByTestId("import-mapping-cable-woodchopper-pro");
+    expect(row.textContent).toContain("1 set carries this name.");
   });
 
   it("posts the suggestion the person picked", async () => {
@@ -1066,7 +1156,7 @@ describe("answering a waiting name", () => {
     await settle();
     expect(api.postWorkoutImportMapping).not.toHaveBeenCalled();
     expect(screen.getByTestId("import-counts").textContent).toContain(
-      "5 waiting for a name",
+      "5 waiting for an answer",
     );
 
     await user.click(offer);
@@ -1937,7 +2027,7 @@ describe("where focus goes", () => {
 
     await user.click(screen.getByTestId("import-all-runs"));
     await waitFor(() => {
-      expect(focusedHeading()).toBe("Waiting for a name");
+      expect(focusedHeading()).toBe("Waiting for an answer");
     });
   });
 
