@@ -295,12 +295,17 @@ describe("the weight band", () => {
   };
   const trained = (loadKg: number) => [0, 1, 2].map((i) => session(i, loadKg));
 
-  const anchorFor = (sessions: HistorySession[], overrides = {}) =>
+  const anchorFor = (
+    sessions: HistorySession[],
+    overrides = {},
+    chosenLoad: number | null = null,
+  ) =>
     coachLoadAnchor({
       row: { ...planned, ...overrides },
       facts,
       sessions,
       unit: "kg",
+      chosenLoad,
     });
 
   it("anchors to the engine's own next weight, not the row's", () => {
@@ -348,6 +353,39 @@ describe("the weight band", () => {
     expect(checkLoad(result.anchor.weight + 2.5, result, "kg")?.reason).toBe(
       "pain_hold",
     );
+  });
+
+  describe("a weight the lifter or Kai chose, under a pain hold", () => {
+    const hurt = [session(0, 60), session(1, 60), session(2, 60, { pain: true })];
+
+    it("caps Kai at the chosen weight when it is below the engine's hold", () => {
+      const result = anchorFor(hurt, {}, 52.5);
+      if (!result.ok) throw new Error("expected an anchor");
+      expect(result.anchor).toEqual({ weight: 62.5, painHold: true, chosenLoad: 52.5 });
+      expect(loadRange(result.anchor)).toEqual({ min: 50, max: 52.5 });
+      expect(checkLoad(52.5, result, "kg")).toBeNull();
+      expect(checkLoad(55, result, "kg")?.reason).toBe("pain_hold");
+      expect(checkLoad(62.5, result, "kg")?.reason).toBe("pain_hold");
+    });
+
+    it("pulls the floor down to a chosen weight that sits below the band", () => {
+      const result = anchorFor(hurt, {}, 40);
+      if (!result.ok) throw new Error("expected an anchor");
+      expect(loadRange(result.anchor)).toEqual({ min: 40, max: 40 });
+      expect(checkLoad(40, result, "kg")).toBeNull();
+      expect(checkLoad(42.5, result, "kg")?.reason).toBe("pain_hold");
+    });
+
+    it("ignores a chosen weight at or above the hold, and one without pain", () => {
+      for (const chosenLoad of [62.5, 70]) {
+        const result = anchorFor(hurt, {}, chosenLoad);
+        expect(result).toEqual({ ok: true, anchor: { weight: 62.5, painHold: true } });
+      }
+      expect(anchorFor(trained(60), {}, 52.5)).toEqual({
+        ok: true,
+        anchor: { weight: 62.5, painHold: false },
+      });
+    });
   });
 
   it("reads pain from the newest session alone, so an older flag holds nothing", () => {

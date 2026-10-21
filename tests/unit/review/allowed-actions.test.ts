@@ -4,6 +4,7 @@ import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/effort";
 import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
 import {
   NON_EVALUABLE_WHY,
+  REP_CLIMB_HOLD_WHY,
   type Prescription,
 } from "@/domain/progression/next-prescription";
 import {
@@ -566,6 +567,78 @@ describe("assembleAllowedActions", () => {
     expect(bench.get("keep")?.explanation).toContain("felt hard");
     expect(bench.get("keep")?.explanation).not.toContain("short of");
     expect(bench.get("increase_weight")?.blocked).toBe(true);
+  });
+
+  describe("a double-progression hold", () => {
+    /** The bench is on a 10-15 double progression at 20 kg for these cases. */
+    function doubleBench(prescription: Prescription): AllowedActionView[] {
+      const prescriptions = new Map(PRESCRIPTIONS);
+      prescriptions.set(BENCH, prescription);
+      const cycleDays = days().map((day) => ({
+        ...day,
+        exercises: day.exercises.map((exercise) =>
+          exercise.exerciseId === BENCH
+            ? {
+                ...exercise,
+                repMin: 10,
+                repMax: 15,
+                targetLoad: 20,
+                progressionStrategy: "double_progression",
+              }
+            : exercise,
+        ),
+      }));
+      return assemble({
+        prescriptions,
+        cycle: {
+          cycleId: uuid(99),
+          title: "Strength block",
+          startsOn: "2026-08-24",
+          unit: "kg",
+          days: cycleDays,
+        },
+      });
+    }
+
+    it("reads a clean session below the top as a rep climb, never a miss", () => {
+      const bench = forExercise(
+        doubleBench({
+          policy: "double",
+          kind: "hold",
+          weight: 20,
+          reps: 11,
+          why: [REP_CLIMB_HOLD_WHY, 11],
+        }),
+        BENCH,
+      );
+      const keep = bench.get("keep");
+
+      expect(keep?.reasonCode).toBe("rep_climb");
+      expect(keep?.blocked).toBe(false);
+      expect(keep?.explanation).toContain("was clean last cycle");
+      expect(keep?.explanation).toContain("the weight stays");
+      expect(keep?.explanation).not.toContain("short of");
+      // The plan's numbers do not move; only the day's aim does.
+      expect(keep?.proposed).toEqual(keep?.current);
+      expect(bench.get("increase_weight")?.blocked).toBe(true);
+      expect(bench.get("increase_repetitions")?.blocked).toBe(true);
+    });
+
+    it("still reads a real miss, held on the older wording, as a missed target", () => {
+      const bench = forExercise(
+        doubleBench({
+          policy: "double",
+          kind: "hold",
+          weight: 20,
+          reps: 10,
+          why: ["Same weight — aim for {0} reps this time.", 10],
+        }),
+        BENCH,
+      );
+
+      expect(bench.get("keep")?.reasonCode).toBe("missed_target");
+      expect(bench.get("keep")?.explanation).toContain("came up short");
+    });
   });
 
   it("offers a Hard drop as a lighter weight for felt_hard, not a stall deload", () => {

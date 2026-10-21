@@ -492,6 +492,36 @@ describe("pain holds what the lifter was shown", () => {
     expect(run(sessions)).toMatchObject({ kind: "hold", weight: 60 });
   });
 
+  it("keeps the rep aim a Hard double-progression hold showed", () => {
+    // s1 was rated Hard at the top of the range, so the app held 40 and aimed
+    // for 12 again; s2 followed that and hurt. s3 shows the same, not 42.5.
+    const sessions = [
+      session("s1", D1, "40.00", [12, 12, 12], HARD),
+      hurt(session("s2", D2, "40.00", [12, 12, 12], HARD)),
+    ];
+    expect(run(unrated(sessions.slice(0, 1)), double)).toMatchObject({
+      kind: "up",
+      weight: 42.5,
+    });
+    const p = run(sessions, double);
+    expect(p).toMatchObject({ kind: "hold", weight: 40, reps: 12 });
+    expect(p.why).toEqual([PAIN_HOLD_WHY]);
+  });
+
+  it("holds the lower weight after a two-Hard step down", () => {
+    // Two Hard workouts at 60 stepped the weight down to 57.5; s3 was done at
+    // 57.5 and hurt. The hold is the 57.5 that was shown, not the 60 before it.
+    const stepped = [
+      session("s1", D1, "60.00", [5, 5, 5], HARD),
+      session("s2", D2, "60.00", [5, 5, 5], HARD),
+    ];
+    expect(run(stepped)).toMatchObject({ kind: "deload", weight: 57.5 });
+
+    const p = run([...stepped, hurt(session("s3", D3, "57.50", [5, 5, 5]))]);
+    expect(p).toMatchObject({ kind: "hold", weight: 57.5 });
+    expect(p.why).toEqual([PAIN_HOLD_WHY]);
+  });
+
   it("keeps the step up the lifter was shown after a plain successful workout", () => {
     const clean = [
       session("s1", D1, "60.00", [5, 5, 5]),

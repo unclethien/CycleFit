@@ -184,6 +184,72 @@ describe("editPermissionsFor: options", () => {
     expect(prescribed?.bundle.targetLoad).toBe(62.5);
   });
 
+  describe("a target the lifter or Kai chose, under a pain hold", () => {
+    const hurt = () => [
+      clean("s1", "2026-09-01T10:00:00.000Z", "60.00"),
+      { ...clean("s2", "2026-09-03T10:00:00.000Z", "62.50"), painFlag: true },
+    ];
+
+    it("never raises a chosen load below the held weight", () => {
+      const current = input({ sessions: hurt() });
+      current.planned.targetLoad = 52.5;
+      current.planned.targetLoadChosen = true;
+      const permission = okOptions(editPermissionsFor(current));
+      // The engine would hold 62.5, but 52.5 is lower and is what the lifter chose.
+      expect(permission.options.map((o) => o.mode)).toEqual(["keep"]);
+      expect(permission.missingEvidence).toMatch(/exactly the current targets/);
+    });
+
+    it("keeps the chosen load inside a bundle that changes something else", () => {
+      const current = input({
+        sessions: [
+          session("s1", "2026-09-01T10:00:00.000Z", "60.00", [10, 10, 10]),
+          {
+            ...session("s2", "2026-09-03T10:00:00.000Z", "60.00", [10, 10, 10]),
+            painFlag: true,
+          },
+        ],
+        planned: {
+          ...input().planned,
+          repMin: 8,
+          repMax: 12,
+          progressionStrategy: "double_progression",
+          targetLoad: 52.5,
+          targetLoadChosen: true,
+        },
+      });
+      const prescribed = okOptions(editPermissionsFor(current)).options.find(
+        (o) => o.mode === "prescribed",
+      );
+      // The held rep aim moves; the weight does not rise from 52.5 to the held 60.
+      expect(prescribed?.bundle).toMatchObject({
+        repMin: 11,
+        repMax: 11,
+        targetLoad: 52.5,
+      });
+      expect(prescribed?.prescription?.kind).toBe("hold");
+    });
+
+    it("still offers the hold when the chosen load is above it", () => {
+      const current = input({ sessions: hurt() });
+      current.planned.targetLoad = 70;
+      current.planned.targetLoadChosen = true;
+      const prescribed = okOptions(editPermissionsFor(current)).options.find(
+        (o) => o.mode === "prescribed",
+      );
+      expect(prescribed?.bundle.targetLoad).toBe(62.5);
+    });
+
+    it("moves a seeded load to the hold, since nobody chose it", () => {
+      const current = input({ sessions: hurt() });
+      current.planned.targetLoad = 52.5;
+      const prescribed = okOptions(editPermissionsFor(current)).options.find(
+        (o) => o.mode === "prescribed",
+      );
+      expect(prescribed?.bundle.targetLoad).toBe(62.5);
+    });
+  });
+
   it("offers nothing new when the engine prescribes the current targets", () => {
     const sessions = [
       clean("s1", "2026-09-01T10:00:00.000Z", "60.00"),

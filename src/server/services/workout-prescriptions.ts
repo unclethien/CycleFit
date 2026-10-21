@@ -8,7 +8,9 @@ import {
 
 import {
   PAIN_HOLD_WHY,
+  chosenWeightBeatsPainHold,
   groupHistory,
+  isPainHold,
   prescribe,
   type HistorySession,
 } from "@/domain/progression/from-cyclefit";
@@ -100,9 +102,11 @@ export type SnapshotPrescription = {
  * created with is the load Today prescribes.
  *
  * A row with a target the user or Kai set (`target_load_source`) keeps that
- * target as its prescription. Only a pain flag from last time overrides it: the
- * engine's hold is the one thing that is a safety statement rather than a
- * preference.
+ * target as its prescription. A pain flag from last time makes the engine's hold
+ * a ceiling on it: the hold never rises above what the lifter was shown, and a
+ * choice below it is no reason to raise it, so the lower of the two is the
+ * target (and says pain, not "your own target"). A hold that names no weight
+ * has nothing to be compared with, so the choice stands.
  */
 export async function getPrescriptions(
   userId: string,
@@ -256,7 +260,9 @@ const isSeeded = (row: Pick<PlannedExerciseRow, "targetLoadSource">): boolean =>
 /**
  * The prescription for a row whose load the user or Kai chose: a hold at that
  * load, saying whose it is. Null when the row has no such load, and when last
- * time's pain flag has the engine holding the target instead.
+ * time's pain flag has the engine holding the target at a weight no higher than
+ * it. Under that flag the chosen load stands when it is the lower, or when the
+ * hold names no weight, and the why is the pain hold's.
  *
  * Never for an assisted exercise (the caller skips it): its sets record
  * assistance, so a load target left on the row is carried but inert and no
@@ -273,10 +279,11 @@ function explicitPrescription(
 ): SnapshotPrescription | null {
   if (row.targetLoadSource !== "user" && row.targetLoadSource !== "coach") return null;
   if (row.targetLoadKg === null) return null;
-  if (engine.why?.[0] === PAIN_HOLD_WHY) return null;
 
   const weight = fromKilograms(Number(row.targetLoadKg), unit);
   if (!Number.isFinite(weight) || weight <= 0) return null;
+  const pain = isPainHold(engine);
+  if (pain && !chosenWeightBeatsPainHold(engine.weight, weight)) return null;
   return {
     policy: engine.policy,
     kind: "hold",
@@ -285,7 +292,13 @@ function explicitPrescription(
     reps: null,
     sets: null,
     seconds: null,
-    why: [row.targetLoadSource === "user" ? OWN_TARGET_WHY : COACH_TARGET_WHY],
+    why: [
+      pain
+        ? PAIN_HOLD_WHY
+        : row.targetLoadSource === "user"
+          ? OWN_TARGET_WHY
+          : COACH_TARGET_WHY,
+    ],
   };
 }
 

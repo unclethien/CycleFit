@@ -40,6 +40,31 @@ describe("restore script safety contract", () => {
     expect(source).toContain("docker compose start web");
   });
 
+  it("reports a failed restore from an EXIT trap armed before the schema reset", () => {
+    const schemaReset = source.indexOf("DROP SCHEMA IF EXISTS drizzle CASCADE");
+    const exitTrap = source.indexOf("trap on_exit EXIT");
+    const done = source.indexOf("restore_done=1");
+    const start = source.indexOf('echo "Starting the full stack');
+
+    expect(exitTrap).toBeGreaterThan(-1);
+    expect(exitTrap).toBeLessThan(schemaReset);
+    expect(source).toContain("trap 'exit 130' INT");
+    expect(source).toContain("trap 'exit 129' HUP");
+    expect(source).toContain("trap 'exit 143' TERM");
+    expect(source).not.toMatch(/trap .*\bERR\b/);
+    // Cleared once the data steps succeed, before the stack is started.
+    expect(done).toBeGreaterThan(source.indexOf('step="media"'));
+    expect(done).toBeLessThan(start);
+    expect(source.indexOf("trap - EXIT INT HUP TERM", done)).toBeLessThan(start);
+  });
+
+  it("runs the repair with the host database values, like every other call", () => {
+    expect(source).toContain(
+      'docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}"',
+    );
+    expect(source).not.toContain("sh -c");
+  });
+
   it("restores into empty application schemas rather than cleaning only archived objects", () => {
     expect(source).toContain("DROP SCHEMA IF EXISTS drizzle CASCADE");
     expect(source).toContain("DROP SCHEMA IF EXISTS public CASCADE");
