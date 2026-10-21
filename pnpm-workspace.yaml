@@ -12,3 +12,13 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - "@tanstack/query-core@5.102.3"
   - "@tanstack/react-query@5.102.3"
+
+# Floors for transitive dependencies that would otherwise keep resolving a
+# version with a published advisory, because the range a parent declares is
+# satisfied by the vulnerable pin already in the lockfile.
+#   source-map-js (via postcss): event-loop denial of service in indexed
+#     source-map section parsing, fixed in 1.2.2.
+#   browserslist (peer of serwist, build-time only): fixed in 4.28.7.
+overrides:
+  source-map-js: "^1.2.2"
+  browserslist: "^4.28.7"
