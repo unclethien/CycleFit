@@ -564,7 +564,7 @@ test.describe("onboarding and planning", () => {
       await page.getByTestId("activate-cycle").click();
       await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
 
-      // --- and it reads as active, and can no longer be edited -------------
+      // --- and it reads as active, as a record rather than a form ---------
       await page.goto("/plan");
       const card = page.getByTestId(/^cycle-card-/).first();
       await expect(card).toContainText("Active");
