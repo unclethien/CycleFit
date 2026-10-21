@@ -10,9 +10,10 @@ dist
 .gitignore
 .github
 
-.env
-.env.local
-.env.*.local
+# Every .env variant, at any depth, stays out of the context; only the example
+# template at the root is let in. A bare `.env*` would match the root alone.
+**/.env*
+!.env.example
 
 # The Exercise Knowledge Base workbook is personal-use licensed and is copied
 # to the host manually (docs/DATA_SOURCES.md) — it must never enter an image.

@@ -49,6 +49,14 @@ const stubURL = `http://localhost:${STUB_PORT}`;
  */
 const vapid = webpush.generateVAPIDKeys();
 
+/**
+ * Both instances start the same artifact. The migration check runs first
+ * because `globalSetup` runs only after the servers are up, and an un-migrated
+ * database makes `/api/health` answer 503 until Playwright gives up waiting.
+ */
+const STANDALONE_COMMAND =
+  "node e2e/support/check-migrations.mjs && pnpm start:standalone";
+
 /** What both instances share; only the port and the AI wiring differ. */
 const serverEnv = {
   // Fixed, non-secret value: this instance is thrown away after the run.
@@ -72,8 +80,9 @@ const serverEnv = {
 
 export default defineConfig({
   testDir: "./e2e",
-  // Runs before the web server starts, so the first journey meets a known
-  // state instead of whatever an earlier run left behind.
+  // Runs after the web servers are up (Playwright starts `webServer` first) and
+  // before the first test, so the first journey meets a known state instead of
+  // whatever an earlier run left behind.
   globalSetup: "./e2e/support/reset-database.ts",
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
@@ -111,7 +120,7 @@ export default defineConfig({
       // that actually contains a service worker. `next start` refuses to run
       // against `output: "standalone"`, and a dev server has no SW at all — the
       // PWA journeys would be meaningless against either.
-      command: "pnpm start:standalone",
+      command: STANDALONE_COMMAND,
       url: `${baseURL}/api/health`,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
@@ -139,7 +148,7 @@ export default defineConfig({
     {
       // The same artifact again, with the stub as its model. The models are
       // named, not real: the gateway only needs a string to send.
-      command: "pnpm start:standalone",
+      command: STANDALONE_COMMAND,
       url: `${aiBaseURL}/api/health`,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,

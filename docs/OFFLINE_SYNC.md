@@ -1051,9 +1051,12 @@ succeeding.
 
 `client_operations` rows swept after 90 days (DATA_MODEL.md). This is a
 server-side ledger cleanup, independent of the client Dexie queue (which is
-normally empty within minutes/hours of reconnect). A scheduled job/script
-(not yet named — implementation detail) deletes rows older than 90 days;
-never sweep before confirming no session references them for audit/history
+normally empty within minutes/hours of reconnect). `scripts/sweep-ledger.ts`
+(`pnpm sweep:ledger [--days N] [--dry-run]`, in the container
+`docker compose exec web pnpm sweep:ledger`) deletes rows whose server-stamped
+`created_at` is older than 90 days and reports any row that was claimed but
+never given a result before it does. It is run by hand: nothing schedules it.
+Never sweep before confirming no session references them for audit/history
 display purposes beyond that window.
 
 ## 11. Failure modes

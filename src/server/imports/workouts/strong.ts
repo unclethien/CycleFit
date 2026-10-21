@@ -76,8 +76,14 @@ const SET_ORDER_MARKERS = {
 /** `1h 5m 30s`, in any subset and any order the export has used. */
 const DURATION_PATTERN = /(\d+(?:\.\d+)?)\s*([hms])/g;
 
+/**
+ * The whole cell, or nothing: `2026-08-03`, `2026-08-03 07:12` or
+ * `2026-08-03 07:12:00`, with a `T` accepted for the space. Anchored at the end
+ * so a zone or a meridiem the pattern does not understand is a report, not a
+ * quietly wrong hour.
+ */
 const TIMESTAMP_PATTERN =
-  /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/;
+  /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/;
 
 /** Header text as a comparison key: case, padding and punctuation collapsed. */
 function normalizeHeader(cell: string): string {
@@ -218,17 +224,40 @@ function parseTimestamp(value: string, timeZone: string): Date | null {
 
   const [, year, month, day, hour, minute, second] = match;
 
-  return instantInZone(
-    {
-      year: Number(year),
-      month: Number(month),
-      day: Number(day),
-      hour: Number(hour ?? "0"),
-      minute: Number(minute ?? "0"),
-      second: Number(second ?? "0"),
-    },
-    timeZone,
+  const parts = {
+    year: Number(year),
+    month: Number(month),
+    day: Number(day),
+    hour: Number(hour ?? "0"),
+    minute: Number(minute ?? "0"),
+    second: Number(second ?? "0"),
+  };
+
+  // `Date.UTC` rolls an impossible reading over (February 31 becomes March 3,
+  // hour 25 becomes the next day), so a reading is real only if it reads back
+  // as the same six numbers.
+  const roundTrip = new Date(
+    Date.UTC(
+      parts.year,
+      parts.month - 1,
+      parts.day,
+      parts.hour,
+      parts.minute,
+      parts.second,
+    ),
   );
+  if (
+    roundTrip.getUTCFullYear() !== parts.year ||
+    roundTrip.getUTCMonth() + 1 !== parts.month ||
+    roundTrip.getUTCDate() !== parts.day ||
+    roundTrip.getUTCHours() !== parts.hour ||
+    roundTrip.getUTCMinutes() !== parts.minute ||
+    roundTrip.getUTCSeconds() !== parts.second
+  ) {
+    return null;
+  }
+
+  return instantInZone(parts, timeZone);
 }
 
 /** `1h 5m` as 3900. Null when the cell says nothing this understands. */

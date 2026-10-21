@@ -198,13 +198,13 @@ documented need.
 ## Processing: claim and drain
 
 There is no daemon, no queue service and no cron. `POST /api/inspirations/drain`
-claims work with one statement —
-`FOR UPDATE SKIP LOCKED` over this user's entries that are `pending` with media
-attached and not awaiting an upload, plus any `processing` row older than ten
-minutes — and processes at most two. The inbox screen posts one drain per set
-of waiting entries while it is open and re-reads the list every three seconds;
-that is the whole worker. A second tab cannot claim the same row, and a drain
-that changes nothing is not retried.
+claims work with one statement — `FOR UPDATE SKIP LOCKED` over this user's
+entries that are `pending` with media attached and not awaiting an upload, plus
+any `processing` row older than ten minutes — and processes at most one, the
+unit the analysis quota charges. The inbox screen posts one drain per set of
+waiting entries while it is open and re-reads the list every three seconds; that
+is the whole worker. A second tab cannot claim the same row, and a drain that
+changes nothing is not retried.
 
 The model call has its own total deadline (240 seconds, retries and the repair
 included), well inside the ten-minute reclaim, so a slow analysis has ended

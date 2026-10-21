@@ -2,6 +2,8 @@ import nextCoreWebVitals from "eslint-config-next/core-web-vitals";
 import nextTypescript from "eslint-config-next/typescript";
 import prettierConfig from "eslint-config-prettier";
 
+import transactionConcurrency from "./eslint-rules/no-concurrent-transaction-queries.mjs";
+
 /**
  * ESLint 9 flat config.
  *
@@ -58,9 +60,15 @@ const config = [
     // computed key) — or re-export the module wholesale. public-http.ts
     // declares it, so it is the one file exempt. A name built at run time is
     // past what a lint rule can see; the NODE_ENV=test guard catches that.
+    //
+    // The same block bans concurrent queries on a transaction, with a local
+    // scope-aware rule (eslint-rules/no-concurrent-transaction-queries.mjs); its
+    // header lists what it catches and the blind spots a rule cannot close.
     files: ["src/**"],
     ignores: ["src/server/media/public-http.ts"],
+    plugins: { "tx-concurrency": transactionConcurrency },
     rules: {
+      "tx-concurrency/no-concurrent-transaction-queries": "error",
       "no-restricted-syntax": [
         "error",
         ...[

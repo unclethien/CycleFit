@@ -21,12 +21,11 @@ carries an origin header; [`NOTICE.md`](NOTICE.md) records the commit and the
 third-party notices. CycleFit is not a fork: the server, data model, offline
 sync and AI layers are its own.
 
-> **Status:** Phases 1 and 2 are complete. Phase 3 logs, resumes, finishes and
-> reads workouts back, including the automated offline cold-start journey. The
-> frontend has been rebuilt in CycleFit's own visual world
-> (`plans/260925-0938-impeccable-frontend-redesign/plan.md`, a local planning record);
-> AI first-cycle generation and real-device/TrueNAS dogfooding remain. See
-> `plans/260824-1805-cyclefit-whole-app-implementation/plan.md` (local; the `plans/` directory is not tracked).
+> **Status:** Built and deployed from this repository. Onboarding, planning (the
+> AI planner with a deterministic engine behind it), the coach, offline workout
+> logging, reviews, stats and history import are in, in CycleFit's own visual
+> world. Real-device checks, such as Face ID on an iPhone, are done by hand.
+> `plans/` is a local planning record and is not tracked.
 
 ## Stack
 
@@ -53,6 +52,12 @@ openssl rand -base64 32
 #   DATABASE_URL=postgres://cyclefit:cyclefit@localhost:5433/cyclefit
 
 pnpm db:migrate
+
+# Load the exercise catalog. The planner and the library have nothing to offer
+# until it is imported. The workbook is tracked at the repo root
+# (docs/DATA_SOURCES.md for its licence, docs/EXERCISE_IMPORT.md for the command).
+pnpm import:exercises "Functional+Fitness+Exercise+Database+(version+2.9).xlsx"
+
 pnpm dev            # http://localhost:3000
 ```
 
@@ -165,10 +170,11 @@ Back up before every migration against real data:
 ```
 src/
   app/            routes, layouts, route handlers (thin)
+  components/     shared UI primitives
   features/       feature UI + client hooks
   domain/         pure functions — progression, metrics, validation (no IO)
   server/         server-only: auth, db, ai gateway, services
-  lib/            query client + key factories, offline (Phase 3)
+  lib/            query client + key factories, offline queue and sync
 drizzle/          generated SQL migrations
 docs/             authority documents
 e2e/  tests/      Playwright journeys; unit, component (jsdom) + integration tests
@@ -181,14 +187,17 @@ Zod.
 
 ## AI
 
-AI is optional and off by default. With `ENABLE_AI=false` the app binds a
-deterministic `FakeGateway` and stays fully usable — CI never calls a model.
+AI is optional and off by default. With `ENABLE_AI=false` no gateway is bound
+(`getAiGateway()` returns `null`) and the AI UI is hidden, so the app stays fully
+usable on its deterministic engine. `FakeGateway` is
+the test binding; CI never calls a model.
 
 Real calls go to **OmniRouter**, an external multi-provider router you run
 yourself. This repo never deploys or configures it and holds exactly one secret
 for it (`AI_GATEWAY_API_KEY`). Model env vars name a _role_
-(`AI_PLANNER_MODEL`, …), never a provider's model string. The real gateway
-ships in Phase 5.
+(`AI_PLANNER_MODEL`, …), never a provider's model string. The real gateway is
+`OmniRouterGateway` (`src/server/ai/gateway/`); `docs/AI_ARCHITECTURE.md` is the
+authority.
 
 ## Licensing note
 

@@ -388,6 +388,14 @@ describe("the drain endpoint", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ processed: [ID] });
   });
+
+  it("analyses one entry per call, the unit the analysis quota charges", async () => {
+    stubs.drain.mockResolvedValue({ processed: [] });
+
+    await drainRoute(jsonRequest("/drain"));
+
+    expect(stubs.drain).toHaveBeenCalledWith("user-id", { limit: 1 });
+  });
 });
 
 describe("the entry endpoints", () => {

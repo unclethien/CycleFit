@@ -390,34 +390,39 @@ async function loadEditInputs(
   });
   const factIds = [...new Set([...exerciseIds, ...additions.map((i) => i.exerciseId)])];
 
-  const [configs, facts, rowHistory, pool, patterns, consumed] = await Promise.all([
-    findPlannedExerciseProgressionConfigs(
-      planned.map((row) => row.id),
-      tx,
-    ),
-    findExerciseProgressionFacts(factIds, userId, tx),
-    loadRowSessions(tx, userId, context, [...planned, ...addedRows], now),
-    findPlanningCandidates(userId, experience, tx),
-    exerciseIds.length
-      ? tx
-          .select({
-            exerciseId: exerciseMovementPatterns.exerciseId,
-            slug: movementPatterns.slug,
-          })
-          .from(exerciseMovementPatterns)
-          .innerJoin(
-            movementPatterns,
-            eq(movementPatterns.id, exerciseMovementPatterns.movementPatternId),
-          )
-          .where(
-            and(
-              inArray(exerciseMovementPatterns.exerciseId, exerciseIds),
-              eq(exerciseMovementPatterns.rank, 1),
-            ),
-          )
-      : Promise.resolve([]),
-    loadConsumedKeys(tx, userId),
-  ]);
+  // One connection serves a transaction, so its queries run one after another.
+  const configs = await findPlannedExerciseProgressionConfigs(
+    planned.map((row) => row.id),
+    tx,
+  );
+  const facts = await findExerciseProgressionFacts(factIds, userId, tx);
+  const rowHistory = await loadRowSessions(
+    tx,
+    userId,
+    context,
+    [...planned, ...addedRows],
+    now,
+  );
+  const pool = await findPlanningCandidates(userId, experience, tx);
+  const patterns = exerciseIds.length
+    ? await tx
+        .select({
+          exerciseId: exerciseMovementPatterns.exerciseId,
+          slug: movementPatterns.slug,
+        })
+        .from(exerciseMovementPatterns)
+        .innerJoin(
+          movementPatterns,
+          eq(movementPatterns.id, exerciseMovementPatterns.movementPatternId),
+        )
+        .where(
+          and(
+            inArray(exerciseMovementPatterns.exerciseId, exerciseIds),
+            eq(exerciseMovementPatterns.rank, 1),
+          ),
+        )
+    : [];
+  const consumed = await loadConsumedKeys(tx, userId);
 
   const painFlagged = await loadPainFlagged(
     tx,
