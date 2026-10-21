@@ -208,7 +208,7 @@ const populated: WorkoutSnapshot = {
           sets: null,
           seconds: null,
           why: [
-            "Top of the rep range in every set — {0} {1} more, back to {2} reps.",
+            "Top of the rep range in every set. {0} {1} more, back to {2} reps.",
             5,
             "lb",
             6,

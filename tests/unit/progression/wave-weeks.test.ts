@@ -390,10 +390,10 @@ describe("how a frozen wave week is recognised", () => {
       "Wave week {0}: ramp {1} of the training max, then {2} {3} for {4}+ reps.",
     );
     expect(WAVE_REPEAT_WHY).toBe(
-      "Week {0} came up short \u2014 run it again: {1} {2} for {3}+ reps.",
+      "Week {0} came up short, so run it again: {1} {2} for {3}+ reps.",
     );
     expect(WAVE_LIGHT_WHY).toBe(
-      "Week {0} is the light week \u2014 {1} {2} for {3} reps, then the wave starts again.",
+      "Week {0} is the light week: {1} {2} for {3} reps, then the wave starts again.",
     );
   });
 

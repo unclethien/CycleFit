@@ -45,7 +45,7 @@ const UP: Prescription = {
   sets: null,
   seconds: null,
   why: [
-    "Top of the rep range in every set — {0} {1} more, back to {2} reps.",
+    "Top of the rep range in every set. {0} {1} more, back to {2} reps.",
     5,
     "kg",
     8,
@@ -252,7 +252,7 @@ describe("a prescribed exercise", () => {
     const sheet = await screen.findByTestId(`why-sheet-${logId}`);
     expect(sheet.textContent).toContain("65 kg × 8");
     expect(sheet.textContent).toContain(
-      "Top of the rep range in every set — 5 kg more, back to 8 reps.",
+      "Top of the rep range in every set. 5 kg more, back to 8 reps.",
     );
   });
 
@@ -327,7 +327,7 @@ describe("a prescribed exercise", () => {
     const DROP: Prescription = {
       ...UP,
       kind: "deload",
-      why: ["Hard two workouts running — down {0} {1}.", 2.5, "kg"],
+      why: ["Hard two workouts running. Down {0} {1}.", 2.5, "kg"],
     };
     await renderWith(DROP);
     const chip = (await screen.findByTestId(`prescription-${logId}`)) as HTMLElement;
@@ -357,7 +357,7 @@ describe("a prescribed exercise", () => {
       reps: 8,
       sets: null,
       seconds: null,
-      why: ["Top of the rep range — {0} lb more", 5],
+      why: ["Top of the rep range. {0} lb more", 5],
     };
 
     await renderWith(LB_PRESCRIPTION);
@@ -404,11 +404,42 @@ describe("a started exercise's header", () => {
     const { payload, id } = await started();
     await renderSnapshot(payload);
 
-    const reason = "Top of the rep range in every set — 5 kg more, back to 8 reps.";
+    const reason = "Top of the rep range in every set. 5 kg more, back to 8 reps.";
     expect((await screen.findByTestId(`why-${id}`)).textContent).toContain(reason);
     expect(
       screen.getByTestId(`exercise-${id}`).textContent?.split(reason),
     ).toHaveLength(2);
+  });
+
+  it("gives a workout started with the em-dash wording its reason once, in the current words", async () => {
+    // What a workout started before the wording changed froze: the old template
+    // in its prescription and the old finished sentence beside it.
+    const oldWhy = [
+      "Top of the rep range in every set — {0} {1} more, back to {2} reps.",
+      5,
+      "kg",
+      8,
+    ] as const;
+    const { payload, id } = await started(snapshot({ ...UP, why: [...oldWhy] }));
+    const log = payload.activeSession!.exerciseLogs[0]!;
+    log.targetSnapshot = {
+      ...log.targetSnapshot!,
+      reason: "Top of the rep range in every set — 5 kg more, back to 8 reps.",
+    };
+    await renderSnapshot(payload);
+
+    const reason = "Top of the rep range in every set. 5 kg more, back to 8 reps.";
+    expect((await screen.findByTestId(`why-${id}`)).textContent).toContain(reason);
+    const text = screen.getByTestId(`exercise-${id}`).textContent ?? "";
+    expect(text.split(reason)).toHaveLength(2);
+    expect(text).not.toContain("—");
+
+    // Opened in full, the sheet reads the reason once too: the frozen old
+    // sentence is the same reason, not a second one of the workout's own.
+    await userEvent.click(screen.getByTestId(`why-${id}`));
+    const sheet = await screen.findByTestId(`why-sheet-${id}`);
+    expect(sheet.textContent?.split(reason)).toHaveLength(2);
+    expect(sheet.textContent).not.toContain("—");
   });
 
   it("does not repeat the target in a notice under the header", async () => {

@@ -579,10 +579,12 @@ function trimToBudget(
   return flatten(kept);
 }
 
+/** Said when the answers left no day to train on. */
+export const REST_CYCLE_SUMMARY =
+  "A cycle of rest. Nothing could be scheduled from the answers given.";
+
 function summarize(label: string, sessionsPerWeek: number): string {
-  if (sessionsPerWeek === 0) {
-    return "A cycle of rest — nothing could be scheduled from the answers given.";
-  }
+  if (sessionsPerWeek === 0) return REST_CYCLE_SUMMARY;
 
   const sessions =
     sessionsPerWeek === 1 ? "one session" : `${String(sessionsPerWeek)} sessions`;
