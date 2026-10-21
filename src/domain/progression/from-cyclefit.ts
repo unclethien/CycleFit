@@ -2,7 +2,10 @@ import { readExerciseTargetSnapshot } from "@/domain/workouts/exercise-target-sn
 import { fromKilograms, toKilograms } from "@/lib/workouts/load-units";
 
 import {
+  configTarget,
   nextPrescription,
+  readSession,
+  waveWeekShown,
   type ExerciseConfig,
   type LoggedEntry,
   type LoggedSet,
@@ -399,6 +402,64 @@ export function toExerciseConfig(
   };
 }
 
+/**
+ * The wave week a session's workout froze for this exercise, 1 to 4, or null
+ * when its target carries none (a legacy session, another rule's reason, a pain
+ * hold, a weight somebody chose). The first log of the exercise speaks for it,
+ * as everywhere else a session's snapshot is read.
+ */
+function frozenWaveWeek(session: HistorySession): number | null {
+  const seen = new Set<string>();
+  for (const row of session.sets) {
+    const key = row.exerciseLogId ?? "legacy";
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const week = waveWeekShown(
+      readExerciseTargetSnapshot(row.targetSnapshot)?.displayPrescription?.why,
+    );
+    if (week !== null) return week;
+  }
+  return null;
+}
+
+/**
+ * How many sessions of the wave have gone well, which is what puts the next one
+ * on its week: the engine reads it modulo four.
+ *
+ * A session goes well when it met the target it captured and pain was not
+ * flagged on it. A miss, a session whose target could not be graded, one with
+ * nothing ticked off and a session pain cut short all leave the week where it
+ * was, so the next one repeats it. Pain is left out for the reason `prescribe`
+ * leaves it out of the hold: a painful session is neither a miss nor a hit.
+ *
+ * The sessions in hand are only the latest few, so counting them alone would
+ * stop the week moving once an exercise has more of them than the window, and a
+ * caller that sees one cycle would restart the wave every cycle. Each workout
+ * froze the week it showed into its target, and the newest session that did is
+ * an anchor: its week, less the one it was shown for, plus the sessions that went
+ * well from it on. With no such session the count starts from zero.
+ */
+function waveSessionIndex(
+  sessions: readonly HistorySession[],
+  config: ExerciseConfig,
+  unit: Unit,
+): number {
+  const performed = sessions.filter(isPerformedSession);
+  const target = configTarget(config);
+  const wentWell = (session: HistorySession): boolean =>
+    !session.painFlag && readSession(toGradingEntry(session, unit), target).ok;
+
+  for (let i = performed.length - 1; i >= 0; i--) {
+    const week = frozenWaveWeek(performed[i]!);
+    if (week !== null) return week - 1 + performed.slice(i).filter(wentWell).length;
+  }
+  return performed.filter(wentWell).length;
+}
+
+/** A session with nothing ticked off never happened as far as a policy is concerned. */
+const isPerformedSession = (session: HistorySession): boolean =>
+  session.sets.some((row) => !row.isWarmup && row.completed);
+
 /** Everything `nextPrescription` needs for one planned exercise. */
 export function toPrescriptionInput(input: {
   planned: PlannedTargets;
@@ -408,21 +469,20 @@ export function toPrescriptionInput(input: {
   unit: Unit;
   cyclePolicy?: Policy | null | undefined;
 }): PrescriptionInput {
+  const config = toExerciseConfig(input.planned, input.facts, input.unit);
   /*
-   * How many sessions of this exercise the wave has to count, taken from the
-   * sessions being handed in: a session with nothing ticked off never happened
-   * as far as a policy is concerned, which is the same test `sessionsFor`
-   * applies. Stated here rather than left to the engine's default so the pain
-   * rule below, which hands in one session fewer, counts one week fewer too.
+   * Only a wave reads this, and it is stated from the sessions being handed in
+   * so the pain rule below, which hands in one session fewer, counts that
+   * session's week out too.
    */
-  const performed = input.sessions.filter((session) =>
-    session.sets.some((row) => !row.isWarmup && row.completed),
-  ).length;
+  const waving = (config.policy ?? input.cyclePolicy) === "wave";
 
   return {
     config: {
-      ...toExerciseConfig(input.planned, input.facts, input.unit),
-      sessionIndex: performed,
+      ...config,
+      ...(waving
+        ? { sessionIndex: waveSessionIndex(input.sessions, config, input.unit) }
+        : {}),
     },
     entries: input.sessions.map((session) => toGradingEntry(session, input.unit)),
     unit: input.unit,

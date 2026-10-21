@@ -959,11 +959,12 @@ describe("per-exercise progression", () => {
       why: ["Every rep last time — {0} {1} more.", 5, "kg"],
     });
     // Push-up: fifteen reps in every set is the top of the range, so the
-    // bodyweight branch adds a set instead of load.
+    // bodyweight branch adds a set instead of load and goes back to the bottom
+    // of the 10 to 15 range (ten reps), not to the top.
     expect(rowFor(metrics, PUSH_UP)).toMatchObject({
       status: "up",
       stallCount: 0,
-      why: ["{0} reps in every set — add a set and go back to {1}.", 15, 15],
+      why: ["{0} reps in every set — add a set and go back to {1}.", 15, 10],
     });
     expect(metrics.stalls).toEqual([]);
   });

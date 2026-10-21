@@ -14,6 +14,7 @@ import {
   prescribe,
   type HistorySession,
 } from "@/domain/progression/from-cyclefit";
+import { inCyclePrescription } from "@/domain/progression/in-cycle";
 import type {
   Prescription,
   PrescriptionKind,
@@ -227,7 +228,7 @@ export async function getPrescriptions(
       out.set(row.id, explicit);
       continue;
     }
-    const snapshot = toSnapshotPrescription(prescription, unit);
+    const snapshot = toSnapshotPrescription(inCyclePrescription(prescription), unit);
     out.set(
       row.id,
       isSeeded(row) && history !== undefined
