@@ -31,8 +31,6 @@ import type {
   PlanDraftExercise,
   PlanGenerationInput,
   PlanDraftPayload,
-  SummaryInput,
-  WorkoutSummary,
 } from "./types";
 
 /**
@@ -414,16 +412,6 @@ export class FakeGateway implements AiGateway {
             : "FakeGateway analysis — deterministic, no model was called.",
       },
       runId,
-    );
-  }
-
-  async summarizeWorkout(input: SummaryInput): Promise<AiResult<WorkoutSummary>> {
-    return ok(
-      {
-        headline: "Session logged",
-        body: "FakeGateway summary — deterministic placeholder text.",
-      },
-      fakeRunId("summary", input.workoutSessionId),
     );
   }
 

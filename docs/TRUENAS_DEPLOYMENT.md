@@ -671,6 +671,19 @@ docker compose logs --tail=100 postgres
 curl -f http://localhost:${CYCLEFIT_PORT}/api/health
 ```
 
+`/api/health` answers `200 {"status":"ok"}` or `503 {"status":"degraded"}` and
+nothing else. It is degraded when Postgres cannot be reached and also when the
+database has fewer applied migrations than the image ships (the count of
+`drizzle.__drizzle_migrations` against `drizzle/meta/_journal.json`), so a new
+image started before `db:migrate` ran reports unhealthy instead of serving pages
+that query missing columns. A database with _more_ migrations than the image
+(an older image after a rollback) stays healthy, because migrations stay
+compatible with the release before them. A passing migration check is cached for
+30 seconds; a failing one is re-read every call, so the status turns healthy as
+soon as the migration lands. If `drizzle/meta/_journal.json` is missing from the
+image the migration comparison stands down with a warning in the logs and the
+check is the database ping alone.
+
 ## Break-glass recovery: locked out
 
 An account signs in with a username and password, and optionally with a

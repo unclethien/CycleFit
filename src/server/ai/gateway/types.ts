@@ -149,19 +149,6 @@ export type MediaAnalysisInput = {
   notes: string | null;
 };
 
-// --- fast ------------------------------------------------------------------
-
-export type SummaryInput = {
-  workoutSessionId: string;
-  /** Deterministic metrics; the model writes prose, it does not compute. */
-  metrics: Record<string, unknown>;
-};
-
-export type WorkoutSummary = {
-  headline: string;
-  body: string;
-};
-
 // --- embedding -------------------------------------------------------------
 
 export type EmbeddingInput = {
@@ -465,6 +452,5 @@ export interface AiGateway {
   analyzeExerciseMedia(
     input: MediaAnalysisInput,
   ): Promise<AiResult<ExerciseMediaAnalysis>>;
-  summarizeWorkout(input: SummaryInput): Promise<AiResult<WorkoutSummary>>;
   createEmbeddings(input: EmbeddingInput): Promise<AiResult<EmbeddingResult>>;
 }

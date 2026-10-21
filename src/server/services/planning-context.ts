@@ -46,12 +46,11 @@ export async function loadPlanningContext(
 
   if (!stored || stored.onboardedAt === null || !experience) return null;
 
-  // Two independent reads of the same transaction: what the user may be given,
-  // and what their body has been doing lately.
-  const [pool, bodyweightHistory] = await Promise.all([
-    findPlanningCandidates(userId, experience, tx),
-    findRecentBodyweights(userId, tx),
-  ]);
+  // Two independent reads of the same transaction, one after the other because
+  // a transaction has a single connection: what the user may be given, and what
+  // their body has been doing lately.
+  const pool = await findPlanningCandidates(userId, experience, tx);
+  const bodyweightHistory = await findRecentBodyweights(userId, tx);
   const profile = toPlannerProfile(stored, pool.restrictions, bodyweightHistory);
 
   if (profile === null) return null;

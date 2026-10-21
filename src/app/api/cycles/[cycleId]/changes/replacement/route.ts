@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiUser } from "@/server/auth/middleware";
+import { enforceAiQuota } from "@/server/http/ai-quota";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
 import { uuidParams } from "@/server/http/route-params";
@@ -59,6 +60,11 @@ export async function POST(
   const params = await uuidParams(context.params);
   if (!params.ok) return params.response;
   const { cycleId } = params.value;
+
+  // The replacement is a model call like any other plan, so it spends the same
+  // per-person planning budget.
+  const overQuota = enforceAiQuota(auth.user.id, "planner");
+  if (overQuota) return overQuota;
 
   let outcome;
   try {

@@ -288,8 +288,8 @@ export function InboxScreen({
   /**
    * One drain per set of waiting entries.
    *
-   * Keyed on the ids rather than on a boolean: a drain processes at most two
-   * entries, so after it lands the remaining set is a different set and gets
+   * Keyed on the ids rather than on a boolean: a drain processes at most one
+   * entry, so after it lands the remaining set is a different set and gets
    * its own request. When a drain changes nothing the signature is unchanged
    * and nothing is asked again — which is what keeps an entry no worker can
    * claim from being retried forever.

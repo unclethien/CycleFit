@@ -27,10 +27,10 @@ blob-report/
 *.dump
 media-*.tar.gz
 
-# env — never commit real secrets
-.env
-.env.local
-.env.*.local
+# env — never commit real secrets. Every variant (.env.production, .env.staging,
+# .env.test) is ignored; the example file is the one tracked template.
+.env*
+!.env.example
 
 # Exercise Knowledge Base workbook.
 # Personal-use license: keep additional workbooks local.

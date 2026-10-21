@@ -152,50 +152,52 @@ export async function activateDraftCycle(
     .orderBy(asc(workoutDays.dayOffset), asc(workoutDays.id));
 
   const dayIds = days.map((day) => day.id);
-  const [groups, planned] =
+  // One connection serves a transaction, so its queries run one after another.
+  const groups =
     dayIds.length === 0
-      ? [[], []]
-      : await Promise.all([
-          tx
-            .select({
-              id: exerciseGroups.id,
-              workoutDayId: exerciseGroups.workoutDayId,
-              kind: exerciseGroups.kind,
-              label: exerciseGroups.label,
-              rounds: exerciseGroups.rounds,
-              restSecondsAfter: exerciseGroups.restSecondsAfter,
-              position: exerciseGroups.position,
-            })
-            .from(exerciseGroups)
-            .where(inArray(exerciseGroups.workoutDayId, dayIds))
-            .orderBy(asc(exerciseGroups.position), asc(exerciseGroups.id)),
-          tx
-            .select({
-              id: plannedExercises.id,
-              workoutDayId: plannedExercises.workoutDayId,
-              exerciseId: plannedExercises.exerciseId,
-              groupId: plannedExercises.groupId,
-              position: plannedExercises.position,
-              groupPosition: plannedExercises.groupPosition,
-              sets: plannedExercises.sets,
-              plannedSets: plannedExercises.plannedSets,
-              repMin: plannedExercises.repMin,
-              repMax: plannedExercises.repMax,
-              targetLoadKg: plannedExercises.targetLoadKg,
-              targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
-              targetRir: plannedExercises.targetRir,
-              targetRpe: plannedExercises.targetRpe,
-              targetDurationSeconds: plannedExercises.targetDurationSeconds,
-              targetDistanceM: plannedExercises.targetDistanceM,
-              restSeconds: plannedExercises.restSeconds,
-              progressionStrategy: plannedExercises.progressionStrategy,
-              sourceType: plannedExercises.sourceType,
-              note: plannedExercises.note,
-            })
-            .from(plannedExercises)
-            .where(inArray(plannedExercises.workoutDayId, dayIds))
-            .orderBy(asc(plannedExercises.position), asc(plannedExercises.id)),
-        ]);
+      ? []
+      : await tx
+          .select({
+            id: exerciseGroups.id,
+            workoutDayId: exerciseGroups.workoutDayId,
+            kind: exerciseGroups.kind,
+            label: exerciseGroups.label,
+            rounds: exerciseGroups.rounds,
+            restSecondsAfter: exerciseGroups.restSecondsAfter,
+            position: exerciseGroups.position,
+          })
+          .from(exerciseGroups)
+          .where(inArray(exerciseGroups.workoutDayId, dayIds))
+          .orderBy(asc(exerciseGroups.position), asc(exerciseGroups.id));
+  const planned =
+    dayIds.length === 0
+      ? []
+      : await tx
+          .select({
+            id: plannedExercises.id,
+            workoutDayId: plannedExercises.workoutDayId,
+            exerciseId: plannedExercises.exerciseId,
+            groupId: plannedExercises.groupId,
+            position: plannedExercises.position,
+            groupPosition: plannedExercises.groupPosition,
+            sets: plannedExercises.sets,
+            plannedSets: plannedExercises.plannedSets,
+            repMin: plannedExercises.repMin,
+            repMax: plannedExercises.repMax,
+            targetLoadKg: plannedExercises.targetLoadKg,
+            targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
+            targetRir: plannedExercises.targetRir,
+            targetRpe: plannedExercises.targetRpe,
+            targetDurationSeconds: plannedExercises.targetDurationSeconds,
+            targetDistanceM: plannedExercises.targetDistanceM,
+            restSeconds: plannedExercises.restSeconds,
+            progressionStrategy: plannedExercises.progressionStrategy,
+            sourceType: plannedExercises.sourceType,
+            note: plannedExercises.note,
+          })
+          .from(plannedExercises)
+          .where(inArray(plannedExercises.workoutDayId, dayIds))
+          .orderBy(asc(plannedExercises.position), asc(plannedExercises.id));
 
   const storedOrderingIsValid = days.every((day) => {
     const dayGroups = groups.filter((group) => group.workoutDayId === day.id);

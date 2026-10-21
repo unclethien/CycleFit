@@ -27,6 +27,9 @@ import { cycleReviews } from "./reviews.ts";
  * approved the result. Nothing here lets a model write training data directly.
  */
 
+// `summary` is no longer written by anything: the gateway has no summarising
+// call. The value stays because Postgres cannot drop an enum value without
+// rebuilding the type, and the migrations already applied name it.
 export const aiRunTask = pgEnum("ai_run_task", [
   "plan_generation",
   "media_analysis",
