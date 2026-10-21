@@ -6,6 +6,7 @@ import {
   KIND_CHIP,
   chipOf,
   describeTarget,
+  isCapturedReason,
   isFeelDrop,
   renderWhy,
   startingLoadCopy,
@@ -26,8 +27,8 @@ const base: PrescriptionCopyInput = {
 
 describe("renderWhy", () => {
   it("fills every slot from the arguments, in order", () => {
-    expect(renderWhy(["Stalled {0} sessions — deload to {1} {2}.", 3, 55, "kg"])).toBe(
-      "Stalled 3 sessions — deload to 55 kg.",
+    expect(renderWhy(["Stalled {0} sessions. Deload to {1} {2}.", 3, 55, "kg"])).toBe(
+      "Stalled 3 sessions. Deload to 55 kg.",
     );
   });
 
@@ -45,8 +46,8 @@ describe("renderWhy", () => {
   it("has nothing to say for no template", () => {
     expect(renderWhy(null)).toBeNull();
     expect(renderWhy(undefined)).toBeNull();
-    expect(renderWhy(["Nothing logged yet — this session sets the baseline."])).toBe(
-      "Nothing logged yet — this session sets the baseline.",
+    expect(renderWhy(["Nothing logged yet. This session sets the baseline."])).toBe(
+      "Nothing logged yet. This session sets the baseline.",
     );
   });
 
@@ -72,7 +73,7 @@ describe("KIND_CHIP", () => {
 describe("chipOf", () => {
   const stall = {
     kind: "deload",
-    why: ["Stalled {0} sessions — deload to {1} {2}.", 3, 55, "kg"],
+    why: ["Stalled {0} sessions. Deload to {1} {2}.", 3, 55, "kg"],
   } as const;
   const drop = { kind: "deload", why: [FEEL_DROP_WHY, 2.5, "kg"] } as const;
 
@@ -143,16 +144,20 @@ describe("startingLoadCopy", () => {
 });
 
 describe("a pain hold frozen before the wording changed", () => {
-  const legacy = [
-    "Pain was flagged last time — same target, nothing added until it is clear.",
-    "Pain was flagged last time, so nothing is added. Keep it the same, or go easier if it still hurts.",
-  ];
+  const dashed =
+    "Pain was flagged last time — same target, nothing added until it is clear.";
+  const plain =
+    "Pain was flagged last time, so nothing is added. Keep it the same, or go easier if it still hurts.";
 
-  it.each(legacy)("still renders as stored: %s", (stored) => {
-    expect(renderWhy([stored])).toBe(stored);
+  it("reads the wording with a dash as the current one", () => {
+    expect(renderWhy([dashed])).toBe(PAIN_HOLD_WHY);
   });
 
-  it.each(legacy)("is not the current wording: %s", (stored) => {
+  it("still renders the other older wording as stored", () => {
+    expect(renderWhy([plain])).toBe(plain);
+  });
+
+  it.each([dashed, plain])("is not the current wording: %s", (stored) => {
     expect(stored).not.toBe(PAIN_HOLD_WHY);
   });
 
@@ -163,15 +168,74 @@ describe("a pain hold frozen before the wording changed", () => {
   });
 });
 
+describe("a reason frozen with the em-dash wording", () => {
+  it("renders as the current sentence, with its arguments", () => {
+    expect(renderWhy(["Stalled {0} sessions — deload to {1} {2}.", 3, 55, "kg"])).toBe(
+      "Stalled 3 sessions. Deload to 55 kg.",
+    );
+    expect(
+      renderWhy(["Your last set felt hard — same weight until it feels right."]),
+    ).toBe("Your last set felt hard. Same weight until it feels right.");
+  });
+
+  it("still carries a starting-weight source appended to the old template", () => {
+    // What `withStartingLoadSource` stored: the old template, then the source slot.
+    expect(
+      renderWhy([
+        "Every rep last time — {0} {1} more. {2}.",
+        2.5,
+        "kg",
+        "From your last 3 Pull days",
+      ]),
+    ).toBe("Every rep last time. 2.5 kg more. From your last 3 Pull days.");
+  });
+
+  it("is still a step down the lifter asked for", () => {
+    const old = {
+      kind: "deload",
+      why: ["Hard two workouts running — down {0} {1}.", 2.5, "kg"],
+    } as const;
+    expect(isFeelDrop(old)).toBe(true);
+    expect(chipOf(old)).toBe("↓ Down a step");
+    expect(isFeelDrop({ ...old, kind: "hold" })).toBe(false);
+  });
+
+  it("leaves a reason this build never worded alone", () => {
+    expect(renderWhy(["Something else — entirely."])).toBe(
+      "Something else — entirely.",
+    );
+  });
+});
+
+describe("isCapturedReason", () => {
+  it("matches the sentence the workout froze, in the current wording or the old one", () => {
+    const current = ["Stalled {0} sessions. Deload to {1} {2}.", 3, 55, "kg"] as const;
+    const old = ["Stalled {0} sessions — deload to {1} {2}.", 3, 55, "kg"] as const;
+
+    expect(isCapturedReason("Stalled 3 sessions. Deload to 55 kg.", current)).toBe(
+      true,
+    );
+    expect(isCapturedReason("Stalled 3 sessions — deload to 55 kg.", old)).toBe(true);
+    expect(isCapturedReason("Stalled 3 sessions. Deload to 55 kg.", old)).toBe(true);
+  });
+
+  it("is false for a reason of its own, and when there is nothing to compare", () => {
+    const why = ["Stalled {0} sessions. Deload to {1} {2}.", 3, 55, "kg"] as const;
+    expect(isCapturedReason("Your own target", why)).toBe(false);
+    expect(isCapturedReason(null, why)).toBe(false);
+    expect(isCapturedReason("Your own target", null)).toBe(false);
+  });
+});
+
 describe("withStartingLoadSource", () => {
   it("adds the source as a closing sentence without changing the engine's slots", () => {
     const why = withStartingLoadSource(
-      ["Held every set — target up by {0} {1}.", 2.5, "kg"],
+      ["Held every set. Target up by {0} {1}.", 2.5, "kg"],
       "From your last 3 Pull days",
     );
 
     expect(renderWhy(why)).toBe(
-      "Held every set — target up by 2.5 kg. From your last 3 Pull days.",
+      "Held every set. Target up by 2.5 kg. From your last 3 Pull days.",
     );
   });
 
