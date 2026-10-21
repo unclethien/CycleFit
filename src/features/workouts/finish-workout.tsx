@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useController, useForm } from "react-hook-form";
 
 import { Icon } from "@/components/icon";
@@ -14,6 +14,7 @@ import {
   deferredSlotIdsOf,
   timeBudgetOf,
 } from "@/domain/workouts/session-start-context";
+import type { MissEffect } from "@/domain/progression/finish-misses";
 import type { OfflineDb } from "@/lib/offline/db";
 import type { SyncEngine, SyncEngineState } from "@/lib/offline/sync-engine";
 import {
@@ -55,6 +56,29 @@ import {
  * The sheets render in the layout's sheet host, outside the screen's tree, so
  * the engine and the store arrive as props.
  */
+
+/** An exercise that finishing now would grade as a miss, named for the lifter. */
+export type FinishMissRow = {
+  exerciseId: string;
+  name: string;
+  effect: MissEffect;
+};
+
+/** More than this and the sheet pushes the Finish button off a small phone. */
+const MAX_LISTED_MISSES = 3;
+
+/** What one miss does to the next target, in the words of the Vocabulary table. */
+const MISS_COPY: Record<MissEffect, string> = {
+  "weight-holds": "counts as a miss, so the weight does not go up next time",
+  "weight-down": "counts as a miss, so the weight comes down next time",
+  "target-holds": "counts as a miss, so the target does not go up next time",
+  "time-holds": "counts as a miss, so the hold time does not go up next time",
+  "repeat-week": "counts as a miss, so you repeat this week next time",
+};
+
+/** What follows the first few listed, in the same plain words as the rows. */
+const moreMissesCopy = (count: number): string =>
+  `${String(count)} more ${count === 1 ? "exercise" : "exercises"}`;
 
 type EndProps = {
   session: SnapshotActiveSessionPayload;
@@ -114,18 +138,26 @@ export function FinishSheet({
   records,
   unit,
   zone = null,
+  misses = [],
   engine,
   db,
   close,
 }: EndProps & {
   /** Every exercise whose best load beat the previous session. */
   records: readonly PersonalRecord[];
+  /**
+   * The exercises with sets not ticked that grading will count as a miss, from
+   * `missesIfFinished`. Absent where the caller has no plan to name them from,
+   * which leaves the sheet as it was.
+   */
+  misses?: readonly FinishMissRow[];
   unit: EntryUnit;
   /** The profile's zone, in which every other time on Today and the logger is read. */
   zone?: string | null;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const missesIntroId = useId();
   // The clock stops when the sheet opens: the summary is of the workout, not
   // of the time spent reading it.
   const [openedAtMs] = useState(() => Date.now());
@@ -286,6 +318,38 @@ export function FinishSheet({
           ))}
         </ul>
       ) : null}
+
+      {misses.length === 0 ? null : (
+        <div className="grid gap-1" data-testid="finish-misses">
+          <p
+            id={missesIntroId}
+            className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted"
+          >
+            Some exercises have sets you did not tick.
+          </p>
+          <ul className="nx-box" aria-labelledby={missesIntroId}>
+            {misses.slice(0, MAX_LISTED_MISSES).map((miss) => (
+              <li
+                key={miss.exerciseId}
+                className="nx-row"
+                data-testid={`finish-miss-${miss.exerciseId}`}
+              >
+                <span className="min-w-0 flex-1 text-[length:var(--nx-fs-secondary)]">
+                  <b>{miss.name}</b>: {MISS_COPY[miss.effect]}.
+                </span>
+              </li>
+            ))}
+            {misses.length > MAX_LISTED_MISSES ? (
+              <li
+                className="nx-row text-[length:var(--nx-fs-secondary)] text-nx-muted"
+                data-testid="finish-misses-more"
+              >
+                {moreMissesCopy(misses.length - MAX_LISTED_MISSES)}
+              </li>
+            ) : null}
+          </ul>
+        </div>
+      )}
 
       {/*
         The two questions the check-in asks, on the same control. Both

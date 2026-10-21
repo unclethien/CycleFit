@@ -572,6 +572,7 @@ The app talks about training in the words a lifter uses between sets, not the wo
 | **Review the cycle**: the button that reads the finished cycle.                                                 | Compute review                                                                        |
 | **Finished**: a cycle whose days are behind it.                                                                 | Ended                                                                                 |
 | **Last**: what the lifter did last time on this exercise.                                                       | Previous performance, history prefill                                                 |
+| **Miss**: an exercise finished with a set short or unticked.                                                    | Failed, failure, graded                                                               |
 
 Errors say what failed, then what to do, in the same words: "This browser cannot save workouts on this device. Try another browser." Never a status code, an internal code or an error class as the message ("Request failed (500)", `PASSKEY_RP_ID`), and never a cause the app cannot know: a failed save says nothing was recorded, not that the network dropped.
 

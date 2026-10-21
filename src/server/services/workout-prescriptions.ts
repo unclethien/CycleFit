@@ -7,6 +7,8 @@ import {
 } from "@/domain/workouts/planned-set-prescription";
 
 import {
+  COACH_TARGET_WHY,
+  OWN_TARGET_WHY,
   PAIN_HOLD_WHY,
   chosenWeightBeatsPainHold,
   groupHistory,
@@ -302,9 +304,6 @@ function explicitPrescription(
     ],
   };
 }
-
-const OWN_TARGET_WHY = "Your own target";
-const COACH_TARGET_WHY = "Kai set this at your request";
 
 function toSnapshotPrescription(
   prescription: Prescription,
