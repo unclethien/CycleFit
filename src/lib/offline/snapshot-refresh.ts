@@ -1,3 +1,4 @@
+import { fetchJson } from "@/lib/query/fetch-json";
 import {
   workoutSnapshotSchema,
   type WorkoutSnapshotPayload,
@@ -13,7 +14,42 @@ import {
   type OfflineDb,
   type SnapshotRefreshMeta,
 } from "./db";
+import { QUEUE_OWNER_HEADER } from "./queue-owner";
+import { requestDeadlineMs, runWithDeadline } from "./request-deadline";
 import { newOperationId } from "./uuid";
+
+/** `GET /api/workouts/snapshot` for the queue's owner; the response is not validated here. */
+export function fetchWorkoutSnapshot(
+  queueOwnerId: string,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  return fetchJson<unknown>("/api/workouts/snapshot", {
+    headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
+    ...(signal ? { signal } : {}),
+  });
+}
+
+/**
+ * The same read under the request deadline.
+ *
+ * A refresh that never hears back would leave its caller waiting for as long as
+ * the page lives — the Today control showing "Refreshing", the live query
+ * loading. Failing at the deadline reads as an ordinary network failure there:
+ * the cached copy stays, and the next refresh asks again.
+ *
+ * `cancel` is the caller's own withdrawal (a query that lost its last
+ * observer). It is combined with the deadline by `runWithDeadline` rather than
+ * `AbortSignal.any`, which iOS 16.4 does not have.
+ */
+export function fetchWorkoutSnapshotWithDeadline(
+  queueOwnerId: string,
+  cancel?: AbortSignal,
+): Promise<unknown> {
+  return runWithDeadline((signal) => fetchWorkoutSnapshot(queueOwnerId, signal), {
+    deadlineMs: requestDeadlineMs(),
+    ...(cancel ? { cancel } : {}),
+  });
+}
 
 /**
  * The one way the offline read cache is replaced (docs/OFFLINE_SYNC.md §2).
