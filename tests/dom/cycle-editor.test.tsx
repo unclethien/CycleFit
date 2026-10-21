@@ -315,6 +315,16 @@ describe("cycle editor", () => {
     expect(screen.queryByTestId(`day-card-${CYCLE_DAY_COUNT}`)).toBeNull();
   });
 
+  it("estimates a draft day's time only once it has an exercise", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    expect(screen.queryByTestId("day-estimate-0")).toBeNull();
+
+    await addExercise(user, 0, SQUAT);
+
+    expect(screen.getByTestId("day-estimate-0").textContent).toContain("Estimated");
+  });
+
   it("POSTs a new cycle with the exercises the user added", async () => {
     const user = userEvent.setup();
     renderEditor();
@@ -2219,6 +2229,18 @@ describe("a live plan read as a record", () => {
     expect(screen.getByTestId("exercise-row-0-0").textContent).toContain("3 × 8–12");
     expect(screen.getByTestId("day-card-1").textContent).toContain("Rest day");
     expect(screen.getByTestId("day-estimate-0").textContent).toContain("Estimated");
+  });
+
+  it("gives no time estimate for a day with no exercises", () => {
+    renderEditor(planned());
+    // Day 1 is a rest day in this plan; a planned day with nothing on it is
+    // found by its state.
+    const empty = [...document.querySelectorAll('[data-state="empty"]')];
+    expect(empty.length).toBeGreaterThan(0);
+    for (const day of empty) {
+      expect(day.querySelector('[data-testid^="day-estimate-"]')).toBeNull();
+    }
+    expect(screen.getByTestId("day-estimate-0")).toBeTruthy();
   });
 
   it("opens an exercise's details from its row, as a button", async () => {

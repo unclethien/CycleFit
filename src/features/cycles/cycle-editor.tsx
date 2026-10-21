@@ -617,7 +617,7 @@ export function CycleEditor({
             <p>
               This cycle is {TRAINING_CYCLE_STATUS_LABELS[record.status]}.{" "}
               {record.status === "active"
-                ? "To change it, use the Change plan menu at the top: swap days, rewrite the days ahead, reset the plan or end it."
+                ? "To change it, use the Change plan menu at the top."
                 : "It is a record of that plan, so it stays as it is."}
             </p>
           </section>
