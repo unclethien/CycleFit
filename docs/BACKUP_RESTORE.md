@@ -6,8 +6,9 @@
 >
 > Two details the scripts add beyond the commands below:
 >
-> - `backup.sh` verifies each dump with `pg_restore --list` before reporting
->   success, so a corrupt dump fails loudly instead of looking fine.
+> - `backup.sh` reads each dump back in full with `pg_restore` before reporting
+>   success, so a corrupt or truncated dump fails loudly instead of looking
+>   fine. See "Backup verification" for why `--list` is not that check.
 > - `backup.sh` runs under `umask 077`, so every dump and media archive it
 >   writes is readable by the account that ran it and nobody else, and each run
 >   also tightens older `cyclefit-*.dump` / `media-*.tar.gz` files in the same
@@ -15,11 +16,13 @@
 > - `restore.sh` is confirmation-gated against a non-empty database. For
 >   scripted disaster recovery and restore drills, set `CYCLEFIT_RESTORE_YES=1`
 >   to skip the prompt.
-> - `restore.sh` validates both supplied archives before mutation and resets the
->   application schemas before loading the dump, applies newer migrations while
->   application writers remain stopped, then restores media and starts the
->   stack. Objects introduced after an older backup cannot survive and collide
->   with migration replay.
+> - `restore.sh` validates both supplied archives before mutation (the database
+>   dump is fully decoded, not just listed). Against a non-empty database it then
+>   stops web and writes a verified safety copy of the current data, resets the
+>   application schemas, loads the dump, applies newer migrations while
+>   application writers remain stopped, runs the assisted-records repair, then
+>   restores media and starts the stack. Objects introduced after an older
+>   backup cannot survive and collide with migration replay.
 >
 > Note: `docker compose exec -T` consumes stdin even when the command needs
 > none. Any script that mixes it with an interactive `read` must redirect those
@@ -44,8 +47,8 @@
 ## Database backup — pg_dump (custom format)
 
 Custom format (`-Fc`) is required, not plain SQL: it's compressed, supports
-selective/parallel restore, and is what `pg_restore --list` inspects for
-verification.
+selective/parallel restore, and is what `pg_restore` can read back to verify
+the dump.
 
 ```bash
 docker compose exec -T postgres pg_dump \
@@ -98,7 +101,8 @@ Implemented wrappers around the commands above so operators don't hand-type flag
   non-zero on any step failure (fail loud, don't leave a silent partial backup).
 - `scripts/restore.sh` — takes a dump path (and optionally a media archive
   path), validates both, and restores them against a target Postgres. It has a
-  confirmation gate before replacing a non-empty application schema.
+  confirmation gate before replacing a non-empty application schema, and keeps a
+  safety copy of what it replaces.
 
 Run `scripts/backup.sh` before **every** migration against real data — a
 failed or bad migration is much cheaper to recover from with a same-day dump
@@ -120,6 +124,36 @@ This is intentionally destructive and is what makes an older backup exact:
 `pg_restore --clean` alone only removes objects named in that archive, allowing
 objects from newer or failed migrations to survive. Confirm the target database
 name at the prompt.
+
+Order of a restore: decode the dump and check the media archive, start
+Postgres, confirm, stop web, write the safety copy, replace the schemas, load
+the dump, migrate, repair, restore media, start the stack.
+
+**Safety copy.** When the target database is not empty, the script writes
+`cyclefit-pre-restore-<timestamp>.dump` (mode `0600`) into
+`CYCLEFIT_BACKUP_PATH` (default `./backups`) and reads it back in full before
+dropping anything. If that copy cannot be written or read, nothing has been
+changed: the script starts web again and exits non-zero. An empty target gets no
+copy. The final output prints the copy's path; delete it once the restore is
+verified, since it holds every user's data.
+
+**If the restore fails after the schemas were replaced** (load, migrate, repair
+or media), the script exits non-zero with web stopped and prints the safety
+copy's path and the command that puts the previous data back:
+
+```bash
+CYCLEFIT_RESTORE_YES=1 ./scripts/restore.sh /path/to/cyclefit-pre-restore-<timestamp>.dump
+```
+
+Against an empty target it says there was nothing to put back; fix the cause and
+run the restore again.
+
+**Assisted-records repair.** After migrating, the script runs
+`scripts/repair-assisted-records.sql`. A dump taken before the
+assisted-exercises migration needs it, because the migration cannot write the
+least-assistance records itself (`docs/TRUENAS_DEPLOYMENT.md`). The script is
+idempotent and inserts only where a record is missing, so on a newer dump it
+changes nothing.
 
 ### Restore drill (do this periodically, not just when something breaks)
 
@@ -179,15 +213,22 @@ actual safety net, not the choice of statement.
 
 ## Backup verification
 
-Don't wait for a real restore to find out a dump is bad — inspect it:
+Don't wait for a real restore to find out a dump is bad — decode it in full.
+`backup.sh` and `restore.sh` both do this with the pinned Postgres container's
+`pg_restore`; to check a file by hand:
 
 ```bash
-pg_restore --list /path/to/cyclefit-<timestamp>.dump
+docker compose exec -T postgres pg_restore --file=/dev/null \
+  < /path/to/cyclefit-<timestamp>.dump
 ```
 
-A healthy dump lists every expected table/sequence/index. An empty or
-truncated listing (or a non-zero exit code) means the backup is bad — treat it
-as no backup and re-run immediately.
+Exit code 0 means every block of the archive was read. A non-zero exit means the
+backup is bad — treat it as no backup and re-run immediately.
+
+`pg_restore --list` is not a sufficient check. It reads only the archive's table
+of contents, which sits at the start of the file, so a dump cut off partway
+through its data still lists cleanly and exits 0. Only a full decode reads the
+data blocks and fails on the missing end of file.
 
 ## Retention (suggestion, not enforced by tooling)
 
@@ -204,6 +245,6 @@ safety net (fast rollback of the whole dataset), but they are **crash-
 consistent, not transaction-consistent**: a snapshot taken mid-write can
 capture Postgres in the same state as a hard power-loss, which Postgres's WAL
 replay generally handles, but which you cannot selectively restore (single
-table, cross-version) or verify with `pg_restore --list`. Always keep
+table, cross-version) or verify with a `pg_restore` decode. Always keep
 `pg_dump` backups as the primary, application-aware backup; use ZFS snapshots
 as an additional layer (e.g. before risky ops), not the only one.

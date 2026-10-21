@@ -40,7 +40,7 @@ media_out="${backup_dir}/media-${timestamp}.tar.gz"
 
 echo "Backing up database → ${db_out}"
 # -Fc (custom format): compressed, supports selective/parallel restore, and is
-# what `pg_restore --list` can inspect for verification. Plain SQL cannot.
+# what `pg_restore` can read back for verification. Plain SQL cannot.
 # -T disables the pseudo-tty; without it the redirected dump can be corrupted
 # by terminal control bytes.
 docker compose exec -T postgres pg_dump \
@@ -48,8 +48,10 @@ docker compose exec -T postgres pg_dump \
   > "${db_out}"
 
 # Verify the dump is readable rather than trusting that pg_dump exited 0 — a
-# backup nobody has ever read back is an unverified backup.
-if ! docker compose exec -T postgres pg_restore --list < "${db_out}" > /dev/null; then
+# backup nobody has ever read back is an unverified backup. Decode the whole
+# archive: `--list` reads only the table of contents and passes a truncated
+# dump.
+if ! docker compose exec -T postgres pg_restore --file=/dev/null < "${db_out}" > /dev/null; then
   echo "ERROR: dump at ${db_out} is not readable by pg_restore." >&2
   exit 1
 fi

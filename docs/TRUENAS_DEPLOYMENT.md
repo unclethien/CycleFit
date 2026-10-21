@@ -506,6 +506,9 @@ docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USE
 docker compose up -d
 ```
 
+`./scripts/restore.sh` runs this repair itself after migrating a restored dump,
+so a restore needs no separate step.
+
 The repair script is idempotent: it inserts a record only where the person has
 none for that exercise, so a second run prints nothing and changes nothing, and
 it takes the same per-person records lock a finishing workout takes. Run it
