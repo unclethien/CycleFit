@@ -26,6 +26,12 @@ Per ARCHITECTURE.md "Data-flow patterns" and PRODUCT_SPEC §13:
 | Plan review diff screen                                                         | TanStack Query                                                                     | user edits before commit; needs local mutable draft state synced to server on save                                                                                                                                                                |
 | Coach conversation (`/coach`)                                                   | Server Component shell + TanStack Query (`coachKeys`)                              | the coach's name and whether this deployment has a model are server facts the client cannot guess, while the conversation itself is a client interaction (send, stop, delete, approve) with no offline requirement — the coach needs a connection |
 
+Today draws in this order: the owner the device knows, then that owner's saved
+Dexie copy, then — in the background and without holding the workout back — the
+session check, the onboarding status (under its own 10 s deadline) and the
+live snapshot read. OFFLINE_SYNC.md §2 "Today's load order" has the detail and
+what each late answer does.
+
 Rule of thumb: if the route must work in an offline cold start (`/today`, the
 logger), it is a client route with a SW-precached shell hydrating
 Dexie-snapshot-first — Server Components are structurally incapable of that.

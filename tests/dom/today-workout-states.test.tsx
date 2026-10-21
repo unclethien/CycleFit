@@ -675,11 +675,15 @@ describe("a cycle that has run out", () => {
     expect(screen.queryByText(/Nothing planned/i)).toBeNull();
   });
 
-  it("links to the review when online", async () => {
+  it("sends the reader to the plan list, where the finished cycle is reviewed, when online", async () => {
     stubServer(snapshot(null, {}, { endedCycleEndsOn: "2026-08-23" }));
     renderCard();
 
-    expect(await screen.findByTestId("today-ended-cycle-link")).toBeDefined();
+    const link = await screen.findByTestId("today-ended-cycle-link");
+
+    // Never back to Today, which is the screen this note is already on.
+    expect(link.getAttribute("href")).toBe("/plan");
+    expect(link.textContent).toBe("Open Plan");
   });
 });
 
