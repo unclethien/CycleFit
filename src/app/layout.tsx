@@ -58,8 +58,11 @@ export const viewport: Viewport = {
   themeColor: THEME_COLORS[DEFAULT_THEME],
   width: "device-width",
   initialScale: 1,
-  // A pinch-zoom during a set is always an accident on a phone-sized logger.
-  maximumScale: 1,
+  // No `maximumScale` and no `userScalable: false`: capping the scale blocks
+  // pinch-zoom, which people who cannot read the small text rely on. A stray
+  // pinch mid-set is the lesser cost; double-tap zoom is already off through
+  // `touch-action: manipulation` on the body, and focus zoom through 16px
+  // fields (`--nx-fs-input`).
   viewportFit: "cover",
 };
 
