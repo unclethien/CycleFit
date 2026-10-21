@@ -2,9 +2,12 @@ import { stalePlanDate } from "@/lib/dates/profile-today";
 import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
 import type { TodayCompletion } from "@/lib/workouts/active-session";
 import type {
+  SnapshotPreferencesPayload,
   SnapshotTodayPlanPayload,
   WorkoutSnapshotPayload,
 } from "@/lib/workouts/snapshot";
+
+type DraftCyclePayload = NonNullable<SnapshotPreferencesPayload["draftCycle"]>;
 
 /**
  * What Today's workout box says when no session is under way: one of a handful
@@ -13,6 +16,7 @@ import type {
  *
  * - `upcoming`: a cycle waiting for its first day.
  * - `ended-cycle`: the cycle ran out and nobody has reviewed it.
+ * - `draft`: no live cycle, but a plan was built and never started.
  * - `none`: nothing planned at all.
  * - `stale-day`: the saved plan is for another day, so nothing on it is a claim
  *   about today. `startable` says whether it was a workout still to do.
@@ -33,6 +37,7 @@ import type {
 export type TodayCard =
   | { kind: "upcoming"; startsOn: string; followsEarlier: boolean }
   | { kind: "ended-cycle"; endsOn: string }
+  | { kind: "draft"; draft: DraftCyclePayload }
   | { kind: "none" }
   | {
       kind: "stale-day";
@@ -71,6 +76,8 @@ export function todayCardFor(input: {
     }
     const ended = snapshot?.preferences.endedCycleEndsOn ?? null;
     if (ended !== null) return { kind: "ended-cycle", endsOn: ended };
+    const draft = snapshot?.preferences.draftCycle ?? null;
+    if (draft !== null) return { kind: "draft", draft };
     return { kind: "none" };
   }
 
