@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -144,5 +145,27 @@ describe("scripts/backup.sh", () => {
     );
     expect(fresh).toHaveLength(2);
     for (const name of fresh) expect(mode(join(backups, name)), name).toBe(0o600);
+  });
+
+  it("leaves no file behind when the dump is refused, not even a partial one", () => {
+    const result = runBackup("022", { STUB_RESTORE_FAILS: "1" });
+
+    expect(result.status).not.toBe(0);
+    expect(readdirSync(backups)).toEqual([]);
+  });
+
+  it("names the two files it wrote, for the nightly run to send", () => {
+    const report = join(root, "result.txt");
+
+    const result = runBackup("022", { CYCLEFIT_BACKUP_RESULT: report });
+
+    expect(result.status, result.stderr).toBe(0);
+    const lines = readFileSync(report, "utf8").trim().split("\n");
+    const dump = lines.find((line) => line.startsWith("dump="))?.slice(5) ?? "";
+    const media = lines.find((line) => line.startsWith("media="))?.slice(6) ?? "";
+    expect(dump).toMatch(/cyclefit-2\d{7}T\d{6}\.dump$/);
+    expect(media).toMatch(/media-2\d{7}T\d{6}\.tar\.gz$/);
+    expect(existsSync(dump)).toBe(true);
+    expect(existsSync(media)).toBe(true);
   });
 });
