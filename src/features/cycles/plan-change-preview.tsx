@@ -1,5 +1,6 @@
 import { formatMoveDate } from "@/features/cycles/move-date";
 import { dayDate, formatDateRange } from "@/lib/cycles/describe";
+import { renderWhy } from "@/lib/progression/why-copy";
 import {
   isKnownPlanEditMode,
   type EditPreview,
@@ -389,7 +390,7 @@ export function EditPreviewDetails({
             )}
             {change.why && change.why.length > 0 ? (
               <p className="nx-change-why" data-testid="plan-edit-why">
-                {change.why.map(String).join(" · ")}
+                {whyText(change.why)}
               </p>
             ) : null}
           </li>
@@ -531,4 +532,10 @@ function load(value: number | null, unit: EditPreview["unit"]): string {
 
 function duration(value: number | null): string {
   return value === null ? NONE : `${String(value)} s`;
+}
+
+/** The engine's reason as a sentence: its template with the numbers filled in. */
+function whyText(why: readonly (string | number)[]): string | null {
+  const [template, ...args] = why;
+  return typeof template === "string" ? renderWhy([template, ...args]) : null;
 }
