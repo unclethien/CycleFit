@@ -372,17 +372,16 @@ async function assembleRefresh(
     ),
   ];
 
-  const [preferences, dislikedExerciseIds] = await Promise.all([
-    readForUser(
-      input.userId,
-      [
-        ...plannedExerciseIds,
-        ...input.inspiration.map((approval) => approval.exerciseId),
-      ],
-      tx,
-    ),
-    listDislikedExerciseIds(input.userId, tx),
-  ]);
+  // One connection serves a transaction, so its queries run one after another.
+  const preferences = await readForUser(
+    input.userId,
+    [
+      ...plannedExerciseIds,
+      ...input.inspiration.map((approval) => approval.exerciseId),
+    ],
+    tx,
+  );
+  const dislikedExerciseIds = await listDislikedExerciseIds(input.userId, tx);
 
   const skipped = skippedSessionsByExercise(evidence.metrics);
   const signals = new Map<string, ReviewRefreshSignals>();
@@ -580,17 +579,16 @@ async function withReferenceMaxes(
   const planned = input.days.flatMap((day) => [...day.plannedExercises]);
   if (planned.length === 0) return input;
 
-  const [trainingMaxes, referenceMaxes] = await Promise.all([
-    findPlannedTrainingMaxes(
-      planned.map((row) => row.id),
-      tx,
-    ),
-    findBestEstimated1RMs(
-      userId,
-      [...new Set(planned.map((row) => row.exerciseId))],
-      tx,
-    ),
-  ]);
+  // One connection serves a transaction, so its queries run one after another.
+  const trainingMaxes = await findPlannedTrainingMaxes(
+    planned.map((row) => row.id),
+    tx,
+  );
+  const referenceMaxes = await findBestEstimated1RMs(
+    userId,
+    [...new Set(planned.map((row) => row.exerciseId))],
+    tx,
+  );
   if (trainingMaxes.size === 0 && referenceMaxes.size === 0) return input;
 
   return {

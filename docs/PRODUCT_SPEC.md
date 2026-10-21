@@ -98,9 +98,9 @@ never reimplement routing.
 App-level abstraction (see docs/AI_ARCHITECTURE.md):
 
 ```
-AiGateway { generateWorkoutPlan, analyzeExerciseMedia, summarizeWorkout, createEmbeddings }
+AiGateway { generateWorkoutPlan, analyzeExerciseMedia, coachReply, createEmbeddings }
 ├── OmniRouterGateway
-└── FakeGateway   (mandatory for dev/tests; CI never requires OmniRouter)
+└── FakeGateway   (tests only; CI never requires OmniRouter)
 ```
 
 Logical model roles via env (never hardcode model names):
