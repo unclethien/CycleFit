@@ -11,12 +11,12 @@ import {
   readSnapshot,
   type SnapshotRefreshMeta,
 } from "@/lib/offline/db";
-import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
 import {
   probeShellReadiness,
   type ShellReadiness,
 } from "@/lib/offline/shell-readiness";
 import {
+  fetchWorkoutSnapshotWithDeadline,
   refreshSnapshot,
   subscribeToSnapshotCommits,
 } from "@/lib/offline/snapshot-refresh";
@@ -27,7 +27,6 @@ import {
   type WorkoutReadinessStatus,
 } from "@/lib/offline/workout-readiness";
 import { deviceTimeZone } from "@/lib/profile/timezone";
-import { fetchJson } from "@/lib/query/fetch-json";
 import { workoutKeys } from "@/lib/query/keys";
 
 /**
@@ -276,10 +275,7 @@ export function useOfflineReadiness(): OfflineReadinessState {
       const result = await refreshSnapshot({
         db,
         owner: queueOwnerId,
-        fetchSnapshot: () =>
-          fetchJson<unknown>("/api/workouts/snapshot", {
-            headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
-          }),
+        fetchSnapshot: () => fetchWorkoutSnapshotWithDeadline(queueOwnerId),
       });
 
       if (result.status === "committed") {

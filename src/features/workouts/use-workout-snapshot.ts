@@ -4,11 +4,10 @@ import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useSyncEngine, useSyncHandles } from "@/features/offline/sync-engine-provider";
-import { fetchJson } from "@/lib/query/fetch-json";
 import { workoutKeys } from "@/lib/query/keys";
 import { readSnapshot, type OfflineDb } from "@/lib/offline/db";
-import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
 import {
+  fetchWorkoutSnapshotWithDeadline,
   refreshSnapshot,
   subscribeToSnapshotCommits,
   type SnapshotRefreshResult,
@@ -71,10 +70,7 @@ export function refreshWorkoutSnapshot(
   return refreshSnapshot({
     db,
     owner: queueOwnerId,
-    fetchSnapshot: () =>
-      fetchJson<unknown>("/api/workouts/snapshot", {
-        headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
-      }),
+    fetchSnapshot: () => fetchWorkoutSnapshotWithDeadline(queueOwnerId),
   });
 }
 
