@@ -180,6 +180,10 @@ SW-precached** (FRONTEND_DATA_ARCHITECTURE.md §1): the SW serves the cached
 shell HTML/JS for these navigations when offline; the shell hydrates from the
 Dexie snapshot (OFFLINE_SYNC.md §2) first and reconciles with the network when
 available.
+Today draws the saved workout as soon as the owner's database has been read,
+without waiting for the session check, the onboarding status or the live
+snapshot, so a phone with a dead or hung connection still opens onto the
+workout (OFFLINE_SYNC.md §2 "Today's load order").
 
 The logger carries no session id in its path. A dynamic route builds as
 server-rendered-on-demand and so has no URL to precache — and the id would be
@@ -190,7 +194,10 @@ and the snapshot carries a single nullable `activeSession`). `/workout` means
 force-quit needs to resolve with nothing but a cached document. Per-session URLs
 live at `/history/[sessionId]`, which is read-only, server-rendered and has no
 offline requirement. `/~offline` remains the fallback for every OTHER
-document request. e2e gate: cold-open in airplane mode must render today's
+document request. The in-app 404 (`src/app/not-found.tsx`,
+`src/app/(app)/not-found.tsx`) is an online answer to a link that points at
+nothing and is deliberately not precached: offline, that same navigation fails
+and gets `/~offline`, which already leads back to Today. e2e gate: cold-open in airplane mode must render today's
 workout and allow logging (Phase 3 success criterion).
 
 ### Exercise media — `CacheFirst`

@@ -527,6 +527,15 @@ export function toPrescriptionInput(input: {
 export const PAIN_HOLD_WHY =
   "Pain was flagged last time, so the target is held, not raised. Keep it, or go easier if it still hurts.";
 
+/**
+ * What a hold at a weight the lifter or Kai chose says in place of the engine's
+ * reason. Frozen into the workout's target snapshot as the first line of its
+ * displayed prescription, which is how a finished or open workout tells that its
+ * target was chosen and not computed.
+ */
+export const OWN_TARGET_WHY = "Your own target";
+export const COACH_TARGET_WHY = "Kai set this at your request";
+
 /** The prescription is the hold pain puts on a target. */
 export const isPainHold = (prescription: Pick<Prescription, "why">): boolean =>
   prescription.why?.[0] === PAIN_HOLD_WHY;

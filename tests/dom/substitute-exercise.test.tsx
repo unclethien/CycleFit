@@ -548,7 +548,7 @@ describe("substituting an exercise", () => {
     renderLogger();
 
     expect((await screen.findByTestId(`pain-flagged-${logId}`)).textContent).toContain(
-      "this exercise will not be progressed",
+      "This exercise will not be progressed",
     );
 
     await openPicker();

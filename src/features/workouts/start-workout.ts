@@ -29,7 +29,7 @@ import {
 export class TimeBudgetPreflightError extends Error {
   override readonly name = "TimeBudgetPreflightError";
   constructor() {
-    super("This shorter version can't be verified on this device — use Start.");
+    super("This shorter version can't be verified on this device. Use Start.");
   }
 }
 

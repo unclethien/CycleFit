@@ -91,11 +91,10 @@ export function EndedCycleCard({ cycle: ended }: { cycle: ListedCycle }) {
       </h2>
       <div className="nx-day-body">
         <p>
-          Your cycle finished — review it, and plan the next fortnight from what it
-          says.
+          Your cycle finished. Review it, and plan the next fortnight from what it says.
         </p>
         <Link
-          href={`/review/${ended.id}`}
+          href={`/review/${ended.id}?measure=1`}
           className="nx-btn"
           data-variant="primary"
           data-testid="cycle-ended-link"

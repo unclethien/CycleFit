@@ -75,7 +75,7 @@ export function StartPlanBox({
         <FieldError
           message={
             staleStart
-              ? "The plan changed while it was being saved, so it was not started. Your changes are saved on screen — start it again to begin this version."
+              ? "The plan changed while it was being saved, so it was not started. Your changes are saved on screen. Start it again to begin this version."
               : undefined
           }
           testId="start-stale-edits"

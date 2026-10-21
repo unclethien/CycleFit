@@ -597,6 +597,19 @@ and the editor's week groups all read these weeks.
   enlarge the original requirement. History and review distinguish captured,
   inherited and unknown targets; older/imported history is never backfilled with
   today's prescription. See [target evidence](./PROGRESSION_ENGINE.md#historical-target-evidence).
+- **Finishing with sets left**: a set left unticked is a miss for its exercise
+  once the workout is finished, even when nothing in that exercise was ticked
+  and even when its rows are removed, because grading reads the captured
+  target. So the finish sheet names each exercise that will count as a miss and
+  what that does to its next target (the weight or target does not go up, a wave
+  week is repeated, a greyskull weight comes down). It lists only exercises the
+  engine would grade: not ones with no automatic progression, a set-by-set
+  sequence written by hand or any target that could not be graded, a pain flag,
+  every set ticked, or an exercise never done before with nothing ticked. A
+  weight the lifter or Kai chose counts as a miss too but stays where it was set
+  (the weight does not go up, whatever the plan would have done). It shows the
+  first three and counts the rest, and changes nothing about what Finish does,
+  which stays one offline-safe change.
 - **Rest timer**: default + per-exercise override, adjust/skip/restart,
   timestamp-based accuracy, superset-aware (rest after last group exercise).
 - **Work timer** for timed exercises; record actual completed duration.
@@ -693,10 +706,16 @@ appropriate modalities. Details: docs/PROGRESSION_ENGINE.md.
 ## 16. Cycle review & allowed actions (deterministic — AI never computes these)
 
 A review is computed on demand from the review screen once the cycle's window
-has closed — there is no cron, and the same user action ("Review the cycle")
-that measures a cycle completes it. The plans list and Today both lead a
-finished cycle there; the list calls it "Finished" in a "Cycle finished" box and
-makes "Review and plan the next one" its one primary action. A cycle the user reset is archived and never gets a review; a
+has closed — there is no cron, and measuring a cycle completes it, so a screen
+load is not a decision (Back, a reload, a bookmark or a tab left open measure
+nothing). The plans list and Today both lead a finished cycle there with a
+"Review this cycle" tap, and that entry tap is the decision: the link carries
+`?measure=1`, the screen measures once as it opens, drops the flag from the
+address and shows the numbers without asking a second time. A plain visit to a
+finished cycle shows "Ready to review" with a "Review the cycle" button, and
+the same button asks again if measuring did not finish. The plans list calls a
+finished cycle "Finished" in a "Cycle finished" box and makes "Review and plan
+the next one" its one primary action. A cycle the user reset is archived and never gets a review; a
 workout recovered from a disconnected device after a review was taken makes it
 stale, and it is recomputed in place rather than reconciled.
 

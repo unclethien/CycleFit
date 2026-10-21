@@ -671,3 +671,317 @@ describe("abandoning a workout", () => {
     expect(await screen.findByTestId("workout-none")).toBeDefined();
   });
 });
+
+/**
+ * The consequence the sheet used to hide: finishing is what turns a set that
+ * was not ticked into a miss, which holds the target for a loaded lift and
+ * repeats a wave week. The names come from the same grading the engine reads a
+ * finished workout through, so these assert what is said, not how it is found.
+ */
+type MissSpec = {
+  name: string;
+  strategy: string;
+  /** One flag per working set: true is ticked. */
+  ticked: boolean[];
+  modality?: string;
+  loadKg?: string | null;
+  manual?: boolean;
+  /** Never performed in an earlier workout, so there is no "last time". */
+  firstTime?: boolean;
+};
+
+function targetSnapshotFor(exerciseId: string, spec: MissSpec) {
+  const source = (known: boolean) => (known ? ("plan" as const) : ("unknown" as const));
+  return {
+    version: 1 as const,
+    exerciseId,
+    plannedExerciseId: null,
+    modality: spec.modality ?? "strength",
+    manual: spec.manual ?? false,
+    reason: null,
+    previousSessionId: null,
+    sets: spec.ticked.map((_, index) => ({
+      setNumber: index + 1,
+      side: "both" as const,
+      isWarmup: false,
+      values: {
+        loadKg: null,
+        addedLoadKg: null,
+        assistedLoadKg: null,
+        reps: 8,
+        durationSeconds: null,
+        distanceM: null,
+        speedKmh: null,
+        inclinePct: null,
+        rir: null,
+        rpe: null,
+      },
+      sources: {
+        loadKg: source(false),
+        addedLoadKg: source(false),
+        assistedLoadKg: source(false),
+        reps: source(true),
+        durationSeconds: source(false),
+        distanceM: source(false),
+        speedKmh: source(false),
+        inclinePct: source(false),
+        rir: source(false),
+        rpe: source(false),
+      },
+    })),
+  };
+}
+
+function snapshotWithMisses(specs: MissSpec[]) {
+  const base = snapshot();
+  const exerciseLogs: NonNullable<
+    WorkoutSnapshotPayload["activeSession"]
+  >["exerciseLogs"] = [];
+  const plannedExercises: NonNullable<
+    WorkoutSnapshotPayload["todayPlan"]
+  >["plannedExercises"] = [];
+  const exerciseNames: (typeof base)["exerciseNames"] = [];
+
+  specs.forEach((spec, position) => {
+    const exerciseId = newOperationId();
+    const plannedId = newOperationId();
+    const id = newOperationId();
+
+    exerciseNames.push({
+      id: exerciseId,
+      name: spec.name,
+      modality: spec.modality ?? "strength",
+      laterality: "bilateral",
+      substitutionFor: [],
+      mediaGifPath: null,
+      mediaImagePath: null,
+    });
+    plannedExercises.push({
+      ...base.todayPlan.plannedExercises[0]!,
+      id: plannedId,
+      exerciseId,
+      position,
+      sets: spec.ticked.length,
+      progressionStrategy: spec.strategy,
+      previousPerformance: spec.firstTime
+        ? null
+        : {
+            exerciseId,
+            sessionId: newOperationId(),
+            performedAt: "2026-08-25T15:00:00.000Z",
+            sets: [
+              {
+                setNumber: 1,
+                side: "both" as const,
+                isWarmup: false,
+                loadKg: "60",
+                addedLoadKg: null,
+                assistedLoadKg: null,
+                bodyweightKg: null,
+                reps: 8,
+                durationSeconds: null,
+                distanceM: null,
+                speedKmh: null,
+                inclinePct: null,
+                rir: null,
+                rpe: null,
+                effortScale: null,
+                entryUnit: null,
+              },
+            ],
+          },
+    });
+    exerciseLogs.push({
+      ...base.activeSession.exerciseLogs[0]!,
+      id,
+      plannedExerciseId: plannedId,
+      exerciseId,
+      position,
+      targetSnapshot: targetSnapshotFor(exerciseId, spec),
+      setLogs: spec.ticked.map((completed, index) => ({
+        ...base.activeSession.exerciseLogs[0]!.setLogs[0]!,
+        id: newOperationId(),
+        exerciseLogId: id,
+        setNumber: index + 1,
+        completed,
+        loadKg: spec.loadKg === undefined ? "60" : spec.loadKg,
+        reps: 8,
+        completedAt: completed ? "2026-09-01T15:20:00.000Z" : null,
+      })),
+    });
+  });
+
+  return {
+    ...base,
+    activeSession: { ...base.activeSession, exerciseLogs },
+    todayPlan: { ...base.todayPlan, plannedExercises },
+    exerciseNames,
+  };
+}
+
+describe("the sets a finish would count as a miss", () => {
+  async function openFinishSheet(specs: MissSpec[]): Promise<void> {
+    await cache(snapshotWithMisses(specs));
+    renderLogger();
+    await userEvent.click(await screen.findByTestId("finish-workout"));
+    await screen.findByTestId("finish-form");
+  }
+
+  it("names a loaded lift with sets left and says its weight does not go up", async () => {
+    await openFinishSheet([
+      { name: "Bench Press", strategy: "linear", ticked: [true, true, false] },
+    ]);
+
+    const misses = await screen.findByTestId("finish-misses");
+    expect(misses.textContent).toContain(
+      "Bench Press: counts as a miss, so the weight does not go up next time.",
+    );
+  });
+
+  it("says a wave week is repeated and that a fully unticked lift holds its target", async () => {
+    await openFinishSheet([
+      { name: "Deadlift", strategy: "wave_531", ticked: [true, false] },
+      {
+        name: "Overhead Press",
+        strategy: "linear",
+        ticked: [false, false],
+        loadKg: null,
+      },
+    ]);
+
+    const misses = await screen.findByTestId("finish-misses");
+    expect(misses.textContent).toContain(
+      "Deadlift: counts as a miss, so you repeat this week next time.",
+    );
+    expect(misses.textContent).toContain(
+      "Overhead Press: counts as a miss, so the target does not go up next time.",
+    );
+  });
+
+  it("leaves out exercises that are fully ticked, not graded, or on no progression", async () => {
+    await openFinishSheet([
+      { name: "Back Squat", strategy: "linear", ticked: [true, true, true] },
+      { name: "Cable Row", strategy: "linear", ticked: [false, false], manual: true },
+      { name: "Lateral Raise", strategy: "manual", ticked: [false, false] },
+      { name: "Leg Press", strategy: "linear", ticked: [true, false] },
+    ]);
+
+    const misses = await screen.findByTestId("finish-misses");
+    expect(within(misses).getAllByRole("listitem")).toHaveLength(1);
+    expect(misses.textContent).toContain("Leg Press");
+    expect(misses.textContent).not.toContain("Back Squat");
+    expect(misses.textContent).not.toContain("Cable Row");
+    expect(misses.textContent).not.toContain("Lateral Raise");
+  });
+
+  it("caps a long list and counts the rest", async () => {
+    await openFinishSheet(
+      ["One", "Two", "Three", "Four", "Five"].map((name) => ({
+        name: `Lift ${name}`,
+        strategy: "linear",
+        ticked: [true, false],
+      })),
+    );
+
+    const misses = await screen.findByTestId("finish-misses");
+    expect(within(misses).getAllByRole("listitem")).toHaveLength(4);
+    expect(within(misses).getByText("Lift One", { exact: false })).toBeDefined();
+    expect(within(misses).getByText("Lift Three", { exact: false })).toBeDefined();
+    expect(within(misses).queryByText("Lift Four", { exact: false })).toBeNull();
+    expect(screen.getByTestId("finish-misses-more").textContent).toBe(
+      "2 more exercises",
+    );
+  });
+
+  it("says one more exercise in the singular, and names the list it belongs to", async () => {
+    await openFinishSheet(
+      ["One", "Two", "Three", "Four"].map((name) => ({
+        name: `Lift ${name}`,
+        strategy: "linear",
+        ticked: [true, false],
+      })),
+    );
+
+    const misses = await screen.findByTestId("finish-misses");
+    expect(screen.getByTestId("finish-misses-more").textContent).toBe(
+      "1 more exercise",
+    );
+
+    const list = within(misses).getByRole("list");
+    const intro = document.getElementById(list.getAttribute("aria-labelledby") ?? "");
+    expect(intro?.textContent).toBe("Some exercises have sets you did not tick.");
+  });
+
+  it("leaves out a fully unticked exercise the lifter has never done before", async () => {
+    await openFinishSheet([
+      {
+        name: "Goblet Squat",
+        strategy: "linear",
+        ticked: [false, false],
+        firstTime: true,
+      },
+      { name: "Leg Press", strategy: "linear", ticked: [true, false], firstTime: true },
+    ]);
+
+    const misses = await screen.findByTestId("finish-misses");
+    expect(misses.textContent).toContain("Leg Press");
+    expect(misses.textContent).not.toContain("Goblet Squat");
+  });
+
+  it("drops an exercise from the list when its last sets are ticked behind the sheet", async () => {
+    const payload = snapshotWithMisses([
+      { name: "Bench Press", strategy: "linear", ticked: [true, false, false] },
+      { name: "Leg Press", strategy: "linear", ticked: [true, false] },
+    ]);
+    const [bench] = payload.activeSession.exerciseLogs;
+    await cache(payload);
+    renderLogger();
+    await userEvent.click(await screen.findByTestId("finish-workout"));
+    const before = await screen.findByTestId("finish-misses");
+    expect(within(before).getAllByRole("listitem")).toHaveLength(2);
+
+    for (const set of bench!.setLogs.slice(1)) {
+      await userEvent.click(screen.getByTestId(`complete-set-${set.id}`));
+    }
+
+    await waitFor(() => {
+      const after = screen.getByTestId("finish-misses");
+      expect(within(after).getAllByRole("listitem")).toHaveLength(1);
+      expect(after.textContent).not.toContain("Bench Press");
+    });
+    expect(screen.getByTestId("finish-misses").textContent).toContain("Leg Press");
+  });
+
+  it("says nothing when every exercise is done", async () => {
+    await openFinishSheet([
+      { name: "Back Squat", strategy: "linear", ticked: [true, true, true] },
+    ]);
+
+    expect(screen.queryByTestId("finish-misses")).toBeNull();
+    expect(screen.getByTestId("finish-set-count").textContent).toBe("3 sets logged");
+  });
+
+  it("says nothing for a workout whose targets were never captured", async () => {
+    await cache(snapshot({ completedSets: 1 }));
+    renderLogger();
+    await userEvent.click(await screen.findByTestId("finish-workout"));
+    await screen.findByTestId("finish-form");
+
+    expect(screen.queryByTestId("finish-misses")).toBeNull();
+  });
+
+  it("still finishes with the same single operation", async () => {
+    await openFinishSheet([
+      { name: "Bench Press", strategy: "linear", ticked: [true, false] },
+    ]);
+    await screen.findByTestId("finish-misses");
+
+    await userEvent.click(screen.getByTestId("finish-session"));
+    await waitFor(async () => expect(await endOperations()).toHaveLength(1));
+
+    const [finish] = await endOperations();
+    expect(finish?.kind).toBe("finish_session");
+    expect(Object.keys(finish?.payload as object)).toEqual(["completedAt"]);
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/today"));
+  });
+});

@@ -130,7 +130,7 @@ export function NotificationsSection() {
     return (
       <Section
         title="Notifications"
-        footer="On iPhone and iPad, notifications need CycleFit installed to the Home Screen — Safari itself is never allowed to receive them."
+        footer="On iPhone and iPad, notifications need CycleFit installed to the Home Screen, because Safari itself is never allowed to receive them."
         testId="notifications"
       >
         <Row

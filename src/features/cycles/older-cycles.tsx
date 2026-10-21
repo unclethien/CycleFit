@@ -52,7 +52,7 @@ export function OlderCycles({ cursor, today }: { cursor: string; today: string }
     <>
       {loaded.length === 0 ? null : (
         <section className="nx-box" data-testid="older-cycles">
-          <h4 className="nx-box-head">Older plans</h4>
+          <h2 className="nx-box-head">Older plans</h2>
           {loaded.map((cycle) => (
             <CycleRow key={cycle.id} cycle={cycle} today={today} />
           ))}

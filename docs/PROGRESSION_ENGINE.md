@@ -17,6 +17,7 @@ target as immutable evidence of that session’s intention.
 | `one-rm.ts`            | Epley / Brzycki estimates, the rep cutoff, and `trainingMaxOf` — a maximum discounted to the number percentages are taken of.                                                                         |
 | `effort.ts`            | RIR ↔ RPE, effort labels, the Hard / Right / Easy buckets and the cutover instant.                                                                                                                    |
 | `feel-rule.ts`         | `applyFeel`: a Hard last set holds or lowers an "up" (Effort, below).                                                                                                                                 |
+| `finish-misses.ts`     | `missesIfFinished`: which exercises of an open workout would be graded a miss if it ended now, read through `toGradingEntry` and `readSession`, and what a miss does to the next target.              |
 | `strategy-map.ts`      | CycleFit's `progression_strategy` enum → an openGym policy (below), and which strategies need an exercise logged with a load and reps.                                                                |
 | `from-cyclefit.ts`     | The adapter: history rows → engine entries, planned targets → engine config, muscle groups → increment size, and `prescribe`, which adds the rules the engine does not know (pain and effort, below). |
 

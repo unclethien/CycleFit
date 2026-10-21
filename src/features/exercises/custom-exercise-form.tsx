@@ -46,12 +46,12 @@ import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
  */
 
 const MODALITY_LABELS: Record<(typeof EXERCISE_MODALITIES)[number], string> = {
-  strength: "Strength — load and reps",
-  bodyweight: "Bodyweight — reps",
-  timed: "Timed — seconds",
-  distance: "Distance — metres",
-  cardio: "Cardio — time and distance",
-  isometric: "Isometric — hold",
+  strength: "Strength (load and reps)",
+  bodyweight: "Bodyweight (reps)",
+  timed: "Timed (seconds)",
+  distance: "Distance (metres)",
+  cardio: "Cardio (time and distance)",
+  isometric: "Isometric (hold)",
 };
 
 const MODALITY_OPTIONS = EXERCISE_MODALITIES.map((value) => ({
@@ -321,7 +321,7 @@ function PickBox({
   return (
     <section>
       <div className="nx-box">
-        <h4 className="nx-box-head">{title}</h4>
+        <h2 className="nx-box-head">{title}</h2>
         <div className="nx-picks" data-testid={testId}>
           {options.map((option) => {
             const on = picked.includes(option.slug);

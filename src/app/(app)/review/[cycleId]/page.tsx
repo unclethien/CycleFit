@@ -29,11 +29,16 @@ export const dynamic = "force-dynamic";
  */
 export default async function CycleReviewPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ cycleId: string }>;
+  searchParams: Promise<{ measure?: string | string[] }>;
 }) {
   const user = await requirePageUser();
   const { cycleId } = await params;
+  // Only the entry links set it. It is the lifter's request to measure, so a
+  // plain address (Back, a reload, a bookmark) never measures anything.
+  const { measure } = await searchParams;
 
   const [owned, status] = await Promise.all([
     cycleBelongsTo(user.id, cycleId),
@@ -52,6 +57,7 @@ export default async function CycleReviewPage({
       // Whether the next cycle can be asked of a model is a server fact; with
       // no model behind the deployment the review offers only the engine.
       aiEnabled={env.ENABLE_AI}
+      measureOnArrival={measure === "1"}
     />
   );
 }

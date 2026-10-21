@@ -43,6 +43,7 @@ export function WorkoutFocusControls({
         aria-label="Previous exercise"
         disabled={!hasPrevious}
         onClick={onPrevious}
+        data-focus-step="previous"
         data-testid="focus-previous"
       >
         <Icon name="chevronLeft" />
@@ -71,6 +72,7 @@ export function WorkoutFocusControls({
         aria-label="Next exercise"
         disabled={!hasNext}
         onClick={onNext}
+        data-focus-step="next"
         data-testid="focus-next"
       >
         <Icon name="chevronRight" />

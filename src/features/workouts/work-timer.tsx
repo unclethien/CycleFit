@@ -82,7 +82,7 @@ export function WorkTimerSheet({
         target is reached, and that is the moment worth interrupting a set for.
       */}
       <p className="nx-worktimer-label" aria-live="polite">
-        {hasTarget && state.isOver ? "Target reached" : `Working — ${exerciseName}`}
+        {hasTarget && state.isOver ? "Target reached" : `Working on ${exerciseName}`}
       </p>
       <p className="nx-worktimer-clock tabular-nums" data-testid="work-elapsed">
         {!hasTarget

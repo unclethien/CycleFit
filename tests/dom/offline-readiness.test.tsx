@@ -393,6 +393,39 @@ describe("checks that must not publish", () => {
 
     expect(statusText()).toBe("available");
   });
+
+  it("drops a check that answers after Today has gone", async () => {
+    await writeSnapshot(sync.db!, payloadFor(today(), "UTC"));
+
+    let release: (value: ShellReadiness) => void = () => {};
+    shell.probe = () =>
+      new Promise<ShellReadiness>((resolve) => {
+        release = resolve;
+      });
+
+    const view = renderLine();
+    await waitFor(() => expect(statusText()).toBe("checking"));
+    view.unmount();
+
+    // React reads window.event to schedule any state update, even one for an
+    // unmounted screen; in a torn-down window that read throws.
+    let updates = 0;
+    Object.defineProperty(window, "event", {
+      configurable: true,
+      get() {
+        updates += 1;
+        return undefined;
+      },
+    });
+    try {
+      release(COMPLETE_SHELL);
+      await settle();
+      await settle();
+      expect(updates).toBe(0);
+    } finally {
+      Reflect.deleteProperty(window, "event");
+    }
+  });
 });
 
 describe("the manual refresh", () => {

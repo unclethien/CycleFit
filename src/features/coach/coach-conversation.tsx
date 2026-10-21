@@ -71,7 +71,7 @@ const CLAIM_POLL_MS = [0, 250, 500, 1000, 2000] as const;
 
 const STARTERS = [
   "What should I focus on in today’s workout?",
-  "I’m short on time today — what should I cut?",
+  "I’m short on time today. What should I cut?",
   "My shoulder feels off. What can I train instead?",
   "Am I ready to go heavier on my main lift?",
 ] as const;
@@ -79,9 +79,9 @@ const STARTERS = [
 /** How a stored assistant row reads when it holds no reply. */
 const STATUS_NOTES: Record<Exclude<CoachMessage["status"], "completed">, string> = {
   pending: "Still thinking…",
-  failed: "No reply — this turn failed.",
+  failed: "No reply. This turn failed.",
   cancelled: "You stopped this reply.",
-  timeout: "No reply — this one took too long.",
+  timeout: "No reply. This one took too long.",
 };
 
 type Failure = {
@@ -485,8 +485,8 @@ export function CoachConversation({
           <Icon name="info" />
           <span>
             {coachName} is an AI, not a coach, physiotherapist or doctor. It only knows
-            what this app has recorded, it can be wrong, and it cannot change your plan
-            — anything it suggests comes to you to approve.
+            what this app has recorded, it can be wrong, and it cannot change your plan.
+            Anything it suggests comes to you to approve.
           </span>
         </p>
 
@@ -810,7 +810,7 @@ function statusLine({
   aiEnabled: boolean;
 }): string {
   if (!aiEnabled) return "The coach is off on this deployment.";
-  if (offline) return "Offline — the coach cannot be reached.";
+  if (offline) return "Offline. The coach cannot be reached.";
   if (stopping) return `Stopping ${coachName}’s reply…`;
   if (pending !== null || sending !== null)
     return `${coachName} is working on an answer. You can stop waiting at any time.`;
