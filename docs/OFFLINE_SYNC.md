@@ -760,8 +760,16 @@ with no owner (written before owners existed) and rows open longer than
 future of this clock counts as stale. The age cap exists because a frozen or
 discarded tab keeps its lock while it sends nothing, and the queue's head waits
 on that row until the cap passes, so it is the shortest bound that is still
-longer than any request the app makes (an operation or a batch is bounded on the
-server and answers in seconds). The owner-scoped reclaim and this cap are a
+longer than any ordinary request the app makes (an operation or a batch is
+bounded on the server and answers in seconds, and under the request deadline
+below it is given up on at 20). Only a workout start large enough to need more
+than 90 seconds to upload can outlast it, and its worst case is the harmless
+second delivery described next. The runtime that lost the row cannot disturb the
+one that took it: a late timeout, refusal or cancel from it changes a row only
+while it is still `sending` under its own owner (`markRetryable`, `markFailed`
+and `releaseSending` take the owner), so it never flips the new sender's row
+back to `pending` or parks it. A late success still removes the row, because the
+server applied the operation whoever holds the claim. The owner-scoped reclaim and this cap are a
 deliberate change to when a row is taken back, not a behaviour-preserving
 cleanup: a drain used to take back every `sending` row, a second runtime's live
 one included, and now leaves that one alone until its owner goes or the cap
@@ -775,6 +783,63 @@ answered from the stored result rather than applied again (§7) — and
 A `sending` row encountered _after_ that reclaim is therefore one another
 runtime has open, and halts its group rather than being skipped, because
 skipping is what breaks order.
+
+### Request deadline
+
+Every request the queue depends on — an operation, a batch, and the snapshot
+read that follows a drain — runs under a deadline of 20 seconds
+(`SYNC_REQUEST_DEADLINE_MS` in
+[`request-deadline.ts`](../src/lib/offline/request-deadline.ts)), covering the
+response body as well as the headers. A `fetch` that never settles (a captive
+portal, a radio that dropped without telling the browser) would otherwise hold
+the drain's single in-flight slot for as long as the page lives, and every later
+drain, backoff retry and reconnect would coalesce behind it while the logger
+said "Saving". The deadline is an `AbortController` and a timer rather than
+`AbortSignal.timeout`/`any`, which Safari only has from 17.4 while installed
+iOS PWAs are supported from 16.4. The engine also stops waiting at the deadline
+for a sender that ignores its signal.
+
+A body above 64 KiB earns extra time at an assumed 128 KiB/s floor, so a large
+workout start (up to 24 MiB) is not cut off on every attempt; an ordinary
+change keeps the flat 20 seconds. Only a start is measured (every other
+operation is capped at 64 KiB when it is queued), counted in one pass over its
+JSON text without encoding a second copy of it.
+
+The allowance has no cap, by design: a cap would only move the point at which a
+slow link fails every attempt. The floor is about 1 Mbit/s, so below that a very
+large start (several MiB) may never finish inside its deadline and is retried
+forever under the same operation id, uploading from the beginning each time.
+That is a deliberate limit, not an oversight: a longer wait would hold the
+drain's one in-flight slot, and the logged sets queued behind the start, for
+that long on a link that already cannot carry the workout. Ordinary starts are
+tens of KiB and are nowhere near it.
+
+A deadline is a network failure, handled like one: the row goes back to
+`pending` with its attempt count raised, the group backs off on the usual
+ladder, and the next send carries the **same operation id**, so a request the
+server did apply is answered from its ledger row (§7) instead of applied twice.
+The engine reports Offline while it retries; nothing is parked, so the failed
+count and the recovery sheet stay empty. A timed-out batch is re-sent as the
+same batch.
+
+`stop()` cancels what is on the wire. Each request a sweep makes is bound to
+that sweep's own stop signal, not to whichever one the engine holds when the
+request is made, so a stop that lands just before a request still cancels it, and
+the same goes for the snapshot read that follows a delivery. The cancelled rows
+go back to `pending` untouched (no attempt, no error), the sweep ends without
+visiting another group or arming a retry, and a re-sweep requested before the
+stop is dropped with it, so a departing owner's queue is not sent again after the
+stop. The engine is reusable: a `start()` or `drain()` made after the stop sends
+the rows under the same ids. A sweep that was stopped never decides a row's fate,
+so a request that landed on the server after the cancel is simply replayed. The
+one thing `stop()` does not undo is an answer already in hand: a delivery the
+server confirmed before the stop is still removed from the queue.
+
+The snapshot reads made outside the engine (the live query and Today's manual
+refresh) take the same deadline through `fetchWorkoutSnapshotWithDeadline`. It
+also takes the caller's own abort signal (the live query passes React Query's, so
+a query that loses its last observer cancels the read) and combines it with the
+deadline itself rather than with `AbortSignal.any`.
 
 **408 and 429 are retryable, not permanent.** §6 maps every 4xx to permanent
 failure, which is right for what the appliers actually return: a 404 or a 409

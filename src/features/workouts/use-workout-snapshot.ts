@@ -4,11 +4,10 @@ import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useSyncEngine, useSyncHandles } from "@/features/offline/sync-engine-provider";
-import { fetchJson } from "@/lib/query/fetch-json";
 import { workoutKeys } from "@/lib/query/keys";
 import { readSnapshot, type OfflineDb } from "@/lib/offline/db";
-import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
 import {
+  fetchWorkoutSnapshotWithDeadline,
   refreshSnapshot,
   subscribeToSnapshotCommits,
   type SnapshotRefreshResult,
@@ -67,14 +66,12 @@ export type WorkoutSnapshotResult = {
 export function refreshWorkoutSnapshot(
   db: OfflineDb,
   queueOwnerId: string,
+  signal?: AbortSignal,
 ): Promise<SnapshotRefreshResult> {
   return refreshSnapshot({
     db,
     owner: queueOwnerId,
-    fetchSnapshot: () =>
-      fetchJson<unknown>("/api/workouts/snapshot", {
-        headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
-      }),
+    fetchSnapshot: () => fetchWorkoutSnapshotWithDeadline(queueOwnerId, signal),
   });
 }
 
@@ -88,8 +85,9 @@ export function refreshWorkoutSnapshot(
 async function fetchLiveSnapshot(
   db: OfflineDb,
   queueOwnerId: string,
+  signal: AbortSignal,
 ): Promise<WorkoutSnapshotPayload | null> {
-  const result = await refreshWorkoutSnapshot(db, queueOwnerId);
+  const result = await refreshWorkoutSnapshot(db, queueOwnerId, signal);
 
   if (result.status === "invalid") {
     // An error rather than a null result, so the cached query below is what the
@@ -220,7 +218,8 @@ export function useWorkoutSnapshot(
 
   const fetched = useQuery({
     queryKey: workoutKeys.liveSnapshot(queueOwnerId ?? "unavailable"),
-    queryFn: () => (db && queueOwnerId ? fetchLiveSnapshot(db, queueOwnerId) : null),
+    queryFn: ({ signal }) =>
+      db && queueOwnerId ? fetchLiveSnapshot(db, queueOwnerId, signal) : null,
     enabled: live && db !== null && queueOwnerId !== null,
     // Offline this rejects, and that is the expected state rather than an error
     // worth retrying into — the cached copy below is what the screen shows.
