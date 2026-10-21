@@ -38,6 +38,26 @@ mkdir -p "${backup_dir}"
 db_out="${backup_dir}/cyclefit-${timestamp}.dump"
 media_out="${backup_dir}/media-${timestamp}.tar.gz"
 
+# Each file is written under a .partial name and takes its real name only once
+# it is complete (the dump only once it has been read back). A failed run then
+# leaves nothing behind that a later prune or upload could take for a backup.
+db_part="${db_out}.partial"
+media_part="${media_out}.partial"
+trap 'rm -f -- "${db_part}" "${media_part}"' EXIT
+
+# One backup or restore at a time for this account: the nightly run, a deploy's
+# manual backup and a restore never dump or replace the database at once. A
+# second run waits up to 15 minutes. flock is util-linux; without it (a Mac),
+# runs are not serialized.
+lock_dir="${CYCLEFIT_LOCK_DIR:-${HOME:-/tmp}/.local/state/cyclefit}"
+if command -v flock > /dev/null && mkdir -p "${lock_dir}"; then
+  exec 8> "${lock_dir}/backup.lock"
+  if ! flock -w 900 8; then
+    echo "ERROR: another backup or restore is still running after 15 minutes." >&2
+    exit 1
+  fi
+fi
+
 echo "Backing up database → ${db_out}"
 # -Fc (custom format): compressed, supports selective/parallel restore, and is
 # what `pg_restore` can read back for verification. Plain SQL cannot.
@@ -45,28 +65,30 @@ echo "Backing up database → ${db_out}"
 # by terminal control bytes.
 docker compose exec -T postgres pg_dump \
   -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -Fc \
-  > "${db_out}"
+  > "${db_part}"
 
 # Verify the dump is readable rather than trusting that pg_dump exited 0 — a
 # backup nobody has ever read back is an unverified backup. Decode the whole
 # archive: `--list` reads only the table of contents and passes a truncated
 # dump.
-if ! docker compose exec -T postgres pg_restore --file=/dev/null < "${db_out}" > /dev/null; then
+if ! docker compose exec -T postgres pg_restore --file=/dev/null < "${db_part}" > /dev/null; then
   echo "ERROR: dump at ${db_out} is not readable by pg_restore." >&2
   exit 1
 fi
+mv -- "${db_part}" "${db_out}"
 echo "  verified readable by pg_restore"
 
 media_path="${CYCLEFIT_MEDIA_PATH:-}"
 if [[ -n "${media_path}" && -d "${media_path}" ]]; then
   echo "Backing up media → ${media_out}"
-  tar -C "${media_path}" -czf "${media_out}" .
+  tar -C "${media_path}" -czf "${media_part}" .
 else
   # Media lives in a Docker-managed volume rather than a bind mount; read it
   # out through the container, which can see the volume.
   echo "Backing up media from the web container → ${media_out}"
-  docker compose exec -T web tar -C /app/data/media -czf - . > "${media_out}"
+  docker compose exec -T web tar -C /app/data/media -czf - . > "${media_part}"
 fi
+mv -- "${media_part}" "${media_out}"
 
 # Dumps and archives written before the umask above were created with the
 # shell's default (typically world-readable). Tighten them in place. Best
@@ -76,6 +98,12 @@ if ! find "${backup_dir}" -maxdepth 1 -type f \
   \( -name 'cyclefit-*.dump' -o -name 'media-*.tar.gz' \) \
   -exec chmod 600 {} +; then
   echo "WARNING: could not restrict permissions on some older backups in ${backup_dir}." >&2
+fi
+
+# The nightly run sends exactly these two files off the host, not whichever is
+# newest by name, which could be another run's.
+if [[ -n "${CYCLEFIT_BACKUP_RESULT:-}" ]]; then
+  printf 'dump=%s\nmedia=%s\n' "${db_out}" "${media_out}" > "${CYCLEFIT_BACKUP_RESULT}"
 fi
 
 echo
