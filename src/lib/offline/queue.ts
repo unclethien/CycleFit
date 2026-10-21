@@ -152,9 +152,12 @@ export function countPendingOps(db: OfflineDb): Promise<number> {
  * A live-looking owner is not proof of a live request: a frozen or discarded
  * tab keeps its Web Lock while it sends nothing, and the queue's head waits on
  * that row until this passes. So the bound is the shortest that is still longer
- * than any request this app makes (an operation or a batch is bounded on the
- * server and answers in seconds), not a generous one. A request that does
- * outlast it is sent again and answered from the idempotency ledger.
+ * than the request deadline of any ordinary send (an operation or a batch is
+ * bounded on the server and answers in seconds), not a generous one. A request
+ * that does outlast it, such as an upload of a very large workout start given
+ * extra time (`requestDeadlineMs`), is sent again and answered from the
+ * idempotency ledger, and the first runtime's late answer cannot change the row
+ * (`markRetryable`, `markFailed` and `releaseSending` take the owner).
  */
 export const STALE_SEND_MS = 90_000;
 
@@ -209,22 +212,38 @@ export async function markSendingRun(
 }
 
 /**
+ * Whether `op` is still the claim `owner` made: in flight, under that owner.
+ *
+ * A request can outlive its claim. A row open longer than `STALE_SEND_MS` is
+ * reclaimed by another runtime, which may by then be sending it itself, and the
+ * first runtime's late answer must not rewrite a row that is no longer its own.
+ * Callers that name no owner are acting on rows they did not claim (a parked
+ * row, a test) and are not held to this.
+ */
+function ownsSend(op: PendingOp, owner: string | undefined): boolean {
+  return owner === undefined || (op.status === "sending" && op.sendingOwner === owner);
+}
+
+/**
  * Puts rows claimed for a request that never decided them back in the queue,
  * as they were: not an attempt, and no error to show.
  *
  * Only rows still marked `sending` are touched, so a row another runtime has
- * since parked or removed is left as that runtime left it.
+ * since parked or removed is left as that runtime left it. With `owner`, only
+ * rows still claimed by that runtime are, so one another runtime reclaimed and
+ * is now sending is not put back under it.
  */
 export async function releaseSending(
   db: OfflineDb,
   seqs: readonly number[],
+  owner?: string,
 ): Promise<void> {
   if (seqs.length === 0) return;
 
   await db.transaction("rw", db.pendingOps, async () => {
     for (const seq of seqs) {
       const op = await db.pendingOps.get(seq);
-      if (op?.status !== "sending") continue;
+      if (op?.status !== "sending" || !ownsSend(op, owner)) continue;
       await db.pendingOps.update(seq, {
         status: "pending",
         sendingOwner: null,
@@ -234,7 +253,13 @@ export async function releaseSending(
   });
 }
 
-/** Confirmed by the server; the ledger row is the record from here on. */
+/**
+ * Confirmed by the server; the ledger row is the record from here on.
+ *
+ * Deliberately not owner-guarded: the server applied this operation, so the row
+ * is spent whichever runtime holds the claim now. A runtime sending it again is
+ * answered from the ledger.
+ */
 export async function removeOp(db: OfflineDb, seq: number): Promise<void> {
   await db.pendingOps.delete(seq);
 }
@@ -246,22 +271,28 @@ export async function removeOp(db: OfflineDb, seq: number): Promise<void> {
  * next attempt comes from the engine's in-memory counter, because §2 is explicit
  * that this bookkeeping is not authoritative — a queue reopened tomorrow should
  * retry immediately, not resume yesterday's backoff.
+ *
+ * With `owner`, the row changes only while it is still `sending` under that
+ * owner; see `releaseSending`. The check and the write share one transaction so
+ * a reclaim cannot slip between them.
  */
 export async function markRetryable(
   db: OfflineDb,
   seq: number,
-  input: { error: string; now: number },
+  input: { error: string; now: number; owner?: string | undefined },
 ): Promise<void> {
-  const op = await db.pendingOps.get(seq);
-  if (!op) return;
+  await db.transaction("rw", db.pendingOps, async () => {
+    const op = await db.pendingOps.get(seq);
+    if (!op || !ownsSend(op, input.owner)) return;
 
-  await db.pendingOps.update(seq, {
-    status: "pending",
-    attempts: op.attempts + 1,
-    lastError: input.error,
-    lastAttemptAt: input.now,
-    sendingOwner: null,
-    sendingSince: null,
+    await db.pendingOps.update(seq, {
+      status: "pending",
+      attempts: op.attempts + 1,
+      lastError: input.error,
+      lastAttemptAt: input.now,
+      sendingOwner: null,
+      sendingSince: null,
+    });
   });
 }
 
@@ -270,23 +301,32 @@ export async function markRetryable(
  *
  * `code` is the server's machine-readable name for the refusal, kept so the
  * recovery sheet can offer the way out that refusal has instead of a generic one.
+ *
+ * `owner` guards it as it does `markRetryable`.
  */
 export async function markFailed(
   db: OfflineDb,
   seq: number,
-  input: { error: string; now: number; code?: string | undefined },
+  input: {
+    error: string;
+    now: number;
+    code?: string | undefined;
+    owner?: string | undefined;
+  },
 ): Promise<void> {
-  const op = await db.pendingOps.get(seq);
-  if (!op) return;
+  await db.transaction("rw", db.pendingOps, async () => {
+    const op = await db.pendingOps.get(seq);
+    if (!op || !ownsSend(op, input.owner)) return;
 
-  await db.pendingOps.update(seq, {
-    status: "failed",
-    attempts: op.attempts + 1,
-    lastError: input.error,
-    lastErrorCode: input.code ?? null,
-    lastAttemptAt: input.now,
-    sendingOwner: null,
-    sendingSince: null,
+    await db.pendingOps.update(seq, {
+      status: "failed",
+      attempts: op.attempts + 1,
+      lastError: input.error,
+      lastErrorCode: input.code ?? null,
+      lastAttemptAt: input.now,
+      sendingOwner: null,
+      sendingSince: null,
+    });
   });
 }
 

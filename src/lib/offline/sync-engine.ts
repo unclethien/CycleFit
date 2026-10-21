@@ -219,6 +219,36 @@ const defaultPostOperations =
     return parsed.data;
   };
 
+/** UTF-8 length of a string that is well-formed JSON text, without encoding it. */
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const unit = text.charCodeAt(index);
+    if (unit < 0x80) bytes += 1;
+    else if (unit < 0x800) bytes += 2;
+    else if (unit >= 0xd800 && unit <= 0xdbff) {
+      // A surrogate pair is one four-byte character; JSON text has no lone ones.
+      bytes += 4;
+      index += 1;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+/**
+ * The body length a single send gives its deadline.
+ *
+ * Only a workout start can be longer than the base allowance: every other
+ * operation is capped at the allowance when it is queued
+ * (`MAX_WORKOUT_MUTATION_BYTES`), so measuring it would buy nothing and a send
+ * of one pays no more than before. A start is up to 24 MiB, so it is counted in
+ * one pass over its JSON text rather than encoded into a second buffer of that
+ * size just to read its length.
+ */
+function singleUploadBytes(operation: WorkoutOperation): number {
+  return operation.kind === "start_session" ? utf8Length(JSON.stringify(operation)) : 0;
+}
+
 const defaultFetchSnapshot = (
   queueOwnerId: string,
   { signal }: RequestOptions,
@@ -272,8 +302,6 @@ export class SyncEngine {
    * `start()` begins with a signal that has not fired.
    */
   private stopper = new AbortController();
-  /** The one the sweep in progress began under; it alone decides whether that sweep goes on. */
-  private runStopper = this.stopper;
 
   private inFlight: Promise<DrainOutcome> | null = null;
   private rerunRequested = false;
@@ -399,13 +427,17 @@ export class SyncEngine {
    *
    * A request cancelled here puts its rows back as they were — no attempt, no
    * error, no backoff — and the sweep that sent it ends without moving on to
-   * another group or arming a retry. The server may already have applied it;
-   * the next drain re-sends it under the same operation id. The engine itself is
-   * not spent: a later `start()` or `drain()` runs normally.
+   * another group or arming a retry. The same holds for a request the sweep was
+   * about to make: it is bound to the sweep's own signal, so a stop that lands
+   * just before it still cancels it. A re-sweep requested before the stop is
+   * dropped with the rest. The server may already have applied a cancelled
+   * request; the next drain re-sends it under the same operation id. The engine
+   * itself is not spent: a `start()` or `drain()` after the stop runs normally.
    */
   stop(): void {
     this.cancelTimer();
     this.failures.clear();
+    this.rerunRequested = false;
 
     const stopped = this.stopper;
     this.stopper = new AbortController();
@@ -413,18 +445,24 @@ export class SyncEngine {
   }
 
   /**
-   * One request to the server, bounded by its deadline and by `stop()`.
+   * One request to the server, bounded by its deadline and by `cancel`.
+   *
+   * `cancel` is the stopper of the sweep making the request, passed in rather
+   * than read from the engine: `stop()` replaces the engine's stopper, so a
+   * request that asked for the current one after a stop landed would run on the
+   * fresh, un-aborted signal and could no longer be cancelled.
    *
    * `bodyBytes` lengthens the deadline for a large upload only; see
    * `requestDeadlineMs`.
    */
   private request<T>(
+    cancel: AbortSignal,
     bodyBytes: number,
     work: (options: RequestOptions) => Promise<T>,
   ): Promise<T> {
     return runWithDeadline((signal) => work({ signal }), {
       deadlineMs: requestDeadlineMs(bodyBytes),
-      cancel: this.stopper.signal,
+      cancel,
     });
   }
 
@@ -527,7 +565,7 @@ export class SyncEngine {
   async refreshSnapshot(): Promise<WorkoutSnapshotPayload | null> {
     const result = await refreshSnapshot({
       db: this.db,
-      fetchSnapshot: () => this.request(0, this.fetchSnapshot),
+      fetchSnapshot: () => this.request(this.stopper.signal, 0, this.fetchSnapshot),
       now: this.now,
     });
 
@@ -541,11 +579,11 @@ export class SyncEngine {
    * Being overtaken says nothing either way, because the request that overtook
    * it decides. Returns whether the copy is now known to be current.
    */
-  private async refreshAfterDrain(): Promise<boolean> {
+  private async refreshAfterDrain(cancel: AbortSignal): Promise<boolean> {
     try {
       const result = await refreshSnapshot({
         db: this.db,
-        fetchSnapshot: () => this.request(0, this.fetchSnapshot),
+        fetchSnapshot: () => this.request(cancel, 0, this.fetchSnapshot),
         now: this.now,
       });
 
@@ -647,7 +685,6 @@ export class SyncEngine {
 
     this.batchRefusedThisDrain = false;
     const stopper = this.stopper;
-    this.runStopper = stopper;
 
     await this.reclaimStranded();
 
@@ -668,14 +705,14 @@ export class SyncEngine {
       if (stopper.signal.aborted) break;
       if (sessionHeldOpen && (await this.beginsSession(group))) continue;
 
-      const result = await this.drainGroup(group);
+      const result = await this.drainGroup(group, stopper.signal);
       sent += result.sent;
 
       if (result.sent > 0 && result.halt === null) {
         // A stale cache is not a drain failure — the group reached the
         // server, and an independent group must still get its turn.
         attempted = true;
-        await this.refreshAfterDrain();
+        await this.refreshAfterDrain(stopper.signal);
       }
 
       if (result.halt === "reauth") {
@@ -694,7 +731,7 @@ export class SyncEngine {
     // server has since moved past. Once per pass, so a failing server is asked
     // at the pace of the triggers rather than in a loop.
     if (owedRefresh && !attempted && this.isOnline() && !stopper.signal.aborted) {
-      await this.refreshAfterDrain();
+      await this.refreshAfterDrain(stopper.signal);
     }
 
     // A sweep that was stopped leaves no timer behind: whoever stopped the
@@ -732,13 +769,14 @@ export class SyncEngine {
    */
   private async drainGroup(
     queueGroup: string,
+    cancel: AbortSignal,
   ): Promise<{ sent: number; halt: GroupHalt }> {
     let sent = 0;
     const listed = await listGroupOps(this.db, queueGroup);
     let cursor = 0;
 
     while (cursor < listed.length) {
-      if (this.runStopper.signal.aborted) return { sent, halt: "retry" };
+      if (cancel.aborted) return { sent, halt: "retry" };
 
       const at = cursor;
       cursor += 1;
@@ -765,8 +803,8 @@ export class SyncEngine {
 
       const result =
         run.length > 1
-          ? await this.sendBatch(queueGroup, run)
-          : await this.sendSingle(queueGroup, head);
+          ? await this.sendBatch(queueGroup, run, cancel)
+          : await this.sendSingle(queueGroup, head, cancel);
 
       sent += result.sent;
       if (result.halt !== null) return { sent, halt: result.halt };
@@ -855,6 +893,7 @@ export class SyncEngine {
   private async sendSingle(
     queueGroup: string,
     ready: Ready,
+    cancel: AbortSignal,
     claimed = false,
   ): Promise<SendResult> {
     const { op, operation } = ready;
@@ -865,12 +904,12 @@ export class SyncEngine {
     await this.notify();
 
     try {
-      await this.request(serializedJsonBytes(operation), (options) =>
+      await this.request(cancel, singleUploadBytes(operation), (options) =>
         this.postOperation(operation, options),
       );
     } catch (error) {
       if (error instanceof RequestCancelledError) {
-        await releaseSending(this.db, [op.seq]);
+        await releaseSending(this.db, [op.seq], this.sendOwner);
         return { sent: 0, halt: "retry", resend: false };
       }
       return { sent: 0, halt: await this.classifyFailure(error, op), resend: false };
@@ -893,7 +932,11 @@ export class SyncEngine {
    * branches as `classifyFailure`), and the ones behind it go back to waiting
    * untouched — they were never looked at, so they carry no attempt and no error.
    */
-  private async sendBatch(queueGroup: string, run: Ready[]): Promise<SendResult> {
+  private async sendBatch(
+    queueGroup: string,
+    run: Ready[],
+    cancel: AbortSignal,
+  ): Promise<SendResult> {
     const claimed = await markSendingRun(
       this.db,
       run.map((entry) => entry.op.seq),
@@ -906,8 +949,8 @@ export class SyncEngine {
     const sending = run.slice(0, claimed);
     const result =
       sending.length === 1
-        ? await this.sendSingle(queueGroup, sending[0]!, true)
-        : await this.sendClaimed(queueGroup, sending);
+        ? await this.sendSingle(queueGroup, sending[0]!, cancel, true)
+        : await this.sendClaimed(queueGroup, sending, cancel);
 
     // Only part of the run could be claimed: another runtime holds the row after
     // it. The group stops there rather than carrying on past a row nobody here
@@ -917,13 +960,17 @@ export class SyncEngine {
       : result;
   }
 
-  private async sendClaimed(queueGroup: string, sending: Ready[]): Promise<SendResult> {
+  private async sendClaimed(
+    queueGroup: string,
+    sending: Ready[],
+    cancel: AbortSignal,
+  ): Promise<SendResult> {
     await this.notify();
 
     let outcome: OperationBatchResponse;
     try {
       const operations = sending.map((entry) => entry.operation);
-      outcome = await this.request(serializedJsonBytes(operations), (options) =>
+      outcome = await this.request(cancel, serializedJsonBytes(operations), (options) =>
         this.postOperations!(operations, options),
       );
     } catch (error) {
@@ -952,6 +999,7 @@ export class SyncEngine {
     await releaseSending(
       this.db,
       sending.slice(applied + 1).map((entry) => entry.op.seq),
+      this.sendOwner,
     );
 
     const halt = await this.classifyFailure(
@@ -1016,7 +1064,7 @@ export class SyncEngine {
     const seqs = sending.map((entry) => entry.op.seq);
 
     if (error instanceof RequestCancelledError) {
-      await releaseSending(this.db, seqs);
+      await releaseSending(this.db, seqs, this.sendOwner);
       return { sent: 0, halt: "retry", resend: false };
     }
 
@@ -1033,13 +1081,14 @@ export class SyncEngine {
       } else {
         this.batchRefusedThisDrain = true;
       }
-      await releaseSending(this.db, seqs);
+      await releaseSending(this.db, seqs, this.sendOwner);
       return { sent: 0, halt: null, resend: true };
     }
 
     await releaseSending(
       this.db,
       sending.slice(1).map((entry) => entry.op.seq),
+      this.sendOwner,
     );
     const halt = await this.classifyFailure(error, sending[0]!.op);
 
@@ -1049,6 +1098,8 @@ export class SyncEngine {
   /** §6's status branches, in the order the doc puts them. */
   private async classifyFailure(error: unknown, op: PendingOp): Promise<GroupHalt> {
     const now = this.now();
+    // Only the runtime that still holds the claim may decide the row; see `markRetryable`.
+    const owner = this.sendOwner;
     const message =
       error instanceof Error ? error.message : "The change could not be saved.";
 
@@ -1056,18 +1107,23 @@ export class SyncEngine {
       if (error.status === 401 || error.status === 403) {
         // Auth expiring is not a failure OF the operation, so it never becomes
         // `failed` (§11) — it waits, and the user is asked for a passkey.
-        await markRetryable(this.db, op.seq, { error: message, now });
+        await markRetryable(this.db, op.seq, { error: message, now, owner });
         this.reauthRequired = true;
         return "reauth";
       }
 
       if (error.status >= 500 || RETRYABLE_CLIENT_STATUSES.has(error.status)) {
-        await markRetryable(this.db, op.seq, { error: message, now });
+        await markRetryable(this.db, op.seq, { error: message, now, owner });
         return "retry";
       }
 
       if (error.status >= 400) {
-        await markFailed(this.db, op.seq, { error: message, now, code: error.code });
+        await markFailed(this.db, op.seq, {
+          error: message,
+          now,
+          code: error.code,
+          owner,
+        });
         return "failed";
       }
 
@@ -1075,7 +1131,7 @@ export class SyncEngine {
       // proxy, say. Retryable, because a status this code does not understand is
       // not evidence that the write can never succeed. Not `networkFailed`,
       // because the request plainly arrived somewhere.
-      await markRetryable(this.db, op.seq, { error: message, now });
+      await markRetryable(this.db, op.seq, { error: message, now, owner });
       return "retry";
     }
 
@@ -1083,7 +1139,7 @@ export class SyncEngine {
     // from one (a request past its deadline reads the same). That, and only
     // that, is what makes §8 report Offline rather than Pending sync.
     this.networkFailed = true;
-    await markRetryable(this.db, op.seq, { error: message, now });
+    await markRetryable(this.db, op.seq, { error: message, now, owner });
     return "retry";
   }
 
