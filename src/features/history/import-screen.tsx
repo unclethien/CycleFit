@@ -34,6 +34,7 @@ import {
   isImportNotFound,
   listWorkoutImportRuns,
   postWorkoutImport,
+  postWorkoutImportAssistedWeight,
   postWorkoutImportMapping,
   readImportExerciseId,
   readImportRunSelection,
@@ -42,6 +43,8 @@ import {
 import {
   MAX_IMPORT_FILE_BYTES,
   WORKOUT_IMPORT_UNITS,
+  type AssistedWeightAnswer,
+  type AssistedWeightQuestion,
   type PendingName,
   type WorkoutImportFilter,
   type WorkoutImportRun,
@@ -50,7 +53,7 @@ import {
 } from "@/lib/imports/contract";
 import { HttpError } from "@/lib/query/client";
 import { importKeys, statsKeys, workoutKeys } from "@/lib/query/keys";
-import { entryUnitFor } from "@/lib/workouts/load-units";
+import { entryUnitFor, fromKilograms } from "@/lib/workouts/load-units";
 
 /**
  * `/history/import` — a workout history from another app, becoming this one's
@@ -226,6 +229,29 @@ function InPlaceLink({
 }
 
 /**
+ * What every answer of a run does with the run it gets back: it replaces the
+ * cached run, and a 404 means the run was discarded in another tab.
+ */
+function answerCallbacks(queryClient: QueryClient, runId: string) {
+  return {
+    onSuccess: (run: WorkoutImportRun) => {
+      // A read that started before the answer would land the run as it was.
+      void queryClient.cancelQueries({ queryKey: importKeys.run(run.id) });
+      queryClient.setQueryData(importKeys.run(run.id), run);
+      void queryClient.invalidateQueries({ queryKey: importKeys.lists() });
+    },
+    onError: (error: unknown) => {
+      // Discarded in another tab since this screen read it. The run is gone,
+      // so the screen says so rather than leaving a question nobody can answer.
+      if (!isImportNotFound(error)) return;
+      void queryClient.cancelQueries({ queryKey: importKeys.run(runId) });
+      queryClient.setQueryData(importKeys.run(runId), null);
+      void queryClient.invalidateQueries({ queryKey: importKeys.lists() });
+    },
+  };
+}
+
+/**
  * One waiting name and its answer.
  *
  * Its own component so its pending and error state belong to that name: a
@@ -253,20 +279,7 @@ function MappingRow({
         sourceName: pending.sourceName,
         exerciseId,
       }),
-    onSuccess: (run) => {
-      // A read that started before the answer would land the run as it was.
-      void queryClient.cancelQueries({ queryKey: importKeys.run(run.id) });
-      queryClient.setQueryData(importKeys.run(run.id), run);
-      void queryClient.invalidateQueries({ queryKey: importKeys.lists() });
-    },
-    onError: (error) => {
-      // Discarded in another tab since this screen read it. The run is gone,
-      // so the screen says so rather than leaving a question nobody can answer.
-      if (!isImportNotFound(error)) return;
-      void queryClient.cancelQueries({ queryKey: importKeys.run(runId) });
-      queryClient.setQueryData(importKeys.run(runId), null);
-      void queryClient.invalidateQueries({ queryKey: importKeys.lists() });
-    },
+    ...answerCallbacks(queryClient, runId),
   });
 
   function choose(exerciseId: string): void {
@@ -386,6 +399,107 @@ function MappingRow({
           Create new
         </Link>
       </div>
+    </div>
+  );
+}
+
+/**
+ * One assisted exercise's weight, and how to read it.
+ *
+ * An assisted exercise records the help a band or machine gave, and Strong's
+ * sign for that number is not known, so the person says whether the number is
+ * the help or is left out. Its own component for the reason `MappingRow` is:
+ * its pending and error state belong to that name.
+ */
+function AssistedWeightRow({
+  runId,
+  question,
+}: {
+  runId: string;
+  question: AssistedWeightQuestion;
+}) {
+  const queryClient = useQueryClient();
+  // Set the moment an answer is sent, not on the next render.
+  const answering = useRef(false);
+
+  const decide = useMutation({
+    mutationKey: mappingKey(runId),
+    mutationFn: (answer: AssistedWeightAnswer) =>
+      postWorkoutImportAssistedWeight(runId, {
+        sourceName: question.sourceName,
+        answer,
+      }),
+    ...answerCallbacks(queryClient, runId),
+  });
+
+  function choose(answer: AssistedWeightAnswer): void {
+    if (answering.current) return;
+    answering.current = true;
+    decide.mutate(answer, {
+      onSettled: () => {
+        answering.current = false;
+      },
+    });
+  }
+
+  const { kg, unit } = question.sampleWeight;
+  const sample = `${String(fromKilograms(kg, unit))} ${unit}`;
+
+  return (
+    <div className="nx-imp-name" data-testid={`import-assisted-${question.slug}`}>
+      <h3>{question.sourceName}</h3>
+      <p>
+        Matched to {question.exerciseName}, which records the help a band or machine
+        gave and not a weight lifted.
+      </p>
+      <p className="tabular-nums">
+        {countLabel(question.rows, "set")} list a weight, such as {sample}.
+      </p>
+
+      <div className="nx-box">
+        <button
+          type="button"
+          className="nx-row"
+          data-tappable="true"
+          disabled={decide.isPending}
+          data-testid={`import-assisted-help-${question.slug}`}
+          onClick={() => {
+            choose("help");
+          }}
+        >
+          <span className="nx-row-main">
+            <span className="nx-row-title">The number is the help</span>
+            <span className="nx-row-sub">
+              Saved as help on each set, with no weight lifted.
+            </span>
+          </span>
+          <Icon name="check" className="nx-row-mark" />
+        </button>
+        <button
+          type="button"
+          className="nx-row"
+          data-tappable="true"
+          disabled={decide.isPending}
+          data-testid={`import-assisted-omit-${question.slug}`}
+          onClick={() => {
+            choose("omit");
+          }}
+        >
+          <span className="nx-row-main">
+            <span className="nx-row-title">Leave the weight out</span>
+            <span className="nx-row-sub">
+              The reps are imported, and no weight or help is saved.
+            </span>
+          </span>
+          <Icon name="check" className="nx-row-mark" />
+        </button>
+      </div>
+
+      {decide.isError && !isImportNotFound(decide.error) ? (
+        <p className="nx-field-error" role="alert">
+          {errorCopy(decide.error, "Could not save that answer.")}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -985,11 +1099,13 @@ function RunView({
 
       <Summary run={run} />
 
-      {run.pendingNames.length === 0 ? (
+      {run.pendingNames.length === 0 && run.pendingAssisted.length === 0 ? (
         <p className="nx-boxnote" data-testid="import-nothing-pending">
           Every exercise in that file is in your library.
         </p>
-      ) : (
+      ) : null}
+
+      {run.pendingNames.length === 0 ? null : (
         <Section title="Which exercise is this?" testId="import-pending">
           <p className="nx-box-text">
             These names are not in your library yet. Answering one writes every workout
@@ -1002,6 +1118,19 @@ function RunView({
               pending={pending}
               created={created?.sourceName === pending.sourceName ? created : null}
             />
+          ))}
+        </Section>
+      )}
+
+      {run.pendingAssisted.length === 0 ? null : (
+        <Section title="How is the weight read?" testId="import-pending-assisted">
+          <p className="nx-box-text">
+            These exercises record help, not a weight lifted. Say how to read the weight
+            the file lists for each. Answering writes every workout that was waiting on
+            it, and the answer applies to this import only.
+          </p>
+          {run.pendingAssisted.map((question) => (
+            <AssistedWeightRow key={question.slug} runId={run.id} question={question} />
           ))}
         </Section>
       )}
