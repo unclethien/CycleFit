@@ -1418,6 +1418,25 @@ describe("an operation the server refused", () => {
     );
   });
 
+  it("says what would be thrown away as a line of the log, with the JSON a fold deeper", async () => {
+    const opId = await withFailedOp();
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("failed-operations-review"));
+    await screen.findByTestId("failed-operations-sheet");
+
+    // The names come from the snapshot this phone already holds.
+    const line = await screen.findByText("Set 1 of Back Squat \u00b7 5 reps");
+    expect(line.getAttribute("data-testid")).toBe(`failed-summary-${opId}`);
+    expect(line.textContent).not.toMatch(/[{}"]/);
+
+    const outer = line.closest("details");
+    const technical = screen.getByTestId(`failed-payload-${opId}`).closest("details");
+    expect(technical).not.toBe(outer);
+    expect(outer?.contains(technical)).toBe(true);
+    expect(technical?.querySelector("summary")?.textContent).toBe("Technical details");
+  });
+
   it("can retry it, keeping the same operation id", async () => {
     const opId = await withFailedOp();
     renderLogger();

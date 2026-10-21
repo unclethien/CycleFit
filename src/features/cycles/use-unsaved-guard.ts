@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 import { openConfirm } from "@/features/ui/confirm-sheet";
 import { getUiState, type SheetHandle } from "@/features/ui/sheet-store";
@@ -15,6 +15,10 @@ export const GUARD_ENTRY = "cyclefitGuardEntry";
  * navigation that failed) and starts asking again.
  */
 const LEAVE_GRACE_MS = 400;
+
+/** The question's body for the cycle editor, which is what the guard was written for. */
+const PLAN_BODY =
+  "This plan has changes that are not saved. If you leave now they are lost.";
 
 let documentId: string | null = null;
 
@@ -107,10 +111,21 @@ function entriesBehind(): number {
  * Programmatic `router.push` calls made by the screen itself (after a save, a
  * start or a discard) are not intercepted: they are the screen finishing, not
  * someone walking away from it.
+ *
+ * It returns `release()`, for a way out the lifter has already been asked about
+ * by another question (signing out). It stops the guard asking, including the
+ * browser's own prompt on the document that is about to be replaced, and hands
+ * back a function that starts the guard again for when that way out fails and
+ * the page stays.
  */
-export function useUnsavedGuard(unsaved: boolean): void {
+export function useUnsavedGuard(
+  unsaved: boolean,
+  /** What the question says is at stake; the plan editor's wording by default. */
+  copy: { body: string } = { body: PLAN_BODY },
+): () => () => void {
   const router = useRouter();
   const unsavedRef = useRef(unsaved);
+  const bodyRef = useRef(copy.body);
   /**
    * Set while a Discard is on its way out, so nothing asks a second time. It
    * clears itself if the page is still here a moment later.
@@ -125,6 +140,15 @@ export function useUnsavedGuard(unsaved: boolean): void {
   const sentinelHref = useRef("");
   const arrived = useRef(false);
 
+  const release = useCallback((): (() => void) => {
+    if (leavingTimer.current !== null) clearTimeout(leavingTimer.current);
+    leavingTimer.current = null;
+    leaving.current = true;
+    return () => {
+      leaving.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     // Once per mount: a development double-invoke must not step back twice.
     if (arrived.current) return;
@@ -138,6 +162,10 @@ export function useUnsavedGuard(unsaved: boolean): void {
       window.history.back();
     }
   }, []);
+
+  useEffect(() => {
+    bodyRef.current = copy.body;
+  }, [copy.body]);
 
   useEffect(() => {
     unsavedRef.current = unsaved;
@@ -173,7 +201,7 @@ export function useUnsavedGuard(unsaved: boolean): void {
       if (asking()) return;
       question.current = openConfirm({
         title: "Leave without saving?",
-        body: "This plan has changes that are not saved. If you leave now they are lost.",
+        body: bodyRef.current,
         confirmLabel: "Discard changes",
         cancelLabel: "Keep editing",
         testId: "unsaved-guard",
@@ -263,4 +291,6 @@ export function useUnsavedGuard(unsaved: boolean): void {
       if (leavingTimer.current !== null) clearTimeout(leavingTimer.current);
     };
   }, [router]);
+
+  return release;
 }

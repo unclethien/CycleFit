@@ -65,7 +65,8 @@ export function ExerciseHead({
           Its own test id because a candidate's label in the substitute
           sheet could otherwise satisfy an assertion on the whole box.
         */}
-        <h2 className="nx-ex-name" data-testid={`exercise-name-${logId}`}>
+        {/* Focusable by script only: Next hands focus to the new exercise's name. */}
+        <h2 className="nx-ex-name" tabIndex={-1} data-testid={`exercise-name-${logId}`}>
           {partnerLabel === null ? null : (
             <span className="nx-chip nx-chip-partner" data-testid={`partner-${logId}`}>
               {partnerLabel}

@@ -188,8 +188,11 @@ matched by path prefix, and a tab may own extra prefixes (Stats owns `/history`)
 so a workout opened from History keeps Stats lit. The centre button answers
 "is a workout under way?" the way the logger does (`resolveActiveSession` over
 the cached snapshot and the outbox, with the logger's query keys) without
-mounting a second sync engine. The `(app)` layout reads no request data
-(`docs/PWA.md`).
+mounting a second sync engine. While that workout is open on `/workout` the
+bar renders `hidden` (the Start briefing, with nothing open, keeps it) and a
+stylesheet rule sets `--bottom-nav-height` to zero, so everything docked "on the
+bar" sits on the screen's edge; the logger offers abandon, finish, a home icon in its
+sticky header and a "Back to Today" link at its foot instead. The `(app)` layout reads no request data (`docs/PWA.md`).
 
 The rest and work timers (`src/features/workouts/timer-bar.tsx`) are
 timestamp-based, so a clock survives the app being backgrounded
@@ -220,7 +223,12 @@ last line scrolls clear of it.
   segment under the layout, `/today` and `/workout` included, with the tab bar
   and sheets left standing. An error's heading is announced as an alert and
   takes focus, the error goes to the console, and the screen offers Retry and a
-  way back to Today. The groups carry no `loading.tsx`: a streamed
+  way back to Today. A link to nothing is the same arrangement: `(app)/not-found.tsx`
+  keeps the bar and sheets standing, `app/not-found.tsx` covers an address that
+  matches no screen (no bar, so the page carries its own links to Today and
+  Plan), and both draw `src/features/ui/not-found-view.tsx`. Nothing is
+  precached for it; offline, an uncached document is answered with `/~offline`,
+  which also leads back to Today. The groups carry no `loading.tsx`: a streamed
   fallback leaves the page content in the document twice for a moment on a hard
   load. A slow move says the tap registered with a thin mark on the tapped tab
   instead. A load that failed inside a screen says so in an alert with its own
@@ -231,10 +239,14 @@ last line scrolls clear of it.
   unsaved edits) opens a confirmation sheet with the safe answer focused.
   Signing out names how many changes are still waiting on the device and how
   many the server refused, and says it could not check when the queue could not
-  be read. The plan editor's guard (`src/features/cycles/use-unsaved-guard.ts`)
-  covers in-app links, the browser's Back button and closing the document, asks
-  one question at a time, and tags the history entry it adds so a page opened on
-  a leftover of it steps over it.
+  be read. The guard (`src/features/cycles/use-unsaved-guard.ts`) covers in-app
+  links, the browser's Back button and closing the document, asks one question
+  at a time, and tags the history entry it adds so a page opened on a leftover of
+  it steps over it. The plan editor and Settings use it, each with its own
+  sentence; Settings counts the form's own fields (the rest cue switch saves the
+  moment it is flipped and is not one) and is clean again once a save lands.
+- A page's sections are `h2` under its `h1`, whatever size the class gives them:
+  a box head is a class, not a level.
 - The sign-in-to-sync prompt is the full form everywhere but the logger. On
   `/workout` it is a one-line banner that opens the same form in a sheet, so the
   sets being logged are not pushed down the screen.
