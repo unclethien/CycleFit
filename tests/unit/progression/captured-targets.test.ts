@@ -196,3 +196,105 @@ describe("captured target grading", () => {
     expect(computeTrend("timed", sessions)).toMatchObject({ first: 45, last: 90 });
   });
 });
+
+describe("a captured workout with nothing ticked", () => {
+  const strength = (
+    loadKg: number | null,
+    extra: Partial<ExerciseTargetSnapshot["sets"][number]["values"]> = {},
+    modality = "strength",
+  ): ExerciseTargetSnapshot => ({
+    ...snapshot(),
+    modality,
+    sets: [1, 2, 3].map((setNumber) => ({
+      ...snapshot().sets[0]!,
+      setNumber,
+      values: {
+        ...snapshot().sets[0]!.values,
+        loadKg,
+        reps: 5,
+        durationSeconds: null,
+        ...extra,
+      },
+      sources: {
+        ...snapshot().sets[0]!.sources,
+        loadKg: loadKg === null ? "unknown" : "plan",
+        reps: "plan",
+        durationSeconds: "unknown",
+        ...Object.fromEntries(Object.keys(extra).map((key) => [key, "progression"])),
+      },
+    })),
+  });
+  const untouched = (
+    loadKg: number | null,
+    extra: Partial<ExerciseTargetSnapshot["sets"][number]["values"]> = {},
+    modality = "strength",
+  ) =>
+    history(
+      [1, 2, 3].map((setNumber) =>
+        row({
+          setNumber,
+          completed: false,
+          durationSeconds: null,
+          targetSnapshot: strength(loadKg, extra, modality),
+        }),
+      ),
+    );
+  const strengthPlan = {
+    sets: 3,
+    repMin: 5,
+    repMax: 5,
+    targetDurationSeconds: null,
+    progressionStrategy: "linear",
+  };
+  const strengthFacts = { modality: "strength" as const, targetMuscleSlugs: [] };
+
+  it("reads the load the sets were asked for, so a loaded lift is not bodyweight", () => {
+    const [session] = untouched(60);
+    expect(sessionsFor([toGradingEntry(session!, "kg")])[0]?.weight).toBe(60);
+    const next = prescribe({
+      planned: strengthPlan,
+      facts: strengthFacts,
+      sessions: untouched(60),
+      unit: "kg",
+    });
+    expect(next).toMatchObject({ kind: "hold", weight: 60 });
+    expect(next.why?.[0]).not.toMatch(/Bodyweight/);
+  });
+
+  it("reads a progression load once, though the capture fills two fields with it", () => {
+    // resolveDisplayedTargets puts the progression weight in both loadKg and
+    // addedLoadKg; the row shows one of them.
+    const [session] = untouched(60, { addedLoadKg: 60 });
+    expect(sessionsFor([toGradingEntry(session!, "kg")])[0]?.weight).toBe(60);
+    const next = prescribe({
+      planned: strengthPlan,
+      facts: strengthFacts,
+      sessions: untouched(60, { addedLoadKg: 60 }),
+      unit: "kg",
+    });
+    expect(next).toMatchObject({ kind: "hold", weight: 60 });
+  });
+
+  it("reads a belt's added load for a bodyweight movement, not the other field", () => {
+    const [session] = untouched(20, { addedLoadKg: 20 }, "bodyweight");
+    expect(sessionsFor([toGradingEntry(session!, "kg")])[0]?.weight).toBe(20);
+  });
+
+  it("reads an assisted movement as help taken off, never as a load", () => {
+    const [session] = untouched(30, { assistedLoadKg: 25 }, "bodyweight");
+    expect(
+      sessionsFor([toGradingEntry(session!, "kg")])[0]?.weight,
+    ).toBeLessThanOrEqual(0);
+  });
+
+  it("still calls a lift that was never loaded bodyweight", () => {
+    const next = prescribe({
+      planned: strengthPlan,
+      facts: strengthFacts,
+      sessions: untouched(null),
+      unit: "kg",
+    });
+    expect(next).toMatchObject({ kind: "hold", weight: 0 });
+    expect(next.why?.[0]).toMatch(/^Bodyweight/);
+  });
+});

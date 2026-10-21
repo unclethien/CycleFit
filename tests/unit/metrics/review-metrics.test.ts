@@ -956,7 +956,7 @@ describe("per-exercise progression", () => {
     expect(rowFor(metrics, SQUAT)).toMatchObject({
       status: "up",
       stallCount: 0,
-      why: ["Every rep last time — {0} {1} more.", 5, "kg"],
+      why: ["Every rep last time. {0} {1} more.", 5, "kg"],
     });
     // Push-up: fifteen reps in every set is the top of the range, so the
     // bodyweight branch adds a set instead of load and goes back to the bottom
@@ -964,7 +964,7 @@ describe("per-exercise progression", () => {
     expect(rowFor(metrics, PUSH_UP)).toMatchObject({
       status: "up",
       stallCount: 0,
-      why: ["{0} reps in every set — add a set and go back to {1}.", 15, 10],
+      why: ["{0} reps in every set. Add a set and go back to {1}.", 15, 10],
     });
     expect(metrics.stalls).toEqual([]);
   });

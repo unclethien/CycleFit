@@ -29,7 +29,7 @@ import {
   previousSummaryCopy,
   targetLine,
 } from "@/lib/workouts/target-copy";
-import { chipOf, renderWhy } from "@/lib/progression/why-copy";
+import { chipOf, isCapturedReason, renderWhy } from "@/lib/progression/why-copy";
 import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
 import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modality";
 import { isMeasured } from "@/lib/workouts/set-entry";
@@ -300,7 +300,8 @@ export const ExerciseCard = memo(function ExerciseCard({
    */
   const capturedReason = log.targetSnapshot?.reason ?? null;
   const targetReason =
-    capturedReason === null || (chip !== null && capturedReason === why)
+    capturedReason === null ||
+    (chip !== null && isCapturedReason(capturedReason, prescription?.why))
       ? null
       : capturedReason;
 

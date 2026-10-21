@@ -433,6 +433,22 @@ const snapshotPreferences = z.object({
    * for the usual reason: a copy cached before it existed names no ended cycle.
    */
   endedCycleEndsOn: localDate.nullable().optional(),
+  /**
+   * The newest plan that was saved but never started, present only when the user
+   * has no live cycle, so Today can summarise it and link to its editor rather
+   * than say nothing is planned. Optional for the usual reason: a copy cached
+   * before it existed names no draft, which is what it always showed.
+   */
+  draftCycle: z
+    .object({
+      id: z.uuid(),
+      startsOn: localDate,
+      endsOn: localDate,
+      goal: z.string().nullable(),
+      dayCount: z.int().nonnegative(),
+    })
+    .nullable()
+    .optional(),
 });
 
 export const workoutSnapshotSchema = z.object({

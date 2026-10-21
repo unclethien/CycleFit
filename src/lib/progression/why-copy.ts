@@ -1,5 +1,6 @@
 import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/effort";
 import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
+import { currentWhyTemplate } from "@/domain/progression/legacy-why";
 import {
   NON_EVALUABLE_WHY,
   type PrescriptionKind,
@@ -12,7 +13,7 @@ import { formatLoad } from "@/lib/workouts/load-units";
 
 /**
  * The words for a prescription. The engine hands back a template and its
- * arguments — `["Stalled {0} sessions — deload to {1} {2}.", 3, 55, "kg"]` —
+ * arguments — `["Stalled {0} sessions. Deload to {1} {2}.", 3, 55, "kg"]` —
  * rather than a sentence, so the copy can change without the engine, the
  * snapshot or its tests knowing. This is the one place the sentence is made.
  */
@@ -31,19 +32,41 @@ export type PrescriptionCopyInput = {
   why: Why | null;
 };
 
+function fillTemplate(template: string, args: readonly (string | number)[]): string {
+  return template.replace(/\{(\d+)\}/g, (slot, index: string) => {
+    const value = args[Number(index)];
+    return value === undefined ? slot : String(value);
+  });
+}
+
 /**
  * Fills a template's `{n}` slots from its arguments. A slot with no argument
  * is left as written rather than blanked, so a mismatch shows up on screen
  * where it gets fixed instead of reading as a fluent sentence with a hole in
  * it.
+ *
+ * A template written before its wording changed is read as the current one
+ * (`legacy-why.ts`), so an old workout and a stored review say what a new one
+ * does.
  */
 export function renderWhy(why: Why | null | undefined): string | null {
   if (!why) return null;
   const [template, ...args] = why;
-  return template.replace(/\{(\d+)\}/g, (slot, index: string) => {
-    const value = args[Number(index)];
-    return value === undefined ? slot : String(value);
-  });
+  return fillTemplate(currentWhyTemplate(template), args);
+}
+
+/**
+ * Whether `captured` is the sentence a workout froze for this reason when it
+ * started: the current wording, or the wording the template had then, which is
+ * what an older workout carries.
+ */
+export function isCapturedReason(
+  captured: string | null | undefined,
+  why: Why | null | undefined,
+): boolean {
+  if (captured === null || captured === undefined || !why) return false;
+  const [template, ...args] = why;
+  return captured === renderWhy(why) || captured === fillTemplate(template, args);
 }
 
 /**
@@ -114,7 +137,12 @@ const FEEL_DROP_CHIP = "↓ Down a step";
 export function isFeelDrop(
   prescription: Pick<PrescriptionCopyInput, "kind" | "why">,
 ): boolean {
-  return prescription.kind === "deload" && prescription.why?.[0] === FEEL_DROP_WHY;
+  const template = prescription.why?.[0];
+  return (
+    prescription.kind === "deload" &&
+    template !== undefined &&
+    currentWhyTemplate(template) === FEEL_DROP_WHY
+  );
 }
 
 /**

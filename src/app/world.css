@@ -19,6 +19,7 @@
   color-scheme: dark;
 
   --nx-bg: #0d1117;
+  --nx-statusbar: #0d1117; /* behind the iOS status bar's white text, in both themes */
   --nx-surface: #151b23; /* box headers, inputs at rest, the stepper */
   --nx-raised: #1b222c; /* pressed, pills, tracks */
   --nx-border: #30363d;
@@ -462,6 +463,23 @@
        would push every screen down by two notch heights. */
     padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom)
       env(safe-area-inset-left);
+  }
+  /* The installed iOS app draws under its status bar (`black-translucent`),
+     whose clock and icons are white in either theme, so on the light ground
+     they vanish. Only the top inset is capped, in the dark ground, which reads
+     as the notch area itself. It is zero in a browser tab, on desktop and in
+     landscape, so the cap shows only where the bar does. The dark theme needs
+     none: its ground is already dark. */
+  :root[data-theme="light"] body::before {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: var(--sat);
+    background: var(--nx-statusbar);
+    pointer-events: none;
+    z-index: 300;
   }
   /* Only a button blocks text selection; anything else tappable that a long
      press must not select sets it on its own class. */
@@ -3011,14 +3029,6 @@
   .nx-field > .nx-field-error {
     margin-top: 0;
   }
-  /* A live cycle's fields are read, not edited: values, not dimmed inputs. */
-  fieldset[data-locked] .nx-input:disabled {
-    opacity: 1;
-    color: var(--nx-fg);
-    background: transparent;
-    border-color: transparent;
-    padding-left: 0;
-  }
   .nx-form-note {
     font-size: var(--nx-fs-caption);
     line-height: 1.35;
@@ -3182,6 +3192,36 @@
     padding: 0 6px;
     font-size: var(--nx-fs-label);
     vertical-align: 1px;
+  }
+  /* A live or finished cycle is a record: its day name and rest label are
+     read at full contrast, never dimmed like a field waiting for input. */
+  .nx-record-name {
+    font-size: var(--nx-fs-secondary);
+    font-weight: 600;
+    line-height: 1.35;
+  }
+  .nx-record-rest {
+    flex: none;
+    padding-right: 8px;
+    font-size: var(--nx-fs-secondary);
+    color: var(--nx-muted);
+  }
+  /* Start from the head of a draft: one line of what it does, then the button. */
+  .nx-startbar {
+    display: grid;
+    gap: 8px;
+    padding: 12px;
+  }
+  .nx-startbar-text {
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-startbar > .nx-btn {
+    justify-self: start;
+  }
+  .nx-startbar > .nx-field-error {
+    margin: 0;
   }
   .nx-dayedit-empty {
     padding: 12px;

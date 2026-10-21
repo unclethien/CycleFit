@@ -20,6 +20,7 @@ import {
 } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { CYCLE_DAY_COUNT, cyclePlanSchema } from "@/lib/cycles/plan-input";
+import { workoutKeys } from "@/lib/query/keys";
 import type { EditableCycle } from "@/server/repositories/cycle-editor";
 
 /**
@@ -312,6 +313,16 @@ describe("cycle editor", () => {
       expect(screen.getByTestId(`day-card-${dayIndex}`)).toBeDefined();
     }
     expect(screen.queryByTestId(`day-card-${CYCLE_DAY_COUNT}`)).toBeNull();
+  });
+
+  it("estimates a draft day's time only once it has an exercise", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    expect(screen.queryByTestId("day-estimate-0")).toBeNull();
+
+    await addExercise(user, 0, SQUAT);
+
+    expect(screen.getByTestId("day-estimate-0").textContent).toContain("Estimated");
   });
 
   it("POSTs a new cycle with the exercises the user added", async () => {
@@ -609,6 +620,7 @@ describe("cycle editor", () => {
     renderEditor(activeCycle());
 
     expect(screen.getByTestId("cycle-locked-notice")).toBeDefined();
+    expect(screen.queryByTestId("cycle-form")).toBeNull();
     expect(screen.queryByTestId("save-cycle")).toBeNull();
     // Activation and discard belong to drafts only.
     expect(screen.queryByTestId("activate-cycle")).toBeNull();
@@ -685,19 +697,6 @@ describe("cycle editor", () => {
     // optimistic (FRONTEND_DATA_ARCHITECTURE.md §4).
     expect(await screen.findByTestId("activate-error")).toBeDefined();
     expect(router.push).not.toHaveBeenCalledWith("/today");
-  });
-
-  it("keeps an active cycle's rows shut rather than only hiding the save", async () => {
-    const user = userEvent.setup();
-    renderEditor(activeCycle());
-
-    // The disabled fieldset is what stops a tap reaching a sheet; without it the
-    // rows would still open and write into a cycle sessions are logged against.
-    await user.click(screen.getByTestId("rest-toggle-0"));
-    expect(screen.queryByTestId("exercise-settings")).toBeNull();
-    expect(screen.queryByTestId("add-exercise-0")).not.toBeNull();
-    await user.click(screen.getByTestId("add-exercise-0"));
-    expect(screen.queryByTestId("exercise-picker")).toBeNull();
   });
 
   it("carries a group's kind, label, rounds and rest into the saved plan", async () => {
@@ -1007,6 +1006,18 @@ describe("starting a draft cycle", () => {
     // Nothing changed, so there is nothing to write: a save here would be a
     // pointless round trip and a second chance to fail.
     expect(requestLog()).toEqual([`POST /api/cycles/${savedDraft().id}/activate`]);
+  });
+
+  it("refreshes the workout snapshot once a plan starts, so Today drops the draft card", async () => {
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    const user = userEvent.setup();
+    renderEditor(savedDraft());
+
+    await user.click(screen.getByTestId("activate-cycle"));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: workoutKeys.snapshots() });
+    invalidate.mockRestore();
   });
 
   it("saves the plan on screen before starting it", async () => {
@@ -2123,5 +2134,388 @@ describe("where a seeded starting weight came from", () => {
       targetLoadKg: 70,
       targetLoadSource: null,
     });
+  });
+});
+
+/**
+ * A live or finished cycle is a record, not a disabled form: the old drawing
+ * kept every control on screen at half opacity and shut behind a fieldset.
+ */
+describe("a live plan read as a record", () => {
+  const ROW_ID = "01936b3c-0000-7000-8000-0000000000e1";
+  const PAIRED_ID = "01936b3c-0000-7000-8000-0000000000e2";
+  const GROUP_ID = "01936b3c-0000-7000-8000-0000000000e3";
+
+  function planned(
+    status: EditableCycle["status"] = "active",
+    overrides: Partial<EditableCycle["days"][number]["exercises"][number]> = {},
+  ): EditableCycle {
+    const base = { ...activeCycle(), status };
+    const exercise = (id: string, exerciseId: string, name: string, slug: string) => ({
+      id,
+      exerciseId,
+      exerciseName: name,
+      exerciseSlug: slug,
+      groupId: GROUP_ID,
+      sets: 3,
+      repMin: 8,
+      repMax: 12,
+      targetLoadKg: 60,
+      targetLoadSource: null,
+      loadSourceNote: null,
+      modality: "strength",
+      trainingMaxKg: null,
+      percentOfMax: null,
+      targetAssistedLoadKg: null,
+      targetRir: null,
+      targetRpe: null,
+      targetDurationSeconds: null,
+      targetDistanceM: null,
+      restSeconds: 90,
+      progressionStrategy: "double_progression",
+      sourceType: "established",
+      note: "Pause on the chest.",
+      ...overrides,
+    });
+
+    return {
+      ...base,
+      days: base.days.map((day) => {
+        if (day.dayOffset === 1) return { ...day, isRest: true };
+        if (day.dayOffset !== 0) return day;
+        return {
+          ...day,
+          name: "Lower A",
+          groups: [
+            {
+              id: GROUP_ID,
+              kind: "superset" as const,
+              label: "A",
+              rounds: null,
+              restSecondsAfter: null,
+            },
+          ],
+          exercises: [
+            exercise(ROW_ID, SQUAT.id, SQUAT.name, "back-squat"),
+            exercise(PAIRED_ID, ROW.id, ROW.name, "barbell-row"),
+          ],
+        };
+      }),
+    };
+  }
+
+  it("draws the plan without a single control to type into", () => {
+    renderEditor(planned());
+
+    const record = screen.getByTestId("plan-record");
+    // Nothing waits for input, so nothing is a field, a switch or a fieldset.
+    expect(record.querySelector("input, select, textarea, fieldset")).toBeNull();
+    expect(record.querySelector('[role="switch"], [disabled]')).toBeNull();
+    expect(screen.queryByTestId("rest-toggle-0")).toBeNull();
+    expect(screen.queryByTestId("add-exercise-0")).toBeNull();
+    expect(screen.queryByTestId("add-group-0")).toBeNull();
+  });
+
+  it("reads the day, its exercises and the rest days as text", () => {
+    renderEditor(planned());
+
+    expect(screen.getByTestId("starts-on-value").getAttribute("datetime")).toBe(
+      "2026-09-07",
+    );
+    expect(screen.getByTestId("cycle-goal-value").textContent).toBe("Peak");
+    expect(screen.getByTestId("day-name-0").textContent).toBe("Lower A");
+    expect(screen.getByTestId("exercise-name-0-0").textContent).toBe(SQUAT.name);
+    expect(screen.getByTestId("exercise-name-0-1").textContent).toBe(ROW.name);
+    expect(screen.getByTestId("exercise-row-0-0").textContent).toContain("3 × 8–12");
+    expect(screen.getByTestId("day-card-1").textContent).toContain("Rest day");
+    expect(screen.getByTestId("day-estimate-0").textContent).toContain("Estimated");
+  });
+
+  it("gives no time estimate for a day with no exercises", () => {
+    renderEditor(planned());
+    // Day 1 is a rest day in this plan; a planned day with nothing on it is
+    // found by its state.
+    const empty = [...document.querySelectorAll('[data-state="empty"]')];
+    expect(empty.length).toBeGreaterThan(0);
+    for (const day of empty) {
+      expect(day.querySelector('[data-testid^="day-estimate-"]')).toBeNull();
+    }
+    expect(screen.getByTestId("day-estimate-0")).toBeTruthy();
+  });
+
+  it("opens an exercise's details from its row, as a button", async () => {
+    const user = userEvent.setup();
+    renderEditor(planned());
+
+    const row = screen.getByTestId("exercise-row-0-0");
+    expect(row.tagName).toBe("BUTTON");
+
+    await user.click(row);
+
+    const dialog = await screen.findByRole("dialog", { name: SQUAT.name });
+    const sheet = within(dialog).getByTestId("plan-exercise-sheet");
+    expect(within(sheet).getByTestId("plan-exercise-target").textContent).toContain(
+      "3 × 8–12",
+    );
+    expect(sheet.textContent).toContain("Superset A");
+    expect(sheet.textContent).toContain("Double progression");
+    expect(sheet.textContent).toContain("Pause on the chest.");
+    expect(
+      within(sheet)
+        .getByRole("link", { name: "Exercise details" })
+        .getAttribute("href"),
+    ).toBe("/library/back-squat");
+    // Read only: the settings sheet that writes into the plan never opens.
+    expect(screen.queryByTestId("exercise-settings")).toBeNull();
+    expect(sheet.querySelector("input")).toBeNull();
+
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says a row with no targets has none, not that a tap sets them", () => {
+    renderEditor(
+      planned("active", {
+        sets: null,
+        repMin: null,
+        repMax: null,
+        restSeconds: null,
+        targetLoadKg: null,
+      }),
+    );
+
+    const row = screen.getByTestId("exercise-row-0-0").textContent ?? "";
+    expect(row).toContain("No targets set");
+    expect(row).not.toContain("Tap to set targets");
+  });
+
+  it("closes an open exercise sheet when the plan leaves the screen", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CycleEditor cycle={planned()} unitSystem="metric" />
+        <Sheets />
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    expect(await screen.findByTestId("plan-exercise-sheet")).toBeDefined();
+    expect(getUiState().sheets).toHaveLength(1);
+
+    unmount();
+    expect(getUiState().sheets).toHaveLength(0);
+  });
+
+  it("tells an active plan where it is changed, and does not say it cannot be", () => {
+    renderEditor(planned("active"));
+
+    const notice = screen.getByTestId("cycle-locked-notice").textContent ?? "";
+    expect(notice).toContain("Change plan");
+    expect(notice).not.toContain("can no longer be edited");
+  });
+
+  it.each(["completed", "archived"] as const)(
+    "tells a %s plan it is a record, with no menu to point at",
+    (status) => {
+      renderEditor(planned(status));
+
+      const notice = screen.getByTestId("cycle-locked-notice").textContent ?? "";
+      expect(notice).toContain(`This cycle is ${status}.`);
+      expect(notice).toContain("record");
+      expect(notice).not.toContain("Change plan");
+      expect(notice).not.toContain("can no longer be edited");
+    },
+  );
+
+  it("keeps the draft editor as an editor", () => {
+    renderEditor({ ...planned(), status: "draft" });
+
+    expect(screen.queryByTestId("plan-record")).toBeNull();
+    expect(screen.getByTestId("cycle-form")).toBeDefined();
+    expect(screen.queryByTestId("cycle-locked-notice")).toBeNull();
+    expect(screen.getByTestId("rest-toggle-0")).toBeDefined();
+    expect(screen.getByTestId("add-exercise-0")).toBeDefined();
+  });
+});
+
+/**
+ * Start sits at the head of a draft as well as at its foot. Both are the same
+ * operation: one handler, one lock, one set of messages.
+ */
+describe("starting from the top of a draft", () => {
+  function draft(): EditableCycle {
+    return { ...activeCycle(), status: "draft" };
+  }
+
+  function stubActivationRefused(): void {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: { code: "conflict", message: "You already have an active cycle." },
+            }),
+            { status: 409, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }),
+    );
+  }
+
+  it("offers Start above the plan on a draft, and on a new plan, but never on a live one", () => {
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CycleEditor />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("activate-cycle-top")).toBeDefined();
+    unmount();
+    cleanup();
+
+    renderEditor(draft());
+    const top = screen.getByTestId("activate-cycle-top");
+    expect(top.textContent).toContain("Start this plan");
+    // It leads the page: before the first day and before the foot's own Start.
+    expect(
+      top.compareDocumentPosition(screen.getByTestId("day-card-0")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      top.compareDocumentPosition(screen.getByTestId("activate-cycle")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    cleanup();
+    renderEditor(activeCycle());
+    expect(screen.queryByTestId("activate-cycle-top")).toBeNull();
+    expect(screen.queryByTestId("start-plan-bar")).toBeNull();
+  });
+
+  it("starts through the same save-then-activate path as the foot", async () => {
+    const user = userEvent.setup();
+    renderEditor(draft());
+
+    await user.type(screen.getByTestId("cycle-goal-input"), " harder");
+    await user.click(screen.getByTestId("activate-cycle-top"));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    expect(sent.map((request) => `${request.method ?? "GET"} ${request.url}`)).toEqual([
+      `PUT /api/cycles/${draft().id}`,
+      `POST /api/cycles/${draft().id}/activate`,
+    ]);
+  });
+
+  it("starts once when the top and the foot are tapped together", async () => {
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({ url, method: init?.method, body: undefined });
+        return held.then(
+          () =>
+            new Response(JSON.stringify({ activatedAt: "2026-09-21T00:00:00.000Z" }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+        );
+      }),
+    );
+
+    renderEditor(draft());
+
+    // No render between the two taps: only the operation lock can refuse one.
+    screen.getByTestId("activate-cycle-top").click();
+    screen.getByTestId("activate-cycle").click();
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    release();
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    expect(sent.filter((request) => request.url.endsWith("/activate"))).toHaveLength(1);
+  });
+
+  it("shows the busy state on the top button while it starts", async () => {
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        held.then(
+          () =>
+            new Response(JSON.stringify({ activatedAt: "2026-09-21T00:00:00.000Z" }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+        ),
+      ),
+    );
+
+    renderEditor(draft());
+    await userEvent.setup().click(screen.getByTestId("activate-cycle-top"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("activate-cycle-top").textContent).toContain(
+        "Starting",
+      ),
+    );
+    expect(
+      (screen.getByTestId("activate-cycle-top") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect((screen.getByTestId("activate-cycle") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    release();
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+  });
+
+  it("reports a refusal at the top when the top was pressed, and nowhere else", async () => {
+    const user = userEvent.setup();
+    stubActivationRefused();
+    renderEditor(draft());
+
+    await user.click(screen.getByTestId("activate-cycle-top"));
+
+    const bar = screen.getByTestId("start-plan-bar");
+    expect(await within(bar).findByTestId("activate-error")).toBeDefined();
+    // One message, in front of the person who pressed: not repeated below.
+    expect(screen.getAllByTestId("activate-error")).toHaveLength(1);
+    expect(router.push).not.toHaveBeenCalledWith("/today");
+  });
+
+  it("reports a refusal at the foot when the foot was pressed, and not at the top", async () => {
+    const user = userEvent.setup();
+    stubActivationRefused();
+    renderEditor(draft());
+
+    await user.click(screen.getByTestId("activate-cycle"));
+
+    expect(await screen.findByTestId("activate-error")).toBeDefined();
+    expect(
+      within(screen.getByTestId("start-plan-bar")).queryByTestId("activate-error"),
+    ).toBeNull();
+  });
+
+  it("says at the top when a plan that will not validate was not started", async () => {
+    const user = userEvent.setup();
+    renderEditor(draft());
+
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("rest-toggle-0"));
+    await user.click(screen.getByTestId("activate-cycle-top"));
+
+    const bar = screen.getByTestId("start-plan-bar");
+    expect(await within(bar).findByTestId("start-top-invalid")).toBeDefined();
+    expect(sent.some((request) => request.url.includes("/api/cycles"))).toBe(false);
+    expect(router.push).not.toHaveBeenCalledWith("/today");
   });
 });

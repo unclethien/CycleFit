@@ -48,6 +48,7 @@ import {
 } from "@/server/repositories/coach";
 import { findPreferences } from "@/server/repositories/profile";
 import { assembleCoachContext } from "@/server/services/coach-context";
+import { PLAN_MOVED_NOTE, currentCoachText } from "@/server/services/coach-notes";
 import {
   computeEditOffers,
   draftCarriesCoachEdits,
@@ -477,7 +478,7 @@ export function toView(row: CoachMessageRow): CoachMessageView {
     threadId: row.threadId,
     requestId: row.requestId,
     role: row.role,
-    text: row.text,
+    text: currentCoachText(row.text),
     status: row.status,
     deadlineAt: row.deadlineAt?.toISOString() ?? null,
     aiRunId: row.aiRunId,
@@ -1543,12 +1544,6 @@ async function recordedProposalView(
 }
 
 // --- text -------------------------------------------------------------------
-
-/**
- * Said after a reply whose proposal could not be recorded because the plan
- * moved while the model was answering.
- */
-const PLAN_MOVED_NOTE = "The plan changed while I was answering — ask me again.";
 
 /** Said after a reply whose proposal the server could not turn into a card. */
 const NOT_DRAFTED_NOTE = "I could not draft that change.";

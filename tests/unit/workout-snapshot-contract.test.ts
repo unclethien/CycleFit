@@ -74,11 +74,13 @@ type LegacyCompatibleSnapshot = Omit<
     | "upcomingCycleStartsOn"
     | "upcomingCycleHasEarlierPlan"
     | "endedCycleEndsOn"
+    | "draftCycle"
   > & {
     timezone?: string | null | undefined;
     upcomingCycleStartsOn?: string | null | undefined;
     upcomingCycleHasEarlierPlan?: boolean | undefined;
     endedCycleEndsOn?: string | null | undefined;
+    draftCycle?: WorkoutSnapshot["preferences"]["draftCycle"] | undefined;
   };
 };
 const clientFitsServer: Extends<WorkoutSnapshotPayload, LegacyCompatibleSnapshot> =
@@ -208,7 +210,7 @@ const populated: WorkoutSnapshot = {
           sets: null,
           seconds: null,
           why: [
-            "Top of the rep range in every set — {0} {1} more, back to {2} reps.",
+            "Top of the rep range in every set. {0} {1} more, back to {2} reps.",
             5,
             "lb",
             6,
@@ -249,6 +251,8 @@ const populated: WorkoutSnapshot = {
     // Null for the same reason: there is a plan for today, so no cycle has
     // run out.
     endedCycleEndsOn: null,
+    // Null for the same reason: a plan for today means a live cycle exists.
+    draftCycle: null,
   },
 };
 
@@ -441,6 +445,32 @@ describe("the snapshot wire contract", () => {
 
     expect(parsed.success).toBe(true);
     expect(parsed.data?.preferences.timezone ?? null).toBeNull();
+  });
+
+  it("carries a draft's summary and reads a copy cached before it as having none", () => {
+    const draftCycle = {
+      id: "018f9c3a-0000-7000-8000-000000000009",
+      startsOn: "2026-09-01",
+      endsOn: "2026-09-14",
+      goal: "Build strength",
+      dayCount: 14,
+    };
+    const withDraft: unknown = {
+      ...populated,
+      todayPlan: null,
+      preferences: { ...populated.preferences, draftCycle },
+    };
+
+    expect(workoutSnapshotSchema.parse(withDraft).preferences.draftCycle).toEqual(
+      draftCycle,
+    );
+
+    const { draftCycle: _omitted, ...withoutDraft } = populated.preferences;
+    const cached: unknown = { ...populated, preferences: withoutDraft };
+    const parsed = workoutSnapshotSchema.safeParse(cached);
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.preferences.draftCycle ?? null).toBeNull();
   });
 
   it("still reads a snapshot cached before the cycle progress existed", () => {

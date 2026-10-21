@@ -155,9 +155,9 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
   const snapshot = exercise.targetSnapshot;
   const provenance = snapshot
     ? snapshot.exerciseId !== exercise.exerciseId
-      ? "Targets inherited from the original exercise; not grading the replacement."
-      : "Targets captured at workout start. Completed values are shown separately."
-    : "Historical targets unknown. This workout did not capture its prescription.";
+      ? "These targets were set for the exercise you swapped out, so this one is not counted against them."
+      : "Targets as set when the workout started. What you did is shown beside them."
+    : "Historical targets unknown. This workout did not record its targets.";
 
   return (
     <section data-testid={`detail-exercise-${exercise.id}`}>
