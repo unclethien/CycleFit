@@ -484,7 +484,125 @@ describe("a workout left open", () => {
 
     expect(await screen.findByTestId("finish-session")).toBeDefined();
   });
+
+  it("names the lift a forgotten workout would miss when it is ended from Today", async () => {
+    const planned = {
+      ...plannedExercise(),
+      previousPerformance: {
+        exerciseId: EXERCISE_ID,
+        sessionId: newOperationId(),
+        performedAt: "2026-08-25T15:00:00.000Z",
+        sets: [
+          {
+            setNumber: 1,
+            side: "both" as const,
+            isWarmup: false,
+            loadKg: "60",
+            addedLoadKg: null,
+            assistedLoadKg: null,
+            bodyweightKg: null,
+            reps: 8,
+            durationSeconds: null,
+            distanceM: null,
+            speedKmh: null,
+            inclinePct: null,
+            rir: null,
+            rpe: null,
+            effortScale: null,
+            entryUnit: null,
+          },
+        ],
+      },
+    };
+    stubServer(
+      snapshot(plan({ plannedExercises: [planned] }), {
+        activeSession: {
+          ...openSession("2026-08-27T23:10:00.000Z"),
+          exerciseLogs: [forgottenLog(planned.id, [true, true, false])],
+        },
+      }),
+    );
+    renderCard();
+
+    await userEvent.click(await screen.findByTestId("end-forgotten-workout"));
+
+    const misses = await screen.findByTestId("finish-misses");
+    expect(misses.textContent).toContain(
+      "Back Squat: counts as a miss, so the weight does not go up next time.",
+    );
+  });
 });
+
+/** A squat logged with its target captured, one set per flag, true where ticked. */
+function forgottenLog(
+  plannedExerciseId: string,
+  ticked: boolean[],
+): NonNullable<Snapshot["activeSession"]>["exerciseLogs"][number] {
+  const id = newOperationId();
+  const values = {
+    loadKg: null,
+    addedLoadKg: null,
+    assistedLoadKg: null,
+    reps: 8,
+    durationSeconds: null,
+    distanceM: null,
+    speedKmh: null,
+    inclinePct: null,
+    rir: null,
+    rpe: null,
+  };
+  const sources = Object.fromEntries(
+    Object.keys(values).map((key) => [key, key === "reps" ? "plan" : "unknown"]),
+  );
+  return {
+    id,
+    plannedExerciseId,
+    exerciseId: EXERCISE_ID,
+    position: 0,
+    substituted: false,
+    substitutionReason: null,
+    painFlag: false,
+    notes: null,
+    targetSnapshot: {
+      version: 1,
+      exerciseId: EXERCISE_ID,
+      plannedExerciseId: null,
+      modality: "strength",
+      manual: false,
+      reason: null,
+      previousSessionId: null,
+      sets: ticked.map((_, index) => ({
+        setNumber: index + 1,
+        side: "both",
+        isWarmup: false,
+        values,
+        sources,
+      })),
+    },
+    setLogs: ticked.map((completed, index) => ({
+      id: newOperationId(),
+      exerciseLogId: id,
+      setNumber: index + 1,
+      isWarmup: false,
+      completed,
+      side: "both" as const,
+      loadKg: "60",
+      addedLoadKg: null,
+      assistedLoadKg: null,
+      bodyweightKg: null,
+      reps: 8,
+      durationSeconds: null,
+      distanceM: null,
+      speedKmh: null,
+      inclinePct: null,
+      rir: null,
+      rpe: null,
+      effortScale: null,
+      entryUnit: null,
+      completedAt: completed ? "2026-08-27T23:30:00.000Z" : null,
+    })),
+  } as NonNullable<Snapshot["activeSession"]>["exerciseLogs"][number];
+}
 
 describe("a plan cut for another day", () => {
   it("waits for a refresh while the server can be reached, instead of starting yesterday's day", async () => {
