@@ -496,12 +496,30 @@ describe("pain on another day name", () => {
   });
 
   it.each(["user", "coach"] as const)(
-    "makes an explicit %s target yield to it",
+    "keeps an explicit %s target below the held weight, under the pain wording",
     async (source) => {
       const row = await upperAThenPainfulUpperB();
       await db
         .update(plannedExercises)
         .set({ targetLoadKg: "52.50", targetLoadSource: source })
+        .where(eq(plannedExercises.id, row.id));
+
+      const prescription = await prescriptionFor(row, "Upper A");
+
+      expect(prescription?.kind).toBe("hold");
+      expect(prescription?.why?.[0]).toBe(PAIN_HOLD_WHY);
+      // The engine would hold 62.5; the lower target the lifter chose wins.
+      expect(prescription?.weight).toBe(52.5);
+    },
+  );
+
+  it.each(["user", "coach"] as const)(
+    "holds at the engine weight when an explicit %s target is above it",
+    async (source) => {
+      const row = await upperAThenPainfulUpperB();
+      await db
+        .update(plannedExercises)
+        .set({ targetLoadKg: "70.00", targetLoadSource: source })
         .where(eq(plannedExercises.id, row.id));
 
       const prescription = await prescriptionFor(row, "Upper A");
@@ -704,15 +722,15 @@ describe("an explicit target outranks the engine", () => {
     ).toEqual([]);
   });
 
-  it("still yields to a pain hold", async () => {
+  it("keeps a lower own target under a pain hold, with the pain wording", async () => {
     const row = await withHistoryAndTarget("user", true);
 
     const prescription = await prescriptionFor(row, "Pull");
 
     expect(prescription?.kind).toBe("hold");
     expect(prescription?.why?.[0]).toBe(PAIN_HOLD_WHY);
-    // The weight the engine held at, not the 52.5 the user typed.
-    expect(prescription?.weight).toBe(62.5);
+    // The engine would hold 62.5; the 52.5 the user typed is lower and wins.
+    expect(prescription?.weight).toBe(52.5);
   });
 });
 

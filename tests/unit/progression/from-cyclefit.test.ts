@@ -16,7 +16,13 @@ import {
   type PlannedTargets,
 } from "@/domain/progression/from-cyclefit";
 import { nextPrescription } from "@/domain/progression/next-prescription";
-import { PAIN_HOLD_WHY, prescribe } from "@/domain/progression/from-cyclefit";
+import {
+  PAIN_HOLD_WHY,
+  chosenWeightBeatsPainHold,
+  isPainHold,
+  prescribe,
+} from "@/domain/progression/from-cyclefit";
+import type { ExerciseTargetSnapshot } from "@/domain/workouts/exercise-target-snapshot";
 
 const EXERCISE = "11111111-1111-4111-8111-111111111111";
 
@@ -639,19 +645,46 @@ describe("prescribe", () => {
     });
   });
 
-  it("holds the prescription from before pain when prior session was a deload", () => {
-    // s1 up to 62.5, s2 deload to 55, s3 was at 55 but hurt. The prescription
-    // for s3 (computed from s1-s2 history only) would step back up; hold at that.
-    const sessions = [
+  it("holds the deload weight when the session after a deload hurt", () => {
+    // 62.5 was missed three times running, so the app showed 57.5. s5 was done
+    // at 57.5 and hurt. Nothing goes up for s6, and nothing goes below 57.5.
+    const missed = (id: string, day: string) => session(id, day, "62.50", [5, 5, 4]);
+    const history = [
       clean("s1", "2026-02-01T10:00:00.000Z", "60.00"),
-      clean("s2", "2026-02-03T10:00:00.000Z", "55.00"),
-      { ...clean("s3", "2026-02-05T10:00:00.000Z", "55.00"), painFlag: true },
+      missed("s2", "2026-02-03T10:00:00.000Z"),
+      missed("s3", "2026-02-05T10:00:00.000Z"),
+      missed("s4", "2026-02-07T10:00:00.000Z"),
+    ];
+    expect(
+      prescribe({ planned: plan, facts: barbell, sessions: history, unit: "kg" }),
+    ).toMatchObject({ kind: "deload", weight: 57.5 });
+
+    const sessions = [
+      ...history,
+      { ...clean("s5", "2026-02-09T10:00:00.000Z", "57.50"), painFlag: true },
     ];
     const p = prescribe({ planned: plan, facts: barbell, sessions, unit: "kg" });
-    // The engine returns "hold" with kind-hold, preserving the computed next step.
-    expect(p.kind).toBe("hold");
-    expect(p.policy).toBe("linear");
+    expect(p).toMatchObject({ policy: "linear", kind: "hold", weight: 57.5 });
     expect(p.why).toEqual([PAIN_HOLD_WHY]);
+  });
+
+  it("keeps the same weight through three painful sessions in a row", () => {
+    const sessions = [
+      clean("s1", "2026-02-01T10:00:00.000Z", "60.00"),
+      { ...clean("s2", "2026-02-03T10:00:00.000Z", "62.50"), painFlag: true },
+      { ...clean("s3", "2026-02-05T10:00:00.000Z", "62.50"), painFlag: true },
+      { ...clean("s4", "2026-02-07T10:00:00.000Z", "62.50"), painFlag: true },
+    ];
+    for (const count of [2, 3, 4]) {
+      expect(
+        prescribe({
+          planned: plan,
+          facts: barbell,
+          sessions: sessions.slice(0, count),
+          unit: "kg",
+        }),
+      ).toMatchObject({ kind: "hold", weight: 62.5 });
+    }
   });
 
   it("leaves a manual exercise off, pain or no pain", () => {
@@ -678,5 +711,310 @@ describe("groupHistory pain flag", () => {
     ];
     const sessions = groupHistory(rows).get(EXERCISE)!;
     expect(sessions.map((s) => s.painFlag)).toEqual([true, false]);
+  });
+});
+
+describe("pain and the target the session froze", () => {
+  type Shown = { weight: number | null; seconds?: number; unit?: "kg" | "lb" };
+
+  /** What a workout freezes for one exercise: its target sets and what was displayed. */
+  function frozen(input: {
+    modality: string;
+    sets: number;
+    values: {
+      loadKg: number | null;
+      reps: number | null;
+      durationSeconds: number | null;
+    };
+    shown: Shown | null;
+  }): ExerciseTargetSnapshot {
+    const { values } = input;
+    const known = (value: number | null) =>
+      value === null ? ("unknown" as const) : ("progression" as const);
+    return {
+      version: 1,
+      exerciseId: EXERCISE,
+      plannedExerciseId: null,
+      modality: input.modality,
+      manual: false,
+      reason: null,
+      previousSessionId: null,
+      displayPrescription: input.shown && {
+        policy: input.modality === "isometric" ? "time" : "linear",
+        kind: "hold",
+        unit: input.shown.unit ?? "kg",
+        weight: input.shown.weight,
+        reps: null,
+        sets: null,
+        seconds: input.shown.seconds ?? null,
+        why: null,
+      },
+      sets: Array.from({ length: input.sets }, (_unused, index) => ({
+        setNumber: index + 1,
+        side: "both" as const,
+        isWarmup: false,
+        values: {
+          loadKg: values.loadKg,
+          addedLoadKg: null,
+          assistedLoadKg: null,
+          reps: values.reps,
+          durationSeconds: values.durationSeconds,
+          distanceM: null,
+          speedKmh: null,
+          inclinePct: null,
+          rir: null,
+          rpe: null,
+        },
+        sources: {
+          loadKg: known(values.loadKg),
+          addedLoadKg: "unknown" as const,
+          assistedLoadKg: "unknown" as const,
+          reps: known(values.reps),
+          durationSeconds: known(values.durationSeconds),
+          distanceM: "unknown" as const,
+          speedKmh: "unknown" as const,
+          inclinePct: "unknown" as const,
+          rir: "unknown" as const,
+          rpe: "unknown" as const,
+        },
+      })),
+    };
+  }
+
+  /** One finished session whose sets all carry the snapshot the workout froze. */
+  function captured(
+    id: string,
+    day: string,
+    done: {
+      loadKg: string | null;
+      reps: number | null;
+      durationSeconds: number | null;
+    }[],
+    snapshot: ExerciseTargetSnapshot,
+    painFlag = false,
+  ): HistorySession {
+    const startedAt = `2026-02-${day}T10:00:00.000Z`;
+    return {
+      sessionId: id,
+      performedAt: startedAt,
+      painFlag,
+      sets: done.map((set, index) =>
+        row({
+          sessionId: id,
+          exerciseLogId: `log-${id}`,
+          startedAt,
+          setNumber: index + 1,
+          loadKg: set.loadKg,
+          reps: set.reps,
+          durationSeconds: set.durationSeconds,
+          painFlag,
+          targetSnapshot: snapshot,
+        }),
+      ),
+    };
+  }
+
+  const loaded = (
+    id: string,
+    day: string,
+    kg: number,
+    shown: Shown | null,
+    pain = false,
+  ) =>
+    captured(
+      id,
+      day,
+      [5, 5, 5].map((reps) => ({ loadKg: kg.toFixed(2), reps, durationSeconds: null })),
+      frozen({
+        modality: "strength",
+        sets: 3,
+        values: { loadKg: kg, reps: 5, durationSeconds: null },
+        shown,
+      }),
+      pain,
+    );
+
+  const run = (sessions: HistorySession[], planned: PlannedTargets = plan) =>
+    prescribe({ planned, facts: barbell, sessions, unit: "kg" });
+
+  it("holds what the graded painful session was shown", () => {
+    const sessions = [
+      loaded("s1", "01", 60, { weight: 60 }),
+      loaded("s2", "03", 62.5, { weight: 62.5 }, true),
+    ];
+    const p = run(sessions);
+    expect(p).toMatchObject({ kind: "hold", weight: 62.5 });
+    expect(p.why).toEqual([PAIN_HOLD_WHY]);
+  });
+
+  it("never holds above what was shown when the increment was raised afterwards", () => {
+    const sessions = [
+      loaded("s1", "01", 60, { weight: 60 }),
+      loaded("s2", "03", 62.5, { weight: 62.5 }, true),
+    ];
+    // Recomputed with the new 5 kg step the hold would read 65, not the 62.5 shown.
+    const bigStep = { ...plan, progressionConfig: { incrementKg: 5 } };
+    expect(run(sessions.slice(0, 1), bigStep)).toMatchObject({
+      kind: "up",
+      weight: 65,
+    });
+    expect(run(sessions, bigStep)).toMatchObject({ kind: "hold", weight: 62.5 });
+  });
+
+  it("does not lower the hold below what was shown", () => {
+    const sessions = [
+      loaded("s1", "01", 60, { weight: 60 }),
+      loaded("s2", "03", 65, { weight: 65 }, true),
+    ];
+    // The engine alone would say 62.5; 65 is what the lifter saw.
+    expect(run(sessions.slice(0, 1))).toMatchObject({ weight: 62.5 });
+    expect(run(sessions)).toMatchObject({ kind: "hold", weight: 65 });
+  });
+
+  it("holds what was shown, not what the lifter typed", () => {
+    const sessions = [
+      loaded("s1", "01", 60, { weight: 60 }),
+      loaded("s2", "03", 55, { weight: 62.5 }, true),
+    ];
+    expect(run(sessions)).toMatchObject({ kind: "hold", weight: 62.5 });
+  });
+
+  it("reads a weight frozen in the other unit", () => {
+    const sessions = [
+      loaded("s1", "01", 60, { weight: 60 }),
+      loaded("s2", "03", 62.5, { weight: 135, unit: "lb" }, true),
+    ];
+    // 135 lb is 61.23 kg: that is what was on the screen.
+    expect(run(sessions)).toMatchObject({ kind: "hold", weight: 61.23 });
+  });
+
+  it("falls back to the recomputed hold when the session froze no weight", () => {
+    for (const shown of [null, { weight: null }]) {
+      const sessions = [
+        loaded("s1", "01", 60, { weight: 60 }),
+        loaded("s2", "03", 62.5, shown, true),
+      ];
+      expect(run(sessions)).toMatchObject({ kind: "hold", weight: 62.5 });
+    }
+  });
+
+  it("holds a reps-only row at its reps, with no weight", () => {
+    const pushUps: PlannedTargets = {
+      ...plan,
+      repMin: 8,
+      repMax: 12,
+      progressionStrategy: "repetition_progression",
+    };
+    const bodyweight: ExerciseFacts = {
+      modality: "bodyweight",
+      targetMuscleSlugs: ["chest"],
+    };
+    const done = (reps: number[]) =>
+      reps.map((count) => ({ loadKg: null, reps: count, durationSeconds: null }));
+    const snapshot = frozen({
+      modality: "bodyweight",
+      sets: 3,
+      values: { loadKg: null, reps: 8, durationSeconds: null },
+      shown: null,
+    });
+    const sessions = [
+      captured("s1", "01", done([8, 8, 8]), snapshot),
+      captured("s2", "03", done([10, 10, 10]), snapshot, true),
+    ];
+    const p = prescribe({ planned: pushUps, facts: bodyweight, sessions, unit: "kg" });
+    expect(p.kind).toBe("hold");
+    expect(p.weight ?? 0).toBe(0);
+    expect(p.why).toEqual([PAIN_HOLD_WHY]);
+    // What s1 earned (9), not a step on from the 10 the painful s2 reached.
+    expect(p.reps).toBe(9);
+  });
+
+  describe("a timed row", () => {
+    const planked: PlannedTargets = {
+      sets: 3,
+      repMin: null,
+      repMax: null,
+      targetDurationSeconds: 45,
+      progressionStrategy: "time_progression",
+      progressionConfig: null,
+    };
+    const plank: ExerciseFacts = {
+      modality: "isometric",
+      targetMuscleSlugs: ["abdominals"],
+    };
+    const held = (
+      id: string,
+      day: string,
+      seconds: number,
+      shown: Shown | null,
+      pain = false,
+    ) =>
+      captured(
+        id,
+        day,
+        [seconds, seconds, seconds].map((value) => ({
+          loadKg: null,
+          reps: null,
+          durationSeconds: value,
+        })),
+        frozen({
+          modality: "isometric",
+          sets: 3,
+          values: { loadKg: null, reps: null, durationSeconds: seconds },
+          shown,
+        }),
+        pain,
+      );
+    const runTimed = (sessions: HistorySession[]) =>
+      prescribe({ planned: planked, facts: plank, sessions, unit: "kg" });
+
+    it("holds the seconds that were shown, with no weight", () => {
+      const sessions = [
+        held("s1", "01", 45, { weight: null, seconds: 45 }),
+        held("s2", "03", 50, { weight: null, seconds: 50 }, true),
+      ];
+      const p = runTimed(sessions);
+      expect(p).toMatchObject({ policy: "time", kind: "hold", seconds: 50 });
+      expect(p.weight).toBeUndefined();
+      expect(p.why).toEqual([PAIN_HOLD_WHY]);
+    });
+
+    it("never holds above the seconds shown when the step was raised afterwards", () => {
+      const sessions = [
+        held("s1", "01", 45, { weight: null, seconds: 45 }),
+        held("s2", "03", 50, { weight: null, seconds: 50 }, true),
+      ];
+      const longStep = { ...planked, progressionConfig: { incrementSeconds: 10 } };
+      const timed = (list: HistorySession[]) =>
+        prescribe({ planned: longStep, facts: plank, sessions: list, unit: "kg" });
+      expect(timed(sessions.slice(0, 1))).toMatchObject({ kind: "up", seconds: 55 });
+      expect(timed(sessions)).toMatchObject({ kind: "hold", seconds: 50 });
+    });
+
+    it("falls back to the recomputed seconds when none were frozen", () => {
+      const sessions = [
+        held("s1", "01", 45, { weight: null, seconds: 45 }),
+        held("s2", "03", 50, null, true),
+      ];
+      expect(runTimed(sessions)).toMatchObject({
+        kind: "hold",
+        seconds: runTimed(sessions.slice(0, 1)).seconds,
+      });
+    });
+  });
+});
+
+describe("the pain hold helpers", () => {
+  it("recognises only the pain hold's own wording", () => {
+    expect(isPainHold({ why: [PAIN_HOLD_WHY] })).toBe(true);
+    expect(isPainHold({ why: ["Your own target"] })).toBe(false);
+    expect(isPainHold({})).toBe(false);
+  });
+
+  it("lets a lower chosen weight win, and a higher or equal one give way", () => {
+    expect(chosenWeightBeatsPainHold(62.5, 52.5)).toBe(true);
+    expect(chosenWeightBeatsPainHold(62.5, 62.5)).toBe(false);
+    expect(chosenWeightBeatsPainHold(62.5, 70)).toBe(false);
+    expect(chosenWeightBeatsPainHold(undefined, 52.5)).toBe(true);
   });
 });
