@@ -80,13 +80,13 @@ export const POLICY_DESC: Record<Policy, string> = {
   linear:
     "Hit every rep in every set and the weight goes up. Repeated misses trigger a deload.",
   greyskull:
-    "Two straight sets plus a final set taken to failure. Beat the target on that set and the weight goes up — double if you double the reps. One failure resets 10 %.",
+    "Two straight sets plus a final set taken to failure. Beat the target on that set and the weight goes up, and by double if you double the reps. One failure resets 10 %.",
   double:
     "Work up through a rep range at the same weight. Reach the top of the range in every set and the weight goes up, reps back to the bottom.",
   time: "Hold every set for the full duration and the target goes up.",
   percentage:
     "Every working set is a share of your best estimated maximum. Hit them all and the maximum the share is taken from moves up.",
-  tm: "Percentages of a training max — a deliberately conservative number — rather than of a true maximum. Repeated misses cut the training max by 10 %.",
+  tm: "Percentages of a training max rather than of a true maximum. The training max is a deliberately conservative number. Repeated misses cut the training max by 10 %.",
   volume:
     "The same weight for one more set each time. At the set ceiling the weight goes up and the sets go back to where they started.",
   wave: "Four weeks that repeat: fives, threes, a single, then a light week. Each week's top set is a percentage of your training max, taken for as many reps as you can.",

@@ -26,6 +26,10 @@ import type {
 import type { ExerciseModality } from "@/domain/progression/from-cyclefit";
 import type { Unit } from "@/domain/progression/policies";
 import {
+  currentBlockingReasons,
+  currentExplanation,
+} from "@/domain/review/legacy-explanations";
+import {
   needsManualSetProgression,
   readPlannedSets,
 } from "@/domain/workouts/planned-set-prescription";
@@ -146,7 +150,7 @@ export async function findReviewActions(
   reviewId: string,
   tx: TransactionRunner = db,
 ): Promise<StoredAllowedAction[]> {
-  return tx
+  const rows = await tx
     .select({
       id: allowedActions.id,
       action: allowedActions.action,
@@ -163,6 +167,12 @@ export async function findReviewActions(
     .from(allowedActions)
     .where(eq(allowedActions.cycleReviewId, reviewId))
     .orderBy(asc(allowedActions.position), asc(allowedActions.id));
+
+  return rows.map((row) => ({
+    ...row,
+    explanation: currentExplanation(row.explanation),
+    blockingReasons: currentBlockingReasons(row.blockingReasons),
+  }));
 }
 
 /**

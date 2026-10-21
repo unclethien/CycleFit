@@ -640,6 +640,39 @@ describe("review screen", () => {
             exercise({
               status: "deload",
               avgRir: 0,
+              why: ["Hard two workouts running. Down {0} {1}.", 2.5, "kg"],
+            }),
+          ],
+        },
+        actions: [
+          action({
+            action: "decrease_weight",
+            reasonCode: "felt_hard",
+            explanation: "You rated the last set Hard two workouts running.",
+          }),
+        ],
+      }),
+    });
+
+    const card = await screen.findByTestId(`review-exercise-${BENCH_ID}`);
+    expect(within(card).getByTestId(`review-status-${BENCH_ID}`).textContent).toBe(
+      "↓ Down a step",
+    );
+    const move = await screen.findByTestId(`review-action-decrease_weight-${BENCH_ID}`);
+    expect(move.textContent).toContain("Down a step");
+    expect(move.textContent).not.toContain("Deload");
+  });
+
+  it("still calls a step down stored with the em-dash wording a step down", async () => {
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: review({
+        metrics: {
+          ...review().metrics,
+          exercises: [
+            exercise({
+              status: "deload",
+              avgRir: 0,
               why: ["Hard two workouts running — down {0} {1}.", 2.5, "kg"],
             }),
           ],
@@ -657,6 +690,9 @@ describe("review screen", () => {
     const card = await screen.findByTestId(`review-exercise-${BENCH_ID}`);
     expect(within(card).getByTestId(`review-status-${BENCH_ID}`).textContent).toBe(
       "↓ Down a step",
+    );
+    expect(within(card).getByTestId(`review-why-${BENCH_ID}`).textContent).toBe(
+      "Next: Hard two workouts running. Down 2.5 kg.",
     );
     const move = await screen.findByTestId(`review-action-decrease_weight-${BENCH_ID}`);
     expect(move.textContent).toContain("Down a step");
