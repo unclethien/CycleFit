@@ -151,10 +151,16 @@ disagree about what the maximum was.
 ## Pain
 
 PRODUCT_SPEC §17: pain blocks progression. When the most recent session of an
-exercise carried a pain flag, `prescribe` leaves that session out and holds
-whatever the engine prescribed before it — kind `hold`, with its own why. A pain
-flag is neither a hit nor a miss, so it neither raises the target nor counts
-toward a deload. With nothing before it the hold names no numbers and the row
+exercise carried a pain flag, `prescribe` leaves that session out and holds the
+prescription it gave before it: the one the lifter was shown, effort rule
+included, so a weight held after a Hard last set stays held rather than going up.
+`prescribe` asks itself for that, so consecutive painful sessions peel back to the
+last target pain did not set and keep it. The result is kind `hold` with its own
+why. A pain flag is neither a hit nor a miss, so it neither raises the target nor
+counts toward a deload, and nothing is lowered automatically; the lifter can still
+type any weight in the logger. The why says nothing is added and suggests keeping
+it the same or going easier if it still hurts, with no numbers so it fits weight,
+reps and timed rows. With nothing before it the hold names no numbers and the row
 seeds from what was lifted.
 
 ## Effort

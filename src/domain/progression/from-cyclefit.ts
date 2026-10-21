@@ -430,19 +430,30 @@ export function toPrescriptionInput(input: {
   };
 }
 
-/** Said in place of the engine's own reason when pain last time holds a target. */
+/**
+ * Said in place of the engine's own reason when pain last time holds a target.
+ * No numbers and no "weight", so it reads right for a loaded lift, a reps-only
+ * set and a timed hold alike. Workouts started before this wording froze the
+ * older one ("Pain was flagged last time — same target, nothing added until it
+ * is clear."); a snapshot renders whatever template it carries, so they still
+ * read fine, and the checks that match this text only see live prescriptions.
+ */
 export const PAIN_HOLD_WHY =
-  "Pain was flagged last time — same target, nothing added until it is clear.";
+  "Pain was flagged last time, so nothing is added. Keep it the same, or go easier if it still hurts.";
 
 /**
  * The next prescription, with the one rule the engine does not know
  * (PRODUCT_SPEC §17: pain blocks progression).
  *
- * A session with pain flagged is not a miss — a miss counts toward a deload,
- * and deloading someone for hurting is still doing arithmetic on their pain.
- * It is not a hit either. It is left out: the target is whatever the engine
- * prescribed before that session, held, and said so. With nothing before it
- * the hold names no numbers, and the prefill falls back to what was lifted.
+ * A session with pain flagged is not a miss, because a miss counts toward a
+ * deload and deloading someone for hurting is still doing arithmetic on their
+ * pain. It is not a hit either. It is left out: the target is the prescription
+ * this function gave before that session, which is the one the lifter was shown,
+ * effort rule included, held, and said so. It asks itself, so a run of painful
+ * sessions peels back one at a time to the last target that was not set by
+ * pain. Nothing is lowered for them; the lifter can type any weight they like.
+ * With nothing before it the hold names no numbers, and the prefill falls back
+ * to what was lifted.
  *
  * With no pain, how the last workout felt can still hold or lower an "up"
  * (`applyFeel`).
@@ -460,9 +471,7 @@ export function prescribe(
     );
   }
 
-  const before = nextPrescription(
-    toPrescriptionInput({ ...input, sessions: input.sessions.slice(0, -1) }),
-  );
+  const before = prescribe({ ...input, sessions: input.sessions.slice(0, -1) });
   if (before.kind === "off") return before;
   return { ...before, kind: "hold", why: [PAIN_HOLD_WHY] };
 }

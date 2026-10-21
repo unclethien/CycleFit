@@ -142,6 +142,19 @@ describe("startingLoadCopy", () => {
   });
 });
 
+describe("a pain hold frozen before the wording changed", () => {
+  const legacy =
+    "Pain was flagged last time — same target, nothing added until it is clear.";
+
+  it("still renders as stored", () => {
+    expect(renderWhy([legacy])).toBe(legacy);
+  });
+
+  it("is not the current wording", () => {
+    expect(legacy).not.toBe(PAIN_HOLD_WHY);
+  });
+});
+
 describe("withStartingLoadSource", () => {
   it("adds the source as a closing sentence without changing the engine's slots", () => {
     const why = withStartingLoadSource(
