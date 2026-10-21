@@ -1,0 +1,153 @@
+# Continuous integration (docs/ARCHITECTURE.md "Continuous integration").
+#
+# Two independent jobs:
+#   checks       the hermetic gate: `pnpm verify` split into named steps.
+#   integration  the Vitest integration project against a throwaway Postgres.
+#
+# No secrets are used or needed. End-to-end (Playwright) is not run here.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Read-only token; nothing in this workflow writes to the repository.
+permissions:
+  contents: read
+
+# One run per pull request ref: a new push supersedes the previous run. Every
+# push to main keys on its own commit, so no merge is dropped from the queue and
+# each gets a verdict.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Same major as the Dockerfile's base image (node:24-slim).
+  NODE_VERSION: "24"
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # pnpm is installed first so setup-node can see it for the store cache.
+      # The version comes from `packageManager` in package.json.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit and DOM tests
+        run: pnpm test
+
+      # Next's incremental compile cache. Keyed on the lockfile and sources, so a
+      # change restores the nearest earlier cache instead of starting cold.
+      - name: Cache Next compile output
+        uses: actions/cache@v6
+        with:
+          path: .next/cache
+          key: next-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('src/**', 'next.config.ts', 'postcss.config.mjs') }}
+          restore-keys: |
+            next-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            next-${{ runner.os }}-
+
+      # `pnpm build` is `next build && serwist build`; the two run as separate
+      # steps so a failure names the stage. No application secrets: src/server/
+      # env.ts substitutes placeholders during the production compile phase
+      # (the Dockerfile builder stage relies on the same thing and sets none).
+      # GIT_SHA is the service worker precache revision, as in the image build.
+      - name: Production compile (next)
+        run: pnpm build:next
+        env:
+          NODE_ENV: production
+          GIT_SHA: ${{ github.sha }}
+
+      - name: Production compile (service worker)
+        run: pnpm exec serwist build
+        env:
+          NODE_ENV: production
+          GIT_SHA: ${{ github.sha }}
+
+  integration:
+    name: integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      # Same image as docker-compose.yml and docker-compose.dev.yml (the
+      # migrations need the `vector` extension). Throwaway, public credentials:
+      # the container exists only for this job and is not published anywhere.
+      postgres:
+        image: pgvector/pgvector:0.8.6-pg17
+        env:
+          POSTGRES_USER: cyclefit
+          POSTGRES_PASSWORD: cyclefit-ci-throwaway
+          POSTGRES_DB: cyclefit_test
+        ports:
+          - 5432:5432
+        # Health check over TCP: the image's init phase answers on the unix
+        # socket only, so a socket probe can pass before the real server is up.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U cyclefit -d cyclefit_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 5s
+    env:
+      # The only database this job can reach. Set at job level so the migrate
+      # step, the preflight and every test process read the same value, and no
+      # default pointing anywhere else is ever used.
+      DATABASE_URL: postgres://cyclefit:cyclefit-ci-throwaway@localhost:5432/cyclefit_test
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The suite's preflight expects an already-migrated database; the tests
+      # seed their own exercise catalog and users.
+      - name: Apply migrations
+        run: pnpm db:migrate
+
+      # Sequential by configuration: vitest.config.ts sets fileParallelism false
+      # for this project because the files share one database.
+      - name: Integration tests
+        run: pnpm test:integration
