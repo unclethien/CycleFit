@@ -3,11 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  TOAST_MS,
   closeAll,
   openSheet,
   resetUi,
   toast,
+  toastDurationMs,
 } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { Toast } from "@/features/ui/toast";
@@ -17,7 +17,7 @@ import { Toast } from "@/features/ui/toast";
  * came with it: a dialog role and a name, focus that moves in (where the sheet
  * asks) and comes back, a Tab that cannot leave, Escape and the backdrop that
  * close — and a lock that stops all three. The toast is a live region with a
- * fixed lifetime.
+ * lifetime that grows with what it says.
  */
 
 afterEach(() => {
@@ -296,16 +296,15 @@ describe("Toast", () => {
     expect(region.textContent).toBe("Saved");
     expect(region.getAttribute("data-shown")).toBe("true");
 
-    // A second message replaces the first and restarts the clock.
+    // A second plain message replaces the first and restarts the clock.
     act(() => {
-      vi.advanceTimersByTime(TOAST_MS - 100);
+      vi.advanceTimersByTime(toastDurationMs("Saved") - 100);
       toast("Saved again");
-      vi.advanceTimersByTime(TOAST_MS - 100);
     });
     expect(region.textContent).toBe("Saved again");
 
     act(() => {
-      vi.advanceTimersByTime(100);
+      vi.advanceTimersByTime(toastDurationMs("Saved again"));
     });
     expect(region.textContent).toBe("");
     expect(region.getAttribute("data-shown")).toBe("false");

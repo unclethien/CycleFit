@@ -713,14 +713,14 @@
     padding: 0;
     border-width: 0;
   }
-  /* Only a toast with a button takes taps; the rest never get in the way. */
+  /* Only the button of a toast takes taps; the rest never gets in the way. */
   .nx-toast[data-actionable="true"] {
     display: flex;
     align-items: center;
     gap: 12px;
-    pointer-events: auto;
   }
   .nx-toast-act {
+    pointer-events: auto;
     flex: none;
     min-height: 44px;
     padding: 0 8px;
