@@ -4,6 +4,7 @@ import { uuidv7 } from "uuidv7";
 import { z } from "zod";
 
 import type { PlanDraftPayload } from "@/domain/planning/contract";
+import { currentDraftSummary } from "@/domain/planning/legacy-summary";
 import type { GateError } from "@/domain/planning/validate-first-cycle";
 import type { StartingLoadRecord } from "@/domain/progression/starting-load";
 import { startingLoadRecordSchema } from "@/server/ai/schemas/plan-draft";
@@ -241,6 +242,7 @@ const digestSchema = z
   })
   .transform(({ startWithUnmet, startWithRequested, startWithActual, ...digest }) => ({
     ...digest,
+    summary: currentDraftSummary(digest.summary),
     ...(startWithUnmet && startWithRequested
       ? {
           startWithUnmet: {

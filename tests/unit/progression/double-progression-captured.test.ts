@@ -28,7 +28,7 @@ const plan: PlannedTargets = {
 const eightToTwelve: PlannedTargets = { ...plan, repMin: 8, repMax: 12 };
 
 /** The hold wording the engine wrote before the rep-climb hold had its own. */
-const MISS_HOLD_WHY = "Same weight — aim for {0} reps this time.";
+const MISS_HOLD_WHY = "Same weight. Aim for {0} reps this time.";
 
 /** One logged set row: `side` is "both" unless the exercise is unilateral. */
 type Row = { setNumber: number; side: "both" | "left" | "right"; reps: number };

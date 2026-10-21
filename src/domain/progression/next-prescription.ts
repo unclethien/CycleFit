@@ -29,6 +29,7 @@
 
 import { fromKilograms, snapToLoadQuantum } from "@/lib/workouts/load-units";
 
+import { currentWhyTemplate } from "./legacy-why";
 import { trainingMaxOf } from "./one-rm";
 import {
   DEFAULT_PERCENT_OF_MAX,
@@ -70,7 +71,7 @@ export type SessionTarget = {
 };
 
 export const NON_EVALUABLE_WHY =
-  "Captured targets cannot be graded together — no progression or stall inferred.";
+  "Captured targets cannot be graded together, so no progression or stall is inferred.";
 
 /**
  * The hold for a double-progression session that reached its own rep goal short
@@ -87,17 +88,17 @@ export const REP_CLIMB_HOLD_WHY =
  * the template and its arguments into the session's target, and
  * `waveWeekShown` reads the week back out of it, by policy and argument rather
  * than by wording. The week has to stay the first argument of every one of these,
- * and sessions already frozen carry the old wording, which keeps rendering as
- * written.
+ * and sessions already frozen carry the old wording, which `legacy-why.ts` maps
+ * to the current one.
  */
 export const WAVE_FIRST_WHY =
   "Wave week {0}: ramp {1} of a {2} {3} training max, then {4} {3} for {5}+ reps.";
 export const WAVE_UP_WHY =
   "Wave week {0}: ramp {1} of the training max, then {2} {3} for {4}+ reps.";
 export const WAVE_REPEAT_WHY =
-  "Week {0} came up short — run it again: {1} {2} for {3}+ reps.";
+  "Week {0} came up short, so run it again: {1} {2} for {3}+ reps.";
 export const WAVE_LIGHT_WHY =
-  "Week {0} is the light week — {1} {2} for {3} reps, then the wave starts again.";
+  "Week {0} is the light week: {1} {2} for {3} reps, then the wave starts again.";
 
 const WAVE_WEEK_TEMPLATES: ReadonlySet<string> = new Set([
   WAVE_FIRST_WHY,
@@ -139,7 +140,8 @@ export function waveWeekShown(
     week > WAVE_SCHEDULE.length
   )
     return null;
-  const named = typeof why[0] === "string" && WAVE_WEEK_TEMPLATES.has(why[0]);
+  const named =
+    typeof why[0] === "string" && WAVE_WEEK_TEMPLATES.has(currentWhyTemplate(why[0]));
   return shown.policy === "wave" || named ? week : null;
 }
 
@@ -147,12 +149,13 @@ export function waveWeekShown(
  * The two sentences that promise one more set. The engine says them and the
  * cycle review acts on them (`increase_sets`), but a workout in progress keeps
  * the plan's set count, so `in-cycle.ts` recognises these by their exact text
- * and says something true there instead. Stored snapshots carry them, and they
- * keep rendering as written.
+ * and says something true there instead. It only reads a live prescription, so
+ * the older wording stored snapshots carry (`legacy-why.ts`) never reaches it.
  */
-export const VOLUME_ADD_SET_WHY = "Every set clean — same weight, {0} sets this time.";
+export const VOLUME_ADD_SET_WHY =
+  "Every set was clean. Same weight, {0} sets this time.";
 export const BODYWEIGHT_ADD_SET_WHY =
-  "{0} reps in every set — add a set and go back to {1}.";
+  "{0} reps in every set. Add a set and go back to {1}.";
 
 /**
  * Said when the plan already has more sets than the session being read used,
@@ -310,7 +313,7 @@ const positive = (value: number | null | undefined): number | null =>
  * the one prescription that cannot be derived from the log.
  */
 export const NEEDS_REFERENCE_WHY: WhyTemplate = [
-  "No maximum recorded for this exercise yet — log a hard set or set a training max, and the percentages follow.",
+  "No maximum recorded for this exercise yet. Log a hard set or set a training max, and the percentages follow.",
 ];
 
 /**
@@ -396,7 +399,7 @@ function percentagePrescription(args: {
       weight: target,
       reps,
       why: [
-        "{0} % of a {1} {2} {3} is {4} {2} — the first session sets the baseline.",
+        "{0} % of a {1} {2} {3} is {4} {2}. The first session sets the baseline.",
         share,
         reference,
         unit,
@@ -415,7 +418,7 @@ function percentagePrescription(args: {
       weight,
       reps,
       why: [
-        "Every set at {0} % — the {1} moves up, so {2} {3} this time.",
+        "Every set at {0} %, so the {1} moves up: {2} {3} this time.",
         share,
         noun,
         weight,
@@ -435,7 +438,7 @@ function percentagePrescription(args: {
       weight,
       reps,
       why: [
-        "Missed {0} sessions at {1} % — {2} back to {3} {4}, so {5} {4} today.",
+        "Missed {0} sessions at {1} %. The {2} goes back to {3} {4}, so {5} {4} today.",
         stalls,
         share,
         noun,
@@ -452,7 +455,7 @@ function percentagePrescription(args: {
     weight: target,
     reps,
     why: [
-      "Missed reps at {0} % — same {1} {2} again ({3} of {4} to go).",
+      "Missed reps at {0} %. Same {1} {2} again ({3} of {4} to go).",
       share,
       target,
       unit,
@@ -589,7 +592,7 @@ function volumePrescription(args: {
       sets: start,
       reps,
       why: [
-        "{0} sets is the ceiling — {1} {2} more at {3} sets instead.",
+        "{0} sets is the ceiling, so {1} {2} more at {3} sets instead.",
         MAX_SETS,
         increment,
         unit,
@@ -609,7 +612,7 @@ function volumePrescription(args: {
       sets: start,
       reps,
       why: [
-        "Stalled {0} sessions — back to {1} sets at {2} {3}.",
+        "Stalled {0} sessions. Back to {1} sets at {2} {3}.",
         stalls,
         start,
         deloaded,
@@ -624,12 +627,7 @@ function volumePrescription(args: {
     weight,
     sets: current,
     reps,
-    why: [
-      "Not every set was clean — {0} sets at {1} {2} again.",
-      current,
-      weight,
-      unit,
-    ],
+    why: ["Not every set was clean. {0} sets at {1} {2} again.", current, weight, unit],
   };
 }
 
@@ -823,7 +821,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
     return {
       policy,
       kind: "first",
-      why: ["Nothing logged yet — this session sets the baseline."],
+      why: ["Nothing logged yet. This session sets the baseline."],
     };
   }
 
@@ -837,7 +835,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
         policy,
         kind: "up",
         seconds,
-        why: ["Held every set for the full time — target up by {0}s.", increment],
+        why: ["Held every set for the full time. Target up by {0}s.", increment],
       };
     }
     if (stalls >= deloadAt) {
@@ -847,7 +845,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
         kind: "deload",
         seconds,
         why: [
-          "Short {0} sessions in a row — back off to {1}s and build up again.",
+          "Short {0} sessions in a row. Back off to {1}s and build up again.",
           stalls,
           seconds,
         ],
@@ -863,7 +861,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
        * `applyPrescription` and wipe out the duration the plan did have.
        */
       seconds: last.goal || (config.seconds ?? undefined),
-      why: ["Last time came up short — same target again."],
+      why: ["Last time came up short. Same target again."],
     };
   }
 
@@ -888,7 +886,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
         kind: "hold",
         weight,
         reps: goal || undefined,
-        why: [`${label} — same target again until every set is clean.`],
+        why: [`${label}: same target again until every set is clean.`],
       };
     }
     /*
@@ -945,8 +943,8 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
         reps: goal,
         why: [
           config.repsOnly
-            ? "{0} sets of {1} at a fixed load — time for a harder variation."
-            : "{0} sets of {1} — time to add weight or move to a harder variation.",
+            ? "{0} sets of {1} at a fixed load. Time for a harder variation."
+            : "{0} sets of {1}. Time to add weight or move to a harder variation.",
           sets - 1,
           goal,
         ],
@@ -958,7 +956,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
       kind: "up",
       weight,
       reps: next,
-      why: [`${label} — every rep last time, so go for {0} this time.`, next],
+      why: [`${label}: every rep last time, so go for {0} this time.`, next],
     };
   }
 
@@ -981,7 +979,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
         weight: snap(weight + increment, increment),
         reps: bottom,
         why: [
-          "Top of the rep range in every set — {0} {1} more, back to {2} reps.",
+          "Top of the rep range in every set. {0} {1} more, back to {2} reps.",
           increment,
           unit,
           bottom,
@@ -995,7 +993,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
         kind: "deload",
         weight: deloaded,
         reps: bottom,
-        why: ["Stalled {0} sessions — deload to {1} {2}.", stalls, deloaded, unit],
+        why: ["Stalled {0} sessions. Deload to {1} {2}.", stalls, deloaded, unit],
       };
     }
     const aim = doubleHoldReps(config, last);
@@ -1006,7 +1004,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
       reps: aim,
       why: last.ok
         ? [REP_CLIMB_HOLD_WHY, aim]
-        : ["Same weight — aim for {0} reps this time.", aim],
+        : ["Same weight. Aim for {0} reps this time.", aim],
     };
   }
 
@@ -1023,12 +1021,12 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
       weight: snap(weight + step, increment),
       why: doubled
         ? [
-            "Last set hit {0} reps — twice the target, so take a double jump of {1} {2}.",
+            "Last set hit {0} reps, twice the target, so take a double jump of {1} {2}.",
             last.amrap,
             step,
             unit,
           ]
-        : ["Every rep last time — {0} {1} more.", step, unit],
+        : ["Every rep last time. {0} {1} more.", step, unit],
     };
   }
   if (stalls >= deloadAt) {
@@ -1040,12 +1038,12 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
       why:
         stalls > 1
           ? [
-              "Missed reps {0} sessions running — reset to {1} {2} and work back up.",
+              "Missed reps {0} sessions running. Reset to {1} {2} and work back up.",
               stalls,
               deloaded,
               unit,
             ]
-          : ["Missed reps — reset to {0} {1} and work back up.", deloaded, unit],
+          : ["Missed reps. Reset to {0} {1} and work back up.", deloaded, unit],
     };
   }
   return {
@@ -1053,7 +1051,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
     kind: "hold",
     weight,
     why: [
-      "Missed reps last time — same weight again ({0} of {1} to go).",
+      "Missed reps last time. Same weight again ({0} of {1} to go).",
       deloadAt - stalls,
       deloadAt,
     ],

@@ -93,7 +93,7 @@ export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string>
   progression_off: (args) =>
     `${subject(args)} progresses by hand, so the app changes none of its targets.`,
   bodyweight_max_sets: (args) =>
-    `${subject(args)} is already at ${setCount(args.targets)}, so more sets are no longer the way forward — added load or a harder movement is.`,
+    `${subject(args)} is already at ${setCount(args.targets)}, so more sets are no longer the way forward. Added load or a harder movement is.`,
   workout_never_done: (args) =>
     `${dayName(args)} was never trained this cycle, so it may sit better${onRestDay(args)}.`,
   workouts_ran_long: (args) =>
@@ -123,7 +123,7 @@ export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string>
   novelty_consistent: () =>
     "You asked to keep the same exercises, so nothing is swapped for variety.",
   compound_preserved: (args) =>
-    `${subject(args)} is a main lift, so it stays put — variety comes from the accessories around it.`,
+    `${subject(args)} is a main lift, so it stays put. Variety comes from the accessories around it.`,
   no_refresh_candidates: (args) =>
     `${subject(args)} could be due a change, but there is nothing in your library that trains the same movement and fits your setup.`,
 };

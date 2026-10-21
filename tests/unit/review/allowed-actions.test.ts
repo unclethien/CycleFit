@@ -69,7 +69,7 @@ const PRESCRIPTIONS: ReadonlyMap<string, Prescription> = new Map([
       policy: "linear",
       kind: "up",
       weight: 62.5,
-      why: ["Every rep last time — {0} {1} more.", 2.5, "kg"],
+      why: ["Every rep last time. {0} {1} more.", 2.5, "kg"],
     },
   ],
   [
@@ -80,7 +80,7 @@ const PRESCRIPTIONS: ReadonlyMap<string, Prescription> = new Map([
       weight: 0,
       reps: 12,
       sets: 4,
-      why: ["{0} reps in every set — add a set and go back to {1}.", 12, 12],
+      why: ["{0} reps in every set. Add a set and go back to {1}.", 12, 12],
     },
   ],
   [CURL, { policy: "greyskull", kind: "hold", weight: 15, why: [PAIN_HOLD_WHY] }],
@@ -90,7 +90,7 @@ const PRESCRIPTIONS: ReadonlyMap<string, Prescription> = new Map([
       policy: "linear",
       kind: "deload",
       weight: 90,
-      why: ["Missed reps {0} sessions running — reset to {1} {2}.", 3, 90, "kg"],
+      why: ["Missed reps {0} sessions running. Reset to {1} {2}.", 3, 90, "kg"],
     },
   ],
   [
@@ -99,7 +99,7 @@ const PRESCRIPTIONS: ReadonlyMap<string, Prescription> = new Map([
       policy: "time",
       kind: "up",
       seconds: 50,
-      why: ["Held every set for the full time — target up by {0}s.", 5],
+      why: ["Held every set for the full time. Target up by {0}s.", 5],
     },
   ],
   [CARRY, { policy: "off", kind: "off" }],
@@ -108,7 +108,7 @@ const PRESCRIPTIONS: ReadonlyMap<string, Prescription> = new Map([
     {
       policy: "linear",
       kind: "first",
-      why: ["Nothing logged yet — this session sets the baseline."],
+      why: ["Nothing logged yet. This session sets the baseline."],
     },
   ],
 ] satisfies readonly [string, Prescription][]);
@@ -631,7 +631,7 @@ describe("assembleAllowedActions", () => {
           kind: "hold",
           weight: 20,
           reps: 10,
-          why: ["Same weight — aim for {0} reps this time.", 10],
+          why: ["Same weight. Aim for {0} reps this time.", 10],
         }),
         BENCH,
       );
@@ -978,7 +978,7 @@ const WAVE_LIGHT_WEEK: Prescription = {
   weight: 60,
   reps: 5,
   why: [
-    "Week {0} is the light week — {1} {2} for {3} reps, then the wave starts again.",
+    "Week {0} is the light week: {1} {2} for {3} reps, then the wave starts again.",
     4,
     60,
     "kg",
