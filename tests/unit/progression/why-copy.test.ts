@@ -143,15 +143,23 @@ describe("startingLoadCopy", () => {
 });
 
 describe("a pain hold frozen before the wording changed", () => {
-  const legacy =
-    "Pain was flagged last time — same target, nothing added until it is clear.";
+  const legacy = [
+    "Pain was flagged last time — same target, nothing added until it is clear.",
+    "Pain was flagged last time, so nothing is added. Keep it the same, or go easier if it still hurts.",
+  ];
 
-  it("still renders as stored", () => {
-    expect(renderWhy([legacy])).toBe(legacy);
+  it.each(legacy)("still renders as stored: %s", (stored) => {
+    expect(renderWhy([stored])).toBe(stored);
   });
 
-  it("is not the current wording", () => {
-    expect(legacy).not.toBe(PAIN_HOLD_WHY);
+  it.each(legacy)("is not the current wording: %s", (stored) => {
+    expect(stored).not.toBe(PAIN_HOLD_WHY);
+  });
+
+  it("is the wording the owner chose", () => {
+    expect(PAIN_HOLD_WHY).toBe(
+      "Pain was flagged last time, so the target is held, not raised. Keep it, or go easier if it still hurts.",
+    );
   });
 });
 

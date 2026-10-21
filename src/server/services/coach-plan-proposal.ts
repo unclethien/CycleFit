@@ -228,6 +228,11 @@ type PlannedLoadSource = NonNullable<
   (typeof plannedExercises.$inferSelect)["targetLoadSource"]
 >;
 
+/** The row's weight is one the lifter or Kai set, not one the engine seeded. */
+const isChosenLoad = (row: Pick<PlannedRow, "targetLoadKg" | "targetLoadSource">) =>
+  row.targetLoadKg !== null &&
+  (row.targetLoadSource === "user" || row.targetLoadSource === "coach");
+
 /** The planning state a coach edit is judged against, read only when one is proposed. */
 type CoachPlanInputs = {
   planning: PlanningContext;
@@ -608,6 +613,7 @@ function permissionFor(
         row.targetLoadKg === null
           ? null
           : fromKilograms(Number(row.targetLoadKg), inputs.unit),
+      targetLoadChosen: isChosenLoad(row),
       targetDurationSeconds: row.targetDurationSeconds,
       progressionStrategy: row.progressionStrategy,
       progressionConfig: inputs.configs.get(row.id),
@@ -795,6 +801,9 @@ function anchorOf(inputs: EditInputs, row: PlannedRow): LoadAnchorResult {
     facts,
     sessions: inputs.sessions.get(row.id) ?? [],
     unit: inputs.unit,
+    chosenLoad: isChosenLoad(row)
+      ? fromKilograms(Number(row.targetLoadKg), inputs.unit)
+      : null,
   });
 }
 

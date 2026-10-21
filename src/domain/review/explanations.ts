@@ -74,7 +74,9 @@ export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string>
   held_full_time: (args) =>
     `${subject(args)} was held for the full time in every set, so the hold gets longer${to(args)}.`,
   rep_climb: (args) =>
-    `${subject(args)} was clean last cycle, so the rep target goes up${to(args)}.`,
+    args.action === "keep"
+      ? `${subject(args)} was clean last cycle, so the rep target goes up while the weight stays${at(args)}.`
+      : `${subject(args)} was clean last cycle, so the rep target goes up${to(args)}.`,
   missed_target: (args) =>
     `${subject(args)} came up short of its target, so it stays where it is${at(args)}.`,
   stalled: (args) =>

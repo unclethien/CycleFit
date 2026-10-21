@@ -1,5 +1,10 @@
 import type { HistorySession } from "@/domain/progression/from-cyclefit";
-import { prescribe, type ExerciseFacts } from "@/domain/progression/from-cyclefit";
+import {
+  chosenWeightBeatsPainHold,
+  isPainHold,
+  prescribe,
+  type ExerciseFacts,
+} from "@/domain/progression/from-cyclefit";
 import type { Prescription } from "@/domain/progression/next-prescription";
 import type { Unit } from "@/domain/progression/policies";
 import {
@@ -67,6 +72,12 @@ export type EditPlannedExercise = {
   repMax: number | null;
   /** In the user's unit already. */
   targetLoad: number | null;
+  /**
+   * The load is one the lifter or Kai chose (`target_load_source` of `user` or
+   * `coach`), not one the engine seeded. Under a pain hold a chosen load below
+   * the engine's stays, since the hold never raises a target.
+   */
+  targetLoadChosen?: boolean | undefined;
   targetDurationSeconds: number | null;
   progressionStrategy: string;
   progressionConfig: unknown;
@@ -171,7 +182,8 @@ export function editPermissionsFor(input: EditPermissionInput): EditPermission {
  * strategy the engine does not drive, a first session (no invented load), a
  * per-set sequence the engine cannot progress, or a prescription that says
  * nothing new. The engine's pain hold arrives as `hold` and is kept as such —
- * a hold is not an increase.
+ * a hold is not an increase — and a load the lifter or Kai chose that is lower
+ * than the hold's weight stays, so the option never raises it.
  */
 function prescribedBundle(
   input: EditPermissionInput,
@@ -244,11 +256,18 @@ function prescribedBundle(
     };
   }
 
+  const keepsChosenLoad =
+    isPainHold(prescription) &&
+    planned.targetLoadChosen === true &&
+    current.targetLoad !== null &&
+    chosenWeightBeatsPainHold(prescription.weight, current.targetLoad);
   const bundle: TargetBundle = {
     sets: prescription.sets ?? current.sets,
     repMin: prescription.reps ?? current.repMin,
     repMax: prescription.reps ?? current.repMax,
-    targetLoad: prescription.weight ?? current.targetLoad,
+    targetLoad: keepsChosenLoad
+      ? current.targetLoad
+      : (prescription.weight ?? current.targetLoad),
     targetDurationSeconds: prescription.seconds ?? current.targetDurationSeconds,
   };
   if (sameBundle(bundle, current)) {

@@ -433,13 +433,68 @@ export function toPrescriptionInput(input: {
 /**
  * Said in place of the engine's own reason when pain last time holds a target.
  * No numbers and no "weight", so it reads right for a loaded lift, a reps-only
- * set and a timed hold alike. Workouts started before this wording froze the
+ * set and a timed hold alike. Workouts started before this wording froze an
  * older one ("Pain was flagged last time — same target, nothing added until it
- * is clear."); a snapshot renders whatever template it carries, so they still
- * read fine, and the checks that match this text only see live prescriptions.
+ * is clear." or "Pain was flagged last time, so nothing is added. Keep it the
+ * same, or go easier if it still hurts."); a snapshot renders whatever template
+ * it carries, so they still read fine, and the checks that match this text only
+ * see live prescriptions.
  */
 export const PAIN_HOLD_WHY =
-  "Pain was flagged last time, so nothing is added. Keep it the same, or go easier if it still hurts.";
+  "Pain was flagged last time, so the target is held, not raised. Keep it, or go easier if it still hurts.";
+
+/** The prescription is the hold pain puts on a target. */
+export const isPainHold = (prescription: Pick<Prescription, "why">): boolean =>
+  prescription.why?.[0] === PAIN_HOLD_WHY;
+
+/**
+ * Whether a weight the lifter or Kai chose stands in place of a pain hold.
+ *
+ * The hold never rises above what was shown, and a lower choice is no reason to
+ * raise it, so the lower of the two is the target. With no held weight to
+ * compare against, the choice is the only number there is. Both are in the same
+ * unit.
+ */
+export function chosenWeightBeatsPainHold(
+  held: number | undefined,
+  chosen: number,
+): boolean {
+  return held === undefined || chosen < held;
+}
+
+/**
+ * What the lifter was shown for this exercise in a finished session, as frozen
+ * into the session's target snapshots, in `unit`. The smallest figure wins when
+ * a session logged the exercise more than once. Absent for a session that
+ * predates the snapshot, and for a prescription that carried no such number.
+ */
+function shownIn(
+  session: HistorySession,
+  unit: Unit,
+): { weight?: number; seconds?: number } {
+  const weights: number[] = [];
+  const seconds: number[] = [];
+  const seen = new Set<string>();
+  for (const row of session.sets) {
+    const key = row.exerciseLogId ?? "legacy";
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const shown = readExerciseTargetSnapshot(row.targetSnapshot)?.displayPrescription;
+    if (!shown) continue;
+    if (shown.weight !== null && shown.weight > 0) {
+      weights.push(
+        shown.unit === unit
+          ? shown.weight
+          : fromKilograms(toKilograms(shown.weight, shown.unit), unit),
+      );
+    }
+    if (shown.seconds !== null && shown.seconds > 0) seconds.push(shown.seconds);
+  }
+  return {
+    ...(weights.length > 0 ? { weight: Math.min(...weights) } : {}),
+    ...(seconds.length > 0 ? { seconds: Math.min(...seconds) } : {}),
+  };
+}
 
 /**
  * The next prescription, with the one rule the engine does not know
@@ -451,9 +506,15 @@ export const PAIN_HOLD_WHY =
  * this function gave before that session, which is the one the lifter was shown,
  * effort rule included, held, and said so. It asks itself, so a run of painful
  * sessions peels back one at a time to the last target that was not set by
- * pain. Nothing is lowered for them; the lifter can type any weight they like.
- * With nothing before it the hold names no numbers, and the prefill falls back
- * to what was lifted.
+ * pain.
+ *
+ * That recomputation can drift from what was on screen (a changed increment, a
+ * higher estimated max), so a weight or a hold time the painful session froze
+ * into its target snapshot is the hold: never above what was shown, and never
+ * lowered below it either. Nothing else is lowered for pain; the lifter can type
+ * any weight they like. Reps are not frozen this way, and a session with nothing
+ * frozen keeps the recomputation. With nothing before it and nothing frozen the
+ * hold names no numbers, and the prefill falls back to what was lifted.
  *
  * With no pain, how the last workout felt can still hold or lower an "up"
  * (`applyFeel`).
@@ -473,5 +534,12 @@ export function prescribe(
 
   const before = prescribe({ ...input, sessions: input.sessions.slice(0, -1) });
   if (before.kind === "off") return before;
-  return { ...before, kind: "hold", why: [PAIN_HOLD_WHY] };
+  const shown = shownIn(last, input.unit);
+  return {
+    ...before,
+    ...(shown.weight !== undefined ? { weight: shown.weight } : {}),
+    ...(shown.seconds !== undefined ? { seconds: shown.seconds } : {}),
+    kind: "hold",
+    why: [PAIN_HOLD_WHY],
+  };
 }

@@ -384,6 +384,11 @@ export type LoadAnchor = {
   weight: number;
   /** The engine is holding the row for pain, so the weight may not go up. */
   painHold: boolean;
+  /**
+   * Under a pain hold, a weight the lifter or Kai chose that sits below the
+   * anchor. The hold never raises a target, so it is the ceiling then.
+   */
+  chosenLoad?: number;
 };
 
 export type LoadAnchorResult =
@@ -415,7 +420,9 @@ function lastWorkingLoad(
  * The anchor for a row: the engine's full prescription for it, through the same
  * history Today reads, with the pain hold and how the last workout felt already
  * applied. It is never read from the row's own target, so it moves only when the
- * lifter trains.
+ * lifter trains. The one use of the row's own weight is under a pain hold, where
+ * a weight the lifter or Kai chose below the anchor lowers the ceiling to it
+ * (`chosenLoad`); that can only restrict Kai, never widen the band.
  *
  * No anchor, and no weight for Kai to set, when the exercise carries no weight,
  * when its rule reads a maximum or its sets follow their own sequence (the
@@ -426,6 +433,8 @@ export function coachLoadAnchor(input: {
   facts: ExerciseFacts;
   sessions: readonly HistorySession[];
   unit: Unit;
+  /** The row's weight when the lifter or Kai chose it, in `unit`; otherwise null. */
+  chosenLoad?: number | null;
 }): LoadAnchorResult {
   const { row, facts, sessions, unit } = input;
   if (
@@ -458,9 +467,17 @@ export function coachLoadAnchor(input: {
     stated !== undefined && stated > 0 ? stated : lastWorkingLoad(sessions, unit);
   if (weight === null || !(weight > 0))
     return { ok: false, reason: "load_without_history" };
+  const painHold = painFlaggedLast(sessions);
+  const chosen = input.chosenLoad ?? null;
   return {
     ok: true,
-    anchor: { weight, painHold: painFlaggedLast(sessions) },
+    anchor: {
+      weight,
+      painHold,
+      ...(painHold && chosen !== null && chosen > 0 && chosen < weight
+        ? { chosenLoad: chosen }
+        : {}),
+    },
   };
 }
 
@@ -472,14 +489,17 @@ export function coachLoadAnchor(input: {
 const ceilToCent = (value: number) => Math.ceil(value * 100 - 1e-6) / 100;
 const floorToCent = (value: number) => Math.floor(value * 100 + 1e-6) / 100;
 
-/** The weights Kai may set: the band around the anchor, capped at the anchor under a pain hold. */
+/**
+ * The weights Kai may set: the band around the anchor, capped at the anchor under
+ * a pain hold, or at a lower weight the lifter or Kai chose. A cap below the
+ * band's floor pulls the floor down to it, so the cap itself is always allowed.
+ */
 export function loadRange(anchor: LoadAnchor): { min: number; max: number } {
-  return {
-    min: ceilToCent(anchor.weight * (1 - COACH_EDIT_LIMITS.loadBand)),
-    max: anchor.painHold
-      ? anchor.weight
-      : floorToCent(anchor.weight * (1 + COACH_EDIT_LIMITS.loadBand)),
-  };
+  const min = ceilToCent(anchor.weight * (1 - COACH_EDIT_LIMITS.loadBand));
+  if (!anchor.painHold)
+    return { min, max: floorToCent(anchor.weight * (1 + COACH_EDIT_LIMITS.loadBand)) };
+  const max = anchor.chosenLoad ?? anchor.weight;
+  return { min: Math.min(min, max), max };
 }
 
 /** Whether a weight is one Kai may set for this anchor, or why not. */

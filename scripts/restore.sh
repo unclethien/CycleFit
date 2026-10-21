@@ -8,7 +8,8 @@
 # restored. Safe against an empty database, destructive against one holding
 # unrelated data — hence the confirmation gate below. When the database is not
 # empty, a safety dump of it is written (and read back) before anything is
-# dropped, so a bad restore can be put back.
+# dropped, so a bad restore can be put back. Run it under tmux or screen on a
+# remote host: a dropped shell mid-restore interrupts it.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,6 +26,14 @@ fi
 if [[ ! -f "${dump_path}" ]]; then
   echo "ERROR: no such dump: ${dump_path}" >&2
   exit 1
+fi
+
+# A put-back restores one of this script's own safety copies. If it fails, the
+# dump being put back is still the good one; the copy taken of the half-restored
+# database in between is not.
+source_is_safety_copy=0
+if [[ "$(basename "${dump_path}")" == cyclefit-pre-restore-*.dump ]]; then
+  source_is_safety_copy=1
 fi
 
 # Validate every caller-supplied file before the database is touched. A typo in
@@ -109,38 +118,106 @@ if [[ "${existing_tables}" != "0" ]]; then
 fi
 
 # Leave a declined restore running normally, but drain every application writer
-# after confirmation and before the first destructive database statement.
+# after confirmation and before the first destructive database statement. Note
+# whether web was running: in a put-back run it is already stopped on a
+# half-restored database, and a failure here must not start it.
+web_was_running=0
+running_services="$(docker compose ps --status running --services < /dev/null || true)"
+if grep -qx web <<< "${running_services}"; then
+  web_was_running=1
+fi
+
 echo "Stopping application writers…"
 docker compose stop web
 
+# Every failure before the schema reset leaves the database as it was. Put web
+# back only if it was running, say what is unchanged, and stop.
+abort_before_change() {
+  rm -f "${safety_dump}"
+  echo "ERROR: $1 Nothing was changed." >&2
+  if [[ "${source_is_safety_copy}" == "1" ]]; then
+    echo "The dump you were putting back is unchanged: ${dump_path}. Fix the cause and run the same command again." >&2
+  fi
+  if [[ "${web_was_running}" == "1" ]]; then
+    docker compose start web < /dev/null || true
+  else
+    echo "The web service was not running before this attempt and stays stopped." >&2
+  fi
+  exit 1
+}
+
 # The schema reset below is the point of no return. When there is data to lose,
 # keep a verified copy of it first. Written under umask 077 (it holds every
-# user's data) next to the regular backups.
+# user's data) next to the regular backups, then chmod 600 in case the file
+# already existed or a default ACL overrides the umask.
 safety_dump=""
 if [[ "${existing_tables}" != "0" ]]; then
   backup_dir="${CYCLEFIT_BACKUP_PATH:-${repo_root}/backups}"
   safety_dump="${backup_dir}/cyclefit-pre-restore-$(date +%Y%m%dT%H%M%S).dump"
 
   echo "Writing a safety copy of the current database → ${safety_dump}"
-  # Nothing has been changed yet, so every failure here puts web back and stops.
   if ! mkdir -p "${backup_dir}" \
     || ! ( umask 077; docker compose exec -T postgres pg_dump \
       -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -Fc \
-      < /dev/null > "${safety_dump}" ); then
-    rm -f "${safety_dump}"
-    echo "ERROR: could not write a safety copy of the current database. Nothing was changed." >&2
-    docker compose start web < /dev/null || true
-    exit 1
+      < /dev/null > "${safety_dump}" ) \
+    || ! chmod 600 "${safety_dump}"; then
+    abort_before_change "could not write a safety copy of the current database."
   fi
 
   if ! docker compose exec -T postgres pg_restore --file=/dev/null < "${safety_dump}" > /dev/null; then
-    rm -f "${safety_dump}"
-    echo "ERROR: the safety copy of the current database is not readable by pg_restore. Nothing was changed." >&2
-    docker compose start web < /dev/null || true
-    exit 1
+    abort_before_change "the safety copy of the current database is not readable by pg_restore."
   fi
   echo "  verified readable by pg_restore"
 fi
+
+# From the schema reset on, the old data may be gone. Any exit before the data
+# steps finish (a failing command under `set -e`, or INT/HUP/TERM from Ctrl-C or
+# a dropped shell) must say how to get it back rather than leave a stopped,
+# half-restored instance with no explanation. The signal traps turn a signal
+# into a normal exit so the EXIT trap is the single place that reports.
+step="drop"
+restore_done=0
+on_exit() {
+  local status=$?
+  trap - EXIT INT HUP TERM
+  if [[ "${restore_done}" == "1" ]]; then
+    exit "${status}"
+  fi
+
+  local rollback_lead="Put it back with:"
+  echo >&2
+  echo "ERROR: the restore stopped during the '${step}' step (exit ${status}); the application schemas may have been replaced." >&2
+  echo "The web service is stopped." >&2
+  case "${step}" in
+    repair | media)
+      echo "The dump was loaded and migrated; only the ${step} step did not finish. Fix the cause and finish that step (docs/BACKUP_RESTORE.md) before rolling anything back, then run: docker compose up -d" >&2
+      rollback_lead="To roll back to the previous database instead, put it back with:"
+      ;;
+    *)
+      echo "The database is incomplete." >&2
+      ;;
+  esac
+
+  if [[ -z "${safety_dump}" ]]; then
+    echo "The database was empty before this restore, so there is nothing to put back." >&2
+    if [[ "${step}" != "repair" && "${step}" != "media" ]]; then
+      echo "Fix the cause and run the restore again." >&2
+    fi
+  elif [[ "${source_is_safety_copy}" == "1" ]]; then
+    echo "The dump you were putting back is unchanged: ${dump_path}. Fix the cause and run the same command again:" >&2
+    echo "  CYCLEFIT_RESTORE_YES=1 ${repo_root}/scripts/restore.sh \"${dump_path}\"" >&2
+    echo "A copy of the state before this attempt was saved to: ${safety_dump}" >&2
+  else
+    echo "The previous database was saved to: ${safety_dump}" >&2
+    echo "${rollback_lead}" >&2
+    echo "  CYCLEFIT_RESTORE_YES=1 ${repo_root}/scripts/restore.sh \"${safety_dump}\"" >&2
+  fi
+  exit "${status}"
+}
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 129' HUP
+trap 'exit 143' TERM
 
 # `pg_restore --clean` only drops objects named in the archive. When an older
 # dump is restored after a newer migration, newer tables/types are absent from
@@ -153,26 +230,7 @@ docker compose exec -T postgres psql \
   -c 'DROP SCHEMA IF EXISTS drizzle CASCADE; DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;' \
   < /dev/null
 
-# From here the old data is gone. Any failure below must say how to get it back
-# rather than leave a stopped, half-restored instance with no explanation.
-on_restore_failure() {
-  local status=$?
-  trap - ERR
-  echo >&2
-  echo "ERROR: restore failed after the application schemas were replaced (exit ${status})." >&2
-  echo "The web service is stopped and the database is incomplete." >&2
-  if [[ -n "${safety_dump}" ]]; then
-    echo "The previous database was saved to: ${safety_dump}" >&2
-    echo "Put it back with:" >&2
-    echo "  CYCLEFIT_RESTORE_YES=1 ./scripts/restore.sh \"${safety_dump}\"" >&2
-  else
-    echo "The database was empty before this restore, so there is nothing to put back." >&2
-    echo "Fix the cause and run the restore again." >&2
-  fi
-  exit "${status}"
-}
-trap on_restore_failure ERR
-
+step="restore"
 echo "Restoring database from ${dump_path} …"
 docker compose exec -T postgres pg_restore \
   -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" \
@@ -181,18 +239,21 @@ docker compose exec -T postgres pg_restore \
 # The dump captures the schema as of its own moment. Apply every newer
 # migration while the long-running web service is still stopped, so no older
 # writer can observe an expand/contract rollout halfway through.
+step="migrate"
 echo "Applying any migrations newer than the dump…"
 docker compose run --rm web pnpm db:migrate
 
 # A dump taken before the assisted-exercises migration needs its least-assistance
 # records written after that migration has committed; the migration cannot write
 # them itself (docs/TRUENAS_DEPLOYMENT.md). The script is idempotent and inserts
-# only where a record is missing, so on a newer dump it changes nothing. Single
-# quotes: the container's own environment supplies the user and database names.
+# only where a record is missing, so on a newer dump it changes nothing. No -1:
+# the script holds its own transaction.
+step="repair"
 echo "Repairing assisted-exercise records…"
-docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" \
   < scripts/repair-assisted-records.sql
 
+step="media"
 if [[ -n "${media_path}" ]]; then
   echo "Restoring media from ${media_path} …"
   if [[ -n "${CYCLEFIT_MEDIA_PATH:-}" && -d "${CYCLEFIT_MEDIA_PATH}" ]]; then
@@ -205,7 +266,9 @@ if [[ -n "${media_path}" ]]; then
   fi
 fi
 
-trap - ERR
+# The data steps are done. A failure to start the stack needs no put-back.
+restore_done=1
+trap - EXIT INT HUP TERM
 echo "Starting the full stack…"
 docker compose up -d
 
