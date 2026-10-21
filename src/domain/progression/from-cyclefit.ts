@@ -257,7 +257,18 @@ export function toGradingEntry(session: HistorySession, unit: Unit): LoggedEntry
       sets.push({
         done: matched.every((row) => row?.completed === true),
         weight: Math.min(
-          ...matched.map((row) => (row ? fromKilograms(loggedWeightKg(row), unit) : 0)),
+          ...matched.map((row, index) => {
+            const logged = row ? fromKilograms(loggedWeightKg(row), unit) : 0;
+            // A set never ticked has typed nothing, so its row holds no load.
+            // The load it was asked for says whether the lift is loaded, which
+            // `readSession` needs when no set at all was performed.
+            if (row?.completed === true || logged > 0) return logged;
+            const { loadKg, addedLoadKg, assistedLoadKg } = targets[index]!.values;
+            return fromKilograms(
+              num(loadKg) + num(addedLoadKg) - num(assistedLoadKg),
+              unit,
+            );
+          }),
         ),
         reps: Math.min(...matched.map((row) => row?.reps ?? 0)),
         seconds: Math.min(...matched.map((row) => row?.durationSeconds ?? 0)),
