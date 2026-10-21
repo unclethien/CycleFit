@@ -106,7 +106,7 @@ Implemented wrappers around the commands above so operators don't hand-type flag
 
 Run `scripts/backup.sh` before **every** migration against real data — a
 failed or bad migration is much cheaper to recover from with a same-day dump
-than from a nightly cron backup.
+than from a nightly cron backup. The schedule itself is under "Nightly schedule" below.
 
 ## Restore
 
@@ -267,19 +267,111 @@ of contents, which sits at the start of the file, so a dump cut off partway
 through its data still lists cleanly and exits 0. Only a full decode reads the
 data blocks and fails on the missing end of file.
 
-## Retention (suggestion, not enforced by tooling)
+## Nightly schedule
 
-- Daily dumps kept 7 days, weekly kept 4-8 weeks, monthly kept longer — adjust
-  to your actual change rate and storage budget.
-- Always keep the last dump taken immediately before any schema migration,
-  regardless of the rotation above, until the migration has been running
-  cleanly for a few days.
+`scripts/backup-nightly.sh` is what cron runs. In order, stopping at the first
+failure, it:
+
+1. Runs `scripts/backup.sh`, which writes a dump and a media archive and
+   checks that the dump decodes in full. Files are written as `*.partial` and
+   renamed only when complete, and the script names the two it wrote.
+2. Sends exactly those two files to the off-host restic repository, then
+   forgets old nightly snapshots: 14 daily, 8 weekly, 12 monthly.
+3. Prunes the local copies, only once that night's copy is off the host. It
+   keeps every file from the last 14 days, then the newest of each month for
+   12 months. With no off-host env file, or when the copy fails, nothing local
+   is deleted.
+4. On Sunday (`CYCLEFIT_SWEEP_WEEKDAY`, ISO weekday, UTC), runs the ledger
+   sweep (`pnpm sweep:ledger` in `web`) and then `restic check`.
+
+Every run, good or failed, rewrites `${CYCLEFIT_BACKUP_PATH}/.last-nightly`
+with `status=ok|failed` and the step it stopped at, and a failed step exits
+non-zero. Nothing alerts on a failure. To check that the schedule is alive,
+look for `status=ok` in a line newer than a day:
+
+```bash
+cat /srv/cyclefit/backups/.last-nightly
+find /srv/cyclefit/backups/.last-nightly -mmin +1500   # prints the path if stale
+```
+
+`backup.sh` and `restore.sh` share a lock (`~/.local/state/cyclefit/backup.lock`),
+so a deploy's manual backup, the nightly run and a restore never touch the
+database at once. A second one waits up to 15 minutes.
+
+### Crontab (the VM runs in UTC)
+
+```cron
+# 08:30 UTC is 03:30 CDT / 02:30 CST.
+30 8 * * * cd /home/thien/cyclefit && ./scripts/backup-nightly.sh >> /home/thien/.local/state/cyclefit/nightly.log 2>&1
+```
+
+Create the log directory once with `mkdir -p ~/.local/state/cyclefit`. To see
+how the last run went, read `.last-nightly` and the end of that log.
+
+### Off-host copy (restic to S3, MinIO here)
+
+restic runs from its pinned Docker image (`CYCLEFIT_RESTIC_IMAGE`, default
+`restic/restic:0.19.1`), so nothing is installed on the host. It encrypts
+everything with the repository password and stores repeated data only once.
+
+1. Create a bucket. Create an access key whose policy allows only that bucket.
+2. Generate the restic password and **save it in a password manager first**.
+   Without it the repository cannot be read. A copy that exists only on the VM
+   is lost with the VM.
+3. Write `~/.config/cyclefit/offsite.env`, mode 600. Use Docker env-file
+   format: `KEY=value`, no quotes, no `export`.
+
+   ```text
+   RESTIC_REPOSITORY=s3:https://<host>:<port>/<bucket>
+   RESTIC_PASSWORD=<the password from step 2>
+   AWS_ACCESS_KEY_ID=<access key>
+   AWS_SECRET_ACCESS_KEY=<secret key>
+   ```
+
+   If the endpoint uses a self-signed certificate, put its CA as
+   `~/.config/cyclefit/ca.pem`. The script hands that file to restic. If the
+   MinIO region is not `us-east-1`, add `AWS_DEFAULT_REGION=<region>`.
+
+4. Run `./scripts/backup-nightly.sh --init-offsite` once. It creates the
+   repository and sends every file already on the host as a snapshot tagged
+   `seed`. The first nightly prune can then delete old local files without
+   losing them, and the nightly retention never forgets the seed. Until a seed
+   snapshot exists, the nightly run prunes nothing and records `prune=no-seed`.
+   If the seed upload fails part-way, run `--init-offsite` again: it reuses the
+   repository the first attempt created.
+5. Run `./scripts/backup-nightly.sh --check-offsite` to list the snapshots and
+   verify the repository.
+
+The secrets reach restic only through `--env-file`, never as command
+arguments. Keep `offsite.env` out of every backup and every repository.
+
+If MinIO runs on the same TrueNAS box as the VM, this copy survives losing the
+VM but not losing the box. A TrueNAS Cloud Sync task or MinIO replication to
+another site covers that.
+
+### Restoring from the off-host copy
+
+```bash
+./scripts/backup-nightly.sh --restore-offsite /tmp/cyclefit-offsite
+# The latest nightly dump and archive are under /tmp/cyclefit-offsite/backups/.
+# Restore them with scripts/restore.sh as in "Restore" above.
+```
+
+This uses the same env file, certificate and cache as the nightly run. For an
+older snapshot, list them with `--check-offsite` and run restic's
+`restore <snapshot-id>` the same way.
+
+### Retention outside the schedule
+
+- Always keep the last dump taken immediately before any schema migration until
+  the migration has run cleanly for a few days. A pre-migration dump older than
+  14 days survives the local prune only as its month's newest file, so copy it
+  aside if it matters.
 - `restore.sh` writes its safety copies as `cyclefit-pre-restore-*.dump` in the
   same directory as the regular backups. A prune glob of `cyclefit-*.dump` also
   matches them, and "latest by name" (`ls cyclefit-*.dump | tail -1`) picks one,
-  because `p` sorts after the digits of `cyclefit-2…`. Prune and pick with
-  `cyclefit-2*.dump` so a safety copy is neither deleted by a rotation nor
-  restored by mistake. Delete safety copies by hand once a restore is verified.
+  because `p` sorts after the digits of `cyclefit-2…`. The nightly script prunes with `cyclefit-2*.dump` and sends only the files `backup.sh` reports writing, so a safety copy is neither deleted by the rotation nor sent as the night's backup. Delete safety copies by hand once a
+  restore is verified.
 
 ## TrueNAS ZFS snapshots — supplement, not a replacement
 
