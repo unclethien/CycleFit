@@ -48,6 +48,12 @@ reps return to the bottom of the range (`repsMin`: 8 for an 8 to 12 plan, not
 12), up to six sets — past that the prescription holds and
 says load or a harder variation is the next step. There is nothing to deload to.
 
+A workout with nothing ticked is not bodyweight work. Its sets hold no logged
+load, so the engine reads the load each set was asked for in the workout's
+captured targets: a loaded lift stays loaded and takes the missed-session
+path (same weight again, a deload after repeated misses). A set that was ticked
+at 0 is still bodyweight.
+
 The reset reaches the workout too. The cycle review adds the set, and the next
 session still reads the clean session that earned it, which used fewer sets than
 the plan has now. When the plan's set count is above the one the last session

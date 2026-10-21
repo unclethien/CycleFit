@@ -196,3 +196,64 @@ describe("captured target grading", () => {
     expect(computeTrend("timed", sessions)).toMatchObject({ first: 45, last: 90 });
   });
 });
+
+describe("a captured workout with nothing ticked", () => {
+  const strength = (loadKg: number | null): ExerciseTargetSnapshot => ({
+    ...snapshot(),
+    modality: "strength",
+    sets: [1, 2, 3].map((setNumber) => ({
+      ...snapshot().sets[0]!,
+      setNumber,
+      values: { ...snapshot().sets[0]!.values, loadKg, reps: 5, durationSeconds: null },
+      sources: {
+        ...snapshot().sets[0]!.sources,
+        loadKg: loadKg === null ? "unknown" : "plan",
+        reps: "plan",
+        durationSeconds: "unknown",
+      },
+    })),
+  });
+  const untouched = (loadKg: number | null) =>
+    history(
+      [1, 2, 3].map((setNumber) =>
+        row({
+          setNumber,
+          completed: false,
+          durationSeconds: null,
+          targetSnapshot: strength(loadKg),
+        }),
+      ),
+    );
+  const strengthPlan = {
+    sets: 3,
+    repMin: 5,
+    repMax: 5,
+    targetDurationSeconds: null,
+    progressionStrategy: "linear",
+  };
+  const strengthFacts = { modality: "strength" as const, targetMuscleSlugs: [] };
+
+  it("reads the load the sets were asked for, so a loaded lift is not bodyweight", () => {
+    const [session] = untouched(60);
+    expect(sessionsFor([toGradingEntry(session!, "kg")])[0]?.weight).toBe(60);
+    const next = prescribe({
+      planned: strengthPlan,
+      facts: strengthFacts,
+      sessions: untouched(60),
+      unit: "kg",
+    });
+    expect(next).toMatchObject({ kind: "hold", weight: 60 });
+    expect(next.why?.[0]).not.toMatch(/Bodyweight/);
+  });
+
+  it("still calls a lift that was never loaded bodyweight", () => {
+    const next = prescribe({
+      planned: strengthPlan,
+      facts: strengthFacts,
+      sessions: untouched(null),
+      unit: "kg",
+    });
+    expect(next).toMatchObject({ kind: "hold", weight: 0 });
+    expect(next.why?.[0]).toMatch(/^Bodyweight/);
+  });
+});

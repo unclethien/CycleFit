@@ -661,9 +661,13 @@ export function readSession(
   const sets = entry.sets;
   const planned = num(target.sets) || sets.length;
   const enough = sets.length >= planned;
+  // A session with nothing ticked read 0 here and so looked like bodyweight work.
+  // With no performed set the load the sets were planned at is the lifter's
+  // load; a performed set logged at 0 is still bodyweight.
+  const performed = sets.filter((set) => set.done);
   const weight = Math.max(
     0,
-    ...sets.filter((set) => set.done).map((set) => num(set.weight)),
+    ...(performed.length > 0 ? performed : sets).map((set) => num(set.weight)),
   );
 
   if (mode === "time") {
