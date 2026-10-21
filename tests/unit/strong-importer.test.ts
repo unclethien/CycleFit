@@ -355,3 +355,57 @@ describe("reported rows", () => {
     expect(dataProblems(file)).toEqual([]);
   });
 });
+
+describe("timestamps", () => {
+  /** One set on the given Date cell, read in UTC so the instant is the cell. */
+  function parseDate(cellText: string): ParsedWorkoutFile {
+    return strongImporter.parse(
+      `Date,Workout Name,Exercise Name,Set Order\n"${cellText}",Push Day,Bench,1\n`,
+      { unit: "kg", timeZone: "UTC" },
+    );
+  }
+
+  it.each([
+    ["a leap day", "2024-02-29 10:00:00", "2024-02-29T10:00:00.000Z"],
+    ["the last minute of a day", "2026-08-03 23:59", "2026-08-03T23:59:00.000Z"],
+    ["the last second of a day", "2026-08-03 23:59:59", "2026-08-03T23:59:59.000Z"],
+    ["midnight", "2026-08-03 00:00:00", "2026-08-03T00:00:00.000Z"],
+    ["a one-digit hour", "2026-08-03 7:05:09", "2026-08-03T07:05:09.000Z"],
+    ["a T separator", "2026-08-03T07:12:00", "2026-08-03T07:12:00.000Z"],
+    ["a date alone", "2026-08-03", "2026-08-03T00:00:00.000Z"],
+    ["the last day of a month", "2026-04-30 12:00:00", "2026-04-30T12:00:00.000Z"],
+    ["padding around the cell", "  2026-08-03 07:12:00  ", "2026-08-03T07:12:00.000Z"],
+  ])("reads %s", (_label, cellText, iso) => {
+    const file = parseDate(cellText);
+
+    expect(dataProblems(file)).toEqual([]);
+    expect(file.sessions[0]?.startedAt.toISOString()).toBe(iso);
+  });
+
+  it.each([
+    ["February 31", "2026-02-31 10:00:00"],
+    ["a leap day in a common year", "2026-02-29 10:00:00"],
+    ["a leap day in a century that is not one", "1900-02-29 10:00:00"],
+    ["April 31", "2026-04-31 10:00:00"],
+    ["month 13", "2026-13-01 10:00:00"],
+    ["month 0", "2026-00-10 10:00:00"],
+    ["day 0", "2026-08-00 10:00:00"],
+    ["hour 24", "2026-08-03 24:00:00"],
+    ["hour 25", "2026-08-03 25:00:00"],
+    ["minute 60", "2026-08-03 10:60:00"],
+    ["second 60", "2026-08-03 10:00:60"],
+    ["a trailing meridiem", "2026-08-03 07:12:00 PM"],
+    ["a trailing zone", "2026-08-03T07:12:00Z"],
+    ["a trailing fraction", "2026-08-03 07:12:00.500"],
+    ["trailing text", "2026-08-03 07:12:00 and then some"],
+    ["a date followed by text", "2026-08-03 sometime"],
+    ["a clock with no date", "07:12:00"],
+  ])("reports %s instead of normalizing it", (_label, cellText) => {
+    const file = parseDate(cellText);
+
+    expect(dataProblems(file).map((problem) => problem.reason)).toEqual([
+      "unparseable_date",
+    ]);
+    expect(file.sessions).toEqual([]);
+  });
+});

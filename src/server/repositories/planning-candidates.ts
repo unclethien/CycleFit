@@ -61,30 +61,29 @@ export async function findPlanningCandidates(
   experience: PlannerProfile["experience"],
   tx: TransactionRunner = db,
 ): Promise<PlanningCandidatePool> {
-  const [equipmentRows, restrictionRows] = await Promise.all([
-    tx
-      .select({ slug: equipment.slug })
-      .from(userEquipment)
-      .innerJoin(equipment, eq(equipment.id, userEquipment.equipmentId))
-      .where(eq(userEquipment.userId, userId)),
-    tx
-      .select({
-        description: movementRestrictions.description,
-        patternSlug: movementPatterns.slug,
-        exerciseId: movementRestrictions.exerciseId,
-      })
-      .from(movementRestrictions)
-      .leftJoin(
-        movementPatterns,
-        eq(movementPatterns.id, movementRestrictions.movementPatternId),
-      )
-      .where(
-        and(
-          eq(movementRestrictions.userId, userId),
-          eq(movementRestrictions.active, true),
-        ),
+  // One connection serves a transaction, so its queries run one after another.
+  const equipmentRows = await tx
+    .select({ slug: equipment.slug })
+    .from(userEquipment)
+    .innerJoin(equipment, eq(equipment.id, userEquipment.equipmentId))
+    .where(eq(userEquipment.userId, userId));
+  const restrictionRows = await tx
+    .select({
+      description: movementRestrictions.description,
+      patternSlug: movementPatterns.slug,
+      exerciseId: movementRestrictions.exerciseId,
+    })
+    .from(movementRestrictions)
+    .leftJoin(
+      movementPatterns,
+      eq(movementPatterns.id, movementRestrictions.movementPatternId),
+    )
+    .where(
+      and(
+        eq(movementRestrictions.userId, userId),
+        eq(movementRestrictions.active, true),
       ),
-  ]);
+    );
 
   const restrictions: PlannerRestriction[] = restrictionRows.map((row) => ({
     description: row.description,

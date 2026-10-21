@@ -640,19 +640,6 @@ describe("FakeGateway.createEmbeddings", () => {
   });
 });
 
-describe("FakeGateway other operations", () => {
-  it("summarizes a workout without calling a model", async () => {
-    const gateway = new FakeGateway();
-    const result = await gateway.summarizeWorkout({
-      workoutSessionId: "session-1",
-      metrics: { totalVolumeKg: 4200 },
-    });
-
-    expect(dataOf(result).headline).toBeTruthy();
-    expect(result.resolvedModel).toBeNull();
-  });
-});
-
 /**
  * The analysis the inbox reads when there is no model.
  *

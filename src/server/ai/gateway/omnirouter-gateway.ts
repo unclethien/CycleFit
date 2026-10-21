@@ -59,8 +59,6 @@ import {
   type MediaAnalysisInput,
   type PlanDraftPayload,
   type PlanGenerationInput,
-  type SummaryInput,
-  type WorkoutSummary,
 } from "./types";
 
 /**
@@ -377,10 +375,6 @@ export class OmniRouterGateway implements AiGateway {
     await runs.finishRun(runId, finishInput(result));
 
     return envelope(result, runId, "media_analysis", config.apiKey);
-  }
-
-  summarizeWorkout(_input: SummaryInput): Promise<AiResult<WorkoutSummary>> {
-    throw new NotImplementedError("summarizeWorkout");
   }
 
   createEmbeddings(_input: EmbeddingInput): Promise<AiResult<EmbeddingResult>> {

@@ -377,10 +377,11 @@ export async function findReviewEvidence(
     .orderBy(asc(workoutDays.dayOffset), asc(workoutDays.id));
   const dayIds = days.map((day) => day.id);
 
-  const [groups, planned] = await Promise.all([
+  // One connection serves a transaction, so its queries run one after another.
+  const groups =
     dayIds.length === 0
-      ? Promise.resolve([])
-      : tx
+      ? []
+      : await tx
           .select({
             id: exerciseGroups.id,
             workoutDayId: exerciseGroups.workoutDayId,
@@ -391,10 +392,11 @@ export async function findReviewEvidence(
           })
           .from(exerciseGroups)
           .where(inArray(exerciseGroups.workoutDayId, dayIds))
-          .orderBy(asc(exerciseGroups.position), asc(exerciseGroups.id)),
+          .orderBy(asc(exerciseGroups.position), asc(exerciseGroups.id));
+  const planned =
     dayIds.length === 0
-      ? Promise.resolve([])
-      : tx
+      ? []
+      : await tx
           .select({
             id: plannedExercises.id,
             workoutDayId: plannedExercises.workoutDayId,
@@ -419,8 +421,7 @@ export async function findReviewEvidence(
           .from(plannedExercises)
           .innerJoin(exercises, eq(exercises.id, plannedExercises.exerciseId))
           .where(inArray(plannedExercises.workoutDayId, dayIds))
-          .orderBy(asc(plannedExercises.position), asc(plannedExercises.id)),
-  ]);
+          .orderBy(asc(plannedExercises.position), asc(plannedExercises.id));
 
   const facts = await findExerciseProgressionFacts(
     [...new Set(planned.map((row) => row.exerciseId))],

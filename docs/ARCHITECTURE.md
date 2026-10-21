@@ -24,25 +24,21 @@ Convex, separate backend/AI service, second primary DB.
 
 ```
 src/
-  app/                    # routes, layouts, route handlers (thin)
-  components/             # shared UI (shadcn/ui based)
-  features/
-    onboarding/ today/ exercises/ inspiration/ cycles/
-    workouts/ history/ stats/ reviews/ settings/
-  domain/                 # pure, unit-tested, framework-free
-    planning/ progression/ metrics/ exercises/ workouts/ validation/
-  server/                 # server-only (import "server-only")
-    auth/ db/ repositories/ services/ stats/
-    ai/ (gateway/ prompts/ schemas/ validation/)
-    media/ (resolvers/ processing/)
-    imports/ (exercise-database/ workout-history/)
-  lib/
-    progression/          # why-copy: renders the engine's why templates
-    query/                # TanStack Query client, key factories
-    offline/              # Dexie db, op queue, sync engine, uuidv7
-drizzle/                  # generated SQL migrations
+  app/          # routes, layouts, route handlers (thin)
+  components/   # shared UI primitives
+  features/     # feature UI and client hooks, one folder per screen area
+  domain/       # pure, unit-tested, framework-free
+  server/       # server-only (import "server-only"): auth, db, repositories,
+                # services, ai, media, imports, http, workouts, ...
+  lib/          # client-safe helpers: query client + key factories, offline
+                # queue and sync engine, per-feature view logic
+drizzle/        # generated SQL migrations
 docs/  scripts/  tests/  e2e/
 ```
+
+The sub-folders are deliberately not listed: a copy of the directory tree goes
+stale with the first rename. The folders themselves are the authority (`ls src/server`),
+and README.md "Repository layout" gives the same one-level map.
 
 Rules: domain rules never in React components; route handlers stay thin
 (parse → authz → service → response); DB code server-only; `unknown` + Zod at
@@ -298,7 +294,9 @@ step, for the licence reason in docs/DATA_SOURCES.md.
 ## Env & config
 
 Zod-validated env module (`src/server/env.ts`), fail-fast at boot. Server-only
-secrets; `ENABLE_AI=false` switches AiGateway to FakeGateway/disables AI UI.
+secrets; `ENABLE_AI=false` binds no gateway (`getAiGateway()` returns `null`,
+`src/server/ai/gateway/index.ts`), which hides the AI UI and leaves the app on
+its deterministic engine.
 Logical model roles: AI_PLANNER_MODEL / AI_VIDEO_MODEL / AI_FAST_MODEL /
 AI_EMBEDDING_MODEL — resolution happens in OmniRouter, not app code.
 
@@ -329,12 +327,15 @@ Details: TRUENAS_DEPLOYMENT.md, BACKUP_RESTORE.md.
   share one "unknown" bucket — a registering journey then fails with "Too many
   requests" in whichever spec happens to run when the suite crosses the ceiling.
   A new spec needs a new address; a duplicate silently re-shares a bucket.
-- The coach's conversation journeys (§27 23, 24) are the one part of the list the
-  e2e process cannot reach: the server picks its gateway from `ENABLE_AI` and the
-  deterministic fake is bindable in-process only, so a browser run of those needs
-  either a real provider call or an env-selected gateway seam that does not exist.
-  They are covered by DOM and route tests instead.
-- AI: FakeGateway everywhere; CI never calls OmniRouter.
+- The server picks its gateway from `ENABLE_AI` and the deterministic fake is
+  bindable in-process only, so the journeys that need a model (the coach's
+  conversation, §27 23 and 24, the AI next-cycle plan and the inspiration
+  analysis) run in the `chromium-ai` Playwright project: a second copy of the
+  standalone server with `ENABLE_AI=true`, pointed at a local model stub
+  (`e2e/support/model-stub.mjs`). Every other journey runs the first copy with AI
+  off, which is also what proves the app works without a model.
+- AI: unit and integration tests bind FakeGateway in-process, e2e uses the model
+  stub above; CI never calls OmniRouter.
   `pnpm verify` = format:check + lint + typecheck + unit + component + build. The
   unit and component suites are separate Vitest projects only because they need
   different environments (node vs jsdom); both are hermetic, so the gate never

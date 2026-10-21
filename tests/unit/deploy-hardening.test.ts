@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -34,13 +35,18 @@ describe(".dockerignore", () => {
     "**/*.dump",
     "out",
     "test-results",
-    ".env",
-    ".env.local",
+    "**/.env*",
     "*.xlsx",
     "node_modules",
     ".git",
   ])("keeps %s out of the build context", (pattern) => {
     expect(lines).toContain(pattern);
+  });
+
+  it("lets only the example template past the env pattern", () => {
+    // Order matters: a negation before the pattern it excepts does nothing.
+    expect(lines.indexOf("!.env.example")).toBeGreaterThan(lines.indexOf("**/.env*"));
+    expect(lines.filter((line) => line.startsWith("!"))).toEqual(["!.env.example"]);
   });
 });
 
@@ -49,8 +55,48 @@ describe(".gitignore", () => {
     .split("\n")
     .map((line) => line.trim());
 
-  it.each(["/backups/", "/data/", "*.dump", ".env"])("ignores %s", (pattern) => {
+  it.each(["/backups/", "/data/", "*.dump", ".env*"])("ignores %s", (pattern) => {
     expect(lines).toContain(pattern);
+  });
+
+  // Asked of git itself, so the patterns are judged by git's rules and not by
+  // how they read. `--no-index` ignores whether a path is tracked, and an empty
+  // `core.excludesFile` keeps a developer's global ignore from answering for a
+  // rule this repository lacks. Exit 0 is "ignored", 1 is "not ignored"; any
+  // other status (128 is a fatal error) is a broken probe and must not read as
+  // either answer.
+  function ignoredByGit(path: string): boolean {
+    const result = spawnSync(
+      "git",
+      [
+        "-c",
+        "core.excludesFile=/dev/null",
+        "check-ignore",
+        "--no-index",
+        "--quiet",
+        path,
+      ],
+      { stdio: "ignore" },
+    );
+    if (result.error) throw result.error;
+    if (result.status === 0) return true;
+    if (result.status === 1) return false;
+    throw new Error(`git check-ignore ${path} exited with ${String(result.status)}`);
+  }
+
+  it.each([
+    ".env",
+    ".env.local",
+    ".env.production",
+    ".env.production.local",
+    ".env.staging",
+    ".env.test",
+  ])("ignores the env file %s", (path) => {
+    expect(ignoredByGit(path)).toBe(true);
+  });
+
+  it("keeps the example template trackable", () => {
+    expect(ignoredByGit(".env.example")).toBe(false);
   });
 });
 

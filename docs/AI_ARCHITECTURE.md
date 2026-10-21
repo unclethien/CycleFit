@@ -56,7 +56,6 @@ interface AiGateway {
   analyzeExerciseMedia(
     input: MediaAnalysisInput,
   ): Promise<AiResult<ExerciseMediaAnalysis>>;
-  summarizeWorkout(input: SummaryInput): Promise<AiResult<WorkoutSummary>>;
   createEmbeddings(input: EmbeddingInput): Promise<AiResult<EmbeddingResult>>;
   coachReply(
     input: CoachReplyInput,
@@ -93,12 +92,12 @@ a conditional scattered through call sites.
 
 Env vars name a **role**, never a provider's model string:
 
-| Env var              | Role      | Used by                                                        |
-| -------------------- | --------- | -------------------------------------------------------------- |
-| `AI_PLANNER_MODEL`   | planner   | `generateWorkoutPlan`                                          |
-| `AI_VIDEO_MODEL`     | video     | `analyzeExerciseMedia`                                         |
-| `AI_FAST_MODEL`      | fast      | `summarizeWorkout`, `coachReply`, categorization, text cleanup |
-| `AI_EMBEDDING_MODEL` | embedding | `createEmbeddings`                                             |
+| Env var              | Role      | Used by                                    |
+| -------------------- | --------- | ------------------------------------------ |
+| `AI_PLANNER_MODEL`   | planner   | `generateWorkoutPlan`                      |
+| `AI_VIDEO_MODEL`     | video     | `analyzeExerciseMedia`                     |
+| `AI_FAST_MODEL`      | fast      | `coachReply`, categorization, text cleanup |
+| `AI_EMBEDDING_MODEL` | embedding | `createEmbeddings`                         |
 
 `OmniRouterGateway` sends the role's configured value as the `model` field of
 the OpenAI-compatible request; OmniRouter resolves it to an actual
@@ -129,8 +128,7 @@ transcripts and direct video upload are deferred. The title and notes the user
 typed travel fenced in a `caption` block as data, never as instructions.
 Detail: `docs/INSPIRATION_PIPELINE.md`.
 
-**fast** (`AI_FAST_MODEL`) — cheap/low-latency tasks: workout summaries,
-category/tag cleanup, muscle-label normalization suggestions (still
+**fast** (`AI_FAST_MODEL`) — cheap/low-latency tasks: category/tag cleanup, muscle-label normalization suggestions (still
 constrained to the controlled taxonomy per DATA_MODEL §10), rewording
 deterministic explanations for tone, and the coach conversation.
 
@@ -426,7 +424,6 @@ before any caller sees the result:
      candidate and a stored reason (`analysis_failed`, `analysis_invalid` or
      `analysis_empty`); the review screen says which one happened and offers
      the name-it form, so the entry is still usable.
-   - summarizeWorkout → omit AI summary, show raw stats only.
    - createEmbeddings → skip write, log failure, entity remains
      unembedded (excluded from vector search, still browsable/searchable by
      text/taxonomy).
@@ -668,7 +665,7 @@ tests (ARCHITECTURE "AI: FakeGateway everywhere; CI never calls OmniRouter").
   writing new scenarios don't need a fixture file per case, only when
   asserting exact content).
 - Fixtures are hand-authored valid instances of each Zod schema (PlanDraft,
-  ExerciseMediaAnalysis, WorkoutSummary, EmbeddingResult) plus a few
+  ExerciseMediaAnalysis, EmbeddingResult) plus a few
   intentionally-invalid ones to exercise the repair/fallback path in tests.
 - `analyzeExerciseMedia`/`generateWorkoutPlan` fixtures cover: happy path,
   triggers-repair-then-succeeds, triggers-repair-then-fails-fallback.

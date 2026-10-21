@@ -727,9 +727,7 @@ describe("OmniRouterGateway.generateWorkoutPlan", () => {
   it("refuses the roles this slice does not implement", async () => {
     const { gateway } = gatewayWith([]);
 
-    expect(() =>
-      gateway.summarizeWorkout({ workoutSessionId: "x", metrics: {} }),
-    ).toThrow(NotImplementedError);
+    expect(() => gateway.createEmbeddings({ texts: [] })).toThrow(NotImplementedError);
     expect(() => gateway.createEmbeddings({ texts: [] })).toThrow(/createEmbeddings/);
   });
 });

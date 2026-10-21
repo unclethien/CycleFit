@@ -95,32 +95,31 @@ export async function assembleCoachContext(
     stored?.unitSystem === "imperial" ? "imperial" : "metric";
   const unit = entryUnitFor(unitSystem);
 
-  const [equipmentRows, restrictionRows, checkin] = await Promise.all([
-    tx
-      .select({ slug: equipment.slug })
-      .from(userEquipment)
-      .innerJoin(equipment, eq(equipment.id, userEquipment.equipmentId))
-      .where(eq(userEquipment.userId, userId))
-      .orderBy(asc(equipment.slug)),
-    tx
-      .select({
-        description: movementRestrictions.description,
-        patternSlug: movementPatterns.slug,
-      })
-      .from(movementRestrictions)
-      .leftJoin(
-        movementPatterns,
-        eq(movementPatterns.id, movementRestrictions.movementPatternId),
-      )
-      .where(
-        and(
-          eq(movementRestrictions.userId, userId),
-          eq(movementRestrictions.active, true),
-        ),
-      )
-      .orderBy(asc(movementRestrictions.id)),
-    readCheckin(tx, userId, today),
-  ]);
+  // One connection serves a transaction, so its queries run one after another.
+  const equipmentRows = await tx
+    .select({ slug: equipment.slug })
+    .from(userEquipment)
+    .innerJoin(equipment, eq(equipment.id, userEquipment.equipmentId))
+    .where(eq(userEquipment.userId, userId))
+    .orderBy(asc(equipment.slug));
+  const restrictionRows = await tx
+    .select({
+      description: movementRestrictions.description,
+      patternSlug: movementPatterns.slug,
+    })
+    .from(movementRestrictions)
+    .leftJoin(
+      movementPatterns,
+      eq(movementPatterns.id, movementRestrictions.movementPatternId),
+    )
+    .where(
+      and(
+        eq(movementRestrictions.userId, userId),
+        eq(movementRestrictions.active, true),
+      ),
+    )
+    .orderBy(asc(movementRestrictions.id));
+  const checkin = await readCheckin(tx, userId, today);
 
   const profile: CoachContextProfile | null =
     stored &&
@@ -202,27 +201,26 @@ async function readCheckin(
   userId: string,
   today: string,
 ): Promise<CoachContextCheckin | null> {
-  const [[recorded], [weighIn]] = await Promise.all([
-    tx
-      .select({
-        energy: dailyCheckins.energy,
-        soreness: dailyCheckins.soreness,
-        sleepQuality: dailyCheckins.sleepQuality,
-      })
-      .from(dailyCheckins)
-      .where(and(eq(dailyCheckins.userId, userId), eq(dailyCheckins.date, today)))
-      .limit(1),
-    tx
-      .select({ weightKg: bodyweightEntries.weightKg })
-      .from(bodyweightEntries)
-      .where(
-        and(
-          eq(bodyweightEntries.userId, userId),
-          eq(bodyweightEntries.measuredOn, today),
-        ),
-      )
-      .limit(1),
-  ]);
+  // One connection serves a transaction, so its queries run one after another.
+  const [recorded] = await tx
+    .select({
+      energy: dailyCheckins.energy,
+      soreness: dailyCheckins.soreness,
+      sleepQuality: dailyCheckins.sleepQuality,
+    })
+    .from(dailyCheckins)
+    .where(and(eq(dailyCheckins.userId, userId), eq(dailyCheckins.date, today)))
+    .limit(1);
+  const [weighIn] = await tx
+    .select({ weightKg: bodyweightEntries.weightKg })
+    .from(bodyweightEntries)
+    .where(
+      and(
+        eq(bodyweightEntries.userId, userId),
+        eq(bodyweightEntries.measuredOn, today),
+      ),
+    )
+    .limit(1);
 
   const checkin: CoachContextCheckin = {
     energy: recorded?.energy ?? null,
@@ -284,40 +282,39 @@ async function readCycle(
     .orderBy(asc(workoutDays.dayOffset));
   const dayIds = days.map((day) => day.id);
 
-  const [planned, sessions] = await Promise.all([
-    dayIds.length
-      ? tx
-          .select({
-            id: plannedExercises.id,
-            workoutDayId: plannedExercises.workoutDayId,
-            exerciseId: plannedExercises.exerciseId,
-            name: exercises.name,
-            position: plannedExercises.position,
-            sets: plannedExercises.sets,
-            repMin: plannedExercises.repMin,
-            repMax: plannedExercises.repMax,
-            targetLoadKg: plannedExercises.targetLoadKg,
-            targetDurationSeconds: plannedExercises.targetDurationSeconds,
-            restSeconds: plannedExercises.restSeconds,
-            progressionStrategy: plannedExercises.progressionStrategy,
-            note: plannedExercises.note,
-          })
-          .from(plannedExercises)
-          .innerJoin(exercises, eq(exercises.id, plannedExercises.exerciseId))
-          .where(inArray(plannedExercises.workoutDayId, dayIds))
-          .orderBy(asc(plannedExercises.position), asc(plannedExercises.id))
-      : Promise.resolve([]),
-    tx
-      .select({
-        workoutDayId: workoutSessions.workoutDayId,
-        status: workoutSessions.status,
-        completedSets: completedSetCount(),
-      })
-      .from(workoutSessions)
-      .where(
-        and(eq(workoutSessions.cycleId, cycle.id), eq(workoutSessions.userId, userId)),
-      ),
-  ]);
+  // One connection serves a transaction, so its queries run one after another.
+  const planned = dayIds.length
+    ? await tx
+        .select({
+          id: plannedExercises.id,
+          workoutDayId: plannedExercises.workoutDayId,
+          exerciseId: plannedExercises.exerciseId,
+          name: exercises.name,
+          position: plannedExercises.position,
+          sets: plannedExercises.sets,
+          repMin: plannedExercises.repMin,
+          repMax: plannedExercises.repMax,
+          targetLoadKg: plannedExercises.targetLoadKg,
+          targetDurationSeconds: plannedExercises.targetDurationSeconds,
+          restSeconds: plannedExercises.restSeconds,
+          progressionStrategy: plannedExercises.progressionStrategy,
+          note: plannedExercises.note,
+        })
+        .from(plannedExercises)
+        .innerJoin(exercises, eq(exercises.id, plannedExercises.exerciseId))
+        .where(inArray(plannedExercises.workoutDayId, dayIds))
+        .orderBy(asc(plannedExercises.position), asc(plannedExercises.id))
+    : [];
+  const sessions = await tx
+    .select({
+      workoutDayId: workoutSessions.workoutDayId,
+      status: workoutSessions.status,
+      completedSets: completedSetCount(),
+    })
+    .from(workoutSessions)
+    .where(
+      and(eq(workoutSessions.cycleId, cycle.id), eq(workoutSessions.userId, userId)),
+    );
   const trainedDayIds = new Set(
     sessions.flatMap((session) =>
       session.workoutDayId && countsAsTrained(session) ? [session.workoutDayId] : [],

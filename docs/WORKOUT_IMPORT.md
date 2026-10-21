@@ -115,6 +115,11 @@ day is what the review window, the heatmap and the streak all count by. The
 session's `completed_at` is its start plus the `Duration` column; `timezone`
 records the zone it was read in.
 
+A `Date` cell must be the whole of `YYYY-MM-DD`, optionally followed by
+`HH:MM[:SS]` (a `T` may replace the space), and must name a real moment: a
+February 31, an hour 25 or a trailing `PM` or zone is reported as an unreadable
+date on that row instead of being rolled over to a different one.
+
 ### Set markers
 
 `Set Order` is normally a number. Three values are not:
