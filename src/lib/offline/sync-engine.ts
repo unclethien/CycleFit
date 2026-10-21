@@ -11,7 +11,11 @@ import { serializedJsonBytes } from "@/lib/workouts/payload-limits";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
 import { type OfflineDb, type PendingOp } from "./db";
-import { refreshSnapshot, subscribeToSnapshotCommits } from "./snapshot-refresh";
+import {
+  fetchWorkoutSnapshot,
+  refreshSnapshot,
+  subscribeToSnapshotCommits,
+} from "./snapshot-refresh";
 import {
   discardOperation,
   discardQueueGroup,
@@ -32,6 +36,11 @@ import { deriveSyncStatus, type SyncStatus } from "./sync-status";
 import { webLocksLiveness, type SenderLiveness } from "./sender-liveness";
 import { newOperationId } from "./uuid";
 import { QUEUE_OWNER_HEADER } from "./queue-owner";
+import {
+  RequestCancelledError,
+  requestDeadlineMs,
+  runWithDeadline,
+} from "./request-deadline";
 
 /**
  * The sync engine (docs/OFFLINE_SYNC.md §5, §6).
@@ -119,6 +128,14 @@ export type DrainOutcome = {
   retryGroups: string[];
 };
 
+/**
+ * What the engine hands every request it makes. The signal aborts at the
+ * request's deadline and when the engine is stopped; a request that honours it
+ * (`fetch` does, body read included) is cut off there. One that ignores it is
+ * abandoned by the engine all the same.
+ */
+export type RequestOptions = { signal: AbortSignal };
+
 export type SyncEngineOptions = {
   db: OfflineDb;
   /** Immutable owner of the per-user database, required for real network sends. */
@@ -127,7 +144,10 @@ export type SyncEngineOptions = {
    * Delivers one operation. Resolves on 2xx, throws `HttpError` otherwise; the
    * resolved value is ignored — see `refreshSnapshot`.
    */
-  postOperation?: (operation: WorkoutOperation) => Promise<unknown>;
+  postOperation?: (
+    operation: WorkoutOperation,
+    options: RequestOptions,
+  ) => Promise<unknown>;
   /**
    * Delivers several operations of one group in one request, and answers how
    * many were applied and which one stopped it. Left out, every operation goes
@@ -135,9 +155,12 @@ export type SyncEngineOptions = {
    * back to when the server turns out to have no batch route. The default, when
    * the engine delivers over the network itself, is `POST /api/workouts/ops/batch`.
    */
-  postOperations?: (operations: WorkoutOperation[]) => Promise<OperationBatchResponse>;
+  postOperations?: (
+    operations: WorkoutOperation[],
+    options: RequestOptions,
+  ) => Promise<OperationBatchResponse>;
   /** Returns the raw snapshot response; validated here, not by the caller. */
-  fetchSnapshot?: () => Promise<unknown>;
+  fetchSnapshot?: (options: RequestOptions) => Promise<unknown>;
   isOnline?: () => boolean;
   now?: () => number;
   /**
@@ -165,20 +188,25 @@ type SendResult = {
 
 const defaultPostOperation =
   (queueOwnerId: string) =>
-  (operation: WorkoutOperation): Promise<unknown> =>
+  (operation: WorkoutOperation, { signal }: RequestOptions): Promise<unknown> =>
     fetchJson<unknown>("/api/workouts/ops", {
       method: "POST",
       headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
       body: JSON.stringify(operation),
+      signal,
     });
 
 const defaultPostOperations =
   (queueOwnerId: string) =>
-  async (operations: WorkoutOperation[]): Promise<OperationBatchResponse> => {
+  async (
+    operations: WorkoutOperation[],
+    { signal }: RequestOptions,
+  ): Promise<OperationBatchResponse> => {
     const body = await fetchJson<unknown>("/api/workouts/ops/batch", {
       method: "POST",
       headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
       body: JSON.stringify({ operations }),
+      signal,
     });
 
     const parsed = operationBatchResponseSchema.safeParse(body);
@@ -191,10 +219,10 @@ const defaultPostOperations =
     return parsed.data;
   };
 
-const defaultFetchSnapshot = (queueOwnerId: string): Promise<unknown> =>
-  fetchJson<unknown>("/api/workouts/snapshot", {
-    headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
-  });
+const defaultFetchSnapshot = (
+  queueOwnerId: string,
+  { signal }: RequestOptions,
+): Promise<unknown> => fetchWorkoutSnapshot(queueOwnerId, signal);
 
 /**
  * `navigator.onLine` where there is a navigator.
@@ -208,10 +236,9 @@ const defaultIsOnline = (): boolean =>
 
 export class SyncEngine {
   private readonly db: OfflineDb;
-  private readonly postOperation: (operation: WorkoutOperation) => Promise<unknown>;
+  private readonly postOperation: NonNullable<SyncEngineOptions["postOperation"]>;
   /** Null when this engine was given no way to batch; see `SyncEngineOptions`. */
-  private readonly postOperations:
-    ((operations: WorkoutOperation[]) => Promise<OperationBatchResponse>) | null;
+  private readonly postOperations: SyncEngineOptions["postOperations"] | null;
   /**
    * The server answered the batch route with "no such route" — an older
    * deployment. Remembered for the life of this engine so each drain does not
@@ -224,7 +251,7 @@ export class SyncEngine {
    * answer costs that drain its batching, not the engine's life.
    */
   private batchRefusedThisDrain = false;
-  private readonly fetchSnapshot: () => Promise<unknown>;
+  private readonly fetchSnapshot: NonNullable<SyncEngineOptions["fetchSnapshot"]>;
   private readonly isOnline: () => boolean;
   private readonly now: () => number;
   /**
@@ -239,6 +266,14 @@ export class SyncEngine {
 
   /** Consecutive retryable failures per group. Drives the delay only. */
   private readonly failures = new Map<string, number>();
+
+  /**
+   * Aborted by `stop()` to cancel what is on the wire, then replaced, so a later
+   * `start()` begins with a signal that has not fired.
+   */
+  private stopper = new AbortController();
+  /** The one the sweep in progress began under; it alone decides whether that sweep goes on. */
+  private runStopper = this.stopper;
 
   private inFlight: Promise<DrainOutcome> | null = null;
   private rerunRequested = false;
@@ -276,7 +311,8 @@ export class SyncEngine {
       options.postOperations ??
       (options.postOperation ? null : defaultPostOperations(options.queueOwnerId!));
     this.fetchSnapshot =
-      options.fetchSnapshot ?? (() => defaultFetchSnapshot(options.queueOwnerId!));
+      options.fetchSnapshot ??
+      ((request) => defaultFetchSnapshot(options.queueOwnerId!, request));
     this.isOnline = options.isOnline ?? defaultIsOnline;
     this.now = options.now ?? (() => Date.now());
     this.liveness = options.senderLiveness ?? webLocksLiveness;
@@ -353,16 +389,43 @@ export class SyncEngine {
   }
 
   /**
-   * Disarms the scheduled retry and forgets the ladder.
+   * Disarms the scheduled retry, forgets the ladder, and cancels what is on the
+   * wire.
    *
    * Separate from `start`'s cleanup because an engine can arm a timer without
    * ever having been started — a single `drain()` that meets a 5xx is enough.
    * Left armed, that timer outlives whatever owned the engine and eventually
    * fires a drain at a database nobody is holding open any more.
+   *
+   * A request cancelled here puts its rows back as they were — no attempt, no
+   * error, no backoff — and the sweep that sent it ends without moving on to
+   * another group or arming a retry. The server may already have applied it;
+   * the next drain re-sends it under the same operation id. The engine itself is
+   * not spent: a later `start()` or `drain()` runs normally.
    */
   stop(): void {
     this.cancelTimer();
     this.failures.clear();
+
+    const stopped = this.stopper;
+    this.stopper = new AbortController();
+    stopped.abort();
+  }
+
+  /**
+   * One request to the server, bounded by its deadline and by `stop()`.
+   *
+   * `bodyBytes` lengthens the deadline for a large upload only; see
+   * `requestDeadlineMs`.
+   */
+  private request<T>(
+    bodyBytes: number,
+    work: (options: RequestOptions) => Promise<T>,
+  ): Promise<T> {
+    return runWithDeadline((signal) => work({ signal }), {
+      deadlineMs: requestDeadlineMs(bodyBytes),
+      cancel: this.stopper.signal,
+    });
   }
 
   /**
@@ -464,7 +527,7 @@ export class SyncEngine {
   async refreshSnapshot(): Promise<WorkoutSnapshotPayload | null> {
     const result = await refreshSnapshot({
       db: this.db,
-      fetchSnapshot: this.fetchSnapshot,
+      fetchSnapshot: () => this.request(0, this.fetchSnapshot),
       now: this.now,
     });
 
@@ -482,7 +545,7 @@ export class SyncEngine {
     try {
       const result = await refreshSnapshot({
         db: this.db,
-        fetchSnapshot: this.fetchSnapshot,
+        fetchSnapshot: () => this.request(0, this.fetchSnapshot),
         now: this.now,
       });
 
@@ -583,6 +646,8 @@ export class SyncEngine {
     }
 
     this.batchRefusedThisDrain = false;
+    const stopper = this.stopper;
+    this.runStopper = stopper;
 
     await this.reclaimStranded();
 
@@ -600,6 +665,7 @@ export class SyncEngine {
     let sessionHeldOpen = false;
 
     for (const group of await listQueueGroups(this.db)) {
+      if (stopper.signal.aborted) break;
       if (sessionHeldOpen && (await this.beginsSession(group))) continue;
 
       const result = await this.drainGroup(group);
@@ -627,11 +693,13 @@ export class SyncEngine {
     // nothing else would ever ask again, and the phone would keep a plan the
     // server has since moved past. Once per pass, so a failing server is asked
     // at the pace of the triggers rather than in a loop.
-    if (owedRefresh && !attempted && this.isOnline()) {
+    if (owedRefresh && !attempted && this.isOnline() && !stopper.signal.aborted) {
       await this.refreshAfterDrain();
     }
 
-    this.armBackoff(retryGroups);
+    // A sweep that was stopped leaves no timer behind: whoever stopped the
+    // engine owns what happens next, and a retry armed here would outlive them.
+    if (!stopper.signal.aborted) this.armBackoff(retryGroups);
 
     await this.notify();
 
@@ -670,6 +738,8 @@ export class SyncEngine {
     let cursor = 0;
 
     while (cursor < listed.length) {
+      if (this.runStopper.signal.aborted) return { sent, halt: "retry" };
+
       const at = cursor;
       cursor += 1;
 
@@ -795,8 +865,14 @@ export class SyncEngine {
     await this.notify();
 
     try {
-      await this.postOperation(operation);
+      await this.request(serializedJsonBytes(operation), (options) =>
+        this.postOperation(operation, options),
+      );
     } catch (error) {
+      if (error instanceof RequestCancelledError) {
+        await releaseSending(this.db, [op.seq]);
+        return { sent: 0, halt: "retry", resend: false };
+      }
       return { sent: 0, halt: await this.classifyFailure(error, op), resend: false };
     }
 
@@ -846,7 +922,10 @@ export class SyncEngine {
 
     let outcome: OperationBatchResponse;
     try {
-      outcome = await this.postOperations!(sending.map((entry) => entry.operation));
+      const operations = sending.map((entry) => entry.operation);
+      outcome = await this.request(serializedJsonBytes(operations), (options) =>
+        this.postOperations!(operations, options),
+      );
     } catch (error) {
       return this.settleBatchFailure(error, sending);
     }
@@ -936,6 +1015,11 @@ export class SyncEngine {
   ): Promise<SendResult> {
     const seqs = sending.map((entry) => entry.op.seq);
 
+    if (error instanceof RequestCancelledError) {
+      await releaseSending(this.db, seqs);
+      return { sent: 0, halt: "retry", resend: false };
+    }
+
     if (
       error instanceof HttpError &&
       error.status >= 400 &&
@@ -995,8 +1079,9 @@ export class SyncEngine {
       return "retry";
     }
 
-    // No status at all: the request never reached a server. That, and only that,
-    // is what makes §8 report Offline rather than Pending sync.
+    // No status at all: the request never reached a server, or never came back
+    // from one (a request past its deadline reads the same). That, and only
+    // that, is what makes §8 report Offline rather than Pending sync.
     this.networkFailed = true;
     await markRetryable(this.db, op.seq, { error: message, now });
     return "retry";
