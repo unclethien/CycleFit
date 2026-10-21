@@ -69,7 +69,36 @@ function cycle(overrides: Partial<CycleSummary> & { id: string }): CycleSummary 
   };
 }
 
+/** Every heading level on the page, in reading order. */
+function outline(): number[] {
+  return screen.getAllByRole("heading").map((heading) => Number(heading.tagName[1]));
+}
+
+/** The titles of the status sections, apart from the empty states' own headings. */
+function groupHeadings(): (string | null)[] {
+  return screen
+    .getAllByRole("heading", { level: 2 })
+    .filter((heading) => heading.classList.contains("nx-box-head"))
+    .map((heading) => heading.textContent);
+}
+
+/** No level is skipped on the way down: each heading is at most one deeper than the last. */
+function hasNoGap(levels: number[]): boolean {
+  return levels.every((level, index) => index === 0 || level <= levels[index - 1]! + 1);
+}
+
 describe("cycle list", () => {
+  it("has no gap in its heading outline: sections sit directly under the page title", () => {
+    renderList([
+      cycle({ id: "live-1", status: "active", ...RUNNING }),
+      cycle({ id: "draft-1" }),
+      cycle({ id: "done-1", status: "completed" }),
+    ]);
+
+    expect(outline()).toEqual([1, 2, 2, 2]);
+    expect(hasNoGap(outline())).toBe(true);
+  });
+
   it("offers both ways to a first cycle when there are none", () => {
     renderList([]);
 
@@ -89,9 +118,7 @@ describe("cycle list", () => {
       cycle({ id: "archived-1", status: "archived" }),
     ]);
 
-    const headings = screen
-      .getAllByRole("heading", { level: 4 })
-      .map((h) => h.textContent);
+    const headings = groupHeadings();
     // Active first: it is the one the user is training on today.
     expect(headings).toEqual(["Active", "Drafts", "Done"]);
 
@@ -103,9 +130,7 @@ describe("cycle list", () => {
   it("says nothing about a status section it has no cycles for", () => {
     renderList([cycle({ id: "draft-1" })]);
 
-    const headings = screen
-      .getAllByRole("heading", { level: 4 })
-      .map((h) => h.textContent);
+    const headings = groupHeadings();
     expect(headings).toEqual(["Drafts"]);
   });
 
@@ -168,6 +193,7 @@ describe("cycle list", () => {
       cycle({ id: "archived-1", status: "archived" }),
     ]);
 
+    // Already measured, so there is nothing for the tap to ask for.
     expect(screen.getByTestId("cycle-review-done-1").getAttribute("href")).toBe(
       "/review/done-1",
     );
@@ -187,9 +213,7 @@ describe("cycle list", () => {
     expect(status.textContent).toBe("Finished");
     // Blue is the world's "now", and this cycle's days are behind the reader.
     expect(status.hasAttribute("data-tone")).toBe(false);
-    const headings = screen
-      .getAllByRole("heading", { level: 4 })
-      .map((h) => h.textContent);
+    const headings = groupHeadings();
     expect(headings).toEqual(["Cycle finished"]);
     expect(screen.getByTestId("cycle-card-closed-1").textContent).not.toContain(
       "Active",
@@ -222,7 +246,8 @@ describe("cycle list", () => {
     ]);
 
     const review = screen.getByTestId("cycle-review-closed-1");
-    expect(review.getAttribute("href")).toBe("/review/closed-1");
+    // The tap is the request to measure, so the review opens already asked.
+    expect(review.getAttribute("href")).toBe("/review/closed-1?measure=1");
     expect(review.getAttribute("data-variant")).toBe("primary");
     expect(review.textContent).toContain("Review and plan the next one");
     // Starting over by hand would skip the review the next cycle is built from.

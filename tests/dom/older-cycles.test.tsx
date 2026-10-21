@@ -77,7 +77,36 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Every heading level on the page, in reading order. */
+function outline(): number[] {
+  return screen.getAllByRole("heading").map((heading) => Number(heading.tagName[1]));
+}
+
+/** No level is skipped on the way down: each heading is at most one deeper than the last. */
+function hasNoGap(levels: number[]): boolean {
+  return levels.every((level, index) => index === 0 || level <= levels[index - 1]! + 1);
+}
+
 describe("Show older plans", () => {
+  it("heads the older plans one level under the page title", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          jsonResponse({ cycles: [cycle("older-1", "2024-04-01")], nextCursor: null }),
+        ),
+      ),
+    );
+    renderList("first");
+
+    await userEvent.click(screen.getByTestId("older-cycles-more"));
+    await screen.findByTestId("older-cycles");
+
+    // The page title, the no-live-cycle note, the recent plans and the older ones.
+    expect(outline()).toEqual([1, 2, 2, 2]);
+    expect(hasNoGap(outline())).toBe(true);
+  });
+
   it("offers nothing when the list already holds every plan", () => {
     renderList(null);
 

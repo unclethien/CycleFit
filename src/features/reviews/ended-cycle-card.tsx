@@ -95,7 +95,7 @@ export function EndedCycleCard({ cycle: ended }: { cycle: ListedCycle }) {
           says.
         </p>
         <Link
-          href={`/review/${ended.id}`}
+          href={`/review/${ended.id}?measure=1`}
           className="nx-btn"
           data-variant="primary"
           data-testid="cycle-ended-link"

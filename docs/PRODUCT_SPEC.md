@@ -706,10 +706,16 @@ appropriate modalities. Details: docs/PROGRESSION_ENGINE.md.
 ## 16. Cycle review & allowed actions (deterministic — AI never computes these)
 
 A review is computed on demand from the review screen once the cycle's window
-has closed — there is no cron, and the same user action ("Review the cycle")
-that measures a cycle completes it. The plans list and Today both lead a
-finished cycle there; the list calls it "Finished" in a "Cycle finished" box and
-makes "Review and plan the next one" its one primary action. A cycle the user reset is archived and never gets a review; a
+has closed — there is no cron, and measuring a cycle completes it, so a screen
+load is not a decision (Back, a reload, a bookmark or a tab left open measure
+nothing). The plans list and Today both lead a finished cycle there with a
+"Review this cycle" tap, and that entry tap is the decision: the link carries
+`?measure=1`, the screen measures once as it opens, drops the flag from the
+address and shows the numbers without asking a second time. A plain visit to a
+finished cycle shows "Ready to review" with a "Review the cycle" button, and
+the same button asks again if measuring did not finish. The plans list calls a
+finished cycle "Finished" in a "Cycle finished" box and makes "Review and plan
+the next one" its one primary action. A cycle the user reset is archived and never gets a review; a
 workout recovered from a disconnected device after a review was taken makes it
 stale, and it is recomputed in place rather than reconciled.
 

@@ -98,8 +98,9 @@ export function CycleList({
                   group.stages.includes("ended") ? "nx-box nx-merge" : "nx-box"
                 }
               >
-                {/* Level 4 is the list's contract with its tests and readers. */}
-                <h4 className="nx-box-head">{group.title}</h4>
+                {/* A group is a section of the page: level 2 under its h1, so the
+                    heading outline has no gap. The look is the class's. */}
+                <h2 className="nx-box-head">{group.title}</h2>
                 {group.cycles.map((cycle) => (
                   <CycleRow key={cycle.id} cycle={cycle} today={today} />
                 ))}
