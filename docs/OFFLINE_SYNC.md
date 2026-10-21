@@ -306,7 +306,10 @@ restTimerDefaultSeconds, wakeLockEnabled, timezone}`. Profile-owned fields come 
   ([`use-profile-day.ts`](../src/features/today/use-profile-day.ts)). Optional
   `endedCycleEndsOn` carries the last day of a cycle that ran out with no review
   yet, so an offline phone says the cycle ended and the review needs a
-  connection rather than "Nothing planned".
+  connection rather than "Nothing planned". Optional `draftCycle` carries the
+  newest saved-but-unstarted plan (id, dates, goal, day count) when there is no
+  live cycle, so Today summarises it and links to its editor, whose Start is the
+  only way to activate it.
 
 Adding a key is not free: `readSnapshot` requires a row for every key in
 `SNAPSHOT_KEYS`, so a snapshot cached by an earlier build reads back as "no

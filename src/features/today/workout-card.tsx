@@ -19,7 +19,7 @@ import { openSheet } from "@/features/ui/sheet-store";
 import { AbandonConfirm, FinishSheet } from "@/features/workouts/finish-workout";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { shiftDate } from "@/lib/cycles/start-date";
-import { dayDate } from "@/lib/cycles/describe";
+import { dayDate, formatDateRange } from "@/lib/cycles/describe";
 import { profileToday } from "@/lib/dates/profile-today";
 import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
 import type { TodayCompletion } from "@/lib/workouts/active-session";
@@ -271,6 +271,33 @@ export function PlannedToday({
 
     case "ended-cycle":
       return <EndedCycleNote endsOn={card.endsOn} />;
+
+    case "draft":
+      // The editor's own Start does the saving and activating, so this only
+      // says what is waiting and opens it; a second way to start a plan would
+      // be a second path through the same validation.
+      return (
+        <section className="nx-box" data-testid="today-workout-draft">
+          <DayHead title="Your plan is not started yet" />
+          <div className="nx-day-body">
+            <p data-testid="today-draft-summary">
+              {[
+                card.draft.goal ?? "Training cycle",
+                formatDateRange(card.draft.startsOn, card.draft.endsOn),
+                `${String(card.draft.dayCount)} ${card.draft.dayCount === 1 ? "day" : "days"}`,
+              ].join(" · ")}
+            </p>
+            <p>Start it and today’s workout shows up here.</p>
+            <Link
+              href={`/plan/${card.draft.id}`}
+              className="nx-link"
+              data-testid="today-draft-link"
+            >
+              Review and start
+            </Link>
+          </div>
+        </section>
+      );
 
     case "none":
       return (
