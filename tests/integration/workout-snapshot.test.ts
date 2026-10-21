@@ -154,6 +154,7 @@ describe("the snapshot's shape", () => {
       upcomingCycleStartsOn: null,
       upcomingCycleHasEarlierPlan: false,
       endedCycleEndsOn: null,
+      draftCycle: null,
     });
   });
 
@@ -216,6 +217,7 @@ describe("the snapshot's shape", () => {
       upcomingCycleStartsOn: null,
       upcomingCycleHasEarlierPlan: false,
       endedCycleEndsOn: null,
+      draftCycle: null,
     });
   });
 
@@ -350,6 +352,49 @@ describe("today's plan", () => {
     });
 
     expect((await getWorkoutSnapshot(userId, NOW)).todayPlan).toBeNull();
+  });
+
+  it("summarises a draft when the user has no live cycle", async () => {
+    const startsOn = addDays(localDateIn("America/Chicago"), 2);
+    const plan = await seedPlan({ userId, catalog, status: "draft", startsOn });
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.todayPlan).toBeNull();
+    expect(snapshot.preferences.draftCycle).toEqual({
+      id: plan.cycleId,
+      startsOn,
+      endsOn: addDays(startsOn, 13),
+      goal: "Fixture cycle",
+      dayCount: 14,
+    });
+    expect(workoutSnapshotSchema.safeParse(snapshot).success).toBe(true);
+  });
+
+  it("names the newest of several drafts", async () => {
+    const today = localDateIn("America/Chicago");
+    await seedPlan({ userId, catalog, status: "draft", startsOn: today });
+    const newer = await seedPlan({
+      userId,
+      catalog,
+      status: "draft",
+      startsOn: addDays(today, 7),
+    });
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.preferences.draftCycle?.id).toBe(newer.cycleId);
+  });
+
+  it("carries no draft while a live cycle exists", async () => {
+    const today = localDateIn("America/Chicago");
+    await seedPlan({ userId, catalog, status: "draft", startsOn: today });
+    await seedPlan({ userId, catalog, startsOn: addDays(today, 3) });
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.preferences.upcomingCycleStartsOn).toBe(addDays(today, 3));
+    expect(snapshot.preferences.draftCycle).toBeNull();
   });
 
   it("carries every target the logger prefills from", async () => {

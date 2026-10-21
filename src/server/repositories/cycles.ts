@@ -1,6 +1,6 @@
 import "server-only";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
-import { and, asc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 
 import { db, type TransactionRunner } from "@/server/db/client";
 import {
@@ -26,6 +26,16 @@ export type ActiveCycle = {
   endsOn: string;
   goal: string | null;
   source: "manual" | "deterministic" | "ai";
+};
+
+/** A plan that was built and saved but never started. */
+export type DraftCycle = {
+  id: string;
+  startsOn: string;
+  endsOn: string;
+  goal: string | null;
+  /** Days written for the cycle, rest days included, as the plan list counts them. */
+  dayCount: number;
 };
 
 export type PlannedDay = {
@@ -91,6 +101,36 @@ export async function findActiveCycle(
     })
     .from(trainingCycles)
     .where(and(eq(trainingCycles.userId, userId), eq(trainingCycles.status, "active")))
+    .limit(1);
+
+  return row;
+}
+
+/**
+ * The user's newest draft, or undefined when they have none. A user can hold
+ * several (a regenerated plan replaces its draft, a manual one is separate), so
+ * the one most recently written is the one Today offers to start.
+ */
+export async function findLatestDraftCycle(
+  userId: string,
+  tx: TransactionRunner = db,
+): Promise<DraftCycle | undefined> {
+  const [row] = await tx
+    .select({
+      id: trainingCycles.id,
+      startsOn: trainingCycles.startsOn,
+      endsOn: trainingCycles.endsOn,
+      goal: trainingCycles.goal,
+      // Table names are spelled out for the reason `listCycles` spells them: a
+      // column reference renders bare inside a raw subquery.
+      dayCount: sql<number>`(
+        select count(*)::int from "workout_days" wd
+        where wd."cycle_id" = "training_cycles"."id"
+      )`,
+    })
+    .from(trainingCycles)
+    .where(and(eq(trainingCycles.userId, userId), eq(trainingCycles.status, "draft")))
+    .orderBy(desc(trainingCycles.createdAt), desc(trainingCycles.id))
     .limit(1);
 
   return row;

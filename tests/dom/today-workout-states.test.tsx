@@ -772,6 +772,48 @@ describe("a plan cut for another day", () => {
   });
 });
 
+describe("a plan that was built and never started", () => {
+  const draft = {
+    id: "01936b3c-0000-7000-8000-0000000000d1",
+    startsOn: "2026-09-01",
+    endsOn: "2026-09-14",
+    goal: "Build strength",
+    dayCount: 14,
+  };
+
+  it("summarises the draft from the saved copy and links to its editor, offline", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    await writeSnapshot(
+      getOfflineDb(userId),
+      snapshot(null, {}, { draftCycle: draft, timezone: "America/Chicago" }),
+    );
+    renderCard();
+
+    const box = await screen.findByTestId("today-workout-draft");
+
+    expect(within(box).getByText("Your plan is not started yet")).toBeDefined();
+    expect(within(box).getByTestId("today-draft-summary").textContent).toMatch(
+      /^Build strength · .+ · 14 days$/,
+    );
+    expect(within(box).getByTestId("today-draft-link").getAttribute("href")).toBe(
+      `/plan/${draft.id}`,
+    );
+    expect(screen.queryByText(/Nothing planned/i)).toBeNull();
+  });
+
+  it("still says nothing is planned for a copy that carries no draft", async () => {
+    stubServer(snapshot(null));
+    renderCard();
+
+    expect(await screen.findByTestId("today-workout-none")).toBeDefined();
+    expect(screen.queryByTestId("today-workout-draft")).toBeNull();
+  });
+});
+
 describe("a cycle that has run out", () => {
   it("says it ended and that the review needs a connection when offline", async () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
