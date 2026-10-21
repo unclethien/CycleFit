@@ -153,7 +153,9 @@ async function buildAndActivate(
 
   // Activation is what fixes the dates, so read them afterwards.
   await page.goto(`/plan/${cycleId}`);
-  const startsOn = await page.getByTestId("starts-on-input").inputValue();
+  const startsOn = (await page
+    .getByTestId("starts-on-value")
+    .getAttribute("datetime"))!;
   await page.goto("/today");
 
   return { cycleId, startsOn };
@@ -207,10 +209,12 @@ test.describe("plan controls in a browser", () => {
       // --- and the plan kept its order, its identity and its dates ---------
       await page.goto(`/plan/${cycleId}`);
       await expect(page.getByTestId("day-card-0")).toContainText("Rest day");
-      await expect(page.getByTestId("day-name-1")).toHaveValue("Full body A");
-      await expect(page.getByTestId("day-name-2")).toHaveValue("Full body B");
+      await expect(page.getByTestId("day-name-1")).toHaveText("Full body A");
+      await expect(page.getByTestId("day-name-2")).toHaveText("Full body B");
       await expect(page.getByTestId("day-card-3")).toContainText("Rest day");
-      expect(await page.getByTestId("starts-on-input").inputValue()).toBe(startsOn);
+      expect(await page.getByTestId("starts-on-value").getAttribute("datetime")).toBe(
+        startsOn,
+      );
     } finally {
       await authenticator.dispose();
     }
@@ -299,8 +303,8 @@ test.describe("plan controls in a browser", () => {
       await expect(page.getByTestId("rest-today-review")).toHaveCount(0);
 
       await page.goto(`/plan/${cycleId}`);
-      await expect(page.getByTestId("day-name-0")).toHaveValue("Day one");
-      await expect(page.getByTestId("day-name-6")).toHaveValue("Day seven");
+      await expect(page.getByTestId("day-name-0")).toHaveText("Day one");
+      await expect(page.getByTestId("day-name-6")).toHaveText("Day seven");
     } finally {
       await authenticator.dispose();
     }
@@ -558,8 +562,8 @@ test.describe("plan controls in a browser", () => {
       // --- the plan moved exactly once -------------------------------------
       await page.goto(`/plan/${cycleId}`);
       await expect(page.getByTestId("day-card-0")).toContainText("Rest day");
-      await expect(page.getByTestId("day-name-1")).toHaveValue("Full body A");
-      await expect(page.getByTestId("day-name-2")).toHaveValue("Full body B");
+      await expect(page.getByTestId("day-name-1")).toHaveText("Full body A");
+      await expect(page.getByTestId("day-name-2")).toHaveText("Full body B");
       await expect(page.getByTestId("day-card-3")).toContainText("Rest day");
     } finally {
       await authenticator.dispose();
@@ -626,12 +630,14 @@ test.describe("plan controls in a browser", () => {
 
       // --- the two days traded dates and the other twelve did not ----------
       await page.goto(`/plan/${cycleId}`);
-      await expect(page.getByTestId("day-name-0")).toHaveValue("Full body A");
+      await expect(page.getByTestId("day-name-0")).toHaveText("Full body A");
       await expect(page.getByTestId("day-card-1")).toContainText("Rest day");
-      await expect(page.getByTestId("day-name-8")).toHaveValue("Full body B");
+      await expect(page.getByTestId("day-name-8")).toHaveText("Full body B");
       await expect(page.getByTestId("day-card-7")).toContainText("Rest day");
       // The plan's own dates are untouched: a swap moves days, not the cycle.
-      expect(await page.getByTestId("starts-on-input").inputValue()).toBe(startsOn);
+      expect(await page.getByTestId("starts-on-value").getAttribute("datetime")).toBe(
+        startsOn,
+      );
     } finally {
       await authenticator.dispose();
     }
@@ -1040,7 +1046,7 @@ test.describe("rewriting the days ahead with a model", () => {
       // The three lifts the planner wrote, and whatever the server topped the day up with.
       expect(after.length).toBeGreaterThanOrEqual(3);
       expect(after).not.toEqual(before);
-      await expect(page.getByTestId("day-name-1")).toHaveValue("Planned day 2");
+      await expect(page.getByTestId("day-name-1")).toHaveText("Planned day 2");
       // The stub trains every weekday; the plan's rest days stay rest days.
       await expect(page.getByTestId("day-card-3")).toContainText("Rest day");
     } finally {

@@ -3011,14 +3011,6 @@
   .nx-field > .nx-field-error {
     margin-top: 0;
   }
-  /* A live cycle's fields are read, not edited: values, not dimmed inputs. */
-  fieldset[data-locked] .nx-input:disabled {
-    opacity: 1;
-    color: var(--nx-fg);
-    background: transparent;
-    border-color: transparent;
-    padding-left: 0;
-  }
   .nx-form-note {
     font-size: var(--nx-fs-caption);
     line-height: 1.35;
@@ -3182,6 +3174,36 @@
     padding: 0 6px;
     font-size: var(--nx-fs-label);
     vertical-align: 1px;
+  }
+  /* A live or finished cycle is a record: its day name and rest label are
+     read at full contrast, never dimmed like a field waiting for input. */
+  .nx-record-name {
+    font-size: var(--nx-fs-secondary);
+    font-weight: 600;
+    line-height: 1.35;
+  }
+  .nx-record-rest {
+    flex: none;
+    padding-right: 8px;
+    font-size: var(--nx-fs-secondary);
+    color: var(--nx-muted);
+  }
+  /* Start from the head of a draft: one line of what it does, then the button. */
+  .nx-startbar {
+    display: grid;
+    gap: 8px;
+    padding: 12px;
+  }
+  .nx-startbar-text {
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-startbar > .nx-btn {
+    justify-self: start;
+  }
+  .nx-startbar > .nx-field-error {
+    margin: 0;
   }
   .nx-dayedit-empty {
     padding: 12px;
