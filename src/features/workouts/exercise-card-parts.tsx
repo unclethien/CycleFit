@@ -206,8 +206,8 @@ export function ExerciseNotes({
         >
           <Icon name="flag" />
           {log.substituted
-            ? "Pain flagged earlier in this slot — it will not be progressed."
-            : "Pain flagged — this exercise will not be progressed."}
+            ? "Pain flagged earlier in this slot. It will not be progressed."
+            : "Pain flagged. This exercise will not be progressed."}
         </p>
       ) : null}
 
@@ -222,7 +222,7 @@ export function ExerciseNotes({
       {log.substituted ? (
         <p className="nx-ex-note" data-testid={`substituted-${log.id}`}>
           Substituted
-          {log.substitutionReason ? ` — ${log.substitutionReason}` : null}
+          {log.substitutionReason ? `: ${log.substitutionReason}` : null}
         </p>
       ) : null}
 

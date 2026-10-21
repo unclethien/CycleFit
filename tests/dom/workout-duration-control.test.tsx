@@ -351,7 +351,7 @@ describe("the duration chooser", () => {
     await previewFor("20");
 
     expect(screen.getByTestId("workout-duration-fits").textContent).toBe(
-      "Everything fits in 16 min — use Start.",
+      "Everything fits in 16 min. Use Start.",
     );
     expect(screen.queryByTestId("workout-duration-accept")).toBeNull();
   });
@@ -363,7 +363,7 @@ describe("the duration chooser", () => {
     await previewFor("40");
 
     expect(screen.getByTestId("workout-duration-fits").textContent).toBe(
-      "Everything fits in 23 min — use Start.",
+      "Everything fits in 23 min. Use Start.",
     );
   });
 
@@ -501,7 +501,7 @@ describe("the duration chooser", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("workout-duration-error").textContent).toContain(
-        "use Start",
+        "Use Start",
       ),
     );
     expect(await queued()).toHaveLength(0);

@@ -250,7 +250,7 @@ export function RegisterForm() {
               />
               {mode.data ? (
                 <span className="nx-form-note" id="invite-code-note">
-                  Registration is invite-only on this instance — enter the code you were
+                  Registration is invite-only on this instance. Enter the code you were
                   given.
                 </span>
               ) : (

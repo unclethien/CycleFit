@@ -360,7 +360,7 @@ describe("security screen", () => {
 
     const usernameRow = await screen.findByTestId("username-row");
     expect(usernameRow.textContent).toContain("sam");
-    expect(usernameRow.textContent).toContain("can't be changed");
+    expect(usernameRow.textContent).toContain("Can't be changed");
 
     const passwordRow = screen.getByTestId("password-row");
     expect(passwordRow.textContent).toContain("Not set");

@@ -53,12 +53,12 @@ import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
 
 /** How a hand-authored exercise is measured, in the words the library uses. */
 const MODALITY_LABELS: Record<(typeof EXERCISE_MODALITIES)[number], string> = {
-  strength: "Strength — load and reps",
-  bodyweight: "Bodyweight — reps",
-  timed: "Timed — seconds",
-  distance: "Distance — metres",
-  cardio: "Cardio — time and distance",
-  isometric: "Isometric — hold",
+  strength: "Strength (load and reps)",
+  bodyweight: "Bodyweight (reps)",
+  timed: "Timed (seconds)",
+  distance: "Distance (metres)",
+  cardio: "Cardio (time and distance)",
+  isometric: "Isometric (hold)",
 };
 
 const MODALITY_OPTIONS = EXERCISE_MODALITIES.map((modality) => ({
@@ -428,7 +428,7 @@ function CandidateCard({
           </div>
           <p className="nx-form-note">
             {pattern === ""
-              ? "Pick a pattern before adding it — the planner places an exercise by its pattern."
+              ? "Pick a pattern before adding it. The planner places an exercise by its pattern."
               : "The planner places an exercise in a cycle by its pattern."}
           </p>
         </div>

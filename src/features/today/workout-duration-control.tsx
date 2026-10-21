@@ -366,7 +366,7 @@ function PreviewResult({
   if (selection.status === "full-fits") {
     return (
       <p className="nx-alt-text" data-testid="workout-duration-fits">
-        {`Everything fits in ${String(selection.estimatedMinutes)} min — use Start.`}
+        {`Everything fits in ${String(selection.estimatedMinutes)} min. Use Start.`}
       </p>
     );
   }

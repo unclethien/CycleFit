@@ -110,7 +110,7 @@ export function SwapPreviewDetails({
           data-testid="swap-lands-in-past"
         >
           {move.name ?? "Workout"} moves back to {date(move.toDate)}, a date that has
-          already passed. You cannot train it on that day — this is a swap, not a shift.
+          already passed. You cannot train it on that day. This is a swap, not a shift.
         </p>
       ))}
     </>

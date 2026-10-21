@@ -71,7 +71,7 @@ const PLAIN_PROGRESSION_OPTIONS = PROGRESSION_OPTIONS.filter(
 
 /** What the percentage fields say for themselves, one line each. */
 const TRAINING_MAX_NOTE =
-  "The number the percentages are taken of — around 90 % of a max you could hit today, not your best ever.";
+  "The number the percentages are taken of: around 90 % of a max you could hit today, not your best ever.";
 const PERCENT_OF_MAX_NOTE =
   "Every working set is taken at this share of the reference.";
 
@@ -227,7 +227,7 @@ export function ExerciseSettingsSheet({
       <div className="grid grid-cols-2 gap-3">
         {exercise.plannedSets ? (
           <p className="nx-sheet-note col-span-2">
-            {exercise.plannedSets.items.length} sets — edit the sequence below.
+            {exercise.plannedSets.items.length} sets. Edit the sequence below.
           </p>
         ) : (
           <Stepper

@@ -46,12 +46,12 @@ import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
  */
 
 const MODALITY_LABELS: Record<(typeof EXERCISE_MODALITIES)[number], string> = {
-  strength: "Strength — load and reps",
-  bodyweight: "Bodyweight — reps",
-  timed: "Timed — seconds",
-  distance: "Distance — metres",
-  cardio: "Cardio — time and distance",
-  isometric: "Isometric — hold",
+  strength: "Strength (load and reps)",
+  bodyweight: "Bodyweight (reps)",
+  timed: "Timed (seconds)",
+  distance: "Distance (metres)",
+  cardio: "Cardio (time and distance)",
+  isometric: "Isometric (hold)",
 };
 
 const MODALITY_OPTIONS = EXERCISE_MODALITIES.map((value) => ({

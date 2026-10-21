@@ -95,7 +95,7 @@ describe("a parked change in plain words", () => {
     const sheet = await openSheet();
 
     expect(screen.getByTestId("failed-operations").textContent).toContain(
-      "A set you logged — The server did not accept this change.",
+      "A set you logged: The server did not accept this change.",
     );
     const item = within(sheet).getAllByRole("listitem")[0]!;
     expect(item.textContent).toContain("A set you logged");
@@ -110,7 +110,7 @@ describe("a parked change in plain words", () => {
       true,
     );
     expect(screen.getByTestId(`failed-reason-${queued.opId}`).textContent).toContain(
-      "complete set — Request failed (400)",
+      "complete set: Request failed (400)",
     );
     expect(details?.contains(screen.getByTestId(`failed-payload-${queued.opId}`))).toBe(
       true,

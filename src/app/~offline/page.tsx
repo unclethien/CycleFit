@@ -22,9 +22,9 @@ export default function OfflinePage() {
         <FortnightMark />
         <h1>You&rsquo;re offline</h1>
         <p className="nx-entry-lead">
-          This screen needs a connection. Your workout logging doesn&rsquo;t — open
-          Today and keep training; everything you log is saved on your phone and syncs
-          when you&rsquo;re back online.
+          This screen needs a connection, but logging a workout does not. Open Today and
+          keep training; everything you log is saved on your phone and syncs when
+          you&rsquo;re back online.
         </p>
       </header>
       {/*

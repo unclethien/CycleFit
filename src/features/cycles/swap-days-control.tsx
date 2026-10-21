@@ -211,7 +211,7 @@ export function SwapDaysControl({
       >
         <legend className="nx-box-head nx-control-legend">Swap two days</legend>
         <p className="text-nx-muted">
-          Exchange everything on two dates in this plan — one time, on those dates only.
+          Exchange everything on two dates in this plan, once and on those dates only.
           Every other day stays where it is.
         </p>
         <div className="nx-box nx-control-rows">

@@ -257,7 +257,7 @@ export function ReviewScreen({
           <div className="nx-review-body">
             <p>
               This cycle is measured once its window closes on{" "}
-              {dayDate(eligibility.endsOn, 0)}. Keep training — there is nothing to
+              {dayDate(eligibility.endsOn, 0)}. Keep training. There is nothing to
               review yet.
             </p>
           </div>
