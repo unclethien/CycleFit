@@ -130,6 +130,11 @@ decode the whole dump, count the tables, confirm (non-empty target only), stop
 web, write the safety copy, replace the schemas, load the dump, migrate, repair,
 restore media, start the stack.
 
+The dump is loaded with `--no-owner --no-privileges`, so a backup taken under one
+`POSTGRES_USER` restores into a server set up with another (a new machine, a
+renamed role). The app uses a single role, so nothing is lost by this. A drill on
+2026-10-21 found the restore failing on every `ALTER ... OWNER` without it.
+
 Run a restore under `tmux` or `screen` on TrueNAS, so a dropped shell does not
 interrupt it. If it is interrupted anyway (Ctrl-C, hang-up, `kill`), the script
 prints the same put-back message as for a failure.

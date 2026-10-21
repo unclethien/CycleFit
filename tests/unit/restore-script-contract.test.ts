@@ -19,6 +19,12 @@ describe("restore script safety contract", () => {
     expect(schemaReset).toBeLessThan(restore);
   });
 
+  it("restores without the source server's roles, so a dump moves to a fresh server", () => {
+    expect(source).toContain(
+      'pg_restore \\\n  -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" --no-owner --no-privileges',
+    );
+  });
+
   it("decodes the whole dump in preflight, since --list reads only the table of contents", () => {
     expect(source).not.toContain("pg_restore --list");
     const decode = source.indexOf("pg_restore --file=/dev/null");

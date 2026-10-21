@@ -232,8 +232,12 @@ docker compose exec -T postgres psql \
 
 step="restore"
 echo "Restoring database from ${dump_path} …"
+# The archive names the role that owned each object where it was taken. A new
+# server, or one set up with a different POSTGRES_USER, has no such role, and
+# every ALTER ... OWNER fails the restore. The app uses one role for everything,
+# so restoring as that role and skipping ownership and grants loses nothing.
 docker compose exec -T postgres pg_restore \
-  -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" \
+  -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" --no-owner --no-privileges \
   < "${dump_path}"
 
 # The dump captures the schema as of its own moment. Apply every newer
