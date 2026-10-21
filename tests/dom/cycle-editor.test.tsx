@@ -20,6 +20,7 @@ import {
 } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { CYCLE_DAY_COUNT, cyclePlanSchema } from "@/lib/cycles/plan-input";
+import { workoutKeys } from "@/lib/query/keys";
 import type { EditableCycle } from "@/server/repositories/cycle-editor";
 
 /**
@@ -995,6 +996,18 @@ describe("starting a draft cycle", () => {
     // Nothing changed, so there is nothing to write: a save here would be a
     // pointless round trip and a second chance to fail.
     expect(requestLog()).toEqual([`POST /api/cycles/${savedDraft().id}/activate`]);
+  });
+
+  it("refreshes the workout snapshot once a plan starts, so Today drops the draft card", async () => {
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    const user = userEvent.setup();
+    renderEditor(savedDraft());
+
+    await user.click(screen.getByTestId("activate-cycle"));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: workoutKeys.snapshots() });
+    invalidate.mockRestore();
   });
 
   it("saves the plan on screen before starting it", async () => {
