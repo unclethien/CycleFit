@@ -117,8 +117,9 @@ describe("scripts/backup.sh", () => {
     expect(umaskAt).toBeLessThan(script.indexOf("pg_dump"));
   });
 
-  it("still verifies the dump with pg_restore", () => {
-    expect(script).toContain("pg_restore --list");
+  it("still verifies the dump with a full pg_restore decode", () => {
+    expect(script).toContain("pg_restore --file=/dev/null");
+    expect(script).not.toContain("pg_restore --list");
     expect(script).toContain("is not readable by pg_restore");
   });
 });

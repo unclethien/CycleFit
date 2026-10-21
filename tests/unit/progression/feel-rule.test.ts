@@ -268,12 +268,13 @@ describe("what the rule leaves to the engine", () => {
     expect(p.why?.[0]).not.toBe(FEEL_DROP_WHY);
   });
 
-  it("keeps the pain hold when the last workout hurt", () => {
+  it("holds the weight that was shown before a painful workout", () => {
+    // s1 was rated Hard, so the app showed 60 again, and s2 was lifted at 60.
     const sessions = [
       session("s1", D1, "60.00", [5, 5, 5], HARD),
-      { ...session("s2", D2, "62.50", [5, 5, 5], HARD), painFlag: true },
+      { ...session("s2", D2, "60.00", [5, 5, 5], HARD), painFlag: true },
     ];
-    expect(run(sessions)).toMatchObject({ kind: "hold", weight: 62.5 });
+    expect(run(sessions)).toMatchObject({ kind: "hold", weight: 60 });
     expect(run(sessions).why).toEqual([PAIN_HOLD_WHY]);
   });
 
@@ -463,5 +464,71 @@ describe("what the rule never steers", () => {
       policy: "off",
       kind: "off",
     });
+  });
+});
+
+describe("pain holds what the lifter was shown", () => {
+  const hurt = (s: HistorySession): HistorySession => ({ ...s, painFlag: true });
+
+  it("keeps the weight through a second painful workout in a row", () => {
+    // s1 earned 62.5, s2 hurt at 62.5, s3 hurt at 62.5 again: still 62.5.
+    const sessions = [
+      session("s1", D1, "60.00", [5, 5, 5]),
+      hurt(session("s2", D2, "62.50", [5, 5, 5])),
+      hurt(session("s3", D3, "62.50", [5, 5, 5])),
+    ];
+    expect(run(sessions.slice(0, 2))).toMatchObject({ kind: "hold", weight: 62.5 });
+    const p = run(sessions);
+    expect(p).toMatchObject({ kind: "hold", weight: 62.5 });
+    expect(p.why).toEqual([PAIN_HOLD_WHY]);
+  });
+
+  it("keeps a Hard hold through a second painful workout in a row", () => {
+    const sessions = [
+      session("s1", D1, "60.00", [5, 5, 5], HARD),
+      hurt(session("s2", D2, "60.00", [5, 5, 5], HARD)),
+      hurt(session("s3", D3, "60.00", [5, 5, 5], HARD)),
+    ];
+    expect(run(sessions)).toMatchObject({ kind: "hold", weight: 60 });
+  });
+
+  it("keeps the step up the lifter was shown after a plain successful workout", () => {
+    const clean = [
+      session("s1", D1, "60.00", [5, 5, 5]),
+      session("s2", D2, "62.50", [5, 5, 5]),
+    ];
+    expect(run(clean)).toMatchObject({ kind: "up", weight: 65 });
+
+    const p = run([...clean, hurt(session("s3", D3, "65.00", [5, 5, 5]))]);
+    expect(p).toMatchObject({ kind: "hold", weight: 65 });
+    expect(p.why).toEqual([PAIN_HOLD_WHY]);
+  });
+
+  it("names no numbers when the painful workout was the first", () => {
+    const p = run([hurt(session("s1", D1, "60.00", [5, 5, 5]))]);
+    expect(p.kind).toBe("hold");
+    expect(p.weight).toBeUndefined();
+    expect(p.reps).toBeUndefined();
+    expect(p.why).toEqual([PAIN_HOLD_WHY]);
+  });
+
+  it("does not count a painful workout toward a deload", () => {
+    const sessions = [
+      session("s1", D1, "60.00", [5, 5, 3]),
+      session("s2", D2, "60.00", [5, 5, 3]),
+      hurt(session("s3", D3, "60.00", [5, 5, 3])),
+    ];
+    expect(run(sessions.slice(0, 2)).kind).toBe("hold");
+    const p = run(sessions);
+    expect(p).toMatchObject({ kind: "hold", weight: 60 });
+    expect(p.why).toEqual([PAIN_HOLD_WHY]);
+  });
+
+  it("says so without numbers or a dash, in words that fit any exercise", () => {
+    expect(PAIN_HOLD_WHY).toMatch(/^Pain was flagged last time/);
+    expect(PAIN_HOLD_WHY).not.toMatch(/\d/);
+    expect(PAIN_HOLD_WHY).not.toContain("—");
+    expect(PAIN_HOLD_WHY).not.toMatch(/weight|kg|lb|reps|seconds/i);
+    expect(PAIN_HOLD_WHY).toMatch(/easier/);
   });
 });
