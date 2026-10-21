@@ -724,7 +724,7 @@ describe("POST /api/imports/[runId]/assisted-weight", () => {
     const expected = [
       ["not_found", 404],
       ["unknown_name", 400],
-      ["changed", 409],
+      ["answered_differently", 409],
       ["run_failed", 409],
     ] as const;
 
@@ -739,6 +739,25 @@ describe("POST /api/imports/[runId]/assisted-weight", () => {
       expect(response.status).toBe(status);
       expect(await response.json()).toMatchObject({ reason });
     }
+  });
+
+  it("words a different answer to a weight already answered as its own refusal", async () => {
+    stubs.resolveWeight.mockResolvedValue({
+      ok: false,
+      reason: "answered_differently",
+    });
+
+    const response = await assistedWeightRoute(
+      assistedWeightRequest({ sourceName: "Band Assisted Pull Up", answer: "omit" }),
+      runParams(),
+    );
+
+    const body = (await response.json()) as { error: { message: string } };
+    expect(response.status).toBe(409);
+    expect(body.error.message).toBe(
+      "That weight was already answered another way. Reading this import again.",
+    );
+    expect(body.error.message).not.toContain("confirm again");
   });
 
   it("is refused for a request from another account before the service runs", async () => {

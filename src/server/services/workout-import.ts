@@ -132,7 +132,7 @@ export type ResolveMappingResult =
   { ok: true; run: WorkoutImportRun } | { ok: false; reason: MappingRefusal };
 
 export type AssistedWeightRefusal =
-  "not_found" | "run_failed" | "unknown_name" | "changed";
+  "not_found" | "run_failed" | "unknown_name" | "answered_differently";
 
 export type ResolveAssistedWeightResult =
   { ok: true; run: WorkoutImportRun } | { ok: false; reason: AssistedWeightRefusal };
@@ -617,8 +617,8 @@ function exercisesFor(
     // said whether it is help or not a weight at all. A set with no weight has
     // nothing to read, so it never waits.
     const weightKg = staged.row.set.weightKg;
-    const assistedWeight =
-      assistedExerciseOf(resolution, assisted) !== null && hasWeight(weightKg);
+    const assistedExercise = assistedExerciseOf(resolution, assisted) !== null;
+    const assistedWeight = assistedExercise && hasWeight(weightKg);
     const answer = assisted.answers.get(normalized);
     if (assistedWeight && answer === undefined) return null;
 
@@ -631,9 +631,9 @@ function exercisesFor(
     entry.sets.push({
       setNumber: entry.sets.length + 1,
       isWarmup: staged.row.set.warmup,
-      // On an assisted exercise the number is never a load: it is the help
-      // (its size, whatever the file's sign) or it is left out.
-      loadKg: assistedWeight ? null : numericText(weightKg),
+      // On an assisted exercise the number is never a load, whatever its size:
+      // it is the help (its size, whatever the file's sign) or it is left out.
+      loadKg: assistedExercise ? null : numericText(weightKg),
       assistedLoadKg:
         assistedWeight && answer === "help" ? numericText(Math.abs(weightKg)) : null,
       reps: staged.row.set.reps,
@@ -1193,9 +1193,14 @@ async function describeWaiting(
   run: ImportRunRow,
   pending: readonly PendingRecordRow[],
 ): Promise<{ pendingNames: PendingName[]; pendingAssisted: AssistedWeightQuestion[] }> {
-  const names = pending.flatMap((record) =>
-    record.exerciseNameRaw === null ? [] : [record.exerciseNameRaw],
-  );
+  // Distinct names: a name repeated on every row of a large file resolves once.
+  const names = [
+    ...new Set(
+      pending.flatMap((record) =>
+        record.exerciseNameRaw === null ? [] : [record.exerciseNameRaw],
+      ),
+    ),
+  ];
   if (names.length === 0) return { pendingNames: [], pendingAssisted: [] };
 
   const [catalog, mappings] = await Promise.all([
@@ -1391,7 +1396,7 @@ export async function resolveMapping(
  *
  * A name that is not waiting on this answer is refused, except for a repeat of
  * the answer already given, which writes nothing more and returns the run. A
- * different answer to a name already answered is `changed`: its earlier
+ * different answer to a name already answered is `answered_differently`: its earlier
  * workouts are written, and reading half a file one way and half the other would
  * be worse than saying no.
  */
@@ -1442,7 +1447,7 @@ export async function resolveAssistedWeight(
 
       await setAssistedWeightAnswer(tx, runId, normalized, decision.answer);
     } else if (given !== decision.answer) {
-      return { reason: "changed" as const };
+      return { reason: "answered_differently" as const };
     }
 
     const stored = await findOwnedRun(userId, runId, tx);

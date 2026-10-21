@@ -26,6 +26,7 @@ const STATUS: Record<string, ApiErrorCode> = {
   too_large: "payload_too_large",
   changed: "conflict",
   run_failed: "conflict",
+  answered_differently: "conflict",
 };
 
 const MESSAGES: Record<string, string> = {
@@ -44,6 +45,8 @@ const MESSAGES: Record<string, string> = {
     "This import changed since you opened it. Check the numbers and confirm again.",
   run_failed:
     "That import did not finish, so its names cannot be answered. Discard it and send the file again.",
+  answered_differently:
+    "That weight was already answered another way. Reading this import again.",
 };
 
 /** A refusal response: the reason, the code and a sentence about it. */

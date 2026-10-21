@@ -306,6 +306,26 @@ describe("an assisted exercise matched by name", () => {
     ]);
   });
 
+  it("never writes a load to an assisted exercise, even for a weight that rounds to zero", async () => {
+    const runId = await importText(
+      file(
+        workout("2026-08-03", "Pull Day", [
+          { name: ASSISTED_NAME, order: "1", weight: "0.004", reps: 8 },
+          { name: ASSISTED_NAME, order: "2", weight: "-0.004", reps: 6 },
+        ]),
+      ),
+    );
+
+    const run = await mustRead(runId);
+
+    expect(run.pendingAssisted).toEqual([]);
+    expect(run.counts.imported).toBe(2);
+    expect(await writtenSets(runId)).toEqual([
+      expect.objectContaining({ loadKg: null, assistedLoadKg: null, reps: 8 }),
+      expect.objectContaining({ loadKg: null, assistedLoadKg: null, reps: 6 }),
+    ]);
+  });
+
   it("imports a name that is not assisted exactly as before, load included", async () => {
     const runId = await importText(
       file(
@@ -528,7 +548,7 @@ describe("answering the weight", () => {
 
     const outcome = await answer(runId, ASSISTED_NAME, "omit");
 
-    expect(outcome).toEqual({ ok: false, reason: "changed" });
+    expect(outcome).toEqual({ ok: false, reason: "answered_differently" });
     expect(await writtenSets(runId)).toEqual([
       expect.objectContaining({ assistedLoadKg: "20.00" }),
       expect.objectContaining({ assistedLoadKg: "15.00" }),
