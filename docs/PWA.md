@@ -180,6 +180,10 @@ SW-precached** (FRONTEND_DATA_ARCHITECTURE.md §1): the SW serves the cached
 shell HTML/JS for these navigations when offline; the shell hydrates from the
 Dexie snapshot (OFFLINE_SYNC.md §2) first and reconciles with the network when
 available.
+Today draws the saved workout as soon as the owner's database has been read,
+without waiting for the session check, the onboarding status or the live
+snapshot, so a phone with a dead or hung connection still opens onto the
+workout (OFFLINE_SYNC.md §2 "Today's load order").
 
 The logger carries no session id in its path. A dynamic route builds as
 server-rendered-on-demand and so has no URL to precache — and the id would be

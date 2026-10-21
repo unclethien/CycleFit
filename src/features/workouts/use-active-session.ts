@@ -5,7 +5,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useSyncHandles } from "@/features/offline/sync-engine-provider";
 import { useStructuralSharing } from "@/features/workouts/use-structural-sharing";
-import { useWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
+import {
+  useWorkoutSnapshot,
+  type WorkoutSnapshotOptions,
+} from "@/features/workouts/use-workout-snapshot";
 import { workoutKeys } from "@/lib/query/keys";
 import { listAllOps } from "@/lib/offline/queue";
 import {
@@ -44,18 +47,21 @@ export type ActiveSessionResult = {
    */
   completion: TodayCompletion | null;
   isPending: boolean;
+  /** The live read failed and no snapshot is held; see `useWorkoutSnapshot`. */
+  liveFailed: boolean;
 };
 
 /**
  * `live: false` is for a screen that needs to know whether a workout is open
- * before it has any reason to ask the server for the plan; see
- * `useWorkoutSnapshot`. The projection is the same either way.
+ * before it has any reason to ask the server for the plan, and
+ * `waitForLive: false` for one that draws a saved copy without waiting for the
+ * live read; see `useWorkoutSnapshot`. The projection is the same either way.
  */
 export function useActiveSession(
-  options: { live?: boolean } = {},
+  options: WorkoutSnapshotOptions = {},
 ): ActiveSessionResult {
   const { engine, db, queueOwnerId } = useSyncHandles();
-  const { snapshot, isPending, isRefreshing } = useWorkoutSnapshot(options);
+  const { snapshot, isPending, isRefreshing, liveFailed } = useWorkoutSnapshot(options);
   const queryClient = useQueryClient();
 
   /**
@@ -205,6 +211,7 @@ export function useActiveSession(
         ? heldCompletion.completion
         : null),
     isPending: isPending || ops.isPending,
+    liveFailed,
   };
 }
 

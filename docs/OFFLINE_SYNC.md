@@ -105,6 +105,53 @@ never mentioned. An old client cannot express the `null` clear; it goes on
 sending values and omissions. Replay is unaffected either way: a duplicate `opId`
 is answered from the stored `result` without reapplying anything (§7).
 
+### Today's load order
+
+Today draws what this phone saved before it hears from anyone. The order, from
+the first client render:
+
+1. **Owner.** `useAccount()` names the companion cookie's owner at once, with
+   status `checking` (`src/lib/auth/account-state.ts`). `AppSyncProvider` opens
+   that owner's database; nothing else's is reachable from the screen, because
+   the database is one per user (above).
+2. **Saved copy.** `useCachedSnapshot()` reads the Dexie snapshot. If it holds
+   one, the workout card is drawn from it with no further wait: not for the
+   session check, not for the onboarding status, and not for the live snapshot
+   read (`useActiveSession({ waitForLive: false })`). The logger keeps its
+   default of waiting for the live read, because its rows seed their drafts from
+   the snapshot when they mount.
+3. **In the background**, in this order: `/api/auth/session` (10 s,
+   `VERIFY_TIMEOUT_MS`); then, once a session is confirmed,
+   `/api/onboarding/status` under its own deadline (10 s,
+   `ONBOARDING_STATUS_DEADLINE_MS` in `today-screen.tsx`); and the live snapshot
+   read, under the sync request deadline (20 s, `SYNC_REQUEST_DEADLINE_MS`),
+   which replaces the saved copy wholesale when it lands (§2 above). The
+   check-in and the graph still wait for the status, because the profile's unit
+   comes with it.
+
+Each background answer is acted on as it always was. The server naming another
+account blocks every screen and replaces the document, so the saved copy of the
+first owner never sits beside the second; nobody signed in removes the workout
+and shows the sign-in prompt; a user who has not onboarded is sent to
+`/onboarding`. A write made before an answer lands in the queue of the owner
+the screen was drawn for, which the server delivers only under that owner's
+session (§6).
+
+Start is offered from the saved copy before the account is confirmed, which the
+logger does not do (it holds its rows back for the live read). A start, a rest
+day or any other write made in that window goes to the cookie owner's queue and
+is held (a reauth halt) until that owner's session delivers it, the same as
+offline; the server compares the owner header and refuses a mismatch, so
+nothing is filed under the wrong account.
+
+With no saved copy the screen waits for the status as before, but not forever:
+a read that hits its deadline counts as a failed read, and the workout card is
+drawn with no check-in and no redirect. If the live snapshot read has failed
+too (an error or its deadline), the card says "Couldn’t load today’s workout.
+Check your connection." with a retry (`today-workout-load-failed`); "Nothing
+planned today" is kept for a snapshot the server actually answered with no
+plan.
+
 ### Reading a day's check-in back
 
 `GET /api/checkins/YYYY-MM-DD` answers what the server stores for the signed-in
@@ -839,7 +886,11 @@ The snapshot reads made outside the engine (the live query and Today's manual
 refresh) take the same deadline through `fetchWorkoutSnapshotWithDeadline`. It
 also takes the caller's own abort signal (the live query passes React Query's, so
 a query that loses its last observer cancels the read) and combines it with the
-deadline itself rather than with `AbortSignal.any`.
+deadline itself rather than with `AbortSignal.any`. Today's onboarding status
+read uses the same wrapper with a shorter deadline (`runWithDeadline` and
+`ONBOARDING_STATUS_DEADLINE_MS` in `today-screen.tsx`), so a status request
+that never answers fails the read instead of holding the screen; see "Today's
+load order" in §2.
 
 **408 and 429 are retryable, not permanent.** §6 maps every 4xx to permanent
 failure, which is right for what the appliers actually return: a 404 or a 409

@@ -50,7 +50,9 @@ type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
  * reads the offline snapshot, so the box draws the same in airplane mode.
  */
 export function WorkoutCard() {
-  const { session, snapshot, completion, isPending } = useActiveSession();
+  const { session, snapshot, completion, isPending, liveFailed } = useActiveSession({
+    waitForLive: false,
+  });
 
   if (isPending) {
     return (
@@ -65,7 +67,37 @@ export function WorkoutCard() {
 
   if (session !== null) return <ActiveToday session={session} snapshot={snapshot} />;
 
+  // Nothing saved and the server could not be asked: that is not the server
+  // saying nothing is planned, so it must not read as "Nothing planned today".
+  if (snapshot === null && liveFailed) return <LoadFailed />;
+
   return <PlannedToday snapshot={snapshot} completion={completion} />;
+}
+
+/**
+ * Today's workout could not be read: no copy on this phone and no answer from
+ * the server (an error, or its deadline). The retry is the plan refresh the
+ * stale-day notice already uses; a copy it commits redraws the card.
+ */
+function LoadFailed() {
+  const { refresh, refreshing } = usePlanRefresh();
+
+  return (
+    <section className="nx-box" data-testid="today-workout-load-failed">
+      <DayHead title="Today’s workout" />
+      <div className="nx-day-body">
+        <p role="status">Couldn’t load today’s workout. Check your connection.</p>
+        <Button
+          size="sm"
+          disabled={refreshing}
+          data-testid="today-workout-retry"
+          onClick={() => void refresh()}
+        >
+          {refreshing ? "Trying…" : "Try again"}
+        </Button>
+      </div>
+    </section>
+  );
 }
 
 /**
@@ -408,8 +440,8 @@ function EndedCycleNote({ endsOn }: { endsOn: string }) {
             : "Review it to plan the next one."}
         </p>
         {offline ? null : (
-          <Link href="/today" className="nx-link" data-testid="today-ended-cycle-link">
-            Review the cycle
+          <Link href="/plan" className="nx-link" data-testid="today-ended-cycle-link">
+            Open Plan
           </Link>
         )}
       </div>

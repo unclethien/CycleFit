@@ -43,6 +43,13 @@ export type WorkoutSnapshotResult = {
    * that is genuinely over. See `useActiveSession`.
    */
   isRefreshing: boolean;
+  /**
+   * The live read ended without an answer (an error, or its deadline) and has
+   * produced none since. With `snapshot: null` this is "nothing is saved and
+   * the server could not be asked", which is not the same statement as "the
+   * server says nothing is planned".
+   */
+  liveFailed: boolean;
 };
 
 /**
@@ -133,16 +140,32 @@ function useCachedSnapshotQuery() {
   });
 }
 
-/**
- * `live: false` reads the disk copy and listens, and asks the server for
- * nothing; see `useCachedSnapshot` for why a screen would want that. It is a
- * switch rather than a second hook so a screen can flip it on once it has a
- * reason to ask, without changing what it calls.
- */
+export type WorkoutSnapshotOptions = {
+  /**
+   * `false` reads the disk copy and listens, and asks the server for nothing;
+   * see `useCachedSnapshot` for why a screen would want that. It is a switch
+   * rather than a second hook so a screen can flip it on once it has a reason
+   * to ask, without changing what it calls.
+   */
+  live?: boolean;
+  /**
+   * Whether a saved copy is held back until the live read has answered or given
+   * up. True by default, and the logger needs it: its rows seed their drafts
+   * from the snapshot when they mount, so drawing the saved copy and then the
+   * live one would seed them twice. A screen with no such state — Today draws
+   * cards from the snapshot and keeps nothing typed in them — passes `false`, so
+   * a saved workout is on screen at once instead of after the request has
+   * timed out (SYNC_REQUEST_DEADLINE_MS), which on a weak signal is the whole
+   * wait. `isRefreshing` still says the answer is being checked.
+   */
+  waitForLive?: boolean;
+};
+
 export function useWorkoutSnapshot(
-  options: { live?: boolean } = {},
+  options: WorkoutSnapshotOptions = {},
 ): WorkoutSnapshotResult {
   const live = options.live ?? true;
+  const waitForLive = options.waitForLive ?? true;
   const { db, state, queueOwnerId } = useSyncEngine();
   const queryClient = useQueryClient();
 
@@ -231,13 +254,15 @@ export function useWorkoutSnapshot(
       snapshot: fetched.data,
       isPending: false,
       isRefreshing: fetched.isFetching,
+      liveFailed: false,
     };
   }
   if (cached.data) {
     return {
       snapshot: cached.data,
-      isPending: live && fetched.isPending,
+      isPending: waitForLive && live && fetched.isPending,
       isRefreshing: fetched.isFetching,
+      liveFailed: fetched.isError,
     };
   }
 
@@ -245,5 +270,6 @@ export function useWorkoutSnapshot(
     snapshot: null,
     isPending: cached.isPending || (live && fetched.isPending),
     isRefreshing: fetched.isFetching,
+    liveFailed: live && fetched.isError,
   };
 }
