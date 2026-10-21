@@ -77,6 +77,33 @@ describe("wave: a week that came up short", () => {
 
     expect(p).toMatchObject({ kind: "hold", weight: 85, reps: 5 });
   });
+
+  it("stays on the opening week when the repeat falls short too", () => {
+    const p = ask(hist([missed(85), missed(85)]), deadlift());
+
+    // Two sessions logged, neither a hit: still week one, not week two.
+    expect(p).toMatchObject({ kind: "hold", weight: 85, reps: 5 });
+    expect(p.why?.[1]).toBe(1);
+  });
+
+  it("goes to week two, not three, when a miss is followed by a hit", () => {
+    const p = ask(hist([missed(85), clean(85)]), deadlift());
+
+    expect(p).toMatchObject({ kind: "up", weight: 90, reps: 3 });
+    expect(p.why?.[1]).toBe(2);
+  });
+
+  it("counts only the sessions that were a hit, however many were logged", () => {
+    const entries = hist([clean(85), missed(90), missed(90), clean(90), missed(95)], {
+      sets: 3,
+      reps: 5,
+    });
+    // Three of the five fell short of the five reps the target asks for, so
+    // two hits: week three.
+    const p = ask(entries, deadlift());
+
+    expect(p.why?.[1]).toBe(3);
+  });
 });
 
 describe("wave: the reference it works from", () => {

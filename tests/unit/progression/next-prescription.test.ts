@@ -334,6 +334,21 @@ describe("bodyweight exercises", () => {
     expect(p.weight).toBe(0);
   });
 
+  it("goes back to the bottom of the range, not its top, when it adds a set", () => {
+    // 8 to 12 reps: twelve in every set earns a fourth set and a return to eight.
+    const at12 = hist([[0, 12, 12, 12]], { sets: 3, reps: 12 });
+    const p = ask(at12, {
+      ...config,
+      policy: "double",
+      reps: 12,
+      repsMin: 8,
+      repsMax: 12,
+    });
+    expect(p.kind).toBe("up");
+    expect(p.sets).toBe(4);
+    expect(p.reps).toBe(8);
+  });
+
   it("stops adding sets at the cap and says what to do instead", () => {
     const at15 = hist([[0, 15, 15, 15]], { sets: 3, reps: 15 });
     const p = ask(at15, { ...config, sets: MAX_BW_SETS, reps: 10, repsMax: 15 });

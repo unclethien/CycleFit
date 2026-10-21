@@ -32,7 +32,7 @@ target as immutable evidence of that session’s intention.
 | `percentage` | every set hit the target at its share of the estimated max                  | 2 misses     | 90 % of the reference, then the share |
 | `tm`         | every set hit the target at its share of the training max                   | 2 misses     | 90 % of the reference, then the share |
 | `volume`     | every set clean; a set is added, and only at the ceiling does load move     | 3 misses     | 90 %, back to the plan's sets         |
-| `wave`       | the week advances on the schedule, not on success                           | by schedule  | the light week                        |
+| `wave`       | the week advances on each session that goes well, a miss repeats the week   | by schedule  | the light week                        |
 
 A **miss** is a completed session that did not meet the rep or duration target
 the workout captured for that day: a set below it, an unticked set, or fewer sets
@@ -43,7 +43,8 @@ increment, always land strictly lower, and never go below one increment.
 
 **Bodyweight work** (logged load ≤ 0, or a strategy that fixes the load) climbs
 reps instead: one rep at a time to the top of the range, then a set is added and
-reps return to the bottom, up to six sets — past that the prescription holds and
+reps return to the bottom of the range (`repsMin`: 8 for an 8 to 12 plan, not
+12), up to six sets — past that the prescription holds and
 says load or a harder variation is the next step. There is nothing to deload to.
 
 **Increments.** An exercise's own `progression_config` wins (`incrementKg`,
@@ -148,10 +149,38 @@ itself is `progression_config.percentOfMax`, clamped to 30–100 %, defaulting t
 A clean session prescribes one loadable step above the share, which is what
 raising the reference by the increment comes to once the numbers are snapped;
 two missed sessions cut the reference by 10 % and take the share of that. The
-wave ignores both: its week is `sessionIndex` (completed sessions of that
-exercise, counted by the caller) modulo four, a missed week is repeated rather
-than advanced, and the prescription names the week's top set with the ramp in
-its why.
+wave ignores both: its week is `sessionIndex` modulo four, where `sessionIndex`
+counts the sessions that **went well** (see _The wave's week_ below), so a missed
+week is repeated rather than advanced, and the prescription names the week's top
+set with the ramp in its why.
+
+### The wave's week
+
+A session goes well when it met the target it captured and no pain was flagged on
+it. A miss, a session whose captured target could not be graded, one with nothing
+ticked off and a painful one are not counted, so they leave the week where it was
+and the next prescription names it again ("run it again"). Pain is treated as in
+_Pain_ above: neither a hit nor a miss, so it never advances the week (and
+`prescribe` leaves the painful session out before asking).
+
+The sessions the engine is shown are only the latest few (eight for the logger),
+so counting them alone would stop the week moving once an exercise had more
+sessions than that. `toPrescriptionInput` therefore anchors on the newest session
+whose frozen target names a wave week: starting a workout freezes the
+prescription's `why` template and arguments into `displayPrescription`
+(`WAVE_FIRST_WHY`, `WAVE_UP_WHY`, `WAVE_REPEAT_WHY`, `WAVE_LIGHT_WHY`, read back
+by `waveWeekShown`), and `sessionIndex` is that week less one plus the sessions
+that went well from the anchor on. A session whose why names no week (a pain
+hold, a weight the lifter or Kai chose, a first wave session after another rule)
+is not an anchor but still counts if it went well, which is how the session after
+a pain hold carries on from the week pain held. With no anchor in the window the
+count starts at zero and counts the sessions shown. No stored counter and no
+migration: a corrected log still lands on the right week, because the newest
+session's outcome is recomputed from its sets. Every caller reaches this through
+`prescribe`, so the logger, the review, the plan editor's engine option and the
+rest read the week the same way from whatever sessions they hold; a wording change
+to a wave template must add the new text to `WAVE_WEEK_TEMPLATES`, because
+sessions already frozen carry the old one.
 
 `workout-prescriptions.ts` reads both references for the day's rows; the review
 attaches them to every planned row once (`withReferenceMaxes` in
@@ -320,8 +349,8 @@ is how a session from before names were captured still matches. Only sessions
 started within `SEED_HISTORY_MAX_AGE_DAYS` (42) of the caller's clock count, so
 past six weeks a lift is a stranger again and the prescription is `first`. The
 query takes that cutoff as a parameter and never reads the database clock. The
-look-back stays eight sessions, because the wave week and deload detection depend
-on how many sessions the engine is given. Where each exercise sits on one day
+look-back stays eight sessions, because deload detection depends on how many
+sessions the engine is given. Where each exercise sits on one day
 name and every session is within the cutoff, this is the any-day history as it
 was; it differs when an exercise is trained under two names, and past the cutoff.
 
@@ -336,8 +365,9 @@ days"). This holds for Today, the seed, Kai's prescribed weights and the explici
 
 **Rules that read a maximum keep the old history.** `percentage_based`,
 `training_max` and `wave_531` rows are given every day's last eight sessions with
-no cutoff, as before: the wave's week is the number of sessions it is handed, and
-narrowing them by day name or age would move a lifter's week. Such rows are not
+no cutoff, as before: the wave's week and its count of sessions that went well
+are read from the sessions it is handed, and narrowing them by day name or age
+would move a lifter's week. Such rows are not
 seeded either.
 
 The same function seeds new plans. `startingLoad`
@@ -400,9 +430,20 @@ session rather than reimplementing the rules.
   offers only on a rep target and the planning gates refuse outright.
 - A prescription carries one weight, so the wave prescribes the week's top set
   and names its ramp in the why rather than prescribing the ramp sets.
-- The wave's week comes from the sessions the caller can see. The review sees
-  the whole cycle; the workout snapshot sees the last eight sessions, so an
-  exercise trained more often than that restarts the wave at week one.
+- The wave's week comes from the weeks frozen into the sessions the caller can
+  see (_The wave's week_ above), so it keeps advancing past eight sessions and
+  across cycles. A history with no frozen week (sessions from before the wave, or
+  a wave begun after another rule) counts the sessions that went well from zero,
+  and then only the ones in view.
+- Set growth is enacted by the cycle review only. `volume` and bodyweight work
+  answer a clean session with one more set, and the plan's set count is what the
+  logger and the server's start check keep for the whole cycle. The workout
+  snapshot therefore carries a `hold` (same weight and sets, bodyweight reps as
+  just reached) whose reason says the cycle review offers the extra set
+  (`inCyclePrescription` in `in-cycle.ts`, applied in `workout-prescriptions.ts`),
+  while the review, the plan editor's engine option and Kai read the engine's
+  answer and still propose `increase_sets`. Snapshots frozen earlier keep the old
+  "4 sets this time" wording. In-cycle set growth is not built.
 - A next cycle keeps the strategy but not the training max: no draft field
   carries one, so the rule falls back to 90 % of the best stored estimate until
   the number is entered again.
@@ -425,7 +466,10 @@ session rather than reimplementing the rules.
 numbers, plus edge cases, the strategy map over the whole enum, the adapter and
 the pain rule. `tests/unit/progression-{percentage,training-max,volume,wave}.test.ts`
 take each percentage rule through first, up, hold, deload, both units, the
-plan-target bounds and a missing reference. `tests/unit/progression/feel-rule.test.ts`
+plan-target bounds and a missing reference. `wave-weeks.test.ts` runs the real
+`prescribe` session after session over the logger's window to pin the wave's
+week through misses, pain and more than eight sessions; `in-cycle.test.ts` pins
+the workout's hold for set growth beside the review's unchanged `increase_sets`. `tests/unit/progression/feel-rule.test.ts`
 pins the effort rule over `prescribe`.
 `tests/integration/progression-strategies.test.ts` puts a training-max exercise
 through two logged sessions and a review, with and without a stated max.

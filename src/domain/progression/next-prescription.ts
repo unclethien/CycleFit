@@ -81,6 +81,60 @@ export const NON_EVALUABLE_WHY =
 export const REP_CLIMB_HOLD_WHY =
   "Every set reached its reps. Same weight, aim for {0} reps this time.";
 
+/**
+ * The four sentences a wave prescription says, exported because the week they
+ * name is how a later session finds its place in the wave: the workout freezes
+ * the template and its arguments into the session's target, and
+ * `waveWeekShown` reads the week back out of it. A reworded template would stop
+ * matching here, and sessions already frozen carry the old one, so a new
+ * wording is added to `WAVE_WEEK_TEMPLATES` rather than replacing a line.
+ */
+export const WAVE_FIRST_WHY =
+  "Wave week {0}: ramp {1} of a {2} {3} training max, then {4} {3} for {5}+ reps.";
+export const WAVE_UP_WHY =
+  "Wave week {0}: ramp {1} of the training max, then {2} {3} for {4}+ reps.";
+export const WAVE_REPEAT_WHY =
+  "Week {0} came up short — run it again: {1} {2} for {3}+ reps.";
+export const WAVE_LIGHT_WHY =
+  "Week {0} is the light week — {1} {2} for {3} reps, then the wave starts again.";
+
+const WAVE_WEEK_TEMPLATES: ReadonlySet<string> = new Set([
+  WAVE_FIRST_WHY,
+  WAVE_UP_WHY,
+  WAVE_REPEAT_WHY,
+  WAVE_LIGHT_WHY,
+]);
+
+/**
+ * The wave week (1 to 4) a frozen reason names, or null when it is not a wave
+ * reason: another rule's, a pain hold, a weight the lifter or Kai chose, or a
+ * session from before the exercise was on a wave.
+ */
+export function waveWeekShown(
+  why: readonly (string | number)[] | null | undefined,
+): number | null {
+  if (!why || typeof why[0] !== "string" || !WAVE_WEEK_TEMPLATES.has(why[0]))
+    return null;
+  const week = why[1];
+  return typeof week === "number" &&
+    Number.isInteger(week) &&
+    week >= 1 &&
+    week <= WAVE_SCHEDULE.length
+    ? week
+    : null;
+}
+
+/**
+ * The two sentences that promise one more set. The engine says them and the
+ * cycle review acts on them (`increase_sets`), but a workout in progress keeps
+ * the plan's set count, so `in-cycle.ts` recognises these by their exact text
+ * and says something true there instead. Stored snapshots carry them, and they
+ * keep rendering as written.
+ */
+export const VOLUME_ADD_SET_WHY = "Every set clean — same weight, {0} sets this time.";
+export const BODYWEIGHT_ADD_SET_WHY =
+  "{0} reps in every set — add a set and go back to {1}.";
+
 export type TargetEvaluation = "graded" | "legacy-unknown" | "non-evaluable";
 
 /** One finished session of a single exercise. */
@@ -132,9 +186,10 @@ export type ExerciseConfig = {
   /** The share of the reference the working sets are taken at, 0.3 to 1. */
   percentOfMax?: number | null | undefined;
   /**
-   * Completed sessions of this exercise so far, which is what tells a wave
-   * which of its four weeks is next. Defaults to the sessions the engine was
-   * shown; a caller that knows the cycle's own count passes it.
+   * Sessions of this exercise that went well so far, which is what tells a wave
+   * which of its four weeks is next: a miss or a session pain cut short does
+   * not advance it. Defaults to the sessions the engine was shown that were a
+   * hit; a caller that can see further back than those passes the count.
    */
   sessionIndex?: number | undefined;
 };
@@ -383,12 +438,17 @@ function percentagePrescription(args: {
  * `wave`: four weeks that repeat, driven by the calendar rather than by
  * success.
  *
- * The week is read from how many sessions of this exercise have been logged, so
- * nothing is stored and a corrected log lands on the right week. A missed week
- * is repeated instead of advanced — the wave has no deload to bring forward,
- * its light week is already scheduled — and the light week itself comes back as
- * `deload` because that is what the plan and the review both call a week that
- * takes weight off.
+ * The week is the number of sessions that went well, taken modulo four, so a
+ * missed week is repeated instead of advanced (the miss counts for nothing, and
+ * the next prescription lands on the same week) and a corrected log lands on the
+ * right week. The wave has no deload to bring forward, since its light week is
+ * already scheduled, and that week itself comes back as `deload` because that
+ * is what the plan and the review both call a week that takes weight off.
+ *
+ * `config.sessionIndex` is that count when the caller has one the sessions it
+ * hands in cannot give (`toPrescriptionInput` reads it off the weeks the
+ * workouts froze, because the sessions it is given are a window of the most
+ * recent ones). Without it the count is read off the sessions shown.
  *
  * One weight for a ramp of three: the engine prescribes the top set, which is
  * the set the scheme is judged by and the one taken for as many reps as
@@ -407,11 +467,11 @@ function wavePrescription(args: {
 
   const last = sessions[sessions.length - 1];
   const missed = last !== undefined && !last.ok;
-  const logged = config.sessionIndex ?? sessions.length;
-  // A repeat steps back to the week just attempted; the modulo is written to
-  // stay non-negative for a caller that hands in 0 with a session logged.
+  const done = config.sessionIndex ?? sessions.filter((session) => session.ok).length;
+  // The modulo is written to stay non-negative for a caller that hands in a
+  // negative count.
   const weeks = WAVE_SCHEDULE.length;
-  const index = (((missed ? logged - 1 : logged) % weeks) + weeks) % weeks;
+  const index = ((done % weeks) + weeks) % weeks;
   const week = WAVE_SCHEDULE[index]!;
   const number = index + 1;
   const top = week.ramp[week.ramp.length - 1]!;
@@ -427,15 +487,7 @@ function wavePrescription(args: {
       kind: "first",
       weight,
       reps: week.reps,
-      why: [
-        "Wave week {0}: ramp {1} of a {2} {3} training max, then {4} {3} for {5}+ reps.",
-        number,
-        ramp,
-        trainingMax,
-        unit,
-        weight,
-        week.reps,
-      ],
+      why: [WAVE_FIRST_WHY, number, ramp, trainingMax, unit, weight, week.reps],
     };
   }
 
@@ -445,13 +497,7 @@ function wavePrescription(args: {
       kind: "hold",
       weight,
       reps: week.reps,
-      why: [
-        "Week {0} came up short — run it again: {1} {2} for {3}+ reps.",
-        number,
-        weight,
-        unit,
-        week.reps,
-      ],
+      why: [WAVE_REPEAT_WHY, number, weight, unit, week.reps],
     };
   }
 
@@ -461,13 +507,7 @@ function wavePrescription(args: {
       kind: "deload",
       weight,
       reps: week.reps,
-      why: [
-        "Week {0} is the light week — {1} {2} for {3} reps, then the wave starts again.",
-        number,
-        weight,
-        unit,
-        week.reps,
-      ],
+      why: [WAVE_LIGHT_WHY, number, weight, unit, week.reps],
     };
   }
 
@@ -476,14 +516,7 @@ function wavePrescription(args: {
     kind: "up",
     weight,
     reps: week.reps,
-    why: [
-      "Wave week {0}: ramp {1} of the training max, then {2} {3} for {4}+ reps.",
-      number,
-      ramp,
-      weight,
-      unit,
-      week.reps,
-    ],
+    why: [WAVE_UP_WHY, number, ramp, weight, unit, week.reps],
   };
 }
 
@@ -517,7 +550,7 @@ function volumePrescription(args: {
         weight,
         sets,
         reps,
-        why: ["Every set clean — same weight, {0} sets this time.", sets],
+        why: [VOLUME_ADD_SET_WHY, sets],
       };
     }
     const heavier = snap(weight + increment, increment);
@@ -835,7 +868,13 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
     const top = num(config.repsMax) > 0 ? num(config.repsMax) : 0;
     if (top > 0 && goal >= top) {
       const sets = Math.max(1, num(config.sets) || last.count || 1) + 1;
-      const bottom = Math.max(1, Math.min(num(config.reps) || top, top));
+      // Back to the bottom of the range, not to its top: with the range 8-12
+      // the reps that go with the extra set are eight. A plan that states no
+      // bottom keeps the rep target it has.
+      const bottom = Math.max(
+        1,
+        Math.min(num(config.repsMin) || num(config.reps) || top, top),
+      );
       if (sets <= MAX_BW_SETS) {
         return {
           policy,
@@ -843,7 +882,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
           weight,
           reps: bottom,
           sets,
-          why: ["{0} reps in every set — add a set and go back to {1}.", goal, bottom],
+          why: [BODYWEIGHT_ADD_SET_WHY, goal, bottom],
         };
       }
       // Out of sets worth adding: more volume is no longer the answer, load or
