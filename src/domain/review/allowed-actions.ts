@@ -3,6 +3,7 @@ import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/effort";
 import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
 import {
   NON_EVALUABLE_WHY,
+  REP_CLIMB_HOLD_WHY,
   type Prescription,
 } from "@/domain/progression/next-prescription";
 import {
@@ -746,7 +747,7 @@ function decide(
   }
 }
 
-/** Why a hold is a hold: pain, a Hard last set, a set ceiling, or a missed target. */
+/** Why a hold is a hold: pain, a Hard last set, a clean session still climbing the rep range, a set ceiling, or a missed target. */
 function holdReason(
   prescription: Prescription,
   current: TargetBundle,
@@ -755,6 +756,7 @@ function holdReason(
   if (prescription.why?.[0] === PAIN_HOLD_WHY) return "pain_reported";
   if (prescription.why?.[0] === NON_EVALUABLE_WHY) return "insufficient_history";
   if (prescription.why?.[0] === FEEL_HOLD_WHY) return "felt_hard";
+  if (prescription.why?.[0] === REP_CLIMB_HOLD_WHY) return "rep_climb";
 
   const noLoadToAdd = repsOnly || (prescription.weight ?? 1) <= 0;
   const atCeiling = (current.sets ?? 0) >= MAX_BW_SETS;

@@ -34,9 +34,11 @@ target as immutable evidence of that session’s intention.
 | `volume`     | every set clean; a set is added, and only at the ceiling does load move     | 3 misses     | 90 %, back to the plan's sets         |
 | `wave`       | the week advances on the schedule, not on success                           | by schedule  | the light week                        |
 
-A **miss** is a completed session that did not meet its policy's criterion: a set
-below target, an unticked set, or fewer sets than prescribed. Missed workouts
-never enter history at all, so absence is never a failure. Deloads snap to the
+A **miss** is a completed session that did not meet the rep or duration target
+the workout captured for that day: a set below it, an unticked set, or fewer sets
+than prescribed. A session that met its own target is a hit even when the policy
+adds no load for it (see _Rep target_ below). Missed workouts never enter history
+at all, so absence is never a failure. Deloads snap to the
 increment, always land strictly lower, and never go below one increment.
 
 **Bodyweight work** (logged load ≤ 0, or a strategy that fixes the load) climbs
@@ -82,12 +84,20 @@ exercise that logs a weight — otherwise the sheet says so and withholds them,
 rather than letting a plan reach activation for the gates to refuse. Changing
 the rule clears whichever reference the new rule does not read.
 
-**Rep target.** Weighted double progression is judged against the top of the
-range — that is where the weight goes up. Every other policy is judged against
-the bottom: a linear 8–12 means "hit 8", so a clean 3 × 10 is not scored as a
-miss. These plan rules also provide the explicitly labelled fallback for legacy
-history whose original target is unknown. Captured sessions are judged against
-their own evaluable targets.
+**Rep target.** Weighted double progression earns load at the top of the range
+and nowhere else. Every other policy is judged against the bottom: a linear 8–12
+means "hit 8", so a clean 3 × 10 is not scored as a miss. These plan rules also
+provide the explicitly labelled fallback for legacy history whose original target
+is unknown, and for double that fallback is the top of the range. Captured
+sessions are judged against their own evaluable targets, and for double the
+captured target is the day's rep aim: the bottom of the range on a fresh weight,
+the hold aim after that. Meeting it is a hit, not a stall, but the weight goes up
+only when every set reaches the top of the range. Below the top the weight holds
+and the next aim is one rep step above the weakest set, kept between the bottom
+and the top. On 8–12, 40 kg × 8, 8, 8 at
+an aim of 8 holds at 40 kg and aims for 9; 12, 12, 12 goes to the next increment
+and back to 8. A hold for a met aim carries its own wording, so the cycle review
+reads it as a rep climb rather than a miss.
 
 ## Historical target evidence
 
@@ -190,7 +200,8 @@ the target. It only ever makes an `up` more cautious:
   - the last workout ended Hard otherwise → `hold` at the last working weight,
     with the reps the engine's own hold would aim for;
   - Right, Easy or no tap → the engine's answer. Easy never adds a second step:
-    hitting every rep already raises the weight one increment.
+    when the engine says up (for double, every set at the top of the range) it
+    already raises the weight one increment.
 - **Left alone.** Missed reps, stall countdowns and deloads, pain, and
   non-evaluable history keep their own answer and wording. Only loaded `linear`
   and `double` lifts are covered: `greyskull` (its last set is taken to failure
