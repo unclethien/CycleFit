@@ -189,6 +189,18 @@ describe("classifyDay", () => {
     ).toBe("pull");
   });
 
+  it("counts a shrug and a curl as pull work, so one pulldown and a rack pull still make a pull day", () => {
+    expect(
+      classifyDay(day(pulldown, rackPull, shrug, curl, curl).exercises, lookup),
+    ).toBe("pull");
+  });
+
+  it("counts a lateral raise, a fly and a pushdown as push work", () => {
+    expect(
+      classifyDay(day(bench, rackPull, lateralRaise, fly, pushdown).exercises, lookup),
+    ).toBe("push");
+  });
+
   it("leaves a full-body day and an upper day unclassified", () => {
     const fullBody = day(squat, bench, sumo, barbellRow, curl, plank);
     expect(classifyDay(fullBody.exercises, lookup)).toBeNull();
