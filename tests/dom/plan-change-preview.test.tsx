@@ -375,7 +375,7 @@ describe("RewritePreviewDetails", () => {
   });
 
   it("says which session the new days start with", () => {
-    render(<RewritePreviewDetails preview={rewrite({ startWith: "Pull" })} />);
+    render(<RewritePreviewDetails preview={rewrite()} startWith="Pull" />);
 
     expect(screen.getByTestId("rewrite-starts-with").textContent).toBe(
       "Starts with Pull",
@@ -383,7 +383,7 @@ describe("RewritePreviewDetails", () => {
   });
 
   it("shows the name as plain text", () => {
-    render(<RewritePreviewDetails preview={rewrite({ startWith: "<b>Pull</b>" })} />);
+    render(<RewritePreviewDetails preview={rewrite()} startWith="<b>Pull</b>" />);
 
     const line = screen.getByTestId("rewrite-starts-with");
     expect(line.textContent).toBe("Starts with <b>Pull</b>");

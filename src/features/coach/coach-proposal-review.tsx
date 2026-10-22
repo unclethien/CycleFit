@@ -457,6 +457,11 @@ function KnownProposalReview({
             This suggestion was already made earlier in this conversation, so there is
             nothing new to show. Open your plan to see where it stands.
           </p>
+          {proposal.kind === "rewrite" && proposal.startWith ? (
+            <p className="nx-merge-text" data-testid="rewrite-starts-with">
+              Asked to start with {proposal.startWith}
+            </p>
+          ) : null}
           <Link
             href={`/plan/${proposal.cycleId}`}
             className="nx-btn"
@@ -500,6 +505,8 @@ function KnownProposalReview({
             <RewritePreviewDetails
               preview={preview}
               wish={proposal.wish}
+              // Once the new days are drafted, a miss is told by the draft.
+              startWith={rewrite?.startWithUnmet ? undefined : proposal.startWith}
               testId="coach-proposal-rewrite-days"
             />
           ) : null}

@@ -14,7 +14,7 @@ import { withCoachDefaults } from "@/lib/coach/preferences";
 import type { EnvelopeItem } from "@/lib/cycles/edit-proposal";
 import type { PlanChangeRequest } from "@/lib/cycles/plan-controls";
 import { EXTEND_WEEKS } from "@/domain/planning/extend-cycle";
-import { dayNameKey } from "@/domain/planning/start-with-day";
+import { dayNameKey, withoutVariantToken } from "@/domain/planning/start-with-day";
 import { resetStartDates, shiftDate } from "@/lib/cycles/start-date";
 import { getAiGateway } from "@/server/ai/gateway";
 import type {
@@ -140,6 +140,8 @@ export type CoachProposalView = {
   reason: string | null;
   /** What the user asked a reset's new plan to do about its order, when they did. */
   wish?: string;
+  /** The session a reset's or a rewrite's new days open with, when it names one. */
+  startWith?: string;
   /**
    * The preview the offer was computed from, on the turn that recorded it. A
    * replayed turn carries null: recomputing a preview later could disagree with
@@ -400,6 +402,9 @@ export async function sendCoachMessage(
             contextHash: recorded.request.contextHash,
             reason: result.data.proposalReason,
             ...(recorded.request.wish ? { wish: recorded.request.wish } : {}),
+            ...(recorded.request.startWith
+              ? { startWith: recorded.request.startWith }
+              : {}),
             preview: recorded.preview,
           }
         : null,
@@ -1000,11 +1005,9 @@ function acceptProposal(
       case "end_plan":
         return offer.kind === "end_plan" && offer.available;
       case "rewrite_days":
-        return (
-          offer.kind === "rewrite_days" &&
-          offer.available &&
-          startWithListed(proposal.startWith, offer.startWithDays)
-        );
+        // The session it opens with is not judged here: a name the offer does
+        // not list is dropped by `canonicalStartWith`, and the rewrite stays.
+        return offer.kind === "rewrite_days" && offer.available;
       case "extend_plan":
         return (
           offer.kind === "extend_plan" &&
@@ -1081,13 +1084,10 @@ function acceptProposal(
     return { ok: false };
   }
   if (proposal.kind === "rewrite_days") {
-    const offered = offers.find(({ offer }) => offer.kind === "rewrite_days")?.offer;
-    if (
-      offered?.kind === "rewrite_days" &&
-      startWithListed(proposal.startWith, offered.startWithDays)
-    )
-      return { ok: true, offer: null };
-    return { ok: false };
+    // Offered but not available: the reply stays and the proposal goes.
+    return offers.some(({ offer }) => offer.kind === "rewrite_days")
+      ? { ok: true, offer: null }
+      : { ok: false };
   }
   if (
     (proposal.kind === "end_plan" || proposal.kind === "extend_plan") &&
@@ -1176,23 +1176,40 @@ function resetVerdict(
 }
 
 /**
- * Whether a session a proposal opens with is one the offer listed. No name is
- * always fine; a name needs the list, and a client that was never shown one
- * (`names` absent) can never name one.
+ * The listed session a rewrite proposal's name stands for, in the plan's own
+ * spelling, or null when it stands for none or for more than one.
+ *
+ * The model copies names from the plan ("Pull A") but may drop or add the
+ * variant token ("Pull"), so a name that is not listed is taken for the one
+ * listed name that differs from it only by that token. A name that names
+ * nothing, or fits two ("Pull" among "Pull A" and "Pull B"), is dropped: it
+ * grants nothing, only drives a reorder and escaped text, and the preview
+ * checks the name again, so the proposal and the reply stay without it.
+ *
+ * A reset keeps its strictness (`resetVerdict`): an unlisted name there is a
+ * forged one and fails the turn.
  */
-function startWithListed(
-  startWith: string | null | undefined,
+function resolveRewriteStartWith(
+  wanted: string,
   names: readonly string[] | undefined,
-): boolean {
-  if (startWith === null || startWith === undefined) return true;
-  return names?.some((name) => dayNameKey(name) === dayNameKey(startWith)) ?? false;
+): string | null {
+  if (names === undefined) return null;
+  const key = dayNameKey(wanted);
+  const exact = names.find((name) => dayNameKey(name) === key);
+  if (exact !== undefined) return exact;
+  const stem = (name: string) => dayNameKey(withoutVariantToken(name) ?? name);
+  const near = names.filter(
+    (name) => dayNameKey(name) === stem(wanted) || stem(name) === key,
+  );
+  return new Set(near.map(dayNameKey)).size === 1 ? (near[0] as string) : null;
 }
 
 /**
  * The plan's own spelling of the training day a reset or rewrite proposal opens
  * with. The offer holds the names the server read; the model's casing and
  * padding never reach the preview, the recorded request or the card. Null when
- * the proposal names none, or none the offer lists.
+ * the proposal names none, or none the offer lists (a rewrite's near miss is
+ * resolved to the one name it stands for).
  */
 function canonicalStartWith(
   proposal: Extract<CoachProposal, { kind: "reset_plan" | "rewrite_days" }>,
@@ -1200,7 +1217,9 @@ function canonicalStartWith(
 ): string | null {
   const wanted = proposal.startWith;
   if (!wanted) return null;
-  if (offer.kind !== "reset_plan" && offer.kind !== "rewrite_days") return null;
+  if (offer.kind === "rewrite_days")
+    return resolveRewriteStartWith(wanted, offer.startWithDays);
+  if (offer.kind !== "reset_plan") return null;
   return (
     offer.startWithDays?.find((name) => dayNameKey(name) === dayNameKey(wanted)) ?? null
   );
@@ -1618,6 +1637,7 @@ async function recordedProposalView(
     contextHash: recorded.contextHash,
     reason: null,
     ...(recorded.payload.wish ? { wish: recorded.payload.wish } : {}),
+    ...(recorded.payload.startWith ? { startWith: recorded.payload.startWith } : {}),
     preview: null,
   };
 }

@@ -328,10 +328,16 @@ export function ExtendPreviewDetails({
 export function RewritePreviewDetails({
   preview,
   wish,
+  startWith,
   testId,
 }: {
   preview: RewritePreview;
   wish?: string | undefined;
+  /**
+   * The session the new days were asked to open with. The caller leaves it out
+   * when it knows they do not, so the card never claims what the plan does not.
+   */
+  startWith?: string | undefined;
   testId?: string;
 }) {
   const date = (value: string) => formatMoveDate(value, preview.today);
@@ -348,9 +354,9 @@ export function RewritePreviewDetails({
         Days behind you and workouts you have trained stay as they are. Nothing changes
         until you approve the new days.
       </p>
-      {preview.startWith ? (
+      {startWith ? (
         <p className="nx-moves-note" data-testid="rewrite-starts-with">
-          Starts with {preview.startWith}
+          Starts with {startWith}
         </p>
       ) : null}
       {wish ? (
