@@ -62,7 +62,7 @@ export const MAX_GROUP_LABEL_LENGTH = 8;
  * one mode only, which is the hardest kind of prompt bug to see.
  */
 
-const WEEKDAY_NAMES = [
+export const WEEKDAY_NAMES = [
   "Sunday",
   "Monday",
   "Tuesday",

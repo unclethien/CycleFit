@@ -14,6 +14,12 @@ import { isWholeWeek, layWeekOntoCycle } from "./mirror-week";
  * weekdays the lifter offered, and the week is laid onto the cycle again so
  * every week repeats the same sessions.
  *
+ * A rewrite of the days still ahead opens part way through the plan, so the
+ * order may start from a later offset (`fromOffset`): the named session takes
+ * the first training day at or after that weekday and the rest follow in their
+ * order from there, wrapping round. Since the week is what is rotated, an
+ * offset a week later reads the same weekday.
+ *
  * Pure and total: nothing is read but the days, and a request nothing can
  * honour is answered with the day the plan does open on instead of a throw.
  */
@@ -71,10 +77,16 @@ export type StartWithOutcome =
   /** The first training day's name, or null when no day trains. */
   | { ok: false; firstDayName: string | null };
 
-/** The name of the first training day, by offset; null when the plan has none. */
-export function firstTrainingDayName(days: readonly PlanDraftDay[]): string | null {
+/**
+ * The name of the first training day at or after `fromOffset` (the plan's first
+ * day by default), by offset; null when there is none.
+ */
+export function firstTrainingDayName(
+  days: readonly PlanDraftDay[],
+  fromOffset = 0,
+): string | null {
   const first = days
-    .filter((day) => !day.isRest)
+    .filter((day) => !day.isRest && day.dayOffset >= fromOffset)
     .reduce<PlanDraftDay | null>(
       (earliest, day) =>
         earliest === null || day.dayOffset < earliest.dayOffset ? day : earliest,
@@ -83,34 +95,55 @@ export function firstTrainingDayName(days: readonly PlanDraftDay[]): string | nu
   return first?.name ?? null;
 }
 
-export function startWithDay(days: PlanDraftDay[], name: string): StartWithOutcome {
-  const firstDayName = firstTrainingDayName(days);
+/**
+ * `days` with the first training day at or after `fromOffset` carrying the
+ * session closest to `name`, the other sessions following in their own order.
+ * `fromOffset` is a plan offset, read as its weekday in the week that is laid
+ * across the plan; it is the plan's first day by default.
+ */
+export function startWithDay(
+  days: PlanDraftDay[],
+  name: string,
+  fromOffset = 0,
+): StartWithOutcome {
+  const firstDayName = firstTrainingDayName(days, fromOffset);
   const week = days
     .filter((day) => day.dayOffset < WEEK_DAY_COUNT)
     .sort((a, b) => a.dayOffset - b.dayOffset);
   if (!isWholeWeek(week)) return { ok: false, firstDayName };
 
-  // The planner names its own days, so "Legs" may come back as "Legs A: Sumo
-  // Deadlift & Squat". The closest name wins, and the earliest in the week
-  // among equally close ones.
   const training = week.filter((day) => !day.isRest);
+  // The training day the order opens on, as a place in the week's training
+  // days: the first at or after the weekday of `fromOffset`, wrapping to the
+  // week's first.
+  const weekday = fromOffset % WEEK_DAY_COUNT;
+  const found = training.findIndex((day) => day.dayOffset >= weekday);
+  const opening = found < 0 ? 0 : found;
+
+  // The planner names its own days, so "Legs" may come back as "Legs A: Sumo
+  // Deadlift & Squat". The closest name wins, and among equally close ones the
+  // first from the opening day on, so a day that already opens the order is
+  // never moved for another that is no closer.
   let shift = -1;
   let best = Number.POSITIVE_INFINITY;
-  for (const [index, day] of training.entries()) {
-    const closeness = nameCloseness(day.name, name);
+  for (let step = 0; step < training.length; step += 1) {
+    const index = (opening + step) % training.length;
+    const closeness = nameCloseness((training[index] as PlanDraftDay).name, name);
     if (closeness !== null && closeness < best) {
       best = closeness;
       shift = index;
     }
   }
   if (shift < 0) return { ok: false, firstDayName };
-  if (shift === 0) return { ok: true, days };
+  if (shift === opening) return { ok: true, days };
 
-  let slot = 0;
   const rotated = week.map((day) => {
     if (day.isRest) return day;
-    const content = training[(slot + shift) % training.length] as PlanDraftDay;
-    slot += 1;
+    const place = training.findIndex(
+      (candidate) => candidate.dayOffset === day.dayOffset,
+    );
+    const turn = (place - opening + training.length) % training.length;
+    const content = training[(shift + turn) % training.length] as PlanDraftDay;
     return { ...content, dayOffset: day.dayOffset };
   });
   return { ok: true, days: layWeekOntoCycle(rotated, days.length) };
