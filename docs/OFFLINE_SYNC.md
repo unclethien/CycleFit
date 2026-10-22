@@ -340,6 +340,12 @@ overlapping is ordinary, and a second tab signed in as the same user makes it tw
 runtimes writing one IndexedDB, so the slower response must never replace the
 newer rows.
 
+When the queue empties the live query asks once more, except when the drain has
+already committed a refresh while the queue was full (the engine's
+`drainRefreshes` moved) and the copy is not stale: its commit seeds the live
+query, so a second GET would repeat it. A queue emptied by a discard, or after a
+failed refresh, still asks.
+
 A refresh takes a numbered turn before it asks the network anything. The fence is
 one optional row in the existing `snapshot` store under the reserved key
 `__refresh` — `{issuedGeneration, committedGeneration, requestId, outcome}` —

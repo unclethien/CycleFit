@@ -113,6 +113,13 @@ export type SyncEngineState = {
    * as soon as any refresh commits, whoever ran it.
    */
   snapshotStale: boolean;
+  /**
+   * How many refreshes the drain itself has committed since this engine
+   * started. A screen that saw the queue fill reads the difference to know the
+   * drain has already put the server's answer on disk, and so has no reason to
+   * ask for it a second time when the queue empties.
+   */
+  drainRefreshes: number;
 };
 
 /** Called after every queue change with the state and the rows it was read from. */
@@ -313,6 +320,8 @@ export class SyncEngine {
   private networkFailed = false;
   /** See `SyncEngineState.snapshotStale`. */
   private snapshotStale = false;
+  /** See `SyncEngineState.drainRefreshes`. */
+  private drainRefreshes = 0;
 
   private state: SyncEngineState = {
     initialized: false,
@@ -322,6 +331,7 @@ export class SyncEngine {
     reauthRequired: false,
     reachable: true,
     snapshotStale: false,
+    drainRefreshes: 0,
   };
 
   constructor(options: SyncEngineOptions) {
@@ -591,7 +601,10 @@ export class SyncEngine {
         this.snapshotStale = true;
         return false;
       }
-      if (result.status === "committed") this.snapshotStale = false;
+      if (result.status === "committed") {
+        this.snapshotStale = false;
+        this.drainRefreshes += 1;
+      }
       return result.status === "committed";
     } catch {
       this.snapshotStale = true;
@@ -1225,6 +1238,7 @@ export class SyncEngine {
       reauthRequired: this.reauthRequired,
       reachable,
       snapshotStale: this.snapshotStale,
+      drainRefreshes: this.drainRefreshes,
     };
 
     // The rows are handed over so a listener that wants them does not read the

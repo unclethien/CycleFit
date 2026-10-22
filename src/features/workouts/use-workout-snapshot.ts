@@ -179,13 +179,22 @@ export function useWorkoutSnapshot(
    * not yet learned about — offering to start a workout that is already under
    * way on the server.
    *
+   * The drain runs that refresh itself, though, and its commit is heard below
+   * and seeds the live query before the queue reports empty. Asking again then
+   * is the same request twice, so it is skipped when the drain committed a
+   * refresh while the queue was full and nothing says the copy is behind. It
+   * still runs for everything the drain did not cover: a queue emptied by a
+   * discard, a refresh that failed (`snapshotStale`), or none at all.
+   *
    * Keyed on the transition rather than the value, so a queue that is simply
    * empty does not refetch on every render.
    */
   const hadPending = useRef(false);
+  const refreshesWhenFilled = useRef(0);
 
   useEffect(() => {
     if (state.pendingCount > 0) {
+      if (!hadPending.current) refreshesWhenFilled.current = state.drainRefreshes;
       hadPending.current = true;
       return;
     }
@@ -193,10 +202,19 @@ export function useWorkoutSnapshot(
     if (!hadPending.current || queueOwnerId === null) return;
     hadPending.current = false;
 
+    const drainRefreshed = state.drainRefreshes > refreshesWhenFilled.current;
+    if (drainRefreshed && !state.snapshotStale) return;
+
     void queryClient.invalidateQueries({
       queryKey: workoutKeys.liveSnapshot(queueOwnerId),
     });
-  }, [state.pendingCount, queryClient, queueOwnerId]);
+  }, [
+    state.pendingCount,
+    state.drainRefreshes,
+    state.snapshotStale,
+    queryClient,
+    queueOwnerId,
+  ]);
 
   /**
    * Whoever replaced the copy on disk, this screen renders it.
