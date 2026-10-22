@@ -358,6 +358,31 @@ describe("a queue the server accepts", () => {
   });
 });
 
+describe("the refreshes a drain commits", () => {
+  it("counts each committed refresh, and not one that failed", async () => {
+    const db = freshDb();
+    const engine = engineFor(db);
+    await enqueueOperation(db, { operation: checkin(), queueGroup: "checkin" });
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+
+    await engine.drain();
+    await engine.refreshState();
+    expect(engine.getState().drainRefreshes).toBe(2);
+
+    const failingDb = freshDb();
+    const failing = engineFor(failingDb, {
+      fetchSnapshot: vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    });
+    await enqueueOperation(failingDb, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    await failing.drain();
+    await failing.refreshState();
+    expect(failing.getState().drainRefreshes).toBe(0);
+  });
+});
+
 describe("a snapshot that could not be refreshed after a drain", () => {
   it("is reported as stale, so Today does not pass the old plan off as current", async () => {
     const db = freshDb();

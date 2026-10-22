@@ -67,6 +67,12 @@ export type ReviewPlannedExerciseInput = {
   position: number;
   name: string;
   modality: ExerciseModality;
+  /**
+   * `exercises.assisted`. An assisted exercise records assistance and never a
+   * load, so the engine reads a maximum-based rule on it as no automatic
+   * progression. Absent reads as not assisted.
+   */
+  assisted?: boolean | undefined;
   /** Slugs of the `role = 'target'` muscle groups; drives the default step. */
   targetMuscleSlugs: readonly string[];
   targets: PlannedTargets;

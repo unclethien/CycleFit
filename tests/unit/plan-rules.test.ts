@@ -221,14 +221,16 @@ describe("the minute budget", () => {
     expect(minuteBudgetLine({ maxWorkoutMinutes: 90 })).toContain("72 to 81 minutes");
   });
 
-  it("measures a day the way a gym session runs: setup, warm-up sets and a default rest", () => {
+  it("measures a day the way a gym session runs: setup, written warm-ups and a default rest", () => {
     const { system } = messagesFor([candidate(1)]);
     const rule = system.split("\n").find((line) => line.startsWith("9. ")) ?? "";
 
     expect(rule).toContain("90 seconds of setup");
     expect(rule).toContain("restSeconds is null");
-    expect(rule).toContain("push, pull, hinge and knee");
-    expect(rule).toContain("2 warm-up sets");
+    expect(rule).toContain("role warmup counts like any other set");
+    // The workout shows no warm-up the plan did not write, so none is priced.
+    expect(rule).not.toContain("push, pull, hinge and knee");
+    expect(rule).not.toContain("2 warm-up sets");
     expect(rule).not.toContain("no extra setup allowance is invented");
     expect(rule).not.toContain("Final rest also covers transition");
   });

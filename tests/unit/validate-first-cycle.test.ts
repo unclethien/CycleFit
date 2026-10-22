@@ -61,11 +61,24 @@ const PUSH_UP: PlanCandidate = {
   equipmentSlug: "bodyweight",
 };
 
+/** A band-assisted pull-up: reps and assistance, never a weight to take a share of. */
+const ASSISTED_PULL_UP: PlanCandidate = {
+  exerciseId: "00000000-0000-4000-8000-000000000004",
+  name: "Assisted Pull-Up",
+  modality: "strength",
+  assisted: true,
+  laterality: "bilateral",
+  difficulty: "beginner",
+  patternSlug: "vertical-pull",
+  equipmentSlug: "barbell",
+};
+
 /** The candidate pool a case needs when it reaches past the two defaults. */
 const CATALOG = new Map<string, PlanCandidate>([
   [BENCH.exerciseId, BENCH],
   [PLANK.exerciseId, PLANK],
   [PUSH_UP.exerciseId, PUSH_UP],
+  [ASSISTED_PULL_UP.exerciseId, ASSISTED_PULL_UP],
 ]);
 
 const PROFILE: PlannerProfile = {
@@ -489,6 +502,44 @@ describe("validateFirstCycle", () => {
     expect(result.ok ? [] : result.errors.map((error) => error.path)).toContain(
       "days[0].exercises[0].progressionStrategy",
     );
+  });
+
+  it("gate 7 rejects a training-max rule on an assisted exercise", () => {
+    const days = defaultDays();
+    days[0] = {
+      ...(days[0] as PlanDraftDay),
+      exercises: [
+        repExercise({
+          exerciseId: ASSISTED_PULL_UP.exerciseId,
+          progressionStrategy: "training_max",
+        }),
+      ],
+    };
+
+    const result = validateFirstCycle(
+      draft(days),
+      context({ candidatesById: CATALOG }),
+    );
+
+    expect(gatesOf(result)).toEqual([7]);
+    expect(result.ok ? [] : result.errors.map((error) => error.path)).toContain(
+      "days[0].exercises[0].progressionStrategy",
+    );
+  });
+
+  it("gate 7 leaves an assisted exercise on a rule it can carry", () => {
+    const days = defaultDays();
+    days[0] = {
+      ...(days[0] as PlanDraftDay),
+      exercises: [repExercise({ exerciseId: ASSISTED_PULL_UP.exerciseId })],
+    };
+
+    const result = validateFirstCycle(
+      draft(days),
+      context({ candidatesById: CATALOG }),
+    );
+
+    expect(gatesOf(result)).toEqual([]);
   });
 
   it("gate 7 leaves the same exercise on a rule it can carry", () => {

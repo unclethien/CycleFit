@@ -969,6 +969,43 @@ describe("per-exercise progression", () => {
     expect(metrics.stalls).toEqual([]);
   });
 
+  it("reads an assisted exercise stored on a maximum-based rule as no automatic progression", () => {
+    const slot = (offset: number, assisted: boolean): ReviewPlannedExerciseInput => ({
+      ...squatSlot(offset),
+      assisted,
+      targets: {
+        ...squatSlot(offset).targets,
+        progressionStrategy: "training_max",
+        trainingMaxKg: 120,
+      },
+    });
+    const reviewed = (assisted: boolean) =>
+      computeReviewMetrics(
+        cycle({
+          days: [0, 2, 4].map((offset) => workoutDay(offset, [slot(offset, assisted)])),
+          sessions: [
+            session({
+              id: "s1",
+              workoutDayId: "day-0",
+              startedAt: "2026-08-24T17:00:00Z",
+              logs: [
+                exerciseLog({
+                  exerciseId: SQUAT,
+                  plannedExerciseId: "squat-0",
+                  sets: squatSets(100, [5, 5, 5]),
+                }),
+              ],
+            }),
+          ],
+        }),
+      );
+
+    // The same rule and the same log: a lifter's squat is prescribed a weight
+    // from the maximum, an assisted row has no weight box to read it from.
+    expect(rowFor(reviewed(false), SQUAT).status).not.toBe("off");
+    expect(rowFor(reviewed(true), SQUAT).status).toBe("off");
+  });
+
   it("lists an exercise that reached its policy's deload threshold", () => {
     // Linear deloads after three misses: four reps where five were asked for,
     // three sessions running.

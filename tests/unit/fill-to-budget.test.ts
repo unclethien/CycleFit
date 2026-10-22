@@ -105,13 +105,13 @@ describe("fillDayToBudget", () => {
   });
 
   it("stops at the top of the band even when more would still fit the budget", () => {
-    // Each set of this row costs about twelve minutes, so a day of three sets
+    // Each set of this row costs about thirteen minutes, so a day of three sets
     // sits under the floor of 48 and a fourth lands between the ceiling of 54
     // and the budget of 60. With the whole pool a single press, no accessory
     // can take its place.
     const onePress = [POOL[0] as PlanCandidate];
-    const slow = day([row(1, { sets: 3, restSeconds: 700 })]);
-    const refused = day([row(1, { sets: 4, restSeconds: 700 })]);
+    const slow = day([row(1, { sets: 3, restSeconds: 750 })]);
+    const refused = day([row(1, { sets: 4, restSeconds: 750 })]);
     const timed = (value: PlanDraftDay) =>
       estimateDayMinutes(timedDay(value, onePress));
 
@@ -136,7 +136,7 @@ describe("fillDayToBudget", () => {
     const short = day([row(1), row(2), row(3)]);
     const filled = fillDayToBudget(short, 42, PROFILE, POOL);
 
-    expect(filled.exercises.map((exercise) => exercise.sets)).toEqual([4, 4, 3]);
+    expect(filled.exercises.map((exercise) => exercise.sets)).toEqual([5, 4, 4]);
   });
 
   it("grows a group by whole rounds, so every member's sets still equal the rounds", () => {

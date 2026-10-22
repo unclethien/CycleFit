@@ -45,6 +45,14 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  */
 
 /**
+ * Version nine changes two sentences and no gate. Rule 9 stops charging
+ * warm-up sets nobody sees: a warm-up costs time only where the plan writes one
+ * as a plannedSets item with role warmup, and none is added for a movement
+ * pattern. An assisted exercise's candidate line now says it takes no
+ * percentage, training-max, volume or wave rule, and the previous cycle's
+ * strategies are shown as the next plan will carry them, so an assisted row
+ * stored on one of those rules reads as manual.
+ *
  * Version eight stops mentioning a scale: the shared rule 5 asks for targetRir
  * and a null targetRpe, and the profile block no longer carries the stored
  * scale. Nothing about how a next cycle picks its targets changed.
@@ -85,7 +93,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * in the run history is traced to the prompt that asked for it rather than to
  * whatever this file says today.
  */
-export const NEXT_CYCLE_PROMPT_VERSION = "next-cycle-v8";
+export const NEXT_CYCLE_PROMPT_VERSION = "next-cycle-v9";
 
 export function buildNextCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   const { review } = input;

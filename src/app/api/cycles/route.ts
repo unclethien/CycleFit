@@ -7,6 +7,7 @@ import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request
 import {
   createCycle,
   listCycles,
+  IncompatibleRuleError,
   UnknownExerciseError,
   InvalidPlanEstimateError,
   WrongCycleLengthError,
@@ -42,6 +43,9 @@ export async function POST(request: Request): Promise<NextResponse> {
       return apiError("bad_request", error.message, {
         details: { reason: "wrong_cycle_length", expectedDays: error.expectedDays },
       });
+    if (error instanceof IncompatibleRuleError) {
+      return apiError("bad_request", error.message, { details: error.exerciseIds });
+    }
     if (error instanceof UnknownExerciseError) {
       return apiError("bad_request", error.message, { details: error.exerciseIds });
     }

@@ -208,16 +208,16 @@ it("recalculates scalar duration after clearing the final individual sequence", 
     await readCycleRoute(json("/", "GET"), context(cycleId))
   ).json();
   // 5-second phases make a rep ten seconds: 3 min warm-up + 3 × 120 s of work
-  // + 90 s setup + two warm-up sets of 12 reps at 3 s and 60 s of rest.
-  expect(before.cycle.days[0].estimatedMinutes).toBe(14);
-  plan.days[0]!.estimatedMinutes = 14;
+  // + 90 s setup, and no warm-up sets because the plan wrote none.
+  expect(before.cycle.days[0].estimatedMinutes).toBe(11);
+  plan.days[0]!.estimatedMinutes = 11;
   plan.days[0]!.exercises[0]!.plannedSets = null;
   expect(
     (await updateCycleRoute(json("/", "PUT", plan), context(cycleId))).status,
   ).toBe(200);
   const after = await (await readCycleRoute(json("/", "GET"), context(cycleId))).json();
-  // Scalar again: 3 sets of 12 reps at 3 s, no rest, plus setup and warm-up sets.
-  expect(after.cycle.days[0].estimatedMinutes).toBe(10);
+  // Scalar again: 3 sets of 12 reps at 3 s, no rest, plus the general warm-up and setup.
+  expect(after.cycle.days[0].estimatedMinutes).toBe(6);
 });
 
 beforeEach(async () => {
@@ -377,6 +377,42 @@ describe("POST /api/cycles", () => {
     // cleanly and the day would simply refuse to open later.
     expect(response.status).toBe(400);
     expect(await db.select().from(trainingCycles)).toEqual([]);
+  });
+
+  it("refuses a rule that takes a share of a maximum on an assisted exercise", async () => {
+    const assistedId = catalog.idByIndex[0] as string;
+    await db
+      .update(exercises)
+      .set({ assisted: true })
+      .where(eq(exercises.id, assistedId));
+    const plan = planWithSuperset();
+    const day = plan.days[0] as { exercises: Record<string, unknown>[] };
+    day.exercises[1] = {
+      ...day.exercises[1],
+      progressionStrategy: "training_max",
+      trainingMaxKg: 100,
+    };
+
+    const created = await createCycleRoute(json("/api/cycles", "POST", plan));
+    expect(created.status).toBe(400);
+    expect((await created.json()).error.message).toContain("records assistance");
+    expect(await db.select().from(trainingCycles)).toEqual([]);
+
+    // An assisted exercise still takes a rule it can carry.
+    day.exercises[1] = {
+      ...day.exercises[1],
+      progressionStrategy: "double_progression",
+      trainingMaxKg: null,
+    };
+    const cycleId = await createPlan(plan);
+
+    // The same refusal on the editor's own save.
+    day.exercises[1] = { ...day.exercises[1], progressionStrategy: "percentage_based" };
+    const saved = await updateCycleRoute(
+      json(`/api/cycles/${cycleId}`, "PUT", plan),
+      context(cycleId),
+    );
+    expect(saved.status).toBe(400);
   });
 
   it("refuses an anonymous caller", async () => {

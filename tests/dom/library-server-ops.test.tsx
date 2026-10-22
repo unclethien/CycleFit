@@ -132,6 +132,7 @@ async function waitForRequestAfter(count: number): Promise<void> {
 beforeEach(() => {
   requested = [];
   router.replace.mockClear();
+  router.push.mockClear();
   resetUi();
 
   vi.stubGlobal(
@@ -381,5 +382,59 @@ describe("library server-side operations", () => {
     expect(screen.queryByTestId("pick-search-mode-meaning")).toBeNull();
     expect(screen.queryByTestId("semantic-error")).toBeNull();
     expect(screen.getByTestId("library-search")).toBeDefined();
+  });
+});
+
+describe("the address bar", () => {
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("follows the filters through the history API, without a router navigation", async () => {
+    const user = userEvent.setup();
+    const replaceState = vi.spyOn(window.history, "replaceState");
+    renderLibrary();
+    await waitForRequestAfter(0);
+
+    const before = requested.length;
+    await user.click(screen.getByTestId("facet-more"));
+    await user.click(screen.getByTestId("pick-sort-direction-desc"));
+    await waitForRequestAfter(before);
+
+    // A router call would run the server page again (session check and the
+    // taxonomy query) for state this screen already holds.
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+    expect(replaceState).toHaveBeenCalled();
+    expect(new URL(window.location.href).pathname).toBe("/library");
+    expect(new URL(window.location.href).searchParams.get("sortDirection")).toBe(
+      "desc",
+    );
+
+    replaceState.mockRestore();
+  });
+
+  it("leaves no history entry behind for a filter, so Back leaves the library", async () => {
+    const user = userEvent.setup();
+    renderLibrary();
+    await waitForRequestAfter(0);
+    const entries = window.history.length;
+
+    const before = requested.length;
+    await user.click(screen.getByTestId("facet-more"));
+    await user.click(screen.getByTestId("pick-sort-direction-desc"));
+    await waitForRequestAfter(before);
+
+    expect(window.history.length).toBe(entries);
+  });
+
+  it("reopens a shared link with its filters in the first request", async () => {
+    renderLibrary({ sortDirection: "desc" });
+    await waitForRequestAfter(0);
+
+    expect(lastRequest().get("sortDirection")).toBe("desc");
+    expect(new URL(window.location.href).searchParams.get("sortDirection")).toBe(
+      "desc",
+    );
   });
 });

@@ -623,6 +623,7 @@ function prescriptionsOf(input: ReviewCycleInput, unit: Unit): ReviewPrescriptio
           planned: planned.targets,
           facts: {
             modality: planned.modality,
+            assisted: planned.assisted,
             targetMuscleSlugs: planned.targetMuscleSlugs,
           },
           sessions: history.get(planned.exerciseId) ?? [],

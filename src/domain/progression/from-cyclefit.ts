@@ -16,7 +16,7 @@ import {
 import type { Policy, SessionMode, Unit } from "./policies";
 import { applyFeel } from "./feel-rule";
 import { inCyclePrescription } from "./in-cycle";
-import { mapStrategy } from "./strategy-map";
+import { mapStrategy, needsLoadedReps } from "./strategy-map";
 
 /**
  * CycleFit's rows → the engine's inputs.
@@ -399,7 +399,17 @@ export function toExerciseConfig(
   unit: Unit,
 ): ExerciseConfig {
   const mode = sessionModeFor(facts.modality);
-  const { policy, repsOnly } = mapStrategy(planned.progressionStrategy);
+  /*
+   * An assisted set records assistance and no load, so a rule that takes a
+   * share of a maximum has nothing to read and would state a weight the row
+   * cannot show. The editor, the gates and the saves refuse the pairing; a row
+   * stored before they did reads as no automatic progression.
+   */
+  const strategy =
+    facts.assisted === true && needsLoadedReps(planned.progressionStrategy)
+      ? "manual"
+      : planned.progressionStrategy;
+  const { policy, repsOnly } = mapStrategy(strategy);
   const climbsTheRange = policy === "double" && !repsOnly;
   return {
     mode,
