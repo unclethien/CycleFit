@@ -1037,9 +1037,11 @@ async function assertExercisesVisible(
 /**
  * The stored estimate for each day of a plan, by day offset.
  *
- * Counts warm-up sets for the main patterns, so it needs each exercise's role,
- * read from the same rank-1 pattern the planner uses. Throws when a day's
- * estimate is past what the column holds, before anything is written.
+ * Prices each exercise by its laterality, since a unilateral one counts both
+ * sides. The pattern bucket is read from the planner's rank-1 pattern and passed
+ * along because the estimator's input carries it; only the frozen earlier
+ * estimator reads it. Throws when a day's estimate is past what the column
+ * holds, before anything is written.
  */
 async function estimateDays(
   tx: TransactionRunner,

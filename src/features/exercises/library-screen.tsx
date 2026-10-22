@@ -97,8 +97,9 @@ export function LibraryScreen({
   // `usePathname`/`useSearchParams`. Replaced, not pushed: ticking a filter is
   // not a navigation, and Back should leave the library rather than untick it.
   useEffect(() => {
-    const query = toSearchParams(params).toString();
-    const next = query === "" ? pathname : `${pathname}?${query}`;
+    // The serialised params always carry the page, size and sort, so the query
+    // is never empty.
+    const next = `${pathname}?${toSearchParams(params).toString()}`;
     if (next === `${window.location.pathname}${window.location.search}`) return;
     window.history.replaceState(null, "", next);
   }, [params, pathname]);
