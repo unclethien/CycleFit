@@ -212,6 +212,24 @@ describe("fillDayToBudget", () => {
     expect(ids).not.toContain(id(6));
   });
 
+  it("writes an added accessory's rest from the lifter's preference", () => {
+    const capped = day([
+      row(1, { sets: MAX_FILLED_SETS }),
+      row(2, { sets: MAX_FILLED_SETS }),
+    ]);
+    const addedRest = (restPreference: PlannerProfile["restPreference"]) =>
+      fillDayToBudget(capped, 90, { ...PROFILE, restPreference }, POOL).exercises.find(
+        (exercise) => exercise.exerciseId === id(3),
+      )?.restSeconds;
+
+    expect(addedRest(undefined)).toBe(60);
+    expect(addedRest("standard")).toBe(60);
+    expect(addedRest("long")).toBe(90);
+    // A shorter rest makes the day shorter, so the fill may add more than one;
+    // the first one it adds still rests as the preset says.
+    expect(addedRest("short")).toBe(30);
+  });
+
   it("puts added accessories ahead of the day's groups", () => {
     const capped = day(
       [

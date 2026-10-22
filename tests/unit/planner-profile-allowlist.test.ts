@@ -26,6 +26,7 @@ const COLUMNS: PlannerProfileColumns = {
   workoutsPerWeek: 2,
   maxWorkoutMinutes: 60,
   includeCardio: true,
+  restPreference: "long",
   effortScale: "rir",
   noveltyPreference: "balanced",
   unitSystem: "metric",
@@ -61,6 +62,7 @@ describe("toPlannerProfile", () => {
         "workoutsPerWeek",
         "maxWorkoutMinutes",
         "includeCardio",
+        "restPreference",
         "effortScale",
         "noveltyPreference",
         "unitSystem",
@@ -82,6 +84,16 @@ describe("toPlannerProfile", () => {
       });
     },
   );
+
+  it("assembles an absent rest preference as the standard rest", () => {
+    const withoutRest: PlannerProfileColumns = { ...COLUMNS };
+    delete withoutRest.restPreference;
+
+    expect(toPlannerProfile(withoutRest, RESTRICTIONS)?.restPreference).toBe(
+      "standard",
+    );
+    expect(toPlannerProfile(COLUMNS, RESTRICTIONS)?.restPreference).toBe("long");
+  });
 
   it("returns exactly the allowlisted fields", () => {
     const profile = toPlannerProfile(ROW_WITH_PRIVATE_FIELDS, RESTRICTIONS);

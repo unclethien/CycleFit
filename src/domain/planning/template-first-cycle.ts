@@ -22,12 +22,8 @@ import { applyCardioBlock } from "./cardio-block";
 import { cardioReserveMinutes } from "./day-kind";
 import { budgetCeilingMinutes, fillDaysToBudget, timedDay } from "./fill-to-budget";
 import { layWeekOntoCycle } from "./mirror-week";
-import {
-  ACCESSORY_REST_SECONDS,
-  GROUP_REST_SECONDS,
-  planExercise,
-  type SlotKind,
-} from "./prescribe-exercise";
+import { planExercise, type SlotKind } from "./prescribe-exercise";
+import { profileRestSeconds } from "./rest-preference";
 import { bucketFor, type TemplateBucket } from "./pattern-slugs";
 import { firstWeekWorkoutOffsets, UnsupportedScheduleError } from "./workout-schedule";
 
@@ -527,13 +523,15 @@ function fillDay(
           kind: block.kind,
           label: block.label,
           rounds: members[0]?.sets ?? 1,
-          restSecondsAfter: GROUP_REST_SECONDS,
+          restSecondsAfter: profileRestSeconds(profile, "group"),
         },
       });
     } else if (members[0]) {
       // A group of one is not a group: the lone member rests like an accessory.
       blocks.push({
-        exercises: [{ ...members[0], restSeconds: ACCESSORY_REST_SECONDS }],
+        exercises: [
+          { ...members[0], restSeconds: profileRestSeconds(profile, "accessory") },
+        ],
         group: null,
       });
     }

@@ -963,3 +963,84 @@ describe("templateFirstCycle with cardio after lifting", () => {
     expect(validateFirstCycle(draft, contextFor(input, withTreadmill)).ok).toBe(true);
   });
 });
+
+describe("rest preference", () => {
+  const split = (restPreference?: PlannerProfile["restPreference"]) =>
+    profile({
+      availableDays: WEEKDAYS.slice(0, 6),
+      maxWorkoutMinutes: 90,
+      experience: "intermediate",
+      ...(restPreference === undefined ? {} : { restPreference }),
+    });
+
+  /** The distinct rests the plan writes: on rows, and after a superset or circuit round. */
+  function restsOf(input: PlannerProfile) {
+    const draft = templateFirstCycle(input, POOL, STARTS_ON);
+    const rows = new Set<number>();
+    const groups = new Set<number>();
+
+    for (const day of trainingDays(draft)) {
+      for (const exercise of day.exercises) {
+        if (exercise.groupId == null) rows.add(exercise.restSeconds);
+      }
+      for (const group of day.groups ?? []) {
+        groups.add(group.restSecondsAfter ?? -1);
+      }
+    }
+
+    return { rows: [...rows].sort((a, b) => a - b), groups: [...groups] };
+  }
+
+  it("plans an absent preference exactly as the standard one", () => {
+    expect(templateFirstCycle(split(), POOL, STARTS_ON)).toEqual(
+      templateFirstCycle(split("standard"), POOL, STARTS_ON),
+    );
+  });
+
+  it("writes today's rests under standard, group rest included", () => {
+    const { rows, groups } = restsOf(split("standard"));
+    expect(rows.every((rest) => rest === 90 || rest === 60)).toBe(true);
+    expect(rows).toContain(90);
+    expect(rows).toContain(60);
+    expect(groups).toEqual([60]);
+  });
+
+  it("writes thirty seconds everywhere under short", () => {
+    expect(restsOf(split("short"))).toEqual({ rows: [30], groups: [30] });
+  });
+
+  it("writes the long rests, group rest included", () => {
+    const { rows, groups } = restsOf(split("long"));
+    expect(rows).toEqual([90, 150]);
+    expect(groups).toEqual([90]);
+  });
+
+  it("gives a lone member of a superset the accessory rest of the preset", () => {
+    // With one arm exercise in the pool the arm superset has a single member,
+    // which rests like an accessory rather than as a group of one.
+    const lone = POOL.find((candidate) => candidate.patternSlug === "elbow-extension");
+    if (!lone) throw new Error("the fixture pool has no triceps exercise");
+    const pool = [
+      ...POOL.filter((candidate) => bucketFor(candidate.patternSlug) !== "arms"),
+      lone,
+    ];
+
+    for (const [restPreference, accessory] of [
+      ["short", 30],
+      ["standard", 60],
+      ["long", 90],
+    ] as const) {
+      const rows = trainingDays(
+        templateFirstCycle(split(restPreference), pool, STARTS_ON),
+      ).flatMap((day) =>
+        day.exercises.filter((row) => row.exerciseId === lone.exerciseId),
+      );
+
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        expect(row.groupId ?? null).toBeNull();
+        expect(row.restSeconds).toBe(accessory);
+      }
+    }
+  });
+});
