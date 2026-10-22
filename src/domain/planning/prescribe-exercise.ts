@@ -1,6 +1,7 @@
 import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
 
 import type { PlanCandidate, PlanDraftExercise, PlannerProfile } from "./contract";
+import { profileRestSeconds } from "./rest-preference";
 
 /**
  * How one exercise is prescribed when the app, not a model, writes it.
@@ -16,18 +17,11 @@ export type SlotKind = "main" | "accessory" | "superset" | "circuit";
 /** The opening lifts' reps, set by set: lighter and longer first, heavier after. */
 export const PYRAMID_REPS = [15, 12, 10, 10] as const;
 
-/** Rest after an opening lift, by experience: heavier work needs longer. */
-function mainRestSeconds(experience: PlannerProfile["experience"]): number {
-  return experience === "advanced" ? 120 : 90;
-}
-
 /** Sets for an accessory, and rounds for a superset or circuit. */
 function accessorySets(experience: PlannerProfile["experience"]): number {
   return experience === "beginner" ? 3 : 4;
 }
 
-export const ACCESSORY_REST_SECONDS = 60;
-export const GROUP_REST_SECONDS = 60;
 const CIRCUIT_ROUNDS = 3;
 
 /**
@@ -93,11 +87,11 @@ export function planExercise(
     targetRir: effort ? 2 : null,
     targetRpe: null,
     // Members of a group rest only after the round; the group carries that rest.
+    // The seconds are the lifter's own choice (`restPreference`), and `standard`
+    // is what every plan wrote before there was one.
     restSeconds: grouped
       ? 0
-      : kind === "main"
-        ? mainRestSeconds(profile.experience)
-        : ACCESSORY_REST_SECONDS,
+      : profileRestSeconds(profile, kind === "main" ? "main" : "accessory"),
     plannedSets: pyramid
       ? {
           version: 1,

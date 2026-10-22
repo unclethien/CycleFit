@@ -945,18 +945,37 @@ test.describe("plan editor", () => {
 
   test("plan editor group", async () => {
     test.skip(started, "needs the draft before it is started");
-    // The generated day already closes on its own superset and circuit, so
-    // the capture adds one more: the day's two accessories, which follow the
-    // main lifts ungrouped, run as a new group. It is the day's last group.
+    // The capture adds a group to the day: two of its ungrouped lifts, next to
+    // each other, run as a new one. Which rows are ungrouped depends on the
+    // day's shape (a push day has no core circuit and its arm superset needs
+    // triceps lifts the catalog may not hold) and on the session length, so
+    // they are read off the screen: the first such pair after the opening
+    // lifts, or failing that the first pair anywhere.
     await expect(page.getByTestId("day-card-0")).toBeVisible({ timeout: 20_000 });
     const existing = await page.getByTestId(/^edit-group-0-\d+$/).count();
     const added = page.getByTestId(`edit-group-0-${String(existing)}`);
+    const ungrouped = await page
+      .locator('li:not([data-grouped]) [data-testid^="exercise-row-0-"]')
+      .evaluateAll((rows) =>
+        rows.map((row) =>
+          Number(
+            (row.getAttribute("data-testid") ?? "").replace("exercise-row-0-", ""),
+          ),
+        ),
+      );
+    const pairs = ungrouped.filter((index) => ungrouped.includes(index + 1));
+    const first = pairs.find((index) => index >= 2) ?? pairs[0];
+    if (first === undefined) {
+      throw new Error(
+        `day 0 has no two neighbouring ungrouped lifts to group: ${JSON.stringify(ungrouped)}`,
+      );
+    }
     await page.getByTestId("add-group-0").click();
     // A new group opens its own settings first.
     await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(added).toContainText("no exercises yet");
-    for (const row of ["0-2", "0-3"]) {
+    for (const row of [first, first + 1].map((index) => `0-${String(index)}`)) {
       await page.getByTestId(`exercise-row-${row}`).click();
       await expect(page.getByTestId("exercise-settings")).toBeVisible();
       await page.getByTestId(`group-${row}`).click();

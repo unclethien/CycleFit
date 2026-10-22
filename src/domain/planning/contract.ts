@@ -1,3 +1,4 @@
+import { DEFAULT_REST_PREFERENCE, type RestPreference } from "./rest-preference";
 import type {
   EFFORT_SCALES,
   NOVELTY_PREFERENCES,
@@ -88,6 +89,13 @@ export type PlanCandidate = {
   patternSlug: string;
   /** The `role = 'primary'` `equipment.slug`. */
   equipmentSlug: string;
+  /**
+   * The slugs of the muscles the exercise works: its `target` muscles, or its
+   * `primary` ones when it has no `target` (a custom exercise is written with
+   * `primary` only). Absent or empty reads as "not known", and the movement
+   * pattern is all a coverage check has to go on.
+   */
+  targetMuscles?: string[] | undefined;
 };
 
 /** A restriction as the planner sees it: prose, plus a pattern when one maps. */
@@ -148,6 +156,12 @@ export type PlannerProfile = {
    * `heightCm` is; an absent answer is off.
    */
   includeCardio?: boolean | undefined;
+  /**
+   * How long the lifter rests between sets, which decides the rest the plan
+   * writes. Optional for the same reason `heightCm` is; an absent answer is
+   * `standard`, the rest the app has always written.
+   */
+  restPreference?: RestPreference | undefined;
 };
 
 /**
@@ -170,6 +184,7 @@ export const PLANNER_PROFILE_FIELDS = [
   "workoutsPerWeek",
   "maxWorkoutMinutes",
   "includeCardio",
+  "restPreference",
   "effortScale",
   "noveltyPreference",
   "unitSystem",
@@ -195,6 +210,7 @@ export type PlannerProfileColumns = {
   /** Nullable in the column and nullable here: an older profile never answered. */
   heightCm: number | null;
   includeCardio?: boolean | undefined;
+  restPreference?: RestPreference | undefined;
 };
 
 /**
@@ -241,6 +257,7 @@ export function toPlannerProfile(
     heightCm: columns.heightCm,
     bodyweightHistory,
     includeCardio: columns.includeCardio ?? false,
+    restPreference: columns.restPreference ?? DEFAULT_REST_PREFERENCE,
   };
 }
 
@@ -434,6 +451,15 @@ export type PlanGenerationInput = {
    * hash and out of every prompt; only the run record carries it.
    */
   requestId?: string | undefined;
+  /**
+   * What is wrong with the finished plan that no schema can say, as sentences
+   * for the model: the muscle groups a day leaves out. The gateway asks it of
+   * the answer once the week is laid across the cycle, and spends its one
+   * repair on the reply when it is not empty. Only a caller that may add
+   * exercises sets it; a review's next cycle cannot, so it never does. Not part
+   * of the input's identity: it judges the answer and changes nothing asked.
+   */
+  semanticIssues?: ((draft: PlanDraftPayload) => string[]) | undefined;
 };
 
 export type PlanDraftExercise = {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { REST_PREFERENCES } from "@/domain/planning/rest-preference";
 import { isHumanBodyweight } from "@/lib/workouts/checkin-form";
 import { MAX_HEIGHT_CM, MIN_HEIGHT_CM } from "@/lib/workouts/height-units";
 import { EFFORT_SCALES } from "@/lib/workouts/operations";
@@ -181,6 +182,13 @@ export const onboardingSchema = z
      * toggle must not turn it off.
      */
     includeCardio: z.boolean().optional(),
+
+    /**
+     * How long to rest between sets, as the rest new plans write. Absent means
+     * preserve, as with the cardio toggle: a client that predates the choice
+     * must not reset it.
+     */
+    restPreference: z.enum(REST_PREFERENCES).optional(),
 
     equipmentSlugs: equipmentSlugsSchema,
 

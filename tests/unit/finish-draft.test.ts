@@ -21,7 +21,7 @@ import {
   isShortfallWarning,
   timedDay,
 } from "@/domain/planning/fill-to-budget";
-import { finishDraft } from "@/domain/planning/finish-draft";
+import { finishDraft, withGateWarnings } from "@/domain/planning/finish-draft";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
@@ -389,5 +389,44 @@ describe("finishDraft", () => {
 
       expect(finished.days[0]?.exercises).toHaveLength(10);
     });
+  });
+});
+
+describe("withGateWarnings", () => {
+  const payload = (warnings: string[]): PlanDraftPayload => ({
+    schemaVersion: PLAN_DRAFT_SCHEMA_VERSION,
+    cycleTitle: "First cycle",
+    summary: "Push, pull, legs.",
+    warnings,
+    days: [],
+  });
+
+  it("returns the very same draft when the gates said nothing new", () => {
+    const draft = payload(["Take it easy."]);
+
+    expect(withGateWarnings(draft, [], 20)).toBe(draft);
+    expect(withGateWarnings(draft, ["Take it easy."], 20)).toBe(draft);
+  });
+
+  it("adds what the gates said after what the draft already carried, once", () => {
+    const result = withGateWarnings(
+      payload(["Take it easy."]),
+      ["Push A has no triceps.", "Take it easy."],
+      20,
+    );
+
+    expect(result.warnings).toEqual(["Take it easy.", "Push A has no triceps."]);
+  });
+
+  it("stops at the limit without dropping a warning the draft had", () => {
+    const carried = ["one", "two", "three"];
+
+    expect(withGateWarnings(payload(carried), ["four", "five"], 4).warnings).toEqual([
+      "one",
+      "two",
+      "three",
+      "four",
+    ]);
+    expect(withGateWarnings(payload(carried), ["four"], 2).warnings).toEqual(carried);
   });
 });

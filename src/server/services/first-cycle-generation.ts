@@ -4,12 +4,14 @@ import { uuidv7 } from "uuidv7";
 
 import type { PlanDraftPayload, PlannerProfile } from "@/domain/planning/contract";
 import { liftingCandidates } from "@/domain/planning/cardio-block";
-import { finishDraft } from "@/domain/planning/finish-draft";
+import { finishDraft, withGateWarnings } from "@/domain/planning/finish-draft";
 import { startWithDay, firstTrainingDayName } from "@/domain/planning/start-with-day";
 import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
 import { UnsupportedScheduleError } from "@/domain/planning/workout-schedule";
 import {
+  coverageProblems,
   validateFirstCycle,
+  type CoverageMode,
   type FirstCycleContext,
 } from "@/domain/planning/validate-first-cycle";
 import { cycleDayCount } from "@/lib/cycles/cycle-length";
@@ -393,6 +395,12 @@ type CycleRequest = {
    * emphasis as well as an order.
    */
   rewrite?: true;
+  /**
+   * The day offsets a missing muscle group may refuse the plan on; a gap on any
+   * other day is only a warning. For a rewrite, which redraws some days of a
+   * plan and cannot change the rest. Every day when absent.
+   */
+  coverageOffsets?: readonly number[];
 };
 
 /**
@@ -414,9 +422,16 @@ function plannerProfileOf(planning: PlanningContext): PlannerProfile {
   };
 }
 
+/**
+ * The gates for a draft of this request. `coverage` says what a missing muscle
+ * group does: refuse the draft, for a plan written from nothing (`error`), or
+ * only say so, for a draft already accepted that is being reordered or given
+ * starting weights (`warn`).
+ */
 function cycleContextOf(
   request: CycleRequest,
   profile: PlannerProfile,
+  coverage: CoverageMode = "error",
 ): FirstCycleContext {
   return {
     ...request.planning.gates,
@@ -424,6 +439,10 @@ function cycleContextOf(
     startsOn: request.startsOn,
     dayCount: request.dayCount,
     newId: uuidv7,
+    coverage,
+    ...(request.coverageOffsets === undefined
+      ? {}
+      : { coverageOffsets: request.coverageOffsets }),
   };
 }
 
@@ -474,7 +493,7 @@ function withStartingDay(
     if (ordered.days === accepted.payload.days) return accepted;
 
     const payload: PlanDraftPayload = { ...accepted.payload, days: ordered.days };
-    const gated = validateFirstCycle(payload, cycleContextOf(request, profile));
+    const gated = validateFirstCycle(payload, cycleContextOf(request, profile, "warn"));
     if (gated.ok)
       return { ...accepted, payload, plan: gated.plan, warnings: gated.warnings };
     console.warn(
@@ -525,7 +544,7 @@ async function withStartingLoads(
       days: withDraftLoads(accepted.payload.days, loads),
       startingLoads: loads,
     };
-    const gated = validateFirstCycle(payload, cycleContextOf(request, profile));
+    const gated = validateFirstCycle(payload, cycleContextOf(request, profile, "warn"));
     if (!gated.ok) {
       console.warn(
         "seeded starting loads refused by the planning gates; keeping the unseeded plan",
@@ -560,6 +579,35 @@ export async function askThePlanner(
     request.rewrite,
     request.requestId,
   );
+}
+
+/**
+ * What a model's week still lacks once the app has finished it, as sentences
+ * for a repair: the muscle groups a push, pull or leg day leaves out.
+ *
+ * The week is finished exactly as the answer will be (filled, with the cardio
+ * block placed and the trims keeping each group's last unit) and judged by the
+ * same coverage gate in `error` mode, so the repair is asked for precisely the
+ * gaps that would otherwise refuse the plan.
+ */
+function coverageIssuesOf(
+  profile: PlannerProfile,
+  pool: PlanningCandidatePool,
+  context: FirstCycleContext,
+): (week: PlanDraftPayload) => string[] {
+  return (week) => {
+    const finished = finishDraft(
+      week,
+      profile,
+      pool.candidates,
+      MAX_PLAN_DRAFT_WARNINGS,
+      { fill: true },
+    );
+    return coverageProblems(finished.days, {
+      ...context,
+      coverage: "error",
+    }).errors.map((error) => error.message);
+  };
 }
 
 /**
@@ -607,6 +655,7 @@ async function askTheModel(
       ...(scheduleWish === undefined ? {} : { scheduleWish }),
       ...(rewrite === undefined ? {} : { rewrite }),
       ...(requestId === undefined ? {} : { requestId }),
+      semanticIssues: coverageIssuesOf(profile, pool, context),
     });
   } catch (error) {
     // Another plan in flight is a refusal to wait on, not a model that failed.
@@ -651,7 +700,7 @@ async function askTheModel(
   return {
     ok: true,
     draft: {
-      payload,
+      payload: withGateWarnings(payload, gated.warnings, MAX_PLAN_DRAFT_WARNINGS),
       plan: gated.plan,
       warnings: gated.warnings,
       source: "ai",
@@ -678,7 +727,7 @@ function fromTemplate(
   }
 
   return {
-    payload,
+    payload: withGateWarnings(payload, gated.warnings, MAX_PLAN_DRAFT_WARNINGS),
     plan: gated.plan,
     warnings: gated.warnings,
     source: "deterministic",

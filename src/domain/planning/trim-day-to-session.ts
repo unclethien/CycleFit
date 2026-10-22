@@ -18,6 +18,12 @@ import {
  *
  * Generic over the caller's row types so what survives is the caller's own row,
  * untouched, and the caller decides what to do with the ones that did not.
+ *
+ * `keep` names rows the day must not lose while anything else can go, as the
+ * selector already holds back a cardio row: the caller passes the rows that are
+ * a muscle group's only work, so an extra goes before a group's last lift. When
+ * holding them leaves the day over the session, the day is trimmed as if none
+ * were held, and the session wins.
  */
 
 export type TrimmableExercise = {
@@ -57,6 +63,18 @@ export type DayTrim<E extends TrimmableExercise, G extends TrimmableGroup> = {
 export function trimDayToSession<E extends TrimmableExercise, G extends TrimmableGroup>(
   day: { isRest: boolean; exercises: E[]; groups: G[] },
   budgetMinutes: number,
+  keep: ReadonlySet<E> = new Set(),
+): DayTrim<E, G> {
+  const held = trimHolding(day, budgetMinutes, keep);
+  return held.status === "over" && keep.size > 0
+    ? trimHolding(day, budgetMinutes, new Set())
+    : held;
+}
+
+function trimHolding<E extends TrimmableExercise, G extends TrimmableGroup>(
+  day: { isRest: boolean; exercises: E[]; groups: G[] },
+  budgetMinutes: number,
+  keep: ReadonlySet<E>,
 ): DayTrim<E, G> {
   const unchanged = (status: DayTrim<E, G>["status"]): DayTrim<E, G> => ({
     status,
@@ -85,10 +103,11 @@ export function trimDayToSession<E extends TrimmableExercise, G extends Trimmabl
       targetDurationSeconds: exercise.targetDurationSeconds,
       restSeconds: exercise.restSeconds,
       plannedSets: exercise.plannedSets ?? null,
-      // An unknown pattern protects the unit, which is how cardio is held back:
-      // it earns no warm-up either way, so the estimate is the same.
+      // An unknown pattern protects the unit, which is how cardio and a kept
+      // row are held back: neither earns a warm-up either way, so the estimate
+      // is the same.
       patternBucket:
-        exercise.modality === "cardio"
+        exercise.modality === "cardio" || keep.has(exercise)
           ? null
           : bucketForSlug(exercise.primaryPatternSlug),
     };
