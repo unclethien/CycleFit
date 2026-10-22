@@ -290,14 +290,20 @@ export function applyCardioBlock(
 
     // What the day was before any trimming, so it does not change shape as the
     // trim takes rows: a push day keeps its triceps while an extra remains.
-    const kind = classifyDay(day.exercises, lookup);
+    const kind = classifyDay(day.exercises, lookup, day.name);
     let lifting = day;
     let candidate = withCardio(lifting, block());
     while (
       minutesOf(candidate, pool) > profile.maxWorkoutMinutes &&
       growthUnits(lifting).length > 1
     ) {
-      const next = unitToDrop(lifting, growthUnits(lifting), kind, lookup);
+      // A day that was mixed may become plainly one kind as it loses rows.
+      const next = unitToDrop(
+        lifting,
+        growthUnits(lifting),
+        kind ?? classifyDay(lifting.exercises, lookup, day.name),
+        lookup,
+      );
       if (!next) break;
       lifting = withoutUnit(lifting, next);
       candidate = withCardio(lifting, block());

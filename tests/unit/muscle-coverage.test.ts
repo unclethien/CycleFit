@@ -236,6 +236,38 @@ describe("classifyDay", () => {
     ).toBeNull();
   });
 
+  it("takes a kind from the day's name when the rows have a plain majority for it", () => {
+    const ambiguous = day(
+      bench,
+      incline,
+      overheadPress,
+      lateralRaise,
+      barbellRow,
+      curl,
+    );
+    expect(classifyDay(ambiguous.exercises, lookup)).toBeNull();
+    expect(classifyDay(ambiguous.exercises, lookup, "Push A")).toBe("push");
+    expect(classifyDay(ambiguous.exercises, lookup, "Pull A")).toBeNull();
+    expect(classifyDay(ambiguous.exercises, lookup, "Upper")).toBeNull();
+
+    const pull = day(chinUp, barbellRow, rackPull, sumo, shrug, curl, curl);
+    expect(classifyDay(pull.exercises, lookup)).toBeNull();
+    expect(classifyDay(pull.exercises, lookup, "Pull")).toBe("pull");
+
+    const legs = day(squat, sumo, lunge, bench, curl);
+    expect(classifyDay(legs.exercises, lookup, "Leg day")).toBe("legs");
+    expect(classifyDay(legs.exercises, lookup, "Legs")).toBe("legs");
+    expect(classifyDay(legs.exercises, lookup, "Lower")).toBeNull();
+  });
+
+  it("takes nothing from a name that claims two kinds or none", () => {
+    const mixed = day(bench, incline, overheadPress, barbellRow, curl);
+    expect(classifyDay(mixed.exercises, lookup, "Push / Pull")).toBeNull();
+    expect(classifyDay(mixed.exercises, lookup, "Full body B")).toBeNull();
+    expect(classifyDay(mixed.exercises, lookup, "")).toBeNull();
+    expect(classifyDay(mixed.exercises, lookup, null)).toBeNull();
+  });
+
   it("does not let a squat and a hinge alone settle a day that also presses", () => {
     expect(classifyDay(day(squat, sumo, overheadPress).exercises, lookup)).toBeNull();
   });

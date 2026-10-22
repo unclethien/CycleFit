@@ -49,6 +49,10 @@ const SHRUG = byName("Barbell Shrug");
 const SQUAT = byName("Barbell High Bar Back Squat");
 const HINGE = byName("Barbell Romanian Deadlift");
 const PLANK = byName("Bodyweight Plank");
+const DECLINE = byName("Barbell Decline Bench Press");
+const FLY = byName("Double Cable Chest Fly");
+const SECOND_ROW = byName("Double Dumbbell Bent Over Row");
+const RACK_PULL = byName("Barbell Rack Pull");
 
 function profile(overrides: Partial<PlannerProfile> = {}): PlannerProfile {
   return {
@@ -348,6 +352,75 @@ describe("coverageProblems", () => {
         context("error"),
       ),
     ).toEqual({ errors: [], warnings: [] });
+  });
+
+  describe("a day named for its kind that is not plainly one", () => {
+    const wholeLegs = day(2, "Legs", [SQUAT, PLANK]);
+    const wholePull = day(1, "Pull", [ROW, CURL, SHRUG]);
+    const wholePush = day(0, "Push", [BENCH, PRESS, SKULL_CRUSHER]);
+    const messages = (days: PlanDraftDay[]) =>
+      coverageProblems(days, context("error")).errors.map((error) => error.message);
+
+    it("still holds the week to its gaps when a chest-only push carries two rows", () => {
+      const ambiguous = day(0, "Push", [BENCH, INCLINE, DECLINE, FLY, ROW, SECOND_ROW]);
+      const gappyPull = day(1, "Pull", [ROW, PULL_UP, SHRUG]);
+
+      expect(messages([ambiguous, gappyPull, wholeLegs])).toEqual([
+        "Push is a push day with no shoulders or triceps, and push days train chest, shoulders and triceps.",
+        "Pull is a pull day with no biceps, and pull days train back, biceps and traps.",
+      ]);
+      // With one row the day is plainly a push day, and the same two gaps show.
+      expect(
+        messages([
+          day(0, "Push", [BENCH, INCLINE, DECLINE, FLY, ROW]),
+          gappyPull,
+          wholeLegs,
+        ]),
+      ).toHaveLength(2);
+    });
+
+    it("counts a pull with a second hinge as a pull day, so the week's push gap is refused", () => {
+      const pull = day(1, "Pull", [PULL_UP, ROW, RACK_PULL, HINGE, SHRUG, CURL, CURL]);
+
+      expect(messages([CHEST_ONLY, pull, wholeLegs])).toEqual([
+        "Push A is a push day with no shoulders or triceps, and push days train chest, shoulders and triceps.",
+      ]);
+    });
+
+    it("counts a short pull of a pull-up, a hinge and a shrug as a pull day with no biceps", () => {
+      const pull = day(1, "Pull", [PULL_UP, RACK_PULL, SHRUG]);
+
+      expect(messages([CHEST_ONLY, pull, wholeLegs])).toEqual([
+        "Push A is a push day with no shoulders or triceps, and push days train chest, shoulders and triceps.",
+        "Pull is a pull day with no biceps, and pull days train back, biceps and traps.",
+      ]);
+    });
+
+    it("does not read a day named for a kind its rows mostly are not", () => {
+      const named = day(1, "Pull", [BENCH, INCLINE, ROW, CURL]);
+
+      expect(messages([wholePush, named, wholeLegs])).toEqual([]);
+    });
+
+    it("takes no kind from an upper, lower or full-body name", () => {
+      const upper = day(1, "Upper", [
+        BENCH,
+        ROW,
+        INCLINE,
+        PULL_UP,
+        SKULL_CRUSHER,
+        CURL,
+      ]);
+      const lower = day(2, "Lower", [SQUAT, HINGE, ROW]);
+
+      expect(messages([wholePush, wholePull, upper, lower])).toEqual([]);
+      expect(
+        coverageProblems(
+          [day(0, "Full body A", [BENCH, ROW, SQUAT]), wholePull],
+          context("error"),
+        ),
+      ).toEqual({ errors: [], warnings: [] });
+    });
   });
 
   it("says a message once when a week repeats across the cycle", () => {

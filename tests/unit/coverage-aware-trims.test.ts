@@ -4,6 +4,7 @@ import type {
   PlanCandidate,
   PlanDraftDay,
   PlanDraftExercise,
+  PlannerProfile,
 } from "@/domain/planning/contract";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import {
@@ -12,7 +13,12 @@ import {
   trimDayToBudget,
 } from "@/domain/planning/fill-to-budget";
 import { bucketForSlug } from "@/domain/planning/pattern-slugs";
-import { rowsKeepingGroups, unitToDrop } from "@/domain/planning/muscle-coverage";
+import { finishDraft } from "@/domain/planning/finish-draft";
+import {
+  groupsMissingFrom,
+  rowsKeepingGroups,
+  unitToDrop,
+} from "@/domain/planning/muscle-coverage";
 import {
   trimDayToSession,
   type TrimmableExercise,
@@ -299,5 +305,67 @@ describe("trimDayToSession with rows to keep", () => {
     expect(result.status).toBe("trimmed");
     expect(named_(result.exercises)).toEqual(named_([bench]));
     expect(minutes(result.exercises)).toBeLessThanOrEqual(budget);
+  });
+});
+
+describe("a push day with two pulling rows among its pressing", () => {
+  const PROFILE: PlannerProfile = {
+    goal: "Build strength",
+    experience: "intermediate",
+    availableDays: [1, 2, 3, 4, 5],
+    workoutsPerWeek: 5,
+    maxWorkoutMinutes: 75,
+    effortScale: "rir",
+    noveltyPreference: "balanced",
+    unitSystem: "metric",
+    restrictions: [],
+    includeCardio: true,
+  };
+
+  const rows = [
+    BENCH,
+    INCLINE,
+    PRESS,
+    RAISE,
+    SKULL_CRUSHER,
+    named("Cable Rope Floor Skull Crusher"),
+    named("Cable Rope Seated Row"),
+    named("Barbell Bent Over Row"),
+  ];
+
+  function finished(name: string): PlanDraftDay {
+    const draft = {
+      schemaVersion: 1,
+      cycleTitle: "Push",
+      summary: "A push day.",
+      warnings: [],
+      days: [{ ...dayOf(rows, name), dayOffset: 0 }],
+    } as const;
+    return finishDraft(draft as never, PROFILE, POOL, 20, { fill: true })
+      .days[0] as PlanDraftDay;
+  }
+
+  it("keeps the triceps, the shoulders and the chest when the cardio makes it shorter", () => {
+    const trimmed = finished("Push");
+
+    expect(idsOf(trimmed)).toContain(TREADMILL.exerciseId);
+    expect(idsOf(trimmed).length).toBeLessThan(rows.length + 1);
+    expect(groupsMissingFrom("push", trimmed.exercises, lookup)).toEqual([]);
+    // The second chest press, which another lift covers, goes before any group's last lift.
+    expect(idsOf(trimmed)).toContain(PRESS.exerciseId);
+    expect(idsOf(trimmed)).toContain(BENCH.exerciseId);
+  });
+});
+
+describe("a mixed day whose name claims no kind", () => {
+  it("is read again as it loses rows, so the triceps outlast the second chest press", () => {
+    const CURL = named("Barbell Bicep Curl");
+    const ROW = named("Barbell Bent Over Row");
+    const mixed = dayOf([BENCH, INCLINE, PRESS, SKULL_CRUSHER, ROW, CURL], "Day 1");
+    const wanted = dayOf([BENCH, PRESS, SKULL_CRUSHER], "Day 1");
+
+    const trimmed = trimDayToBudget(mixed, minutesOf(wanted), POOL);
+
+    expect(idsOf(trimmed)).toEqual(idsOf(wanted));
   });
 });

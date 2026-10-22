@@ -572,6 +572,48 @@ describe("applyCardioBlock", () => {
     );
   });
 
+  it.each([
+    ["one stray row", [ROW], [PUSHDOWN]],
+    ["a stray row and a curl, on a day named for push", [ROW], [BICEPS]],
+  ])(
+    "drops an extra lift before a group's only work on a push day with %s",
+    (_label, strays, partner) => {
+      const heavy = day(
+        [
+          ...[PRESS, INCLINE, FLY, ...strays].map((exercise) =>
+            row(exercise, { sets: 5 }),
+          ),
+          row(TRICEPS, { groupId: "arms", sets: 5, restSeconds: 0 }),
+          row(partner[0] as PlanCandidate, {
+            groupId: "arms",
+            sets: 5,
+            restSeconds: 0,
+          }),
+        ],
+        { groups: [group("arms", "superset", 5)] },
+      );
+      expect(minutes(heavy) + 30).toBeGreaterThan(PROFILE.maxWorkoutMinutes);
+
+      const { days } = applyCardioBlock([heavy], PROFILE, POOL);
+      const kept = (days[0] as PlanDraftDay).exercises.map(
+        (exercise) => exercise.exerciseId,
+      );
+
+      expect(kept).toContain(TRICEPS.exerciseId);
+      expect(kept).toContain(PRESS.exerciseId);
+      expect(kept).toContain(TREADMILL.exerciseId);
+      expect(minutes(days[0] as PlanDraftDay)).toBeLessThanOrEqual(
+        PROFILE.maxWorkoutMinutes,
+      );
+      // The old trim would have taken the superset first, as the last unit.
+      expect(kept).not.toEqual(
+        [PRESS, INCLINE, FLY, ...strays, TREADMILL].map(
+          (exercise) => exercise.exerciseId,
+        ),
+      );
+    },
+  );
+
   it("keeps a day's lifting whole and goes without when its first lift fills the session", () => {
     // Five sets with ten minutes' rest: 56 minutes before the block, 86 after.
     const long = day([row(PRESS, { sets: 5, restSeconds: 600 }), row(INCLINE)]);

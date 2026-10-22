@@ -846,7 +846,7 @@ async function trimRemainingDays(
     const trimmed = trimDayToSession(
       day,
       budget,
-      rowsKeepingGroups(day.exercises, lookup),
+      rowsKeepingGroups(day.exercises, lookup, day.name),
     );
     if (trimmed.droppedExerciseIds.length > 0) shortened += 1;
     return withFreshIds(
