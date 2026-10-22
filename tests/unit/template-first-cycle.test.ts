@@ -267,7 +267,7 @@ describe("templateFirstCycle", () => {
     }
   });
 
-  it("fills each slot from the bucket the template asked for", () => {
+  it("fills a push day from push and triceps work and gives it no core", () => {
     // A budget wide enough for every slot: which slots survive a trim is a
     // different question from what each one is filled with.
     const draft = templateFirstCycle(
@@ -279,20 +279,20 @@ describe("templateFirstCycle", () => {
     const pushDay = draft.days.find((day) => day.name === "Push");
 
     expect(pushDay).toBeDefined();
-    const buckets = (pushDay?.exercises ?? []).map((exercise) =>
-      bucketFor(byId.get(exercise.exerciseId)?.patternSlug ?? ""),
+    const patterns = (pushDay?.exercises ?? []).map(
+      (exercise) => byId.get(exercise.exerciseId)?.patternSlug ?? "",
     );
-    expect(buckets).toEqual([
-      "push",
-      "push",
-      "push",
-      "push",
-      "arms",
-      "arms",
-      "core",
-      "core",
-      "core",
-    ]);
+    const buckets = patterns.map((pattern) => bucketFor(pattern));
+
+    expect(buckets.slice(0, 4)).toEqual(["push", "push", "push", "push"]);
+    expect(buckets).not.toContain("core");
+
+    const triceps = (pushDay?.exercises ?? []).filter(
+      (exercise) => exercise.groupId === pushDay?.groups?.[0]?.id,
+    );
+    expect(
+      triceps.map((exercise) => byId.get(exercise.exerciseId)?.patternSlug),
+    ).toEqual(["elbow-extension", "elbow-extension"]);
   });
 
   it("orders a push day overall chest, upper chest, lower chest, then a fly", () => {
@@ -344,30 +344,34 @@ describe("templateFirstCycle", () => {
     }
   });
 
-  it("pairs the arm work as a superset and finishes on a core circuit", () => {
+  it("pairs the triceps as a superset on a push day and finishes a leg day on a core circuit", () => {
     const draft = templateFirstCycle(
-      profile({ availableDays: WEEKDAYS.slice(0, 6), maxWorkoutMinutes: 80 }),
+      profile({ availableDays: WEEKDAYS.slice(0, 6), maxWorkoutMinutes: 120 }),
       POOL,
       STARTS_ON,
     );
     const pushDay = draft.days.find((day) => day.name === "Push");
-    const groups = pushDay?.groups ?? [];
+    const legsDay = draft.days.find((day) => day.name === "Legs");
 
-    expect(groups.map((group) => [group.kind, group.label])).toEqual([
+    expect(pushDay?.groups?.map((group) => [group.kind, group.label])).toEqual([
       ["superset", "Triceps"],
-      ["circuit", "Core"],
     ]);
-    for (const group of groups) {
-      const members = (pushDay?.exercises ?? []).filter(
-        (exercise) => exercise.groupId === group.id,
-      );
-      expect(members.length).toBeGreaterThanOrEqual(2);
-      for (const member of members) {
-        expect(member.sets).toBe(group.rounds);
-        expect(member.restSeconds).toBe(0);
+    expect(legsDay?.groups?.at(-1)).toMatchObject({ kind: "circuit", label: "Core" });
+
+    for (const day of [pushDay, legsDay]) {
+      for (const group of day?.groups ?? []) {
+        const members = (day?.exercises ?? []).filter(
+          (exercise) => exercise.groupId === group.id,
+        );
+        expect(members.length).toBeGreaterThanOrEqual(2);
+        for (const member of members) {
+          expect(member.sets).toBe(group.rounds);
+          expect(member.restSeconds).toBe(0);
+        }
       }
     }
-    expect(pushDay?.exercises.at(-1)?.groupId).toBe(groups.at(-1)?.id);
+    expect(pushDay?.exercises.at(-1)?.groupId).toBe(pushDay?.groups?.at(-1)?.id);
+    expect(legsDay?.exercises.at(-1)?.groupId).toBe(legsDay?.groups?.at(-1)?.id);
   });
 
   it("never hands cardio a carry slot", () => {
@@ -619,12 +623,12 @@ describe("templateFirstCycle naming the exact lift", () => {
     });
   };
 
-  const split = (days: number) =>
-    profile({ availableDays: WEEKDAYS.slice(0, days), maxWorkoutMinutes: 60 });
+  const split = (days: number, maxWorkoutMinutes = 60) =>
+    profile({ availableDays: WEEKDAYS.slice(0, days), maxWorkoutMinutes });
 
-  it("runs a leg day sumo deadlift, squat, Romanian deadlift, hip extension, then a split squat superset", () => {
+  it("runs a leg day sumo deadlift, squat, Romanian deadlift, hip extension, a split squat superset, then core", () => {
     const pool = [...lowerBody(), ...POOL];
-    const input = split(6);
+    const input = split(6, 120);
     const draft = templateFirstCycle(input, pool, STARTS_ON);
 
     const names = namesOn(draft, pool, "Legs");
@@ -638,23 +642,27 @@ describe("templateFirstCycle naming the exact lift", () => {
         "Barbell Lunge",
       ]),
     ).toBe(true);
-    // The superset closes the day, split squat first.
-    expect(names.slice(-2)).toEqual(["Barbell Back Rack Split Squat", "Barbell Lunge"]);
+    // The superset comes before the core circuit that closes the day, split squat first.
+    expect(names.slice(-5, -3)).toEqual([
+      "Barbell Back Rack Split Squat",
+      "Barbell Lunge",
+    ]);
     const legs = draft.days.find((day) => day.name === "Legs");
     expect(legs?.groups?.map((group) => [group.kind, group.label])).toEqual([
       ["superset", "Legs"],
+      ["circuit", "Core"],
     ]);
     expect(validateFirstCycle(draft, contextFor(input, pool)).ok).toBe(true);
   });
 
-  it("keeps a leg day to knee and hinge work", () => {
+  it("keeps a leg day to knee, hinge and core work", () => {
     const pool = [...lowerBody(), ...POOL];
     const draft = templateFirstCycle(split(6), pool, STARTS_ON);
     const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
     const legs = draft.days.find((day) => day.name === "Legs");
 
     for (const exercise of legs?.exercises ?? []) {
-      expect(["knee", "hinge"]).toContain(
+      expect(["knee", "hinge", "core"]).toContain(
         bucketFor(byId.get(exercise.exerciseId)?.patternSlug ?? ""),
       );
     }

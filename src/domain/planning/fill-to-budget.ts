@@ -6,6 +6,19 @@ import type {
 } from "./contract";
 import { CARDIO_BLOCK_MINUTES, cardioReserveMinutes } from "./day-kind";
 import { estimateDayMinutes } from "./estimate-duration";
+import {
+  isFussyLift,
+  isLateralRaise,
+  isShoulderPress,
+  isShrug,
+} from "./exercise-name-traits";
+import {
+  classifyDay,
+  type DayKind,
+  groupsOf,
+  type MuscleGroup,
+  REQUIRED_GROUPS,
+} from "./muscle-coverage";
 import { bucketFor, bucketForSlug } from "./pattern-slugs";
 import { planExercise } from "./prescribe-exercise";
 
@@ -49,8 +62,12 @@ export const TRAINER_SETS = 4;
 /** Sets a row or rounds a group may grow to. Past five, more of the same is not a better day. */
 export const MAX_FILLED_SETS = 5;
 
-/** Accessories a short day may gain. Past three, the day is a different day. */
-export const MAX_ADDED_ACCESSORIES = 3;
+/**
+ * Accessories a short day may gain. A two-hour session on short rests is
+ * eleven or more exercises, and three extra could not reach the band; past
+ * five, the day is a different day.
+ */
+export const MAX_ADDED_ACCESSORIES = 5;
 
 /**
  * The bottom of the band, in whole minutes: 72 for a 90-minute budget.
@@ -269,22 +286,106 @@ function ungrouped(day: PlanDraftDay, exercise: PlanDraftExercise): boolean {
   );
 }
 
+/** Where an accessory goes: after the last ungrouped row, ahead of the superset and the circuit. */
+function withAccessory(day: PlanDraftDay, planned: PlanDraftExercise): PlanDraftDay {
+  const firstGrouped = day.exercises.findIndex((exercise) => !ungrouped(day, exercise));
+  const at = firstGrouped === -1 ? day.exercises.length : firstGrouped;
+  return {
+    ...day,
+    exercises: [
+      ...day.exercises.slice(0, at),
+      { ...planned, groupId: null },
+      ...day.exercises.slice(at),
+    ],
+  };
+}
+
 /**
- * One more accessory, from a bucket the day already trains.
+ * The groups an extra accessory on a push, pull or leg day may add to. A leg
+ * day adds legs only: its abs work is the closing circuit, and a day of more
+ * core is not a better leg day.
+ */
+const FILL_GROUPS: Readonly<Record<DayKind, readonly MuscleGroup[]>> = {
+  push: REQUIRED_GROUPS.push,
+  pull: REQUIRED_GROUPS.pull,
+  legs: ["legs"],
+};
+
+/**
+ * Whether a candidate is the kind of lift a day adds for a group. The shoulder
+ * pattern holds pull-aparts and battle-rope claps next to the lateral raises,
+ * and a day does not grow by one of those.
+ */
+function fitsGroup(candidate: PlanCandidate, group: MuscleGroup): boolean {
+  if (!groupsOf(candidate).has(group)) return false;
+  if (group === "shoulders") {
+    return isShoulderPress(candidate.name) || isLateralRaise(candidate.name);
+  }
+  if (group === "traps") return isShrug(candidate.name);
+  return true;
+}
+
+/**
+ * One more accessory for the muscle group a push, pull or leg day trains the
+ * least, so extra time goes to the group with the fewest lifts rather than to
+ * whichever bucket the day leans on. A plain lift is chosen before a fussy one.
+ */
+function addAccessoryForGroup(
+  day: PlanDraftDay,
+  kind: DayKind,
+  profile: PlannerProfile,
+  pool: readonly PlanCandidate[],
+): PlanDraftDay | null {
+  const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
+  const used = new Set(day.exercises.map((exercise) => exercise.exerciseId));
+  const lifts = day.exercises.flatMap((exercise) => {
+    const candidate = byId.get(exercise.exerciseId);
+    return candidate && candidate.modality !== "cardio" ? [candidate] : [];
+  });
+
+  const counts = (group: MuscleGroup) =>
+    lifts.filter((candidate) => groupsOf(candidate).has(group)).length;
+  const order = [...FILL_GROUPS[kind]].sort((a, b) => counts(a) - counts(b));
+
+  for (const group of order) {
+    const options = pool
+      .filter(
+        (candidate) =>
+          candidate.modality !== "cardio" &&
+          !used.has(candidate.exerciseId) &&
+          fitsGroup(candidate, group),
+      )
+      .sort((a, b) => Number(isFussyLift(a.name)) - Number(isFussyLift(b.name)));
+
+    for (const candidate of options) {
+      const planned = planExercise(candidate, profile, "accessory");
+      if (planned) return withAccessory(day, planned);
+    }
+  }
+
+  return null;
+}
+
+/**
+ * One more accessory. A push, pull or leg day gains one for its least-trained
+ * muscle group; any other day gains one from a bucket it already trains. `kind`
+ * is what the day was before the fill began: an added knee lift must not turn a
+ * mixed day into a leg day halfway through.
  *
  * `turn` rotates through the day's buckets, so a full-body day gains a squat,
- * then a press, then a hinge, rather than three squats; a push day gains more
- * pressing. The row goes in after the last ungrouped row, ahead of the
- * superset and the circuit, which is where a trainer would put it. Cardio is
- * never added: it is placed as its own block, not drawn as a lift.
+ * then a press, then a hinge, rather than three squats. Cardio is never added:
+ * it is placed as its own block, not drawn as a lift.
  */
 function addAccessory(
   day: PlanDraftDay,
+  kind: DayKind | null,
   buckets: readonly string[],
   turn: number,
   profile: PlannerProfile,
   pool: readonly PlanCandidate[],
 ): PlanDraftDay | null {
+  if (kind) return addAccessoryForGroup(day, kind, profile, pool);
+
   const used = new Set(day.exercises.map((exercise) => exercise.exerciseId));
 
   for (let step = 0; step < buckets.length; step += 1) {
@@ -296,20 +397,7 @@ function addAccessory(
       if (bucketFor(candidate.patternSlug) !== bucket) continue;
 
       const planned = planExercise(candidate, profile, "accessory");
-      if (!planned) continue;
-
-      const firstGrouped = day.exercises.findIndex(
-        (exercise) => !ungrouped(day, exercise),
-      );
-      const at = firstGrouped === -1 ? day.exercises.length : firstGrouped;
-      return {
-        ...day,
-        exercises: [
-          ...day.exercises.slice(0, at),
-          { ...planned, groupId: null },
-          ...day.exercises.slice(at),
-        ],
-      };
+      if (planned) return withAccessory(day, planned);
     }
   }
 
@@ -337,13 +425,15 @@ export function fillDayToBudget(
 
   let current = addSets(day, ceiling, floor, pool, TRAINER_SETS);
   const buckets = bucketsOf(day, pool);
+  const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
+  const kind = classifyDay(day.exercises, (exerciseId) => byId.get(exerciseId));
 
   for (
     let turn = 0;
     turn < MAX_ADDED_ACCESSORIES && minutesOf(current, pool) < floor;
     turn += 1
   ) {
-    const widened = addAccessory(current, buckets, turn, profile, pool);
+    const widened = addAccessory(current, kind, buckets, turn, profile, pool);
     if (widened === null || minutesOf(widened, pool) > ceiling) break;
     current = addSets(widened, ceiling, floor, pool, TRAINER_SETS);
   }

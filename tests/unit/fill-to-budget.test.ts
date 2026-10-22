@@ -86,6 +86,66 @@ function day(
 
 const minutes = (value: PlanDraftDay) => estimateDayMinutes(timedDay(value, POOL));
 
+/** A pool with a lift for every group of a push, pull and leg day, fussy ones listed first. */
+const SPLIT_POOL: PlanCandidate[] = [
+  candidate(21, "horizontal-push", { name: "Barbell Bench Press" }),
+  candidate(22, "horizontal-push", { name: "Barbell Incline Bench Press" }),
+  candidate(23, "horizontal-push", { name: "Double Cable Chest Fly" }),
+  candidate(24, "vertical-push", { name: "Barbell Half Kneeling Overhead Press" }),
+  candidate(25, "vertical-push", { name: "Barbell Overhead Press" }),
+  candidate(26, "shoulder-abduction", { name: "Resistance Band Pull Apart" }),
+  candidate(27, "shoulder-abduction", { name: "Double Dumbbell Lateral Raise" }),
+  candidate(28, "elbow-extension", { name: "Barbell Floor Skull Crusher" }),
+  candidate(29, "elbow-flexion", { name: "Barbell Bicep Curl" }),
+  candidate(30, "scapular-elevation", { name: "Barbell Shrug" }),
+  candidate(31, "vertical-pull", { name: "Bar Pull Up" }),
+  candidate(32, "knee-dominant", { name: "Barbell Back Squat" }),
+  candidate(33, "knee-dominant", { name: "Barbell Front Squat" }),
+  candidate(34, "hip-hinge", { name: "Barbell Sumo Deadlift" }),
+  candidate(35, "anti-extension", { name: "Ab Wheel Rollout", modality: "isometric" }),
+];
+
+describe("fillDayToBudget on a push, pull or leg day", () => {
+  const fill = (rows: PlanDraftExercise[], budget: number) =>
+    fillDayToBudget(day(rows), budget, PROFILE, SPLIT_POOL).exercises.map(
+      (exercise) => exercise.exerciseId,
+    );
+  const capped = (n: number) => row(n, { sets: MAX_FILLED_SETS });
+
+  it("gives a push day with no shoulder lift a press or a lateral raise, not another chest lift", () => {
+    const ids = fill([capped(21), capped(22), capped(28)], 90);
+
+    expect(ids.slice(0, 3)).toEqual([id(21), id(22), id(28)]);
+    expect(ids[3]).toBe(id(25));
+    expect(ids).not.toContain(id(26));
+  });
+
+  it("picks the plain lift before the fussy one", () => {
+    const ids = fill([capped(21), capped(22), capped(28)], 90);
+
+    expect(ids).toContain(id(25));
+    expect(ids.indexOf(id(25))).toBeLessThan(
+      ids.includes(id(24)) ? ids.indexOf(id(24)) : Infinity,
+    );
+  });
+
+  it("keeps a pull day to its own groups", () => {
+    const ids = fill([capped(31)], 90);
+
+    expect(ids).toContain(id(30));
+    expect(ids).toContain(id(29));
+    expect(ids).not.toContain(id(21));
+    expect(ids).not.toContain(id(34));
+  });
+
+  it("adds legs to a leg day and leaves its abs to the circuit", () => {
+    const ids = fill([capped(32), capped(34)], 90);
+
+    expect(ids).toContain(id(33));
+    expect(ids).not.toContain(id(35));
+  });
+});
+
 describe("fillDayToBudget", () => {
   it("brings a short day into the 80-90% band", () => {
     const short = day([row(1), row(2)]);
@@ -200,7 +260,7 @@ describe("fillDayToBudget", () => {
     );
   });
 
-  it("adds one accessory from the day's own bucket once every row is at the cap, never cardio", () => {
+  it("adds accessories from the push groups once every row is at the cap, never cardio or legs", () => {
     const capped = day([
       row(1, { sets: MAX_FILLED_SETS }),
       row(2, { sets: MAX_FILLED_SETS }),
@@ -208,8 +268,11 @@ describe("fillDayToBudget", () => {
     const filled = fillDayToBudget(capped, 90, PROFILE, POOL);
     const ids = filled.exercises.map((exercise) => exercise.exerciseId);
 
-    expect(ids).toEqual([id(1), id(2), id(3)]);
+    // Triceps have no lift yet and chest has two, so both triceps lifts come
+    // before a third press.
+    expect(ids).toEqual([id(1), id(2), id(4), id(5), id(3)]);
     expect(ids).not.toContain(id(6));
+    expect(ids).not.toContain(id(7));
   });
 
   it("writes an added accessory's rest from the lifter's preference", () => {
@@ -264,7 +327,7 @@ describe("fillDayToBudget", () => {
     const short = day([row(1), row(2)]);
     const filled = fillDayToBudget(short, 45, PROFILE, POOL);
 
-    expect(filled.exercises).toHaveLength(3);
+    expect(filled.exercises.length).toBeGreaterThan(2);
     expect(filled.exercises.every((exercise) => exercise.sets >= 4)).toBe(true);
   });
 

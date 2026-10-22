@@ -130,3 +130,42 @@ const VARIATION_MARKERS = [
 export function variationPenalty(name: string): number {
   return VARIATION_MARKERS.filter((marker) => marker.test(name)).length;
 }
+
+/**
+ * A shoulder press a trainer would write on a sheet: the overhead or shoulder
+ * press, seated or standing. A push press or a jerk is a leg-driven power
+ * lift, and a Z or Sots press is a mobility drill, so none of them reads as the
+ * day's shoulder work.
+ */
+export function isShoulderPress(name: string): boolean {
+  const lower = name.toLowerCase();
+  if (/\b(?:push press|jerk|thruster|clean|snatch|z press|sots press)\b/.test(lower)) {
+    return false;
+  }
+  return /\b(?:overhead press|shoulder press|military press|arnold press)\b/.test(
+    lower,
+  );
+}
+
+/** A shrug, the trap work a pull day writes down. */
+export function isShrug(name: string): boolean {
+  return /\bshrug\b/i.test(name);
+}
+
+/** A lateral raise, the isolation a shoulder day finishes on. A prone raise works the rear delt instead. */
+export function isLateralRaise(name: string): boolean {
+  const lower = name.toLowerCase();
+  return /\blateral raise\b/.test(lower) && !/\b(?:prone|powell)\b/.test(lower);
+}
+
+/**
+ * A lift named for a setup that makes a plain session fussy: a variation
+ * marker, a half- or tall-kneeling stance, a clean or a handstand. Such a lift
+ * is a fine exercise and the wrong answer for a slot a plain one can fill.
+ */
+export function isFussyLift(name: string): boolean {
+  return (
+    variationPenalty(name) > 0 ||
+    /\b(?:clean to|half kneeling|tall kneeling|handstand|prone)\b/i.test(name)
+  );
+}
