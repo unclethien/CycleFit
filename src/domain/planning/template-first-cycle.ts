@@ -15,13 +15,31 @@ import {
   type HingeStyle,
   hingeStyleOf,
   isCloseGrip,
+  isFussyLift,
+  isLateralRaise,
+  isShoulderPress,
+  isShrug,
   type KneeStyle,
   kneeStyleOf,
 } from "./exercise-name-traits";
 import { applyCardioBlock } from "./cardio-block";
 import { cardioReserveMinutes } from "./day-kind";
-import { budgetCeilingMinutes, fillDaysToBudget, timedDay } from "./fill-to-budget";
+import {
+  budgetCeilingMinutes,
+  budgetFloorMinutes,
+  fillDaysToBudget,
+  timedDay,
+} from "./fill-to-budget";
 import { layWeekOntoCycle } from "./mirror-week";
+import {
+  coveredGroups,
+  type DayKind,
+  GROUP_LABEL,
+  groupsMissingFrom,
+  KIND_LABEL,
+  type MuscleGroup,
+  REQUIRED_GROUPS,
+} from "./muscle-coverage";
 import { planExercise, type SlotKind } from "./prescribe-exercise";
 import { profileRestSeconds } from "./rest-preference";
 import { bucketFor, type TemplateBucket } from "./pattern-slugs";
@@ -51,15 +69,26 @@ import { firstWeekWorkoutOffsets, UnsupportedScheduleError } from "./workout-sch
  *
  * The day shapes follow how a personal trainer writes a session: the heaviest
  * compound for a muscle first, then the same muscle from another angle, then
- * isolation — a chest day is a flat press, an incline press, a decline or
- * close-grip press, then a fly. The two opening lifts are a 15, 12, 10, 10
- * pyramid, the arm work is a superset, and the day finishes on a core circuit.
+ * isolation. A push day is chest, shoulders and triceps (a flat press, an
+ * incline press, a shoulder press, a triceps superset, and with time a
+ * decline or close-grip press, a fly and a lateral raise); a pull day is back,
+ * biceps and traps (a vertical pull, a row, a shrug, a biceps superset, and
+ * with time a rack pull and a second pull); a leg day is legs and abs. The two
+ * opening lifts are a 15, 12, 10, 10 pyramid and the arm work is a superset.
+ * Only a leg day finishes on a core circuit.
+ *
+ * What a short session loses is decided by those groups, not by the end of the
+ * list: the extras go first, then a second lift for a group another lift
+ * already works, and a group's only lift goes last, with a warning that names
+ * it. `coverageFeasible` says which groups a profile's session can hold, so a
+ * gate can refuse a draft for a group the template itself could fit and never
+ * for one it could not.
  *
  * Lower-body slots name the lift, not just the pattern, because a squat, a
  * sumo deadlift, a Romanian deadlift and a rack pull are different lifts. A leg
  * day is a sumo (or conventional) deadlift, a squat, a Romanian deadlift, a hip
- * extension and a single-leg superset of a split squat and a lunge or step-up,
- * and it carries no pressing, pulling or arm work.
+ * extension, a single-leg superset of a split squat and a lunge or step-up and a
+ * core circuit, and it carries no pressing, pulling or arm work.
  */
 
 /**
@@ -74,33 +103,66 @@ type Variant =
   | Exclude<KneeStyle, "other">;
 
 /**
- * One exercise slot: the patterns it prefers, in order, and the bucket it falls
- * back to when none of them is in the pool. `variants` are the kinds of lift it
+ * One exercise slot: the patterns it prefers, in order, and what it falls back
+ * to when none of them is in the pool. `variants` are the kinds of lift it
  * wants, best first, tried before the plain patterns.
+ *
+ * A slot a muscle group depends on names no `bucket`: the arms bucket would
+ * hand a triceps slot a curl, and the push bucket a shoulder slot a bench
+ * press, and neither works the group the slot stands for. It names a `shape`
+ * instead, the kind of lift its name must read as, and a `fallback` slot for a
+ * pool with none.
  */
 type Slot = {
   patterns: readonly string[];
-  bucket: Exclude<TemplateBucket, "other">;
+  bucket?: Exclude<TemplateBucket, "other">;
   variants?: readonly Variant[];
+  /** The lift the slot is for, read from the name; plain ones before fussy ones. */
+  shape?: (name: string) => boolean;
+  /** With a `shape`, never widen to every lift of the patterns: only to `fallback`. */
+  strict?: boolean;
+  fallback?: Slot;
 };
 
 /**
- * A run of the day. Blocks are in priority order: the estimator trims whole
- * blocks from the end, so a short session loses the core circuit before the
- * arm superset and the superset before an accessory.
+ * What a block is for. A block that `covers` a group is that group's work on
+ * the day; one with an `extra` rank is added after the required work, in rank
+ * order, and is the first to go when time is short. A block with neither is
+ * expendable from the end, as every block of a full-body or upper/lower day is.
  */
-type Block =
-  | { kind: Extract<SlotKind, "main" | "accessory">; slot: Slot }
-  | { kind: "superset" | "circuit"; label: string; slots: readonly Slot[] };
+type Placement = { covers?: MuscleGroup; extra?: number };
 
-type DayTemplate = { name: string; blocks: readonly Block[] };
+/**
+ * A run of the day, in the order it is trained. When time is short whole blocks
+ * go, because half a superset is not a superset.
+ */
+type Block = Placement &
+  (
+    | { kind: Extract<SlotKind, "main" | "accessory">; slot: Slot }
+    | { kind: "superset" | "circuit"; label: string; slots: readonly Slot[] }
+  );
 
-const main = (slot: Slot): Block => ({ kind: "main", slot });
-const accessory = (slot: Slot): Block => ({ kind: "accessory", slot });
-const superset = (label: string, slots: readonly Slot[]): Block => ({
+type DayTemplate = { name: string; kind?: DayKind; blocks: readonly Block[] };
+
+const main = (slot: Slot, placement: Placement = {}): Block => ({
+  kind: "main",
+  slot,
+  ...placement,
+});
+const accessory = (slot: Slot, placement: Placement = {}): Block => ({
+  kind: "accessory",
+  slot,
+  ...placement,
+});
+const superset = (
+  label: string,
+  slots: readonly Slot[],
+  placement: Placement = {},
+): Block => ({
   kind: "superset",
   label,
   slots,
+  ...placement,
 });
 
 const flatPress: Slot = {
@@ -120,8 +182,37 @@ const lowerChestPress: Slot = {
 };
 /** A fly is `horizontal-adduction`, which no bucket names, so it is asked for by pattern. */
 const fly: Slot = { patterns: ["horizontal-adduction"], bucket: "push" };
+/**
+ * A lateral raise is `shoulder-abduction`, a pattern shared with pull-aparts,
+ * battle-rope claps and plate raises, so the slot asks for the lift by name.
+ */
+const lateralRaise: Slot = {
+  patterns: ["shoulder-abduction"],
+  shape: isLateralRaise,
+  strict: true,
+};
+/** Any shoulder work at all, for a pool with no press and no lateral raise by name. */
+const anyShoulderWork: Slot = { patterns: ["vertical-push", "shoulder-abduction"] };
+/**
+ * The day's shoulder work: an overhead or shoulder press, else a lateral raise,
+ * else whatever shoulder work the pool has.
+ */
+const shoulderPress: Slot = {
+  patterns: ["vertical-push"],
+  shape: isShoulderPress,
+  strict: true,
+  fallback: { ...lateralRaise, fallback: anyShoulderWork },
+};
 const verticalPull: Slot = { patterns: ["vertical-pull"], bucket: "pull" };
 const row: Slot = { patterns: ["horizontal-pull"], bucket: "pull" };
+const shrug: Slot = {
+  patterns: ["scapular-elevation"],
+  shape: isShrug,
+};
+const secondPull: Slot = {
+  patterns: ["horizontal-pull", "vertical-pull"],
+  bucket: "pull",
+};
 /** The deadlift a leg day opens on: sumo, as the PT writes it, else conventional. */
 const sumoDeadlift: Slot = {
   patterns: ["hip-hinge"],
@@ -160,15 +251,20 @@ const lungeOrStepUp: Slot = {
   variants: ["lunge-or-step-up"],
 };
 const carry: Slot = { patterns: [], bucket: "carry" };
+/** The arm slots of a day that is not a split: the arms bucket stands in when the pattern is absent. */
 const triceps: Slot = { patterns: ["elbow-extension"], bucket: "arms" };
 const biceps: Slot = { patterns: ["elbow-flexion"], bucket: "arms" };
+/** The arm slots of a push or pull day: only an extension is triceps work and only a curl is biceps work. */
+const tricepsIsolation: Slot = { patterns: ["elbow-extension"] };
+const bicepsIsolation: Slot = { patterns: ["elbow-flexion"] };
 const core: Slot = { patterns: [], bucket: "core" };
 
-const coreCircuit: Block = {
+const coreCircuit = (placement: Placement = {}): Block => ({
   kind: "circuit",
   label: "Core",
   slots: [core, core, core],
-};
+  ...placement,
+});
 
 const FULL_BODY: readonly Block[] = [
   main(squat),
@@ -176,7 +272,7 @@ const FULL_BODY: readonly Block[] = [
   accessory(romanianDeadlift),
   accessory(row),
   superset("Arms", [triceps, biceps]),
-  coreCircuit,
+  coreCircuit(),
 ];
 const UPPER: readonly Block[] = [
   main(flatPress),
@@ -184,7 +280,7 @@ const UPPER: readonly Block[] = [
   accessory(inclinePress),
   accessory(verticalPull),
   superset("Arms", [triceps, biceps]),
-  coreCircuit,
+  coreCircuit(),
 ];
 const LOWER: readonly Block[] = [
   main(squat),
@@ -192,31 +288,39 @@ const LOWER: readonly Block[] = [
   accessory(splitSquat),
   accessory(romanianDeadlift),
   accessory(carry),
-  coreCircuit,
+  coreCircuit(),
 ];
 const PUSH_DAY: readonly Block[] = [
-  main(flatPress),
-  main(inclinePress),
-  accessory(lowerChestPress),
-  accessory(fly),
-  superset("Triceps", [triceps, triceps]),
-  coreCircuit,
+  main(flatPress, { covers: "chest" }),
+  main(inclinePress, { covers: "chest" }),
+  accessory(lowerChestPress, { covers: "chest", extra: 3 }),
+  accessory(fly, { covers: "chest", extra: 2 }),
+  accessory(shoulderPress, { covers: "shoulders" }),
+  accessory(lateralRaise, { covers: "shoulders", extra: 1 }),
+  superset("Triceps", [tricepsIsolation, tricepsIsolation], { covers: "triceps" }),
 ];
 const PULL_DAY: readonly Block[] = [
-  main(verticalPull),
-  main(row),
-  accessory(rackPull),
-  accessory({ patterns: ["horizontal-pull", "vertical-pull"], bucket: "pull" }),
-  superset("Biceps", [biceps, biceps]),
-  coreCircuit,
+  main(verticalPull, { covers: "back" }),
+  main(row, { covers: "back" }),
+  accessory(rackPull, { extra: 1 }),
+  accessory(secondPull, { covers: "back", extra: 2 }),
+  accessory(shrug, { covers: "traps" }),
+  superset("Biceps", [bicepsIsolation, bicepsIsolation], { covers: "biceps" }),
 ];
 const LEG_DAY: readonly Block[] = [
-  main(sumoDeadlift),
-  main(squat),
-  accessory(romanianDeadlift),
-  accessory(hipExtension),
-  superset("Legs", [splitSquat, lungeOrStepUp]),
+  main(sumoDeadlift, { covers: "legs" }),
+  main(squat, { covers: "legs" }),
+  accessory(romanianDeadlift, { covers: "legs" }),
+  accessory(hipExtension, { covers: "legs", extra: 1 }),
+  superset("Legs", [splitSquat, lungeOrStepUp], { covers: "legs" }),
+  coreCircuit({ covers: "abs" }),
 ];
+
+const SPLIT_DAYS: Readonly<Record<DayKind, DayTemplate>> = {
+  push: { name: "Push", kind: "push", blocks: PUSH_DAY },
+  pull: { name: "Pull", kind: "pull", blocks: PULL_DAY },
+  legs: { name: "Legs", kind: "legs", blocks: LEG_DAY },
+};
 
 /**
  * The week's shape, chosen by the number of scheduled workouts.
@@ -232,11 +336,7 @@ export function weekShape(workoutCount: number): {
   if (workoutCount >= 5) {
     return {
       label: "push, pull, legs",
-      rotation: [
-        { name: "Push", blocks: PUSH_DAY },
-        { name: "Pull", blocks: PULL_DAY },
-        { name: "Legs", blocks: LEG_DAY },
-      ],
+      rotation: [SPLIT_DAYS.push, SPLIT_DAYS.pull, SPLIT_DAYS.legs],
     };
   }
 
@@ -286,21 +386,6 @@ function wantsVariant(candidate: PlanCandidate, variant: Variant): boolean {
 }
 
 /**
- * Hands out exercises for slots, a different one each time it is asked.
- *
- * A slot is tried at several widths — its patterns at each variant it names in
- * turn, its patterns at any variant, then its whole bucket — so a pool without
- * a decline press still gives the lower-chest slot a press, and one without a
- * sumo deadlift still gives the leg day a hinge, rather than nothing. The cursor is per
- * width and shared across the week, so a three-day full-body week gets three
- * different squats rather than the same one on Monday, Wednesday and Friday. It
- * wraps when a list runs short — repeating is better than an empty slot.
- *
- * Cardio is never handed out here. It is a block the app places after the
- * lifting, not a lift, and its `locomotion` pattern would otherwise fill a
- * carry slot.
- */
-/**
  * Whether a lift takes a weight. The importer files a bodyweight move that uses
  * a box or a bench as `strength`, so the equipment is read as well.
  */
@@ -310,44 +395,96 @@ function isLoaded(candidate: PlanCandidate): boolean {
   );
 }
 
+type Width = { key: string; matches: (candidate: PlanCandidate) => boolean };
+
+/**
+ * A slot's candidates, narrowest first: its patterns at each variant it names
+ * in turn, its patterns read as the lift it wants (plain before fussy), its
+ * patterns at any variant, its whole bucket, and then its fallback slot.
+ */
+function widthsOf(slot: Slot): Width[] {
+  const inPatterns = (candidate: PlanCandidate) =>
+    slot.patterns.includes(candidate.patternSlug);
+  const patternKey = slot.patterns.join("+");
+  const widths: Width[] = [];
+
+  if (slot.patterns.length > 0) {
+    for (const variant of slot.variants ?? []) {
+      widths.push({
+        key: `${patternKey}@${variant}`,
+        matches: (candidate) =>
+          inPatterns(candidate) && wantsVariant(candidate, variant),
+      });
+    }
+
+    const shape = slot.shape;
+    if (shape) {
+      widths.push(
+        {
+          key: `${patternKey}~plain`,
+          matches: (candidate) =>
+            inPatterns(candidate) &&
+            shape(candidate.name) &&
+            !isFussyLift(candidate.name),
+        },
+        {
+          key: `${patternKey}~shaped`,
+          matches: (candidate) => inPatterns(candidate) && shape(candidate.name),
+        },
+      );
+    }
+
+    if (!slot.strict) widths.push({ key: patternKey, matches: inPatterns });
+  }
+
+  const bucket = slot.bucket;
+  if (bucket) {
+    widths.push({
+      key: `bucket:${bucket}`,
+      matches: (candidate) => bucketFor(candidate.patternSlug) === bucket,
+    });
+  }
+
+  if (slot.fallback) widths.push(...widthsOf(slot.fallback));
+  return widths;
+}
+
+/**
+ * Hands out exercises for slots, a different one each time it is asked.
+ *
+ * A slot is tried at several widths, so a pool without a decline press still
+ * gives the lower-chest slot a press, and one without a sumo deadlift still
+ * gives the leg day a hinge, rather than nothing. The cursor is per width and
+ * shared across the week, so a three-day full-body week gets three different
+ * squats rather than the same one on Monday, Wednesday and Friday. It wraps
+ * when a list runs short — repeating is better than an empty slot.
+ *
+ * Cardio is never handed out here. It is a block the app places after the
+ * lifting, not a lift, and its `locomotion` pattern would otherwise fill a
+ * carry slot.
+ */
 function makePicker(pool: readonly PlanCandidate[]) {
   const liftable = pool.filter((candidate) => candidate.modality !== "cardio");
   const cursor = new Map<string, number>();
 
-  const widths = (slot: Slot) => {
-    const inPatterns = (candidate: PlanCandidate) =>
-      slot.patterns.includes(candidate.patternSlug);
-    return [
-      ...(slot.patterns.length > 0 ? (slot.variants ?? []) : []).map((variant) => ({
-        key: `${slot.patterns.join("+")}@${variant}`,
-        matches: (candidate: PlanCandidate) =>
-          inPatterns(candidate) && wantsVariant(candidate, variant),
-      })),
-      ...(slot.patterns.length > 0
-        ? [{ key: slot.patterns.join("+"), matches: inPatterns }]
-        : []),
-      {
-        key: `bucket:${slot.bucket}`,
-        matches: (candidate: PlanCandidate) =>
-          bucketFor(candidate.patternSlug) === slot.bucket,
-      },
-    ];
-  };
+  const has = (slot: Slot): boolean =>
+    liftable.some(
+      (candidate) =>
+        (slot.bucket !== undefined &&
+          bucketFor(candidate.patternSlug) === slot.bucket) ||
+        slot.patterns.includes(candidate.patternSlug),
+    ) ||
+    (slot.fallback !== undefined && has(slot.fallback));
 
   return {
-    has: (slot: Slot) =>
-      liftable.some(
-        (candidate) =>
-          bucketFor(candidate.patternSlug) === slot.bucket ||
-          slot.patterns.includes(candidate.patternSlug),
-      ),
+    has,
     /**
      * The next candidate for the slot that this day has not used yet. A main
      * lift is a loaded pyramid, so at each width it takes a loaded lift before
      * a bodyweight one.
      */
     next: (slot: Slot, usedToday: ReadonlySet<string>, kind: SlotKind) => {
-      for (const width of widths(slot)) {
+      for (const width of widthsOf(slot)) {
         const passes =
           kind === "main"
             ? [
@@ -384,8 +521,67 @@ function makePicker(pool: readonly PlanCandidate[]) {
 /** A day as the template builds it: exercises and the groups they belong to. */
 type BuiltDay = { exercises: PlanDraftExercise[]; groups: PlanDraftGroup[] };
 
-/** One planned block: its rows, and its group when it is a superset or circuit. */
-type BuiltBlock = { exercises: PlanDraftExercise[]; group: PlanDraftGroup | null };
+/** One planned block: its rows, its group when it is a superset or circuit, and what it is for. */
+type BuiltBlock = Placement & {
+  exercises: PlanDraftExercise[];
+  group: PlanDraftGroup | null;
+};
+
+/** A day fitted to the session, and the muscle groups it had to give up to fit. */
+type TrimmedDay = { day: BuiltDay; droppedGroups: MuscleGroup[] };
+
+const candidateLookup = (pool: readonly PlanCandidate[]) => {
+  const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
+  return (exerciseId: string) => byId.get(exerciseId);
+};
+
+/**
+ * Which of a split day's required groups the template can fit for this profile.
+ *
+ * It builds the day's required blocks from a fresh picker and fits them to the
+ * session, so the answer is what the template itself would write: a gate that
+ * refuses a draft for a group in this list can always be satisfied by falling
+ * back to the template, and one that never refuses for a group outside it never
+ * refuses a plan the template could not have written either. The session, the
+ * cardio block, the rest between sets and the experience level all move it,
+ * because each changes what a block costs.
+ */
+export function coverageFeasible(
+  kind: DayKind,
+  profile: PlannerProfile,
+  pool: readonly PlanCandidate[],
+): MuscleGroup[] {
+  const covered = coveredGroups(
+    requiredOnlyDay(SPLIT_DAYS[kind], 0, profile, pool).day.exercises,
+    candidateLookup(pool),
+  );
+  return REQUIRED_GROUPS[kind].filter((group) => covered.has(group));
+}
+
+/** The day's required blocks only, from a fresh picker, fitted to the session. */
+function requiredOnlyDay(
+  template: DayTemplate,
+  dayOffset: number,
+  profile: PlannerProfile,
+  pool: readonly PlanCandidate[],
+): TrimmedDay {
+  const blocks = fillDay(
+    template,
+    dayOffset,
+    makePicker(pool),
+    profile,
+    () => undefined,
+    (block) => block.extra === undefined,
+  );
+  return trimToBudget(blocks, profile, pool);
+}
+
+/** "shoulders", "shoulders and triceps", "chest, shoulders and triceps". */
+function listOf(groups: readonly MuscleGroup[]): string {
+  const labels = groups.map((group) => GROUP_LABEL[group]);
+  const last = labels.at(-1) ?? "";
+  return labels.length <= 1 ? last : `${labels.slice(0, -1).join(", ")} and ${last}`;
+}
 
 export function templateFirstCycle(
   profile: PlannerProfile,
@@ -402,6 +598,15 @@ export function templateFirstCycle(
   const scheduled = new Set(firstWeekWorkoutOffsets(profile, startsOn));
   const shape = weekShape(scheduled.size);
   const picker = makePicker(pool);
+  const lookup = candidateLookup(pool);
+  const feasibleByKind = new Map<DayKind, MuscleGroup[]>();
+  const feasibleFor = (kind: DayKind) => {
+    const known = feasibleByKind.get(kind);
+    if (known) return known;
+    const groups = coverageFeasible(kind, profile, pool);
+    feasibleByKind.set(kind, groups);
+    return groups;
+  };
 
   if (scheduled.size === 0) {
     warn("No training days were available, so this cycle is all rest.");
@@ -431,32 +636,50 @@ export function templateFirstCycle(
     const blocks = fillDay(template, dayOffset, picker, profile, warn);
     // The lifting's own share of the session: the band less the cardio block
     // when cardio is on. The block is placed after the fill.
-    const trimmed = trimToBudget(
-      blocks,
-      profile.maxWorkoutMinutes,
-      cardioReserveMinutes(profile),
-      pool,
-    );
+    let trimmed = trimToBudget(blocks, profile, pool);
 
-    if (trimmed.exercises.length === 0 && profile.workoutsPerWeek != null) {
+    // The picker spreads the week's lifts, and a pricier pick can push a group
+    // out that a cheaper one would have kept. A day that lost a group the
+    // template can fit is written again from the picks the check itself makes.
+    if (template.kind) {
+      const feasible = feasibleFor(template.kind);
+      const lost = groupsMissingFrom(
+        template.kind,
+        trimmed.day.exercises,
+        lookup,
+      ).filter((group) => feasible.includes(group));
+      if (lost.length > 0) {
+        trimmed = requiredOnlyDay(template, dayOffset, profile, pool);
+      }
+    }
+
+    if (template.kind && trimmed.droppedGroups.length > 0) {
+      warn(
+        `A ${String(profile.maxWorkoutMinutes)}-minute session leaves no room for ${listOf(trimmed.droppedGroups)} on ${KIND_LABEL[template.kind]} days.`,
+      );
+    }
+
+    if (trimmed.day.exercises.length === 0 && profile.workoutsPerWeek != null) {
       throw new UnsupportedScheduleError(
         `The current template cannot fill ${String(profile.workoutsPerWeek)} workouts per week with your available exercises and ${String(profile.maxWorkoutMinutes)}-minute limit. Review your equipment, restrictions, session time, or requested frequency in Settings, then generate again.`,
       );
     }
 
-    if (blocks.length > 0 && trimmed.exercises.length === 0) {
+    if (blocks.length > 0 && trimmed.day.exercises.length === 0) {
       warn(
         `A ${String(profile.maxWorkoutMinutes)}-minute session is too short for a full workout, so some days are rest.`,
       );
     }
 
-    const isRest = trimmed.exercises.length === 0;
+    const isRest = trimmed.day.exercises.length === 0;
     firstWeek.push({
       dayOffset,
       name: isRest ? "Rest" : template.name,
       isRest,
-      exercises: trimmed.exercises,
-      ...(isRest || trimmed.groups.length === 0 ? {} : { groups: trimmed.groups }),
+      exercises: trimmed.day.exercises,
+      ...(isRest || trimmed.day.groups.length === 0
+        ? {}
+        : { groups: trimmed.day.groups }),
     });
   }
 
@@ -479,38 +702,64 @@ export function templateFirstCycle(
   };
 }
 
+/**
+ * The day's blocks drawn from the picker: `include` limits it to the blocks a
+ * check wants, and a slot a candidate cannot be prescribed for hands over to the
+ * next candidate rather than leaving the block short.
+ */
 function fillDay(
   template: DayTemplate,
   dayOffset: number,
   picker: ReturnType<typeof makePicker>,
   profile: PlannerProfile,
   warn: (message: string) => void,
+  include: (block: Block) => boolean = () => true,
 ): BuiltBlock[] {
   const blocks: BuiltBlock[] = [];
   const usedToday = new Set<string>();
 
-  const plan = (slot: Slot, kind: SlotKind) => {
+  const plan = (slot: Slot, kind: SlotKind, block: Block) => {
     if (!picker.has(slot)) {
-      warn(`No ${slot.bucket} exercises are available with the equipment on hand.`);
+      // An extra is a bonus: a pool without it has lost nothing to say.
+      if (block.extra === undefined) {
+        const subject =
+          slot.bucket ?? (block.covers ? GROUP_LABEL[block.covers] : undefined);
+        if (subject) {
+          warn(`No ${subject} exercises are available with the equipment on hand.`);
+        }
+      }
       return null;
     }
-    const candidate = picker.next(slot, usedToday, kind);
-    if (!candidate) return null;
-    const planned = planExercise(candidate, profile, kind);
-    if (!planned) return null;
-    usedToday.add(candidate.exerciseId);
-    return planned;
+
+    const rejected = new Set<string>();
+    for (;;) {
+      const candidate = picker.next(slot, new Set([...usedToday, ...rejected]), kind);
+      if (!candidate) return null;
+      const planned = planExercise(candidate, profile, kind);
+      if (planned) {
+        usedToday.add(candidate.exerciseId);
+        return planned;
+      }
+      rejected.add(candidate.exerciseId);
+    }
   };
 
-  for (const block of template.blocks) {
+  const placement = (block: Block): Placement => ({
+    ...(block.covers === undefined ? {} : { covers: block.covers }),
+    ...(block.extra === undefined ? {} : { extra: block.extra }),
+  });
+
+  for (const block of template.blocks.filter(include)) {
     if ("slot" in block) {
-      const planned = plan(block.slot, block.kind);
-      if (planned) blocks.push({ exercises: [planned], group: null });
+      const planned = plan(block.slot, block.kind, block);
+      if (planned) {
+        blocks.push({ exercises: [planned], group: null, ...placement(block) });
+      }
       continue;
     }
 
     const members = block.slots
-      .map((slot) => plan(slot, block.kind))
+      .map((slot) => plan(slot, block.kind, block))
       .filter((planned): planned is PlanDraftExercise => planned !== null);
 
     if (members.length >= 2) {
@@ -525,6 +774,7 @@ function fillDay(
           rounds: members[0]?.sets ?? 1,
           restSecondsAfter: profileRestSeconds(profile, "group"),
         },
+        ...placement(block),
       });
     } else if (members[0]) {
       // A group of one is not a group: the lone member rests like an accessory.
@@ -533,6 +783,7 @@ function fillDay(
           { ...members[0], restSeconds: profileRestSeconds(profile, "accessory") },
         ],
         group: null,
+        ...placement(block),
       });
     }
   }
@@ -548,33 +799,97 @@ function flatten(blocks: readonly BuiltBlock[]): BuiltDay {
 }
 
 /**
- * Drops whole blocks from the end until the day fits.
+ * Fits the day to the session by dropping whole blocks, in the order that costs
+ * the day least.
  *
- * From the end because the block order is a priority order: the compound that
- * opens the day is the one worth keeping when there is only time for two
- * things, and the core circuit at the bottom is what a short session loses.
- * Whole blocks, because half a superset is not a superset.
+ * Over the top of the band the fill aims for, it drops the extras (the last
+ * added first), then a block for a group another block still works, and from
+ * the end of the day: a second chest press before a day's only shoulder lift.
+ * It never drops a group's only block for the band alone, and never the last
+ * block for the band at all — a day whose one block sits between the band and
+ * the budget is still a day. When dropping left the day under the floor, the
+ * extras that fit under the band go back, in the order they were ranked.
  *
- * It trims to the top of the band the fill aims for, not to the budget itself,
- * so a day is not built to the minute and left no room to run long — but never
- * trims the last block for that reason alone: a day whose one block sits between
- * the band and the budget is still a day.
+ * Only when the day still exceeds the budget itself does a group's only block
+ * go, from the end of the day, and the group is reported so the plan can say so.
+ * A day of blocks with no group, a full-body or upper day, is trimmed from the
+ * end alone.
  */
 function trimToBudget(
   blocks: readonly BuiltBlock[],
-  maxWorkoutMinutes: number,
-  reserveMinutes: number,
+  profile: PlannerProfile,
   pool: readonly PlanCandidate[],
-): BuiltDay {
-  const kept = [...blocks];
-  const ceiling = budgetCeilingMinutes(maxWorkoutMinutes, reserveMinutes);
-  const hardCap = maxWorkoutMinutes - reserveMinutes;
-  const minutes = () => estimateDayMinutes(timedDay(flatten(kept), pool));
+): TrimmedDay {
+  const reserve = cardioReserveMinutes(profile);
+  const floor = budgetFloorMinutes(profile.maxWorkoutMinutes, reserve);
+  const ceiling = budgetCeilingMinutes(profile.maxWorkoutMinutes, reserve);
+  const hardCap = profile.maxWorkoutMinutes - reserve;
 
-  while (kept.length > 1 && minutes() > ceiling) kept.pop();
-  while (kept.length > 0 && minutes() > hardCap) kept.pop();
+  const at = (index: number) => blocks[index] as BuiltBlock;
+  const kept = new Set(blocks.keys());
+  const minutes = () =>
+    estimateDayMinutes(
+      timedDay(flatten(blocks.filter((_, index) => kept.has(index))), pool),
+    );
 
-  return flatten(kept);
+  const extraRank = (index: number) => at(index).extra ?? 0;
+  const isExtra = (index: number) => at(index).extra !== undefined;
+  const latest = (indexes: readonly number[]) =>
+    indexes.reduce<number | undefined>(
+      (best, index) => (best === undefined || index > best ? index : best),
+      undefined,
+    );
+
+  /** Whether no other required block works the group this one is for. */
+  const isSoleCover = (index: number) => {
+    const group = at(index).covers;
+    return (
+      group !== undefined &&
+      !isExtra(index) &&
+      ![...kept].some(
+        (other) => other !== index && !isExtra(other) && at(other).covers === group,
+      )
+    );
+  };
+
+  /** The last-ranked extra still in the day, the later one on a tie. */
+  const nextExtra = () =>
+    [...kept].filter(isExtra).sort((a, b) => extraRank(b) - extraRank(a) || b - a)[0];
+  const nextRedundant = () =>
+    latest([...kept].filter((index) => !isExtra(index) && !isSoleCover(index)));
+
+  const droppedExtras: number[] = [];
+  while (kept.size > 1 && minutes() > ceiling) {
+    const extra = nextExtra();
+    const index = extra ?? nextRedundant();
+    if (index === undefined) break;
+    kept.delete(index);
+    if (extra !== undefined) droppedExtras.push(index);
+  }
+
+  for (const index of droppedExtras.sort((a, b) => extraRank(a) - extraRank(b))) {
+    if (minutes() >= floor) break;
+    kept.add(index);
+    if (minutes() > ceiling) kept.delete(index);
+  }
+
+  const droppedGroups: MuscleGroup[] = [];
+  while (kept.size > 0 && minutes() > hardCap) {
+    const extra = nextExtra();
+    const index = extra ?? nextRedundant() ?? latest([...kept]);
+    if (index === undefined) break;
+
+    const group = at(index).covers;
+    if (extra === undefined && group !== undefined && isSoleCover(index)) {
+      droppedGroups.push(group);
+    }
+    kept.delete(index);
+  }
+
+  return {
+    day: flatten(blocks.filter((_, index) => kept.has(index))),
+    droppedGroups,
+  };
 }
 
 /** Said when the answers left no day to train on. */

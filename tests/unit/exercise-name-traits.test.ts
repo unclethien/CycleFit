@@ -4,6 +4,10 @@ import {
   benchAngleOf,
   hingeStyleOf,
   isCloseGrip,
+  isFussyLift,
+  isLateralRaise,
+  isShoulderPress,
+  isShrug,
   kneeStyleOf,
   variationPenalty,
 } from "@/domain/planning/exercise-name-traits";
@@ -117,5 +121,59 @@ describe("variationPenalty", () => {
     expect(
       variationPenalty("Alternating Double Kettlebell Bottoms Up Incline Bench Press"),
     ).toBe(2);
+  });
+});
+
+describe("isShoulderPress", () => {
+  it("accepts the overhead, shoulder and Arnold presses a sheet would write", () => {
+    expect(isShoulderPress("Barbell Overhead Press")).toBe(true);
+    expect(isShoulderPress("Double Dumbbell Seated Overhead Press")).toBe(true);
+    expect(isShoulderPress("Double Dumbbell Arnold Press")).toBe(true);
+    expect(isShoulderPress("Machine Shoulder Press")).toBe(true);
+  });
+
+  it("refuses the leg-driven and mobility presses and the other lifts filed beside them", () => {
+    expect(isShoulderPress("Barbell Push Press")).toBe(false);
+    expect(isShoulderPress("Barbell Clean to Overhead Press")).toBe(false);
+    expect(isShoulderPress("Barbell Z Press")).toBe(false);
+    expect(isShoulderPress("Bodyweight Standing Wall Angels")).toBe(false);
+    expect(isShoulderPress("Superband Assisted Dips")).toBe(false);
+  });
+});
+
+describe("isLateralRaise", () => {
+  it("accepts a lateral raise and refuses a prone one, which trains the rear delt", () => {
+    expect(isLateralRaise("Double Dumbbell Lateral Raise")).toBe(true);
+    expect(isLateralRaise("Double Dumbbell Seated Lateral Raise")).toBe(true);
+    expect(isLateralRaise("Double Dumbbell Incline Bench Prone Lateral Raise")).toBe(
+      false,
+    );
+  });
+
+  it("refuses the lifts that share the shoulder-abduction pattern", () => {
+    expect(isLateralRaise("Resistance Band Pull Apart")).toBe(false);
+    expect(isLateralRaise("Battle Rope Clap")).toBe(false);
+    expect(isLateralRaise("Double Plate Lu Raise")).toBe(false);
+  });
+});
+
+describe("isShrug", () => {
+  it("spots a shrug", () => {
+    expect(isShrug("Barbell Shrug")).toBe(true);
+    expect(isShrug("Barbell Bench Press")).toBe(false);
+  });
+});
+
+describe("isFussyLift", () => {
+  it("marks the variation markers and the awkward setups", () => {
+    expect(isFussyLift("Single Arm Cable Lateral Raise")).toBe(true);
+    expect(isFussyLift("Barbell Half Kneeling Overhead Press")).toBe(true);
+    expect(isFussyLift("Double Dumbbell Tall Kneeling Shrug")).toBe(true);
+    expect(isFussyLift("Barbell Clean to Overhead Press")).toBe(true);
+  });
+
+  it("leaves the plain lift alone", () => {
+    expect(isFussyLift("Barbell Overhead Press")).toBe(false);
+    expect(isFussyLift("Double Dumbbell Lateral Raise")).toBe(false);
   });
 });
