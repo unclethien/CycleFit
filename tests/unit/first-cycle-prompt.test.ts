@@ -121,7 +121,7 @@ describe("the first-cycle prompt", () => {
   });
 
   it("is versioned, because a bad plan is traced back through this string", () => {
-    expect(PROMPT_VERSION).toBe("first-cycle-v12");
+    expect(PROMPT_VERSION).toBe("first-cycle-v13");
   });
 
   describe("a schedule request", () => {
