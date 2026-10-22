@@ -13,7 +13,11 @@ import type {
   ReviewPromptData,
 } from "@/domain/planning/contract";
 import { movedTargets } from "@/domain/planning/edit-permissions";
-import { finishDraft, trimDraftToBudget } from "@/domain/planning/finish-draft";
+import {
+  finishDraft,
+  trimDraftToBudget,
+  withGateWarnings,
+} from "@/domain/planning/finish-draft";
 import { foldFortnight, isSymmetricFortnight } from "@/domain/planning/mirror-week";
 import { validateFirstCycle } from "@/domain/planning/validate-first-cycle";
 import {
@@ -441,7 +445,9 @@ async function askTheModel(
 
   return {
     ok: true,
-    payload: loaded,
+    // What the gates said about a muscle group the days leave out, which the
+    // review's actions give the model no way to add.
+    payload: withGateWarnings(loaded, bounded.warnings, MAX_PLAN_DRAFT_WARNINGS),
     plan: bounded.plan,
     aiRunId: result.runId,
   };

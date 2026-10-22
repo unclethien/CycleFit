@@ -16,7 +16,17 @@ import { scheduleIssue } from "@/lib/onboarding/training-schedule";
 
 import type { PlanCandidate, PlanDraftPayload, PlannerProfile } from "./contract";
 import { estimateDayMinutes, type TimedExercise } from "./estimate-duration";
+import {
+  classifyDay,
+  coreOnUpperSplit,
+  groupsMissingFrom,
+  GROUP_LABEL,
+  KIND_LABEL,
+  REQUIRED_GROUPS,
+  type MuscleGroup,
+} from "./muscle-coverage";
 import { bucketForSlug } from "./pattern-slugs";
+import { coverageFeasible } from "./template-first-cycle";
 
 /**
  * The gate wall between a generated draft and a plan the app will store
@@ -44,9 +54,11 @@ import { bucketForSlug } from "./pattern-slugs";
  *
  * Wider than what this module checks: 11 to 13 are the review gates in
  * `validate-next-cycle.ts`, and they report through the same `GateError` so one
- * `validation_errors` column and one piece of UI copy cover both walls.
+ * `validation_errors` column and one piece of UI copy cover both walls. 15 is
+ * the muscle coverage of a push, pull or leg day, which only a plan the app is
+ * writing from nothing is refused for (see `CoverageMode`).
  */
-export type GateId = 1 | 2 | 3 | 4 | 5 | 7 | 8 | 9 | 11 | 12 | 13;
+export type GateId = 1 | 2 | 3 | 4 | 5 | 7 | 8 | 9 | 11 | 12 | 13 | 15;
 
 export type GateError = {
   gate: GateId;
@@ -55,8 +67,29 @@ export type GateError = {
   message: string;
 };
 
+/**
+ * What a missing muscle group does to a plan, decided by the caller.
+ *
+ * `error` refuses a draft that leaves out a group the template could have
+ * fitted, for a plan written from nothing: a model's first cycle and the
+ * template's. `warn` reports it and lets the plan through, for a plan that is
+ * only being carried forward or re-checked: a review's next cycle cannot add an
+ * exercise, so a refusal there could never be satisfied. `off` does not look,
+ * for a plan that is already stored or approved: nothing is refused at
+ * activation or on a coach's edit for a gap it did not make.
+ */
+export type CoverageMode = "error" | "warn" | "off";
+
 /** Everything the gates need to know about the user they are protecting. */
 export type GateContext = {
+  /** Absent means `off`, so a caller that never asked sees no new gate. */
+  coverage?: CoverageMode | undefined;
+  /**
+   * The day offsets the coverage gate may refuse. A gap on any other day is
+   * only a warning: a rewrite redraws some days of a plan and cannot change
+   * the rest. Absent means every day.
+   */
+  coverageOffsets?: readonly number[] | undefined;
   /** ISO local date of day offset 0. */
   startsOn: string;
   /**
@@ -110,6 +143,8 @@ export type GateExercise = Omit<TimedExercise, "patternBucket"> & {
 };
 
 export type GateDay = {
+  /** What a message calls the day; every real draft and stored day has one. */
+  name?: string | null | undefined;
   groups?:
     | readonly {
         id: string;
@@ -238,6 +273,12 @@ export function validateFirstCycle(
   checkSchedule(draft.days, context, fail);
   checkExercises(draft.days, context, fail);
   checkBudget(draft.days, context, fail);
+  const warnings = [...draft.warnings];
+  const coverage = coverageProblems(draft.days, context);
+  for (const error of coverage.errors) errors.push(error);
+  for (const warning of coverage.warnings) {
+    if (!warnings.includes(warning)) warnings.push(warning);
+  }
 
   // Gate 8 last, because it is the one that needs the converted tree, and its
   // bounds checks read better after the semantic gates have had their say.
@@ -252,7 +293,110 @@ export function validateFirstCycle(
 
   if (errors.length > 0) return { ok: false, errors };
 
-  return { ok: true, plan: parsed.data, warnings: draft.warnings };
+  return { ok: true, plan: parsed.data, warnings };
+}
+
+/** The longest warning a stored draft carries; the schema refuses more. */
+const WARNING_LIMIT = 200;
+
+/** "shoulders", "shoulders and triceps", "chest, shoulders and triceps". */
+function listOf(groups: readonly MuscleGroup[], joiner = "and"): string {
+  const labels = groups.map((group) => GROUP_LABEL[group]);
+  const last = labels.at(-1) ?? "";
+  return labels.length <= 1
+    ? last
+    : `${labels.slice(0, -1).join(", ")} ${joiner} ${last}`;
+}
+
+/**
+ * Gate 15: whether each push, pull and leg day works the groups it is named for.
+ *
+ * Only a group the template can fit for this profile is held against a draft
+ * (`coverageFeasible`), so refusing one always has an answer: the template
+ * covers every group the gate can name. A group the session has no room for is
+ * told to the user in the template's own words and never refused, and so is a
+ * core circuit on a push or pull day. A day that is none of the three kinds is
+ * not looked at.
+ *
+ * Exported so the check that asks a model for a repair is this same function.
+ * Messages are unique per day name and gap, so a week repeated across the cycle
+ * says each one once.
+ */
+export function coverageProblems(
+  days: readonly GateDay[],
+  context: Pick<
+    GateContext,
+    "coverage" | "coverageOffsets" | "candidatesById" | "profile"
+  >,
+): { errors: GateError[]; warnings: string[] } {
+  const mode = context.coverage ?? "off";
+  const errors: GateError[] = [];
+  const warnings: string[] = [];
+  if (mode === "off") return { errors, warnings };
+
+  const lookup = (exerciseId: string) => context.candidatesById.get(exerciseId);
+  const said = new Set<string>();
+  const feasibleOf = new Map<string, readonly MuscleGroup[]>();
+  const feasible = (kind: "push" | "pull" | "legs") => {
+    const known = feasibleOf.get(kind);
+    if (known) return known;
+    const groups = coverageFeasible(kind, context.profile, [
+      ...context.candidatesById.values(),
+    ]);
+    feasibleOf.set(kind, groups);
+    return groups;
+  };
+  const once = (message: string, report: (text: string) => void) => {
+    const text = message.slice(0, WARNING_LIMIT);
+    if (said.has(text)) return;
+    said.add(text);
+    report(text);
+  };
+  const warn = (message: string) => once(message, (text) => warnings.push(text));
+
+  for (const [index, day] of days.entries()) {
+    if (day.isRest) continue;
+    const name = day.name || `Day ${String(day.dayOffset + 1)}`;
+    const kind = classifyDay(day.exercises, lookup);
+    if (kind === null) continue;
+
+    const missing = groupsMissingFrom(kind, day.exercises, lookup);
+    const mayRefuse =
+      mode === "error" &&
+      (context.coverageOffsets === undefined ||
+        context.coverageOffsets.includes(day.dayOffset));
+    const fixable = missing.filter((group) => feasible(kind).includes(group));
+    const unfixable = missing.filter((group) => !feasible(kind).includes(group));
+
+    if (fixable.length > 0) {
+      const message = `${name} is a ${KIND_LABEL[kind]} day with no ${listOf(fixable, "or")}, and ${KIND_LABEL[kind]} days train ${listOf(REQUIRED_GROUPS[kind])}.`;
+      if (mayRefuse) {
+        once(message, (text) =>
+          errors.push({
+            gate: 15,
+            path: `days[${String(index)}].exercises`,
+            message: text,
+          }),
+        );
+      } else {
+        warn(message);
+      }
+    }
+
+    if (unfixable.length > 0) {
+      warn(
+        `A ${String(context.profile.maxWorkoutMinutes)}-minute session leaves no room for ${listOf(unfixable)} on ${KIND_LABEL[kind]} days.`,
+      );
+    }
+
+    if (coreOnUpperSplit(day, lookup)) {
+      warn(
+        `${name} carries a core circuit; push and pull days leave core for the leg day.`,
+      );
+    }
+  }
+
+  return { errors, warnings };
 }
 
 /**

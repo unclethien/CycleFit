@@ -97,6 +97,28 @@ export function trimDraftToBudget(
   };
 }
 
+/**
+ * The draft with the gates' own warnings added to its own, each once, so a plan
+ * that is stored says what the gates said about it. Never past the draft's
+ * limit, and never dropping a warning the draft already had.
+ */
+export function withGateWarnings(
+  draft: PlanDraftPayload,
+  warnings: readonly string[],
+  maxWarnings: number,
+): PlanDraftPayload {
+  const fresh = warnings.filter((warning) => !draft.warnings.includes(warning));
+  if (fresh.length === 0) return draft;
+
+  return {
+    ...draft,
+    warnings: [...draft.warnings, ...fresh].slice(
+      0,
+      Math.max(maxWarnings, draft.warnings.length),
+    ),
+  };
+}
+
 function isCardioWarning(warning: string): boolean {
   return warning.startsWith("Cardio was left off");
 }
