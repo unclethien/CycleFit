@@ -323,8 +323,10 @@ beforeEach(async () => {
     availableDays: AVAILABLE_DAYS,
     // A session length a person actually sets: the fill gives the same exercise
     // a different number of sets on different days, which is what the next
-    // cycle has to carry over day by day.
-    maxWorkoutMinutes: 90,
+    // cycle has to carry over day by day. Which lengths do that depends on the
+    // estimator's constants, and the uneven-counts case asserts that this one
+    // still does before it relies on it.
+    maxWorkoutMinutes: 80,
     onboardedAt: new Date(),
   });
   await equip(
