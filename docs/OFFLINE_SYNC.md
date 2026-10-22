@@ -309,7 +309,12 @@ restTimerDefaultSeconds, wakeLockEnabled, timezone}`. Profile-owned fields come 
   connection rather than "Nothing planned". Optional `draftCycle` carries the
   newest saved-but-unstarted plan (id, dates, goal, day count) when there is no
   live cycle, so Today summarises it and links to its editor, whose Start is the
-  only way to activate it.
+  only way to activate it. Optional `freestyleExerciseIds` is the list "Log a
+  workout" offers with no network: the user's favourites, then the exercises they
+  trained most recently, newest first, at most 30 and only active exercises they
+  can see. The order is meaningful, every id is also in `exerciseNames` (which
+  carries its name, modality, laterality and assisted flag), and a cache from
+  before the field reads it as empty. It adds no snapshot key.
 
 Adding a key is not free: `readSnapshot` requires a row for every key in
 `SNAPSHOT_KEYS`, so a snapshot cached by an earlier build reads back as "no

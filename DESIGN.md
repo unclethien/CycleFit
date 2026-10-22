@@ -564,6 +564,7 @@ The app talks about training in the words a lifter uses between sets, not the wo
 | **Target**: what the plan asks for on a set.                                                                    | Captured target, inherited target, planned working set, prescription, target snapshot |
 | **Why**: the reason a target moved, behind a "why" control, in a sentence.                                      | "Captured at workout start", "progression is not graded", strategy names              |
 | **Workout**: one trained day.                                                                                   | Session (except in a route or a test id)                                              |
+| **Unplanned workout**: a workout logged outside the plan; the button is Log a workout.                          | Ad-hoc, freestyle, off-plan session                                                   |
 | **Change**: one thing recorded that has not reached the server yet.                                             | Operation, op, op kind (`start_session`, `complete_set`), queue, outbox, payload      |
 | **Saved, Saving, Offline, Pending sync, Sync failed**: the five sync words, as written in docs/OFFLINE_SYNC.md. | Any other word for the same state (Queued, Syncing, Uploaded)                         |
 | **Standard plan**: the plan the app builds by its own rules.                                                    | Deterministic plan                                                                    |
