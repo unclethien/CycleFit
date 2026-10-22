@@ -426,6 +426,17 @@ What the model may and may not do:
   never an instruction. The server, not the model, puts the day first, and when it
   cannot (no day carries the name, or a gate refuses the reordered plan) it keeps
   the original order and says so on the review card.
+- **A rewrite's opening session is an offered name too.** A client that claims
+  `rewrite_start_with` is offered `startWithDays` on the rewrite offer, the same
+  names a reset's list carries; `rewrite_days.startWith` must be one of them
+  (trimmed, without regard to case), and a name not listed, or any name for a
+  client shown no list, fails the turn. A listed name on an offer that is closed
+  drops the proposal and keeps the reply, a name the live plan no longer carries
+  is refused at preview, and a recorded rewrite carrying `startWith` is withheld
+  on replay from a client that does not claim the capability. The server rotates
+  the planner's redrawn sessions to put it first on the first workout the rewrite
+  replaces and never moves a rest day or a day outside the rewrite; when it
+  cannot, it keeps the planner's order and says so on the review.
 - **Every number and date in a proposal is an offered value or passes a pure
   bound.** A swap or a reschedule names only dates the server listed this turn.
   A rewrite names no date at all: the server records its own today (in the
