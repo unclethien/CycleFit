@@ -2,7 +2,7 @@
 
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { Icon } from "@/components/icon";
@@ -62,7 +62,6 @@ export function LibraryScreen({
   taxonomy: ExerciseTaxonomy;
   initialParams: ExerciseListParams;
 }) {
-  const router = useRouter();
   const pathname = usePathname();
 
   // Paging belongs to the infinite query: a shared link restores its filters
@@ -91,13 +90,18 @@ export function LibraryScreen({
   }, [typed, params.q]);
 
   // The address bar mirrors the params, which is what makes a filtered library
-  // link reopen filtered. Replaced, not pushed: ticking a filter is not a
-  // navigation, and Back should leave the library rather than untick it.
+  // link reopen filtered. Written with the history API rather than the router:
+  // `router.replace` navigates, and a navigation re-runs the server page (a
+  // session check and the taxonomy query) for a URL whose only news is state
+  // this component already holds. Next syncs the native call with
+  // `usePathname`/`useSearchParams`. Replaced, not pushed: ticking a filter is
+  // not a navigation, and Back should leave the library rather than untick it.
   useEffect(() => {
-    router.replace(`${pathname}?${toSearchParams(params).toString()}`, {
-      scroll: false,
-    });
-  }, [params, pathname, router]);
+    const query = toSearchParams(params).toString();
+    const next = query === "" ? pathname : `${pathname}?${query}`;
+    if (next === `${window.location.pathname}${window.location.search}`) return;
+    window.history.replaceState(null, "", next);
+  }, [params, pathname]);
 
   const list = useInfiniteQuery({
     queryKey: exerciseKeys.list(params),
