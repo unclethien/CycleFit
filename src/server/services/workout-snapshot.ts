@@ -43,6 +43,7 @@ import {
 } from "@/server/repositories/exercises";
 import { findPatternSlugs } from "@/server/repositories/movement-patterns";
 import { findProfileSnapshotSettings } from "@/server/repositories/profile";
+import { findFreestyleExerciseIds } from "@/server/repositories/user-exercise-preferences";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import { bucketFor, bucketForSlug } from "@/domain/planning/pattern-slugs";
 import {
@@ -226,6 +227,15 @@ export type SnapshotPreferences = {
    * "nothing planned". Null whenever a live cycle exists or there is no draft.
    */
   draftCycle: SnapshotDraftCycle | null;
+  /**
+   * The exercises the user is likeliest to pick for a workout outside the plan:
+   * favourites first, then the most recently trained, at most
+   * `FREESTYLE_EXERCISES_IN_SNAPSHOT`. Always computed, whatever today holds, so
+   * a copy cached on a training day still serves an offline rest day. Every id
+   * is also in `exerciseNames`, which is where its name and modality come from.
+   * The order is the order the picker shows.
+   */
+  freestyleExerciseIds: string[];
 };
 
 export type SnapshotDraftCycle = {
@@ -258,7 +268,17 @@ const DEFAULT_PREFERENCES: SnapshotPreferences = {
   upcomingCycleHasEarlierPlan: false,
   endedCycleEndsOn: null,
   draftCycle: null,
+  freestyleExerciseIds: [],
 };
+
+/**
+ * How many exercises the offline "Log a workout" list holds.
+ *
+ * The list is part of the payload the phone re-downloads on every refresh, and
+ * thirty rows is a list a thumb can scan. Search online covers the rest of the
+ * library. Raise it only with that payload in mind.
+ */
+const FREESTYLE_EXERCISES_IN_SNAPSHOT = 30;
 
 /** How far back the week streak looks: a year of weeks is as long as it shows. */
 const STREAK_LOOKBACK_DAYS = 53 * 7;
@@ -334,7 +354,20 @@ async function buildWorkoutSnapshot(
     referenced.add(log.exerciseId);
   }
 
-  const anchors = await findExerciseNames([...referenced], userId, tx);
+  const freestyleExerciseIds = await findFreestyleExerciseIds(
+    userId,
+    FREESTYLE_EXERCISES_IN_SNAPSHOT,
+    tx,
+  );
+
+  // The plan's and the session's exercises anchor the substitution shortlists.
+  // The freestyle list needs names too but is no anchor, so it joins the names
+  // query and stays out of the shortlist query below.
+  const anchors = await findExerciseNames(
+    [...new Set([...referenced, ...freestyleExerciseIds])],
+    userId,
+    tx,
+  );
 
   return {
     activeSession,
@@ -356,6 +389,7 @@ async function buildWorkoutSnapshot(
           upcomingCycleHasEarlierPlan,
           endedCycleEndsOn,
           draftCycle,
+          freestyleExerciseIds,
         }
       : {
           ...DEFAULT_PREFERENCES,
@@ -366,6 +400,7 @@ async function buildWorkoutSnapshot(
           upcomingCycleHasEarlierPlan,
           endedCycleEndsOn,
           draftCycle,
+          freestyleExerciseIds,
         },
   };
 }

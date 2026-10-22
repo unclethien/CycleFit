@@ -18,6 +18,7 @@ import {
   plannedExercises,
   trainingCycles,
   userEquipment,
+  userExercisePreferences,
   workoutDays,
   userProfiles,
   users,
@@ -155,6 +156,8 @@ describe("the snapshot's shape", () => {
       upcomingCycleHasEarlierPlan: false,
       endedCycleEndsOn: null,
       draftCycle: null,
+      // No exercise has been favourited or performed.
+      freestyleExerciseIds: [],
     });
   });
 
@@ -218,6 +221,8 @@ describe("the snapshot's shape", () => {
       upcomingCycleHasEarlierPlan: false,
       endedCycleEndsOn: null,
       draftCycle: null,
+      // No exercise has been favourited or performed.
+      freestyleExerciseIds: [],
     });
   });
 
@@ -851,6 +856,256 @@ describe("exercise names", () => {
     // Without this the logger would render a blank where the substituted
     // exercise's name belongs, and only when offline.
     expect(snapshot.exerciseNames.map((row) => row.id)).toContain(replacement);
+  });
+});
+
+describe("the freestyle exercise list", () => {
+  const idAt = (index: number) => catalog.idByIndex[index] as string;
+
+  async function prefer(
+    index: number,
+    values: { favorite?: boolean; lastPerformedAt?: Date | null; disliked?: boolean },
+    forUser: string = userId,
+  ) {
+    await db.insert(userExercisePreferences).values({
+      userId: forUser,
+      exerciseId: idAt(index),
+      favorite: values.favorite ?? false,
+      disliked: values.disliked ?? false,
+      lastPerformedAt: values.lastPerformedAt ?? null,
+    });
+  }
+
+  it("is empty for a user who has favourited and performed nothing", async () => {
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.preferences.freestyleExerciseIds).toEqual([]);
+  });
+
+  it("lists favourites first, then recent exercises newest first", async () => {
+    await prefer(10, {
+      favorite: true,
+      lastPerformedAt: new Date("2026-06-01T12:00:00Z"),
+    });
+    await prefer(11, { favorite: true });
+    await prefer(12, { lastPerformedAt: new Date("2026-08-20T12:00:00Z") });
+    await prefer(13, { lastPerformedAt: new Date("2026-08-24T12:00:00Z") });
+    await prefer(14, { lastPerformedAt: new Date("2026-08-01T12:00:00Z") });
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.preferences.freestyleExerciseIds).toEqual([
+      // Favourites, the one that was trained before the one that never was.
+      idAt(10),
+      idAt(11),
+      idAt(13),
+      idAt(12),
+      idAt(14),
+    ]);
+  });
+
+  it("breaks a tie by name and then by id, so a refresh never reorders the list", async () => {
+    const when = new Date("2026-08-20T12:00:00Z");
+    // Added out of name order on purpose.
+    await prefer(22, { lastPerformedAt: when });
+    await prefer(20, { lastPerformedAt: when });
+    await prefer(21, { lastPerformedAt: when });
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const expected = [20, 21, 22]
+      .map((index) => ({ id: idAt(index), name: CATALOG[index]!.name }))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+      .map((row) => row.id);
+
+    expect(snapshot.preferences.freestyleExerciseIds).toEqual(expected);
+  });
+
+  it("holds at most thirty, keeping the first thirty of the order", async () => {
+    const base = Date.parse("2026-08-01T12:00:00Z");
+    for (let index = 0; index < 35; index += 1) {
+      await prefer(index, { lastPerformedAt: new Date(base + index * 60_000) });
+    }
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const ids = snapshot.preferences.freestyleExerciseIds;
+
+    expect(ids).toHaveLength(30);
+    // The newest thirty of thirty-five: indices 34 down to 5.
+    expect(ids[0]).toBe(idAt(34));
+    expect(ids[29]).toBe(idAt(5));
+    expect(snapshot.exerciseNames).toHaveLength(30);
+  });
+
+  it("leaves out an inactive exercise, another user's custom one, and a row nobody cared about", async () => {
+    const otherId = uuidv7();
+    await db
+      .insert(users)
+      .values({ id: otherId, username: "workout-snapshot-2", displayName: "Other" });
+    const foreignId = uuidv7();
+    const ownId = uuidv7();
+    await db.insert(exercises).values([
+      {
+        id: foreignId,
+        slug: `freestyle-foreign-${foreignId}`,
+        name: "Another lifter's movement",
+        modality: "strength",
+        difficulty: "beginner",
+        createdBy: otherId,
+      },
+      {
+        id: ownId,
+        slug: `freestyle-own-${ownId}`,
+        name: "My own movement",
+        modality: "strength",
+        difficulty: "beginner",
+        createdBy: userId,
+      },
+    ]);
+    const performed = new Date("2026-08-20T12:00:00Z");
+
+    // Index 55 is the first retired exercise of the fixture catalog.
+    expect(CATALOG[55]?.active).toBe(false);
+    await prefer(55, { favorite: true, lastPerformedAt: performed });
+    await db.insert(userExercisePreferences).values([
+      { userId, exerciseId: foreignId, favorite: true, lastPerformedAt: performed },
+      { userId, exerciseId: ownId, favorite: true },
+    ]);
+    // Disliked, and neither a favourite nor ever performed.
+    await prefer(3, { disliked: true });
+    // Somebody else's favourite is not this user's.
+    await prefer(4, { favorite: true }, otherId);
+    await prefer(5, { favorite: true });
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(new Set(snapshot.preferences.freestyleExerciseIds)).toEqual(
+      new Set([ownId, idAt(5)]),
+    );
+  });
+
+  it("names every id with what the logger needs to draw its rows, offline", async () => {
+    await prefer(0, { favorite: true });
+    await prefer(1, { lastPerformedAt: new Date("2026-08-20T12:00:00Z") });
+    await prefer(2, { lastPerformedAt: new Date("2026-08-21T12:00:00Z") });
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const parsed = workoutSnapshotSchema.parse(JSON.parse(JSON.stringify(snapshot)));
+    const names = new Map(parsed.exerciseNames.map((row) => [row.id, row]));
+
+    expect(parsed.preferences.freestyleExerciseIds).toEqual(
+      snapshot.preferences.freestyleExerciseIds,
+    );
+    for (const id of snapshot.preferences.freestyleExerciseIds) {
+      const row = names.get(id);
+      const spec = catalog.specByIndex[catalog.idByIndex.indexOf(id)]!;
+      expect(row?.name).toBe(spec.name);
+      expect(row?.modality).toBe(spec.modality);
+      expect(row?.laterality).toBe(spec.laterality);
+      expect(row?.assisted).toBe(false);
+      expect(row?.substitutionFor).toEqual([]);
+    }
+  });
+
+  it("is carried whatever today holds, so a rest day offline still has it", async () => {
+    await seedPlanStartingSoThat(1);
+    await prefer(30, { favorite: true });
+
+    const rest = await getWorkoutSnapshot(userId, NOW);
+    expect(rest.todayPlan?.isRest).toBe(true);
+    expect(rest.preferences.freestyleExerciseIds).toEqual([idAt(30)]);
+
+    await db.update(trainingCycles).set({ status: "archived" });
+    const none = await getWorkoutSnapshot(userId, NOW);
+    expect(none.todayPlan).toBeNull();
+    expect(none.preferences.freestyleExerciseIds).toEqual([idAt(30)]);
+  });
+
+  it("gives a list-only exercise no shortlist and never names it as a substitute anchor", async () => {
+    const equipmentRows = await db.select({ id: equipment.id }).from(equipment);
+    for (const row of equipmentRows) {
+      await db.insert(userEquipment).values({ userId, equipmentId: row.id });
+    }
+    const plan = await seedPlanStartingSoThat(0);
+    const plannedIds = new Set(plannedForDay(plan, 0).map((row) => row.exerciseId));
+    // Four exercises beyond today's plan.
+    const listOnly = [40, 41, 42, 43].map(idAt);
+    for (const id of listOnly) {
+      expect(plannedIds.has(id)).toBe(false);
+      await db
+        .insert(userExercisePreferences)
+        .values({ userId, exerciseId: id, favorite: true });
+    }
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.preferences.freestyleExerciseIds).toEqual(
+      expect.arrayContaining(listOnly),
+    );
+    for (const row of snapshot.exerciseNames) {
+      for (const anchor of row.substitutionFor) {
+        expect(listOnly).not.toContain(anchor);
+      }
+    }
+    // The shortlists exist at all (so the loop above could have failed), and
+    // every anchor is one of today's own exercises.
+    const anchored = new Set(
+      snapshot.exerciseNames.flatMap((row) => row.substitutionFor),
+    );
+    expect(anchored.size).toBeGreaterThan(0);
+    expect([...anchored].every((id) => plannedIds.has(id))).toBe(true);
+  });
+
+  it("moves the exercises of a finished workout to the top of the recents", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const [first, second] = plannedForDay(plan, 0);
+    if (!first || !second) throw new Error("fixture produced too few exercises");
+    const longAgo = new Date("2026-01-05T12:00:00Z");
+    await db.insert(userExercisePreferences).values([
+      {
+        userId,
+        exerciseId: idAt(50),
+        lastPerformedAt: new Date("2026-08-01T12:00:00Z"),
+      },
+      { userId, exerciseId: first.exerciseId, lastPerformedAt: longAgo },
+      { userId, exerciseId: second.exerciseId, lastPerformedAt: longAgo },
+    ]);
+    const before = await getWorkoutSnapshot(userId, NOW);
+    expect(before.preferences.freestyleExerciseIds[0]).toBe(idAt(50));
+
+    const start = buildStartSession({ plan, dayOffset: 0 });
+    expect((await applyWorkoutOperation({ userId, operation: start })).status).toBe(
+      "applied",
+    );
+    // The first exercise only: a skipped exercise is not a performed one.
+    const log = start.payload.exerciseLogs[0]!;
+    expect(log.exerciseId).toBe(first.exerciseId);
+    for (const set of log.setLogs) {
+      const completed = await applyWorkoutOperation({
+        userId,
+        operation: {
+          operationId: uuidv7(),
+          kind: "complete_set",
+          entityId: set.id,
+          payload: { completedAt: "2026-08-25T17:10:00Z", loadKg: 60, reps: 8 },
+        },
+      });
+      expect(completed.status).toBe("applied");
+    }
+    const finished = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "finish_session",
+        entityId: start.entityId,
+        payload: { completedAt: "2026-08-25T17:30:00Z" },
+      },
+    });
+    expect(finished.status).toBe("applied");
+
+    const after = await getWorkoutSnapshot(userId, NOW);
+    const ids = after.preferences.freestyleExerciseIds;
+    expect(ids[0]).toBe(first.exerciseId);
+    expect(ids.indexOf(idAt(50))).toBeLessThan(ids.indexOf(second.exerciseId));
   });
 });
 
