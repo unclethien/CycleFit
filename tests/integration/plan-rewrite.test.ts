@@ -4,6 +4,8 @@ import { uuidv7 } from "uuidv7";
 
 import type * as SeedModule from "@/server/services/seed-starting-loads";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
+import { poolLookup } from "@/domain/planning/fill-to-budget";
+import { classifyDay } from "@/domain/planning/muscle-coverage";
 import { bucketForSlug } from "@/domain/planning/pattern-slugs";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
 import { rewriteProposalSchema } from "@/lib/cycles/rewrite-proposal";
@@ -41,6 +43,7 @@ import {
   previewPlanControl,
 } from "@/server/services/plan-controls";
 import { cancelPlanChange } from "@/server/services/plan-replacement";
+import { loadPlanningContext } from "@/server/services/planning-context";
 import { generateRewrite } from "@/server/services/plan-rewrite";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { getPrescriptions } from "@/server/services/workout-prescriptions";
@@ -53,6 +56,7 @@ import {
   resetCatalog,
   seedCatalog,
 } from "../fixtures/exercise-catalog";
+import { asChestOnlyDay, seedShoulderAndTricepsLifts } from "../fixtures/group-lifts";
 import { addDays, localDateIn } from "../fixtures/local-dates";
 import { seedSessionWithSets } from "../fixtures/session-with-sets";
 import { makeDeferrable, shorterStart } from "../fixtures/time-budget-start";
@@ -1268,6 +1272,72 @@ describe("generating with the planner", () => {
     expect(outcome.source).toBe("model");
     expect(outcome.fallbackReason).toBeNull();
     expect(outcome.dates.map((date) => date.dayOffset)).toEqual(REWRITABLE_WORKOUTS);
+  });
+
+  /**
+   * A planner whose push days, on the offsets named, work the chest and nothing
+   * else, and fill the session with it so nothing is left to add the rest.
+   */
+  async function bindChestOnlyPlanner(offsets: readonly number[]) {
+    await seedShoulderAndTricepsLifts();
+    const planning = await loadPlanningContext(userId);
+    const candidates = planning!.pool.candidates;
+    const lookup = poolLookup(candidates);
+    const gateway = new FakeGateway({ runs: aiRunWriter });
+    const plannerOwn = gateway.generateWorkoutPlan.bind(gateway);
+    vi.spyOn(gateway, "generateWorkoutPlan").mockImplementation(async (input) => {
+      const result = await plannerOwn(input);
+      if (result.outcome !== "ok") return result;
+      let emptied = 0;
+      const days = result.data.days.map((day) => {
+        if (!offsets.includes(day.dayOffset)) return day;
+        if (day.isRest || classifyDay(day.exercises, lookup) !== "push") return day;
+        emptied += 1;
+        return asChestOnlyDay(day, candidates, input.profile.maxWorkoutMinutes);
+      });
+      if (emptied === 0) throw new Error("the planner's week had no push day to empty");
+      return { ...result, data: { ...result.data, days } };
+    });
+    setAiGatewayForTests(gateway);
+  }
+
+  it("only warns about a push day without shoulders or triceps on a day it may not replace", async () => {
+    await trainOnTheFixtureDays(90);
+    // The history offsets are the plan's own, which the rewrite leaves alone.
+    await bindChestOnlyPlanner(HISTORY_OFFSETS);
+    const { requestId } = await recordRewrite();
+
+    const outcome = await generated(requestId);
+
+    expect(outcome.source).toBe("model");
+    expect(outcome.fallbackReason).toBeNull();
+  });
+
+  it("refuses the planner's draft when a day it replaces would miss them", async () => {
+    await trainOnTheFixtureDays(90);
+    await bindChestOnlyPlanner(REWRITABLE_OFFSETS);
+    const { requestId } = await recordRewrite();
+
+    // The days already fit the session, so with the planner's draft refused
+    // the trim has nothing left to offer; accepted, it would have been a draft.
+    const outcome = await generateRewrite(
+      userId,
+      plan.cycleId,
+      { requestId, regenerate: false },
+      NOW,
+    );
+
+    expect(outcome).toMatchObject({ ok: false, reason: "nothing_to_trim" });
+    const [refused] = await db
+      .select({
+        status: planDrafts.status,
+        validationErrors: planDrafts.validationErrors,
+      })
+      .from(planDrafts)
+      .where(and(eq(planDrafts.userId, userId), eq(planDrafts.status, "invalid")));
+    expect(JSON.stringify(refused?.validationErrors)).toContain(
+      "is a push day with no shoulders or triceps",
+    );
   });
 
   it("uses the trim without a note when no planner is bound", async () => {
