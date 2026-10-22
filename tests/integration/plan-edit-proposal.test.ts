@@ -882,6 +882,41 @@ describe("substitution", () => {
     });
   });
 
+  it("moves an assisted replacement off a maximum-based rule", async () => {
+    await db
+      .update(exercises)
+      .set({ assisted: true })
+      .where(eq(exercises.id, altSquatId));
+    await db
+      .update(plannedExercises)
+      .set({ progressionStrategy: "training_max", trainingMaxKg: "100.00" })
+      .where(eq(plannedExercises.id, plannedFuture));
+
+    const requestId = uuidv7();
+    const { response } = await draftViaRoute({
+      requestId,
+      expectedRevision: await revisionOf(),
+      items: [
+        {
+          mode: "substitute",
+          plannedExerciseId: plannedFuture,
+          replacementExerciseId: altSquatId,
+        },
+      ],
+    });
+    expect(response.status).toBe(201);
+
+    const applied = await approve(requestId);
+    expect(applied.ok).toBe(true);
+
+    // An assisted set has no weight box to read a share of a maximum from.
+    expect(await plannedRow(plannedFuture)).toMatchObject({
+      exerciseId: altSquatId,
+      progressionStrategy: "manual",
+      trainingMaxKg: null,
+    });
+  });
+
   it("refuses a replacement outside the same-pattern pool", async () => {
     for (const replacementExerciseId of [lungeId, uuidv7()]) {
       const { response, json } = await draftViaRoute({

@@ -33,6 +33,7 @@ import { planExercise } from "@/domain/planning/prescribe-exercise";
 import { gateDayMinutes } from "@/domain/planning/validate-first-cycle";
 import { introducedIssues } from "@/domain/planning/extend-cycle";
 import type { HistorySession } from "@/domain/progression/from-cyclefit";
+import { strategyAllowsModality } from "@/domain/progression/strategy-map";
 import { historySinceOf, type RowHistory } from "@/domain/progression/starting-load";
 import type { Unit } from "@/domain/progression/policies";
 import { coachEditWindow } from "@/lib/coach/plan-window";
@@ -637,6 +638,31 @@ function permissionFor(
 }
 
 /**
+ * Whether the row's progression rule can be read for the exercise that takes
+ * its place. A rule that reads a maximum in kilograms needs a set row with a
+ * weight box, which an assisted exercise (or a plank) does not have, so the
+ * row changes to `manual` with the swap rather than refusing an exercise the
+ * offers listed.
+ */
+function keepsItsRule(
+  inputs: EditInputs,
+  row: PlannedRow,
+  replacementExerciseId: string,
+): boolean {
+  const replacement = inputs.pool.candidates.find(
+    (candidate) => candidate.exerciseId === replacementExerciseId,
+  );
+  return (
+    replacement === undefined ||
+    strategyAllowsModality(
+      row.progressionStrategy,
+      replacement.modality,
+      replacement.assisted,
+    )
+  );
+}
+
+/**
  * Substitutes from the pool sharing the exercise's pattern; the pool already
  * honours equipment and restrictions. Cardio and lifts share the locomotion
  * pattern, so each is only offered for its own kind. An exercise pain was
@@ -856,6 +882,13 @@ type RowWrite = {
   targetLoadSource: PlannedLoadSource | null;
   targetDurationSeconds: number | null;
   restSeconds: number | null;
+  /**
+   * Set when the row's rule cannot be read for the exercise it now holds: a
+   * substitute whose set row has no weight box takes `manual` in place of a
+   * rule that reads a maximum in kilograms, and the stored maximum goes with
+   * it. Absent leaves the rule alone.
+   */
+  progressionStrategy?: "manual";
 };
 
 /** A row Kai adds, as it will be written. */
@@ -1059,6 +1092,9 @@ function resolveItems(
           targetLoadSource: null,
           targetDurationSeconds: row.targetDurationSeconds,
           restSeconds: row.restSeconds,
+          ...(keepsItsRule(inputs, row, replacement.exerciseId)
+            ? {}
+            : { progressionStrategy: "manual" as const }),
         },
       });
       continue;
@@ -1602,6 +1638,13 @@ function editedDay(
             repMax: write.repMax,
             targetLoadKg: kg(write.targetLoadKg),
             targetLoadSource: write.targetLoadSource,
+            ...(write.progressionStrategy === undefined
+              ? {}
+              : {
+                  progressionStrategy: write.progressionStrategy,
+                  trainingMaxKg: null,
+                  percentOfMax: null,
+                }),
           }
         : existing,
     ];
@@ -1858,6 +1901,12 @@ export async function applyEditWithin(
           targetDurationSeconds: item.write.targetDurationSeconds,
           restSeconds: item.write.restSeconds,
           ...(item.change.mode === "substitute" ? { targetAssistedLoadKg: null } : {}),
+          ...(item.write.progressionStrategy === undefined
+            ? {}
+            : {
+                progressionStrategy: item.write.progressionStrategy,
+                trainingMaxKg: null,
+              }),
         })
         // The day is named as well as the row. The row id came from the locked
         // owned cycle, so this cannot narrow the write today; it means the
