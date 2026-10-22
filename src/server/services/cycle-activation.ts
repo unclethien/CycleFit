@@ -7,6 +7,7 @@ import {
   refreshOffersOf,
   rotatePreviousCycle,
 } from "@/domain/review";
+import { strategyAllowsModality } from "@/domain/progression/strategy-map";
 import { revalidateStoredCycle } from "@/domain/planning/validate-first-cycle";
 import { validateNextCycle } from "@/domain/planning/validate-next-cycle";
 import { dayCountOf } from "@/lib/cycles/cycle-length";
@@ -237,6 +238,39 @@ export async function activateDraftCycle(
           .for("share")
           .orderBy(asc(exercises.id));
   const canonicalById = new Map(canonical.map((row) => [row.id, row]));
+
+  /*
+   * A generated draft written before the pairing was refused may hold an
+   * assisted exercise on a rule that reads a maximum in kilograms. The gates
+   * below would turn that draft away, and the lifter could not repair it from
+   * here: the rule is not theirs to have chosen. It is rewritten to `manual`,
+   * the rule the engine already reads such a row by, in this transaction and
+   * before the plan is read back, so approval enacts the plan they reviewed
+   * and the row states no weight it cannot show. A hand-written draft is not
+   * put through the gates, so its rows stay as the lifter wrote them.
+   */
+  if (cycle.planDraftId !== null) {
+    const stale = planned.filter(
+      (row) =>
+        !strategyAllowsModality(
+          row.progressionStrategy,
+          canonicalById.get(row.exerciseId)?.modality ?? "strength",
+          canonicalById.get(row.exerciseId)?.assisted,
+        ),
+    );
+    if (stale.length > 0) {
+      await tx
+        .update(plannedExercises)
+        .set({ progressionStrategy: "manual", trainingMaxKg: null })
+        .where(
+          inArray(
+            plannedExercises.id,
+            stale.map((row) => row.id),
+          ),
+        );
+      for (const row of stale) row.progressionStrategy = "manual";
+    }
+  }
 
   const persistedPlan = cyclePlanSchema.safeParse({
     startsOn: cycle.startsOn,
