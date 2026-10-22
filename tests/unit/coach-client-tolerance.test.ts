@@ -214,6 +214,7 @@ describe("coach capabilities", () => {
       "end_plan",
       "delete_plan",
       "rewrite_days",
+      "rewrite_start_with",
       "extend_plan",
       "coach_day_edits",
     ]);
@@ -228,6 +229,7 @@ describe("coach capabilities", () => {
       "reset_start_with",
       "end_plan",
       "rewrite_days",
+      "rewrite_start_with",
       "extend_plan",
       "coach_day_edits",
     ]);

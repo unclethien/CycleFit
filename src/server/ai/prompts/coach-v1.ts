@@ -31,6 +31,13 @@ import type {
  * name, the exercise names the offers point at — is fenced as data
  * (docs/AI_SAFETY.md, "Prompt injection").
  *
+ * Version sixteen lets a rewrite name the session its first replaced workout
+ * opens with ("start with Pull"), chosen from the plan's own day names the
+ * rewrite offer lists, as a reset already could. The legend line is written only
+ * when the offer lists them; the wish keeps its job for anything else about the
+ * order or emphasis. The app puts the session on the first workout the rewrite
+ * replaces when it can and says so on the card when it cannot.
+ *
  * Version fifteen adds catching up a skipped workout: when the server lists the
  * workouts that could still be done today, the coach may propose doing one, by
  * naming one listed date. It never writes the arrangement; the server slides the
@@ -96,7 +103,7 @@ import type {
  * days are in the history block, as what was logged.
  */
 
-export const COACH_PROMPT_VERSION = "coach-v15";
+export const COACH_PROMPT_VERSION = "coach-v16";
 
 const PERSONALITY: Record<CoachPreferences["coachPersonality"], string> = {
   supportive:
@@ -430,6 +437,8 @@ type OfferedActions = {
   resetStarts?: string[];
   /** Name keys of the training days a fresh plan may open with. */
   resetStartWith?: string[];
+  /** Name keys of the training days a rewrite's first replaced day may carry. */
+  rewriteStartWith?: string[];
   /** The whole weeks an extension may add, each with the day the plan then ends on. */
   extend?: { weeks: number; endsOn: string }[];
   /** The day offsets an exercise may be added to, when direct edits are offered. */
@@ -557,6 +566,7 @@ function offeredActions(
   let catchUp: CatchUpOffer | undefined;
   let resetStarts: string[] | undefined;
   let resetStartWith: string[] | undefined;
+  let rewriteStartWith: string[] | undefined;
   let extend: { weeks: number; endsOn: string }[] | undefined;
   let add: number[] | undefined;
 
@@ -610,9 +620,17 @@ function offeredActions(
         );
         if (offer.options.length > 0) extend = offer.options;
         break;
+      case "rewrite_days":
+        controls.push(
+          offer.reason === null
+            ? [offer.kind, offer.available]
+            : [offer.kind, offer.available, offer.reason],
+        );
+        if (offer.startWithDays !== undefined && offer.startWithDays.length > 0)
+          rewriteStartWith = offer.startWithDays.map((name) => names.keyFor(name));
+        break;
       case "rest_today":
       case "end_plan":
-      case "rewrite_days":
         controls.push(
           offer.reason === null
             ? [offer.kind, offer.available]
@@ -682,6 +700,7 @@ function offeredActions(
     controls,
     ...(resetStarts === undefined ? {} : { resetStarts }),
     ...(resetStartWith === undefined ? {} : { resetStartWith }),
+    ...(rewriteStartWith === undefined ? {} : { rewriteStartWith }),
     ...(extend === undefined ? {} : { extend }),
     ...(add === undefined ? {} : { add }),
     rows: [...rows.values()],
@@ -717,6 +736,7 @@ function offerLegend(
   controlKinds: ReadonlySet<string>,
   hasResetStarts: boolean,
   hasResetStartWith: boolean,
+  hasRewriteStartWith: boolean,
   editUnit: string | null,
 ): string[] {
   return [
@@ -730,6 +750,11 @@ function offerLegend(
     ...(hasResetStartWith
       ? [
           "resetStartWith lists name keys, one per training day of this plan. When the user names the day the fresh plan should open with (\"Legs first\"), put that day's name, as its key resolves in exercise-names and copied exactly, in the proposal's startWith, and keep the wish for anything else about the order; otherwise startWith is null. Never write a name that is not listed. The app starts the plan on that day when it can, and otherwise keeps its own order and says so on the card, so do not add a warning of your own.",
+        ]
+      : []),
+    ...(hasRewriteStartWith
+      ? [
+          "rewriteStartWith lists name keys, one per training day of this plan. When the user names the session the rewritten days should open with (\"start with Pull\"), put that session's name, as its key resolves in exercise-names and copied exactly, in the rewrite_days proposal's startWith, and keep the wish for anything else; otherwise startWith is null. Never write a name that is not listed. The app puts that session on the first workout the rewrite replaces when it can, and otherwise keeps the planner's own order and says so on the card, so do not add a warning of your own.",
         ]
       : []),
     ...(controlKinds.has("end_plan")
@@ -826,6 +851,7 @@ function offerSection(input: CoachReplyInput): string[] {
       new Set(actions.controls.map(([kind]) => kind)),
       actions.resetStarts !== undefined,
       actions.resetStartWith !== undefined,
+      actions.rewriteStartWith !== undefined,
       input.offers.some((offer) => offer.kind === "day_edits")
         ? input.context.unit
         : null,

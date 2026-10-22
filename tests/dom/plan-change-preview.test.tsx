@@ -5,6 +5,7 @@ import {
   ExtendPreviewDetails,
   ReschedulePreviewDetails,
   ResetPreviewDetails,
+  RewritePreviewDetails,
   SkipPreviewDetails,
   StartWithUnmetNote,
   SwapPreviewDetails,
@@ -15,6 +16,7 @@ import type {
   ReschedulePreview,
   ResetPreview,
   RestDayPreview,
+  RewritePreview,
   SwapPreview,
 } from "@/lib/cycles/plan-change-client";
 
@@ -359,12 +361,61 @@ describe("ExtendPreviewDetails", () => {
   });
 });
 
+describe("RewritePreviewDetails", () => {
+  const rewrite = (overrides: Partial<RewritePreview> = {}): RewritePreview => ({
+    ...base,
+    kind: "rewrite",
+    dates: [
+      { dayOffset: 6, date: TODAY, name: "Pull", isRest: false },
+      { dayOffset: 7, date: "2026-10-15", name: "Legs", isRest: false },
+    ],
+    includesToday: true,
+    budgetMinutes: 60,
+    ...overrides,
+  });
+
+  it("says which session the new days start with", () => {
+    render(<RewritePreviewDetails preview={rewrite({ startWith: "Pull" })} />);
+
+    expect(screen.getByTestId("rewrite-starts-with").textContent).toBe(
+      "Starts with Pull",
+    );
+  });
+
+  it("shows the name as plain text", () => {
+    render(<RewritePreviewDetails preview={rewrite({ startWith: "<b>Pull</b>" })} />);
+
+    const line = screen.getByTestId("rewrite-starts-with");
+    expect(line.textContent).toBe("Starts with <b>Pull</b>");
+    expect(line.querySelector("b")).toBeNull();
+  });
+
+  it("says nothing about a starting session when none was asked for", () => {
+    render(<RewritePreviewDetails preview={rewrite()} />);
+
+    expect(screen.queryByTestId("rewrite-starts-with")).toBeNull();
+  });
+});
+
 describe("StartWithUnmetNote", () => {
   it("says which session could not open the plan and which one does", () => {
     render(<StartWithUnmetNote unmet={{ requested: "Legs", actual: "Push" }} />);
 
     expect(screen.getByTestId("start-with-unmet").textContent).toBe(
       "Couldn't start with Legs; this plan starts with Push.",
+    );
+  });
+
+  it("names the days it is about when told the subject", () => {
+    render(
+      <StartWithUnmetNote
+        unmet={{ requested: "Legs", actual: "Push" }}
+        subject="the new days start"
+      />,
+    );
+
+    expect(screen.getByTestId("start-with-unmet").textContent).toBe(
+      "Couldn't start with Legs; the new days start with Push.",
     );
   });
 

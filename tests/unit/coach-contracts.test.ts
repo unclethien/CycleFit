@@ -369,12 +369,33 @@ describe("versioned plan request contracts", () => {
           ).toBe(false);
       });
 
-      it.each([
-        { kind: "skip", requestedDate: "2026-09-07" },
-        { kind: "rewrite", requestedDate: "2026-09-07" },
-        { kind: "end" },
-      ])(
-        "is for a reset and nothing else: not a $kind request or preview",
+      it("is kept trimmed on a rewrite request and its preview, and old rewrites without one are unchanged", () => {
+        const rewrite = {
+          ...request,
+          kind: "rewrite",
+          requestedDate: "2026-09-07",
+        };
+        expect(
+          planChangeRequestSchema.parse({ ...rewrite, startWith: "  Pull " }).startWith,
+        ).toBe("Pull");
+        expect(planChangeRequestSchema.parse(rewrite)).not.toHaveProperty("startWith");
+        const preview = {
+          kind: "rewrite",
+          expectedRevision: 0,
+          requestedDate: "2026-09-07",
+        };
+        expect(
+          planControlPreviewSchema.parse({ ...preview, startWith: " Pull " }).startWith,
+        ).toBe("Pull");
+        expect(planControlPreviewSchema.parse(preview)).not.toHaveProperty("startWith");
+        for (const startWith of ["x".repeat(81), "", "   "])
+          expect(
+            planChangeRequestSchema.safeParse({ ...rewrite, startWith }).success,
+          ).toBe(false);
+      });
+
+      it.each([{ kind: "skip", requestedDate: "2026-09-07" }, { kind: "end" }])(
+        "is for a reset or a rewrite and nothing else: not a $kind request or preview",
         (fields) => {
           expect(
             planChangeRequestSchema.safeParse({

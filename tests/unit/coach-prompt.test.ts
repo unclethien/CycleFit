@@ -396,10 +396,10 @@ describe("today's check-in in the prompt", () => {
 
   it("is a new prompt generation, because it changed what the model is told", () => {
     // `ai_runs.prompt_version` is how a reply is traced back to the text that
-    // produced it. v15 adds the catch-up action, which the coach is told about
-    // only when the server lists a skipped workout, so a reply that proposes one
-    // is read against words v14 never had.
-    expect(COACH_PROMPT_VERSION).toBe("coach-v15");
+    // produced it. v16 lets a rewrite name the session it opens with, which the
+    // coach is told about only when the rewrite offer lists the names, so a
+    // reply that names one is read against words v15 never had.
+    expect(COACH_PROMPT_VERSION).toBe("coach-v16");
   });
 
   it("answers a greeting with a greeting, not the day's workout, and closes without an offer", () => {
