@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { materializeSession, openingTargets } from "@/lib/workouts/materialize-session";
-import { workoutOperationSchema } from "@/lib/workouts/operations";
+import {
+  materializeFreestyleSession,
+  materializeSession,
+  openingTargets,
+  sessionSnapshotFrom,
+  type FreestylePick,
+} from "@/lib/workouts/materialize-session";
+import {
+  MAX_EXERCISE_LOGS_PER_SESSION,
+  workoutOperationSchema,
+} from "@/lib/workouts/operations";
+import { sessionPlanFor } from "@/lib/workouts/planned-exercise";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { SnapshotTodayPlanPayload } from "@/lib/workouts/snapshot";
 
@@ -433,5 +443,199 @@ describe("openingTargets", () => {
       );
       expect(openingTargets(single, laterality)).toEqual(second?.targetSnapshot?.sets);
     }
+  });
+});
+
+describe("materializeFreestyleSession", () => {
+  const pick = (overrides: Partial<FreestylePick> = {}): FreestylePick => ({
+    id: newOperationId(),
+    modality: "strength",
+    laterality: "bilateral",
+    ...overrides,
+  });
+  const build = (picks: FreestylePick[]) =>
+    materializeFreestyleSession(picks, { now: NOW, timezone: "America/Chicago" });
+
+  it("produces a start the wire schema accepts, with no plan behind it", () => {
+    const { sessionId, payload } = build([pick(), pick({ modality: "timed" })]);
+
+    const parsed = workoutOperationSchema.safeParse({
+      operationId: newOperationId(),
+      kind: "start_session",
+      entityId: sessionId,
+      payload,
+    });
+
+    expect(parsed.success).toBe(true);
+    expect(payload.cycleId).toBeNull();
+    expect(payload.workoutDayId).toBeNull();
+    for (const absent of ["planRevision", "plannedFor", "startContext", "repeat"]) {
+      expect(payload).not.toHaveProperty(absent);
+    }
+    expect(payload.startedAt).toBe(NOW.toISOString());
+    expect(payload.timezone).toBe("America/Chicago");
+    for (const log of payload.exerciseLogs) expect(log.plannedExerciseId).toBeNull();
+  });
+
+  it("keeps the tap order, numbers the positions from zero and drops a repeated pick", () => {
+    const [first, second, third] = [pick(), pick(), pick()] as [
+      FreestylePick,
+      FreestylePick,
+      FreestylePick,
+    ];
+
+    const { payload } = build([second, first, second, third]);
+
+    expect(payload.exerciseLogs.map((log) => log.exerciseId)).toEqual([
+      second.id,
+      first.id,
+      third.id,
+    ]);
+    expect(payload.exerciseLogs.map((log) => log.position)).toEqual([0, 1, 2]);
+  });
+
+  it("gives a bilateral exercise one empty row and a unilateral one a left and right pair", () => {
+    const { payload } = build([pick(), pick({ laterality: "unilateral" })]);
+    const [bilateral, unilateral] = payload.exerciseLogs;
+
+    expect(bilateral?.setLogs.map(({ id: _id, ...row }) => row)).toEqual([
+      { setNumber: 1 },
+    ]);
+    expect(unilateral?.setLogs.map(({ id: _id, ...row }) => row)).toEqual([
+      { setNumber: 1, side: "left" },
+      { setNumber: 1, side: "right" },
+    ]);
+    const ids = payload.exerciseLogs.flatMap((log) => [
+      log.id,
+      ...log.setLogs.map((set) => set.id),
+    ]);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("treats a pick with no laterality, as an older cache names it, as bilateral", () => {
+    const { payload } = build([
+      pick({ laterality: null }),
+      pick({ laterality: undefined }),
+    ]);
+
+    expect(payload.exerciseLogs.map((log) => log.setLogs.length)).toEqual([1, 1]);
+  });
+
+  it("captures a target with no values and every source unknown, matching its rows", () => {
+    const picks = [
+      pick({ modality: "strength" }),
+      pick({ modality: "bodyweight" }),
+      pick({ modality: "isometric" }),
+      pick({ modality: "cardio", laterality: "unilateral" }),
+    ];
+
+    const { payload } = build(picks);
+
+    for (const [index, log] of payload.exerciseLogs.entries()) {
+      const target = log.targetSnapshot!;
+      expect(target).toMatchObject({
+        version: 1,
+        exerciseId: picks[index]!.id,
+        plannedExerciseId: null,
+        modality: picks[index]!.modality,
+        manual: false,
+        reason: null,
+        previousSessionId: null,
+        displayPrescription: null,
+      });
+      expect(target.sets.map((set) => [set.setNumber, set.side])).toEqual(
+        log.setLogs.map((set) => [set.setNumber, set.side ?? "both"]),
+      );
+      for (const set of target.sets) {
+        expect(Object.values(set.values).every((value) => value === null)).toBe(true);
+        expect(Object.values(set.sources).every((source) => source === "unknown")).toBe(
+          true,
+        );
+        expect(set.isWarmup).toBe(false);
+      }
+    }
+  });
+
+  it("leaves every row uncompleted and carrying no measurement", () => {
+    const { payload } = build([pick()]);
+
+    for (const set of payload.exerciseLogs[0]!.setLogs) {
+      expect(set.completed).toBeUndefined();
+      expect(set.reps).toBeUndefined();
+      expect(set.loadKg).toBeUndefined();
+    }
+  });
+
+  it("refuses an empty list and one longer than a workout holds, before anything is queued", () => {
+    expect(() => build([])).toThrow();
+    const many = Array.from({ length: MAX_EXERCISE_LOGS_PER_SESSION + 1 }, () =>
+      pick(),
+    );
+    expect(() => build(many)).toThrow(/up to 40 exercises/);
+    expect(
+      build(many.slice(0, MAX_EXERCISE_LOGS_PER_SESSION)).payload.exerciseLogs,
+    ).toHaveLength(MAX_EXERCISE_LOGS_PER_SESSION);
+  });
+
+  it("counts the cap after dropping a repeated pick", () => {
+    const one = pick();
+
+    expect(
+      build(Array.from({ length: MAX_EXERCISE_LOGS_PER_SESSION + 5 }, () => one))
+        .payload.exerciseLogs,
+    ).toHaveLength(1);
+  });
+
+  it("renders as an active session with no day, and the logs carry their own target", () => {
+    const session = build([pick({ modality: "timed" })]);
+
+    const rendered = sessionSnapshotFrom(session);
+
+    expect(rendered.cycleId).toBeNull();
+    expect(rendered.workoutDayId).toBeNull();
+    expect(rendered).not.toHaveProperty("startContext");
+    expect(rendered.exerciseLogs[0]?.plannedExerciseId).toBeNull();
+    expect(rendered.exerciseLogs[0]?.targetSnapshot?.modality).toBe("timed");
+    expect(rendered.exerciseLogs[0]?.setLogs.every((set) => !set.completed)).toBe(true);
+  });
+});
+
+describe("sessionPlanFor", () => {
+  it("gives a workout begun outside the plan no plan, though today's plan holds the same exercise", () => {
+    const todays = plan([plannedExercise()]);
+    const sameExercise = todays.plannedExercises[0]!.exerciseId;
+    const session = sessionSnapshotFrom(
+      materializeFreestyleSession([{ id: sameExercise, modality: "strength" }], {
+        now: NOW,
+        timezone: "UTC",
+      }),
+    );
+
+    expect(sessionPlanFor(session, todays)).toBeNull();
+    expect(sessionPlanFor(session, null)).toBeNull();
+  });
+
+  it("still reads today's plan with no session, and for a planned session with no frozen context", () => {
+    const todays = plan([plannedExercise()]);
+    const planned = sessionSnapshotFrom(
+      materializeSession(todays, { now: NOW, timezone: "UTC" }),
+    );
+    const { startContext: _context, ...legacy } = planned;
+
+    expect(sessionPlanFor(null, todays)).toBe(todays);
+    expect(planned.workoutDayId).toBe(todays.workoutDayId);
+    expect(sessionPlanFor(legacy, todays)).toBe(todays);
+  });
+
+  it("keeps reading a planned session's own frozen day", () => {
+    const todays = plan([plannedExercise()]);
+    const planned = sessionSnapshotFrom(
+      materializeSession(todays, { now: NOW, timezone: "UTC" }),
+    );
+
+    const resumed = sessionPlanFor(planned, null);
+
+    expect(resumed?.workoutDayId).toBe(todays.workoutDayId);
+    expect(resumed?.plannedExercises).toHaveLength(1);
   });
 });
