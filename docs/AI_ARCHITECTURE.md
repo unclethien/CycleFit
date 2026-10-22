@@ -523,7 +523,7 @@ named. Owner: [`plan-rewrite.ts`](../src/server/services/plan-rewrite.ts).
   [AI safety](./AI_SAFETY.md).
 - **A rewrite tells the model where it starts.** The model writes one week that
   the app lays across the plan by weekday, and only the days from today on are
-  taken, so `planWithModel` passes the first offset the rewrite replaces as
+  taken, so `planWithModel` passes the first workout offset the rewrite replaces as
   `rewriteFromOffset` (part of `input_hash` only when set). Since v15 the user
   message says "The rewrite replaces the days from offset 6 (Thursday
   2026-10-22) on", and that a request for which focus comes first means the first
@@ -532,18 +532,30 @@ named. Owner: [`plan-rewrite.ts`](../src/server/services/plan-rewrite.ts).
 - **A rewrite can name its opening session.** `rewrite_days` may also carry
   `startWith`, a training-day name chosen from the `rewriteStartWith` keys the
   coach prompt lists (only to clients claiming `rewrite_start_with`; coach v16),
-  recorded on the `rewrite` request like a reset's. After the planner answers,
-  `planWithModel` runs the same reorder a reset gets (`startWithDay`, through
-  `openRewriteOnSession`) from the first training day the rewrite replaces: the
-  week's sessions rotate among the plan's training days, so that day (today when
-  today trains) carries the named session and the others follow in the
-  planner's order, wrapping round. Rest days and days outside the rewrite stay
-  as they are, and the rotation runs before the gates judge the composite and
-  before the new rows are seeded. When no session carries the name, or the first-
-  cycle gates refuse the reordered week, the planner's order stands and the
-  proposal records `startWithUnmet` (the name asked for and the session the first
-  replaced day carries), which the review says. The trim rung never reorders
-  sessions, so it ignores `startWith`.
+  recorded on the `rewrite` request like a reset's. A name the list does not
+  carry is never a forgery here: one that differs from a listed name only by its
+  variant letter ("Pull" for "Pull A") is taken for it when exactly one listed
+  name fits, and any other (junk, ambiguous, or from a client shown no list) is
+  dropped, the proposal and the reply staying. A reset keeps its strict check.
+  After the planner answers, `planWithModel` reorders the week
+  (`startWithDay`, through `openRewriteOnSession`) from the first workout the
+  rewrite replaces, the same offset the prompt names: the week's sessions rotate
+  among the plan's training days, so that day (today when today trains) carries
+  the named session and the others follow in the planner's order, wrapping
+  round. Rest days and days outside the rewrite stay as they are, and the
+  rotation runs before the gates judge the composite and before the new rows are
+  seeded. The planner is never shown the plan's own day names, so a name is
+  matched in turn as written, without its trailing one-letter or number token,
+  and by the kind (push, pull or legs; `classifyDay`) of the stored day that
+  carries it. A reset matches only the written name. The reordered week is then
+  judged again with muscle coverage refusing on the days the rewrite replaces
+  (a rotation can bring a gap from a day it leaves alone onto one it takes); a
+  refusal is a miss of the model rung, answered by the trim. When no session
+  matches, the planner's order stands and the proposal records `startWithUnmet`
+  (the name asked for and the session the first replaced day carries). The trim
+  rung never reorders sessions, so under it the first workout keeps the session
+  it is: unless that is already the one named, the trim's proposal carries
+  `startWithUnmet` too, and the card says so instead of "Starts with".
 
 ## Starting weights are server-seeded
 
