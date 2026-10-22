@@ -212,7 +212,7 @@ shapes and the fill live in
 [`template-first-cycle.ts`](../src/domain/planning/template-first-cycle.ts) and
 [`fill-to-budget.ts`](../src/domain/planning/fill-to-budget.ts). Today's
 "short on time" choice (§13) is unchanged and sets aside whole blocks from the
-end of the day, so it gives up the core circuit first and then the cardio.
+end of the day, so it gives up the cardio first and then the core circuit.
 
 ## 8. Novelty preference
 
