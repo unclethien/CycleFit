@@ -4,6 +4,7 @@ import {
   classifyDay,
   coreOnUpperSplit,
   groupsOf,
+  isSplitWeek,
   missingGroups,
   REQUIRED_GROUPS,
 } from "@/domain/planning/muscle-coverage";
@@ -208,6 +209,37 @@ describe("classifyDay", () => {
     expect(classifyDay(upper.exercises, lookup)).toBeNull();
   });
 
+  it("leaves a day that mixes two kinds of work unclassified, however it is weighted", () => {
+    // The upper day behind the reported refusal: four presses and extensions
+    // against three pulls is a majority of one, not a push day.
+    const upper = day(
+      bench,
+      barbellRow,
+      incline,
+      chinUp,
+      closeGripPress,
+      pushdown,
+      curl,
+    );
+    expect(classifyDay(upper.exercises, lookup)).toBeNull();
+    // A full-body day cut to a squat, a deadlift and a press is not a leg day.
+    expect(classifyDay(day(squat, sumo, bench).exercises, lookup)).toBeNull();
+    // Two opposing rows are no longer a stray one.
+    expect(
+      classifyDay(
+        day(bench, incline, overheadPress, barbellRow, curl).exercises,
+        lookup,
+      ),
+    ).toBeNull();
+    expect(
+      classifyDay(day(squat, sumo, lunge, bench, curl).exercises, lookup),
+    ).toBeNull();
+  });
+
+  it("does not let a squat and a hinge alone settle a day that also presses", () => {
+    expect(classifyDay(day(squat, sumo, overheadPress).exercises, lookup)).toBeNull();
+  });
+
   it("ignores cardio and unknown rows", () => {
     const withBike = day(bench, incline, bike);
     expect(classifyDay(withBike.exercises, lookup)).toBe("push");
@@ -226,6 +258,30 @@ describe("classifyDay", () => {
     expect(classifyDay(day(squat, sumo, carry, plank).exercises, withCarry)).toBe(
       "legs",
     );
+  });
+});
+
+describe("isSplitWeek", () => {
+  const push = day(bench, overheadPress, pushdown);
+  const pull = day(pulldown, barbellRow, shrug, curl);
+  const legs = day(squat, sumo, plank);
+  const upper = day(bench, barbellRow, incline, chinUp, closeGripPress, pushdown, curl);
+  const rest = { isRest: true, exercises: [] };
+
+  it("is a week with a push, a pull and a legs day, rest days aside", () => {
+    expect(isSplitWeek([push, rest, pull, legs, push], lookup)).toBe(true);
+  });
+
+  it("is not a week missing one of the three", () => {
+    expect(isSplitWeek([push, pull, push, pull], lookup)).toBe(false);
+    expect(isSplitWeek([push, legs], lookup)).toBe(false);
+    expect(isSplitWeek([], lookup)).toBe(false);
+  });
+
+  it("is not an upper and lower week or a full-body week", () => {
+    expect(isSplitWeek([upper, legs, upper, legs], lookup)).toBe(false);
+    const fullBody = day(squat, bench, sumo, barbellRow, curl, plank);
+    expect(isSplitWeek([fullBody, fullBody, fullBody], lookup)).toBe(false);
   });
 });
 

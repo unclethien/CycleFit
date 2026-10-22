@@ -25,15 +25,25 @@ import {
 } from "@/server/db/schema";
 
 /**
- * A press for the shoulders and an extension for the triceps, added to the
- * fixture catalog.
+ * Five training days a week starting on `weekday`: a push, pull and legs week,
+ * the only kind of week the muscle-group gate looks at. A three-day plan is
+ * full-body and a four-day one upper/lower, whose days have no push day to miss.
+ */
+export const splitWeekDays = (weekday: number): number[] =>
+  [0, 1, 2, 3, 4].map((step) => (weekday + step) % 7);
+
+/**
+ * A press for the shoulders, an extension for the triceps and ten knee lifts
+ * for the legs, enough that a legs day is never filled out with presses, added to the fixture catalog.
  *
- * The catalog itself holds chest, back and quadriceps lifts only, so a push
- * day written from it can never be asked for shoulders or triceps: no draft
- * could carry them. With these two in the pool the template writes a whole push
- * day, and a draft that leaves them out is a gap the gate can name and the
- * template can fill. Both ride the barbell the suites already own. Removed
- * with the rest of the catalog by `resetCatalog`.
+ * The catalog itself holds chest, back and quadriceps lifts under a push, a
+ * vertical-pull and a pattern the template does not plan from, so a push day
+ * written from it can never be asked for shoulders or triceps and a legs day
+ * has nothing to be written from. With these in the pool the template writes a
+ * whole push, pull and legs week, and a draft that leaves the shoulders or
+ * triceps out is a gap the gate can name and the template can fill. All ride
+ * the barbell the suites already own. Removed with the rest of the catalog by
+ * `resetCatalog`.
  */
 export async function seedShoulderAndTricepsLifts(): Promise<{
   pressId: string;
@@ -49,6 +59,8 @@ export async function seedShoulderAndTricepsLifts(): Promise<{
   const pressId = uuidv7();
   const extensionId = uuidv7();
 
+  const muscleIds = new Map<string, string>();
+  const patternIds = new Map<string, string>();
   const lift = async (
     id: string,
     name: string,
@@ -56,17 +68,25 @@ export async function seedShoulderAndTricepsLifts(): Promise<{
     muscle: { slug: string; name: string },
     pattern: { slug: string; name: string },
   ) => {
-    const muscleId = uuidv7();
-    const patternId = uuidv7();
-    await db.insert(muscles).values({
-      id: muscleId,
-      name: muscle.name,
-      slug: muscle.slug,
-      region: muscle.name,
-    });
-    await db
-      .insert(movementPatterns)
-      .values({ id: patternId, name: pattern.name, slug: pattern.slug });
+    let muscleId = muscleIds.get(muscle.slug);
+    if (muscleId === undefined) {
+      muscleId = uuidv7();
+      muscleIds.set(muscle.slug, muscleId);
+      await db.insert(muscles).values({
+        id: muscleId,
+        name: muscle.name,
+        slug: muscle.slug,
+        region: muscle.name,
+      });
+    }
+    let patternId = patternIds.get(pattern.slug);
+    if (patternId === undefined) {
+      patternId = uuidv7();
+      patternIds.set(pattern.slug, patternId);
+      await db
+        .insert(movementPatterns)
+        .values({ id: patternId, name: pattern.name, slug: pattern.slug });
+    }
     await db.insert(exercises).values({
       id,
       name,
@@ -112,6 +132,27 @@ export async function seedShoulderAndTricepsLifts(): Promise<{
     { slug: "triceps", name: "Triceps" },
     { slug: "elbow-extension", name: "Elbow Extension" },
   );
+
+  for (const [name, slug] of [
+    ["Barbell Back Squat", "barbell-back-squat"],
+    ["Barbell Front Squat", "barbell-front-squat"],
+    ["Barbell Split Squat", "barbell-split-squat"],
+    ["Barbell Walking Lunge", "barbell-walking-lunge"],
+    ["Barbell Box Squat", "barbell-box-squat"],
+    ["Barbell Reverse Lunge", "barbell-reverse-lunge"],
+    ["Barbell Step Up", "barbell-step-up"],
+    ["Barbell Goblet Squat", "barbell-goblet-squat"],
+    ["Barbell Lateral Lunge", "barbell-lateral-lunge"],
+    ["Barbell Pause Squat", "barbell-pause-squat"],
+  ] as const) {
+    await lift(
+      uuidv7(),
+      name,
+      slug,
+      { slug: "glutes", name: "Glutes" },
+      { slug: "knee-dominant", name: "Knee Dominant" },
+    );
+  }
 
   return { pressId, extensionId };
 }

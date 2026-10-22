@@ -20,6 +20,7 @@ import {
   classifyDay,
   coreOnUpperSplit,
   groupsMissingFrom,
+  isSplitWeek,
   GROUP_LABEL,
   KIND_LABEL,
   REQUIRED_GROUPS,
@@ -316,7 +317,9 @@ function listOf(groups: readonly MuscleGroup[], joiner = "and"): string {
  * covers every group the gate can name. A group the session has no room for is
  * told to the user in the template's own words and never refused, and so is a
  * core circuit on a push or pull day. A day that is none of the three kinds is
- * not looked at.
+ * not looked at, and neither is any day of a week that is not a push, pull and
+ * legs week: full-body and upper/lower weeks, and a short week with a push day
+ * and no pull day, are out of scope, errors and warnings alike.
  *
  * Exported so the check that asks a model for a repair is this same function.
  * Messages are unique per day name and gap, so a week repeated across the cycle
@@ -335,7 +338,13 @@ export function coverageProblems(
   if (mode === "off") return { errors, warnings };
 
   const lookup = (exerciseId: string) => context.candidatesById.get(exerciseId);
-  const said = new Set<string>();
+  if (!isSplitWeek(days, lookup)) return { errors, warnings };
+
+  // Errors and warnings are told apart: a day outside a rewrite's scope can
+  // only warn, and its words must not stand in for the same words on a day
+  // inside it, which refuses.
+  const saidWarnings = new Set<string>();
+  const saidErrors = new Set<string>();
   const feasibleOf = new Map<string, readonly MuscleGroup[]>();
   const feasible = (kind: "push" | "pull" | "legs") => {
     const known = feasibleOf.get(kind);
@@ -346,13 +355,14 @@ export function coverageProblems(
     feasibleOf.set(kind, groups);
     return groups;
   };
-  const once = (message: string, report: (text: string) => void) => {
+  const once = (message: string, said: Set<string>, report: (text: string) => void) => {
     const text = message.slice(0, WARNING_LIMIT);
     if (said.has(text)) return;
     said.add(text);
     report(text);
   };
-  const warn = (message: string) => once(message, (text) => warnings.push(text));
+  const warn = (message: string) =>
+    once(message, saidWarnings, (text) => warnings.push(text));
 
   for (const [index, day] of days.entries()) {
     if (day.isRest) continue;
@@ -371,7 +381,7 @@ export function coverageProblems(
     if (fixable.length > 0) {
       const message = `${name} is a ${KIND_LABEL[kind]} day with no ${listOf(fixable, "or")}, and ${KIND_LABEL[kind]} days train ${listOf(REQUIRED_GROUPS[kind])}.`;
       if (mayRefuse) {
-        once(message, (text) =>
+        once(message, saidErrors, (text) =>
           errors.push({
             gate: 15,
             path: `days[${String(index)}].exercises`,

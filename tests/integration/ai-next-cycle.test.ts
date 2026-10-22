@@ -52,7 +52,7 @@ import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { sidesFor } from "@/lib/workouts/modality";
 import { seedOwnedTreadmill } from "../fixtures/cardio-catalog";
-import { seedShoulderAndTricepsLifts } from "../fixtures/group-lifts";
+import { seedShoulderAndTricepsLifts, splitWeekDays } from "../fixtures/group-lifts";
 import {
   CATALOG,
   EQUIPMENT_ITEMS,
@@ -955,6 +955,11 @@ describe("a fortnight whose push days missed shoulders and triceps", () => {
     // Planned with the two lifts in the pool, then trained as written down
     // without them: the review is about a fortnight the user may have edited.
     const { pressId, extensionId } = await seedShoulderAndTricepsLifts();
+    // Five days a week, a push, pull and legs week: the only kind the gate checks.
+    await db
+      .update(userProfiles)
+      .set({ availableDays: splitWeekDays(startsOnWeekday) })
+      .where(eq(userProfiles.userId, userId));
     await planForSession(80);
     const dayIds = (
       await db

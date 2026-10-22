@@ -1,5 +1,4 @@
 import type { PlanCandidate } from "./contract";
-import { isLegDay } from "./day-kind";
 import { bucketFor, type TemplateBucket } from "./pattern-slugs";
 
 /**
@@ -189,37 +188,59 @@ function voteOf(candidate: PlanCandidate): Vote | null {
 }
 
 /**
- * What a day is, by the majority of its pressing, pulling and leg rows, or null
- * when it is none of the three.
+ * What a day is, or null when it is none of the three. A day is a kind only
+ * when its rows say so plainly: at most one row votes for another kind, and the
+ * kind has at least three votes for every opposing one.
  *
- * Majority rather than "no opposing row": one rear-delt row on a push day, or a
- * rack pull on a pull day, must not switch the check off. A rack pull is a
- * hinge, so it counts toward legs and the pull day still needs more pulls than
- * hinges and presses together. A full-body or upper day has no majority and is
- * left alone.
+ * One stray row must not switch the check off: a rear-delt row on a push day or
+ * a rack pull on a pull day (a hinge, so it votes legs) still leaves the day
+ * what it is. But a bare majority is not enough. An upper day of four pressing
+ * rows and three pulling ones, or a full-body day trimmed to a squat, a deadlift
+ * and a press, is not a push day or a leg day, and holding it to one would
+ * demand abs of a lower day and shoulders of a bench-and-row day: shapes whose
+ * own rules say otherwise. They are left alone, and a day that mixes two kinds
+ * of work falls to null however it is weighted.
  */
 export function classifyDay(
   rows: readonly DayRow[],
   lookup: CandidateLookup,
 ): DayKind | null {
-  const strength = strengthCandidates(rows, lookup);
-  const votes = strength.map(voteOf);
+  const votes = strengthCandidates(rows, lookup).map(voteOf);
+  const count = (vote: Vote) => votes.filter((cast) => cast === vote).length;
+  const tally: Readonly<Record<Vote, number>> = {
+    push: count("push"),
+    pull: count("pull"),
+    lower: count("lower"),
+  };
 
-  const push = votes.filter((vote) => vote === "push").length;
-  const pull = votes.filter((vote) => vote === "pull").length;
-  const lower = votes.filter((vote) => vote === "lower").length;
+  const plainly = (vote: Vote): boolean => {
+    const own = tally[vote];
+    const opposing = tally.push + tally.pull + tally.lower - own;
+    return own > 0 && opposing <= 1 && own >= 3 * opposing;
+  };
 
-  const patternOf = (exerciseId: string) =>
-    strength.find((candidate) => candidate.exerciseId === exerciseId)?.patternSlug;
-  const legDay = isLegDay(
-    strength.map((candidate) => ({ exerciseId: candidate.exerciseId })),
-    patternOf,
-  );
-
-  if (legDay || lower > push + pull) return "legs";
-  if (push > pull + lower) return "push";
-  if (pull > push + lower) return "pull";
+  if (plainly("lower")) return "legs";
+  if (plainly("push")) return "push";
+  if (plainly("pull")) return "pull";
   return null;
+}
+
+/**
+ * Whether the days are a push, pull and legs week: at least one day of each
+ * kind. Only such a week is held to a muscle-coverage check. A full-body week or
+ * an upper/lower week is out of scope however its days happen to be weighted,
+ * and a two- to four-day plan with a push day and no pull day is not a split.
+ */
+export function isSplitWeek(
+  days: readonly { isRest?: boolean; exercises: readonly DayRow[] }[],
+  lookup: CandidateLookup,
+): boolean {
+  const kinds = new Set(
+    days.flatMap((day) =>
+      day.isRest === true ? [] : [classifyDay(day.exercises, lookup)],
+    ),
+  );
+  return kinds.has("push") && kinds.has("pull") && kinds.has("legs");
 }
 
 /** The groups the strength rows of a day work, whatever the day is. */

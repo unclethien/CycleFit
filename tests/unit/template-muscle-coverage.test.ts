@@ -21,6 +21,7 @@ import {
   type DayKind,
   GROUP_LABEL,
   groupsMissingFrom,
+  isSplitWeek,
   KIND_LABEL,
   missingGroups,
   REQUIRED_GROUPS,
@@ -450,6 +451,85 @@ describe("the template grid", () => {
       expect(push).toContain("Double Dumbbell Lateral Raise");
       expect(push).toContain("Double Cable Chest Fly");
       expect(push).toContain("Barbell Decline Bench Press");
+    }
+  });
+});
+
+describe("the template against its own gate, for every week shape", () => {
+  const pool = catalogPool();
+  const lookup = lookupOf(pool);
+  const cells: PlannerProfile[] = [];
+
+  for (const workoutsPerWeek of [2, 3, 4, 5, 6]) {
+    for (const experience of ["beginner", "intermediate", "advanced"] as const) {
+      for (const maxWorkoutMinutes of [30, 45, 60, 75, 90, 105, 120]) {
+        for (const includeCardio of [false, true]) {
+          for (const restPreference of REST_PREFERENCES) {
+            cells.push(
+              profile({
+                workoutsPerWeek,
+                experience,
+                maxWorkoutMinutes,
+                includeCardio,
+                restPreference,
+              }),
+            );
+          }
+        }
+      }
+    }
+  }
+
+  const labelOf = (input: PlannerProfile) =>
+    `${String(input.workoutsPerWeek)}/wk, ${input.experience}, ${String(input.maxWorkoutMinutes)} min, cardio ${input.includeCardio ? "on" : "off"}, ${String(input.restPreference)} rests`;
+
+  it("covers the grid: every shape, session length, cardio choice and rest", () => {
+    expect(cells).toHaveLength(5 * 3 * 7 * 2 * REST_PREFERENCES.length);
+  });
+
+  it("writes a week its own gate in error mode accepts, never one it refuses", () => {
+    const refused: string[] = [];
+
+    for (const input of cells) {
+      const draft = templateFirstCycle(input, pool, STARTS_ON);
+      const gated = validateFirstCycle(draft, {
+        ...contextFor(input, pool),
+        coverage: "error",
+      });
+      if (!gated.ok) {
+        refused.push(
+          `${labelOf(input)}: ${gated.errors.map((error) => error.message).join(" ")}`,
+        );
+      }
+    }
+
+    expect(refused).toEqual([]);
+  });
+
+  it("checks a week only when it is push, pull and legs, and then holds every feasible group", () => {
+    for (const input of cells) {
+      const draft = templateFirstCycle(input, pool, STARTS_ON);
+      const split = isSplitWeek(draft.days, lookup);
+
+      // Five and six workouts are the split; fewer are full-body or upper/lower.
+      expect([labelOf(input), split]).toEqual([
+        labelOf(input),
+        (input.workoutsPerWeek ?? 0) >= 5,
+      ]);
+      if (!split) continue;
+
+      for (const day of firstWeek(draft)) {
+        const kind = KIND_OF_DAY[day.name] as DayKind;
+        const feasible = coverageFeasible(kind, input, pool);
+
+        expect([
+          labelOf(input),
+          day.name,
+          groupsMissingFrom(kind, day.exercises, lookup).filter((group) =>
+            feasible.includes(group),
+          ),
+        ]).toEqual([labelOf(input), day.name, []]);
+      }
     }
   });
 });

@@ -39,7 +39,11 @@ import {
   resetCatalog,
   seedCatalog,
 } from "../fixtures/exercise-catalog";
-import { asChestOnlyDay, seedShoulderAndTricepsLifts } from "../fixtures/group-lifts";
+import {
+  asChestOnlyDay,
+  seedShoulderAndTricepsLifts,
+  splitWeekDays,
+} from "../fixtures/group-lifts";
 
 /**
  * A model's first plan that leaves a push day without shoulders or triceps,
@@ -55,11 +59,8 @@ let userId: string;
 let lifts: Awaited<ReturnType<typeof seedShoulderAndTricepsLifts>>;
 
 const startsOnWeekday = new Date().getUTCDay();
-const AVAILABLE_DAYS = [
-  startsOnWeekday,
-  (startsOnWeekday + 2) % 7,
-  (startsOnWeekday + 4) % 7,
-];
+// Five days a week is a push, pull and legs week, the only kind the gate checks.
+const AVAILABLE_DAYS = splitWeekDays(startsOnWeekday);
 
 const HEADERS = {
   "x-omniroute-model": "anthropic/claude-fable-5",
