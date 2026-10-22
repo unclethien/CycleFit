@@ -312,9 +312,15 @@ restTimerDefaultSeconds, wakeLockEnabled, timezone}`. Profile-owned fields come 
   only way to activate it. Optional `freestyleExerciseIds` is the list "Log a
   workout" offers with no network: the user's favourites, then the exercises they
   trained most recently, newest first, at most 30 and only active exercises they
-  can see. The order is meaningful, every id is also in `exerciseNames` (which
-  carries its name, modality, laterality and assisted flag), and a cache from
-  before the field reads it as empty. It adds no snapshot key.
+  can see, leaving out any the user marked "Not for me". The order is
+  meaningful, every id is also in `exerciseNames` (which carries its name,
+  modality, laterality and assisted flag), and a cache from before the field
+  reads it as empty. It adds no snapshot key. A workout started from an online
+  search may pick an exercise the cached `exerciseNames` lacks; the start then
+  adds that one row to the cached list (an `exerciseNames` write only), so its
+  card has a name, side and assist flag before the server has seen the workout.
+  The server refuses such a start unless every log carries empty targets of the
+  exercise's own modality.
 
 Adding a key is not free: `readSnapshot` requires a row for every key in
 `SNAPSHOT_KEYS`, so a snapshot cached by an earlier build reads back as "no

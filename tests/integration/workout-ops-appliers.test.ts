@@ -48,6 +48,7 @@ import {
   plannedForDay,
   resetWorkouts,
   seedPlan,
+  valueLessTargetFor,
   type SeededPlan,
 } from "../fixtures/workout-plan";
 
@@ -510,9 +511,13 @@ describe("start_session", () => {
         ...operation.payload,
         cycleId: null,
         workoutDayId: null,
-        exerciseLogs: operation.payload.exerciseLogs
-          .slice(0, 1)
-          .map((log) => ({ ...log, plannedExerciseId: null })),
+        exerciseLogs: await Promise.all(
+          operation.payload.exerciseLogs.slice(0, 1).map(async (log) => ({
+            ...log,
+            plannedExerciseId: null,
+            targetSnapshot: await valueLessTargetFor(log),
+          })),
+        ),
       },
     };
 
@@ -535,7 +540,13 @@ describe("start_session", () => {
         ...operation.payload,
         cycleId: null,
         workoutDayId: null,
-        exerciseLogs: [{ ...log, plannedExerciseId: null }],
+        exerciseLogs: [
+          {
+            ...log,
+            plannedExerciseId: null,
+            targetSnapshot: await valueLessTargetFor(log),
+          },
+        ],
       },
     };
 
