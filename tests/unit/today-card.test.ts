@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { TodayCompletion } from "@/lib/workouts/active-session";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
-import { todayCardFor } from "@/lib/workouts/today-card";
+import {
+  offersFreestyle,
+  todayCardFor,
+  type TodayCard,
+} from "@/lib/workouts/today-card";
 
 /**
  * What Today's workout box shows when no session is open.
@@ -351,5 +355,69 @@ describe("a skipped workout on offer", () => {
         now: NOW,
       }).kind,
     ).toBe("start");
+  });
+});
+
+describe("offersFreestyle", () => {
+  const lift = {
+    id: newOperationId(),
+    exerciseId: newOperationId(),
+  } as unknown as Plan["plannedExercises"][number];
+  const withWork = plan({ plannedExercises: [lift] });
+  const empty = plan({ plannedExercises: [] });
+  const rest = plan({ isRest: true });
+  const missed = [{ date: "2026-08-27", name: "Upper A" }];
+  const draft = {
+    id: newOperationId(),
+    startsOn: "2026-09-01",
+    endsOn: "2026-09-14",
+    goal: null,
+    dayCount: 14,
+  };
+
+  const cases: [string, TodayCard, boolean][] = [
+    ["a rest day", { kind: "rest", plan: rest }, true],
+    [
+      "a cycle that has not begun",
+      { kind: "upcoming", startsOn: "2026-09-01", followsEarlier: false },
+      true,
+    ],
+    ["a finished cycle", { kind: "ended-cycle", endsOn: "2026-08-23" }, true],
+    ["an unstarted draft", { kind: "draft", draft }, true],
+    ["nothing planned", { kind: "none" }, true],
+    ["a moved workout already done", { kind: "moved-done", plan: withWork }, true],
+    [
+      "a day already done",
+      { kind: "done", plan: withWork, completion: COMPLETION },
+      false,
+    ],
+    ["a workout to start", { kind: "start", plan: withWork }, false],
+    ["a day to start with no exercises", { kind: "start", plan: empty }, true],
+    ["a catch-up on a rest day", { kind: "catch-up", plan: rest, missed }, true],
+    ["a catch-up with a workout", { kind: "catch-up", plan: withWork, missed }, false],
+    [
+      "a catch-up on an empty workout day",
+      { kind: "catch-up", plan: empty, missed },
+      true,
+    ],
+    [
+      "an old plan that is no workout",
+      { kind: "stale-day", plan: rest, planDate: "2026-08-28", startable: false },
+      true,
+    ],
+    [
+      "an old plan that is still a workout",
+      { kind: "stale-day", plan: withWork, planDate: "2026-08-28", startable: true },
+      false,
+    ],
+    [
+      "an old plan that is a workout with no exercises",
+      { kind: "stale-day", plan: empty, planDate: "2026-08-28", startable: true },
+      true,
+    ],
+  ];
+
+  it.each(cases)("%s", (_name, card, offered) => {
+    expect(offersFreestyle(card)).toBe(offered);
   });
 });

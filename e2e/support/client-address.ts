@@ -29,6 +29,7 @@ export const CLIENT_ADDRESS = {
   cycleReview: "192.0.2.10",
   designCapture: "192.0.2.24",
   firstCycleLength: "192.0.2.25",
+  freestyleWorkout: "192.0.2.44",
   inspiration: "192.0.2.12",
   inspirationAi: "192.0.2.13",
   library: "192.0.2.3",

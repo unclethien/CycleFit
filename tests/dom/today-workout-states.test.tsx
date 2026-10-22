@@ -9,7 +9,7 @@ import {
   resetSyncEngine,
   SyncEngineProvider,
 } from "@/features/offline/sync-engine-provider";
-import { WorkoutCard } from "@/features/today/workout-card";
+import { PlannedToday, WorkoutCard } from "@/features/today/workout-card";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
@@ -931,5 +931,143 @@ describe("a skipped workout on offer", () => {
     await screen.findByTestId("today-workout-done");
 
     expect(screen.queryByTestId("today-catch-up")).toBeNull();
+  });
+});
+
+describe("a workout of your own beside a day with nothing to start", () => {
+  const finished = {
+    sessionId: "01936b3c-0000-7000-8000-0000000000aa",
+    endedAt: "2026-08-29T16:00:00.000Z",
+  };
+  const missed = [{ date: "2026-08-28", name: "Pull" }];
+
+  it.each([
+    [
+      "a rest day",
+      () => snapshot(plan({ isRest: true, plannedExercises: [] })),
+      "today-workout-rest",
+    ],
+    ["nothing planned", () => snapshot(null), "today-workout-none"],
+    [
+      "a plan never started",
+      () =>
+        snapshot(
+          null,
+          {},
+          {
+            draftCycle: {
+              id: "01936b3c-0000-7000-8000-0000000000d1",
+              startsOn: "2026-09-01",
+              endsOn: "2026-09-14",
+              goal: null,
+              dayCount: 14,
+            },
+          },
+        ),
+      "today-workout-draft",
+    ],
+    [
+      "a cycle that has not begun",
+      () => snapshot(null, {}, { upcomingCycleStartsOn: "2026-09-01" }),
+      "today-workout-upcoming",
+    ],
+    [
+      "a cycle that has run out",
+      () => snapshot(null, {}, { endedCycleEndsOn: "2026-08-23" }),
+      "today-workout-ended-cycle",
+    ],
+    [
+      "a catch-up on a rest day",
+      () =>
+        snapshot(
+          plan({
+            planRevision: 2,
+            isRest: true,
+            plannedExercises: [],
+            catchUp: { missed },
+          }),
+        ),
+      "today-catch-up",
+    ],
+    [
+      "a day to start with no exercises",
+      () => snapshot(plan({ plannedExercises: [] })),
+      "start-workout",
+    ],
+  ])("is offered on %s", async (_label, build, marker) => {
+    stubServer(build());
+    renderCard();
+
+    await screen.findByTestId(marker);
+
+    expect(await screen.findByTestId("freestyle-start")).toBeDefined();
+    expect(screen.getByTestId("freestyle-start").textContent).toContain(
+      "Log a workout",
+    );
+  });
+
+  it.each([
+    ["a workout to start", () => snapshot(plan()), "start-workout"],
+    [
+      "a day already done",
+      () => snapshot(plan({ completedToday: finished })),
+      "today-workout-done",
+    ],
+    [
+      "a catch-up with a workout to start",
+      () => snapshot(plan({ planRevision: 2, catchUp: { missed } })),
+      "today-catch-up",
+    ],
+  ])("is not offered on %s", async (_label, build, marker) => {
+    stubServer(build());
+    renderCard();
+
+    await screen.findByTestId(marker);
+
+    expect(screen.queryByTestId("freestyle-start")).toBeNull();
+  });
+
+  it("is offered on the logger's Start tab chooser, which draws the same card", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    stubServer(snapshot(null));
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SyncEngineProvider userId={userId}>
+          <PlannedToday snapshot={snapshot(null)} />
+          <Sheets />
+        </SyncEngineProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByTestId("today-workout-none")).toBeDefined();
+    expect(screen.getByTestId("freestyle-start")).toBeDefined();
+  });
+
+  it("works offline: the picker opens from the saved copy and queues a start", async () => {
+    loseSignal();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    await writeSnapshot(
+      getOfflineDb(userId),
+      snapshot(
+        null,
+        {},
+        { freestyleExerciseIds: [EXERCISE_ID], timezone: "America/Chicago" },
+      ),
+    );
+    renderCard();
+
+    await userEvent.click(await screen.findByTestId("freestyle-start"));
+    await userEvent.click(await screen.findByTestId(`freestyle-pick-${EXERCISE_ID}`));
+    await userEvent.click(screen.getByTestId("freestyle-begin"));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/workout"));
+    const ops = await listAllOps(getOfflineDb(userId));
+    expect(ops.filter((op) => op.kind === "start_session")).toHaveLength(1);
   });
 });

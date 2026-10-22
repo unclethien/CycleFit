@@ -100,3 +100,36 @@ export function todayCardFor(input: {
   if (plan.isRest) return { kind: "rest", plan };
   return { kind: "start", plan };
 }
+
+/**
+ * Whether Today and the Start tab offer "Log a workout" beside this card.
+ *
+ * It is offered on every day with nothing to start: a rest day, nothing
+ * planned, an unstarted draft, a plan that begins later, a finished cycle, a
+ * moved workout already done, a catch-up on a rest day, and an old plan that is
+ * no workout. It is not offered where a workout waits to be started, or on a
+ * finished day, where "Start another" is the way on.
+ *
+ * One exception: a day to start that holds no exercises (a manual plan can
+ * save one). Start there opens a workout with nothing to log, so the way to
+ * log something is offered beside it.
+ */
+export function offersFreestyle(card: TodayCard): boolean {
+  switch (card.kind) {
+    case "rest":
+    case "upcoming":
+    case "ended-cycle":
+    case "draft":
+    case "none":
+    case "moved-done":
+      return true;
+    case "done":
+      return false;
+    case "catch-up":
+      return card.plan.isRest || card.plan.plannedExercises.length === 0;
+    case "stale-day":
+      return !card.startable || card.plan.plannedExercises.length === 0;
+    case "start":
+      return card.plan.plannedExercises.length === 0;
+  }
+}

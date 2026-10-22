@@ -33,6 +33,7 @@ const PAGE_SIZE = 10;
 export type ExerciseMatch = {
   id: string;
   name: string;
+  slug?: string;
   modality: string;
   laterality?: string | null;
   /** A set of it records assistance, never a load; absent reads as not assisted. */
@@ -40,6 +41,40 @@ export type ExerciseMatch = {
   /** Rank-1 movement pattern, which decides the exercise's warm-up allowance in the estimate. */
   primaryPatternSlug?: string | null;
 };
+
+/**
+ * The name search both pickers run: the catalog listing, from two typed
+ * characters, one page. `enabled` is a way for a caller to hold the request
+ * back (a phone that cannot reach the server), on top of the length rule.
+ *
+ * Below two characters every query returns most of a 3,240-row catalog, which
+ * is a slow way to show the user nothing they were looking for.
+ */
+export function useExerciseNameSearch(
+  query: string,
+  enabled = true,
+  options: { retry?: false } = {},
+) {
+  const trimmed = query.trim();
+  const typedEnough = trimmed.length >= 2;
+
+  const params = exerciseListParamsSchema.parse({
+    ...(typedEnough ? { q: trimmed } : {}),
+    pageSize: PAGE_SIZE,
+  });
+
+  const results = useQuery({
+    queryKey: exerciseKeys.list(params),
+    queryFn: () =>
+      fetchJson<{ rows: ExerciseMatch[] }>(
+        `/api/exercises?q=${encodeURIComponent(trimmed)}&pageSize=${PAGE_SIZE}`,
+      ),
+    enabled: typedEnough && enabled,
+    ...(options.retry === undefined ? {} : { retry: options.retry }),
+  });
+
+  return { trimmed, typedEnough, results };
+}
 
 export function ExercisePickerSheet({
   onPick,
@@ -50,24 +85,7 @@ export function ExercisePickerSheet({
 }) {
   const [query, setQuery] = useState("");
 
-  const trimmed = query.trim();
-  // Below two characters every query returns most of a 3,240-row catalog, which
-  // is a slow way to show the user nothing they were looking for.
-  const enabled = trimmed.length >= 2;
-
-  const params = exerciseListParamsSchema.parse({
-    ...(enabled ? { q: trimmed } : {}),
-    pageSize: PAGE_SIZE,
-  });
-
-  const results = useQuery({
-    queryKey: exerciseKeys.list(params),
-    queryFn: () =>
-      fetchJson<{ rows: ExerciseMatch[] }>(
-        `/api/exercises?q=${encodeURIComponent(trimmed)}&pageSize=${PAGE_SIZE}`,
-      ),
-    enabled,
-  });
+  const { trimmed, typedEnough: enabled, results } = useExerciseNameSearch(query);
 
   const rows = results.data?.rows ?? [];
 

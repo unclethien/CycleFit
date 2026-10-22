@@ -22,7 +22,10 @@ import type {
   WorkoutSnapshotPayload,
 } from "@/lib/workouts/snapshot";
 import type { OperationOf } from "@/lib/workouts/operations";
-import { MAX_SET_LOGS_PER_EXERCISE } from "@/lib/workouts/operations";
+import {
+  MAX_EXERCISE_LOGS_PER_SESSION,
+  MAX_SET_LOGS_PER_EXERCISE,
+} from "@/lib/workouts/operations";
 import { sidesFor } from "@/lib/workouts/modality";
 import {
   plannedSetFor,
@@ -249,6 +252,84 @@ export function materializeSession(
   };
 }
 
+/** One exercise picked for a workout outside the plan. */
+export type FreestylePick = {
+  id: string;
+  modality: string;
+  laterality?: string | null | undefined;
+};
+
+/**
+ * The `start_session` tree for a workout the user chose exercise by exercise,
+ * with no plan day behind it.
+ *
+ * What it sends is what the server's ad-hoc branch accepts: no cycle, no day,
+ * and no `planRevision`, `plannedFor`, `startContext` or `repeat`. Every
+ * exercise gets one empty row, or a left/right pair for a unilateral one, and
+ * "Add set" does the rest.
+ *
+ * Each log still carries a captured target snapshot, with no values and every
+ * source unknown. Without one the log would read as legacy evidence and be
+ * graded against whatever the current plan says for that lift, which could
+ * raise a planned target on the strength of a workout that never had one. With
+ * it the progression engine reads the workout as not evaluable: never a hit,
+ * never a miss. `manual` stays false because it means manual set progression,
+ * not "no plan".
+ *
+ * Picks keep the order they were tapped in. A repeated id is dropped, the first
+ * tap winning, because a log per exercise is what the logger and the server's
+ * duplicate checks expect.
+ */
+export function materializeFreestyleSession(
+  picks: readonly FreestylePick[],
+  options: { now: Date; timezone: string },
+): MaterializedSession {
+  const unique = [...new Map(picks.map((pick) => [pick.id, pick])).values()];
+  if (unique.length === 0) {
+    throw new Error("Pick at least one exercise to log a workout.");
+  }
+  if (unique.length > MAX_EXERCISE_LOGS_PER_SESSION) {
+    throw new Error(
+      `A workout holds up to ${MAX_EXERCISE_LOGS_PER_SESSION} exercises.`,
+    );
+  }
+
+  const exerciseLogs: StartSessionPayload["exerciseLogs"] = unique.map(
+    (pick, position) => {
+      const rows = setRowShapes(null, sidesFor(pick.laterality));
+      return {
+        id: newOperationId(),
+        plannedExerciseId: null,
+        exerciseId: pick.id,
+        position,
+        targetSnapshot: {
+          version: 1 as const,
+          exerciseId: pick.id,
+          plannedExerciseId: null,
+          modality: pick.modality,
+          manual: false,
+          reason: null,
+          previousSessionId: null,
+          displayPrescription: null,
+          sets: targetsFor(null, rows),
+        },
+        setLogs: rows.map((shape) => ({ id: newOperationId(), ...shape })),
+      };
+    },
+  );
+
+  return {
+    sessionId: newOperationId(),
+    payload: {
+      cycleId: null,
+      workoutDayId: null,
+      startedAt: options.now.toISOString(),
+      timezone: options.timezone,
+      exerciseLogs,
+    },
+  };
+}
+
 /**
  * The targets each of a planned exercise's sets opens with, exactly as a start
  * freezes them into the log, without starting anything. The Start tab prints
@@ -266,7 +347,7 @@ export function openingTargets(
 }
 
 function targetsFor(
-  planned: SnapshotTodayPlanPayload["plannedExercises"][number],
+  planned: SnapshotTodayPlanPayload["plannedExercises"][number] | null,
   rows: readonly {
     setNumber: number;
     isWarmup?: boolean | undefined;

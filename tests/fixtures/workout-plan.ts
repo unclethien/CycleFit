@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { db } from "@/server/db/client";
@@ -7,6 +8,7 @@ import {
   clientOperations,
   dailyCheckins,
   exerciseGroups,
+  exercises,
   exerciseLogs,
   movementRestrictions,
   planDrafts,
@@ -17,7 +19,9 @@ import {
   workoutDays,
   workoutSessions,
 } from "@/server/db/schema";
+import type { ExerciseTargetSnapshot } from "@/domain/workouts/exercise-target-snapshot";
 import { sidesFor } from "@/lib/workouts/modality";
+import { resolveDisplayedTargets } from "@/lib/workouts/set-entry";
 import type { SeededCatalog } from "./exercise-catalog";
 import { addDays } from "./local-dates";
 
@@ -287,5 +291,41 @@ export function buildStartSession(input: {
         ).flat(),
       })),
     },
+  };
+}
+
+/**
+ * What a workout outside the plan records for one exercise: the exercise's own
+ * modality and a target row per set with no value and no source. Read from the
+ * database, so it matches the exercise the way the client's pick does.
+ */
+export async function valueLessTargetFor(log: {
+  exerciseId: string;
+  setLogs: { setNumber: number; side?: "both" | "left" | "right" | undefined }[];
+}): Promise<ExerciseTargetSnapshot> {
+  const [row] = await db
+    .select({ modality: exercises.modality })
+    .from(exercises)
+    .where(eq(exercises.id, log.exerciseId))
+    .limit(1);
+  if (!row) throw new Error(`No exercise ${log.exerciseId}`);
+
+  return {
+    version: 1,
+    exerciseId: log.exerciseId,
+    plannedExerciseId: null,
+    modality: row.modality,
+    manual: false,
+    reason: null,
+    previousSessionId: null,
+    displayPrescription: null,
+    sets: log.setLogs.map((set) =>
+      resolveDisplayedTargets({
+        planned: null,
+        setNumber: set.setNumber,
+        side: set.side ?? "both",
+        isWarmup: false,
+      }),
+    ),
   };
 }

@@ -77,6 +77,7 @@ import {
   plannedForDay,
   resetWorkouts,
   seedPlan,
+  valueLessTargetFor,
 } from "../fixtures/workout-plan";
 
 /**
@@ -491,7 +492,7 @@ describe("saving, activating and starting a plan", () => {
     const [log] = template.payload.exerciseLogs;
     if (!log) throw new Error("fixture produced no exercise log");
 
-    const adHoc = (exerciseId: string) => ({
+    const adHoc = async (exerciseId: string) => ({
       ...template,
       operationId: uuidv7(),
       entityId: uuidv7(),
@@ -499,20 +500,28 @@ describe("saving, activating and starting a plan", () => {
         ...template.payload,
         cycleId: null,
         workoutDayId: null,
-        exerciseLogs: [{ ...log, id: uuidv7(), plannedExerciseId: null, exerciseId }],
+        exerciseLogs: [
+          {
+            ...log,
+            id: uuidv7(),
+            plannedExerciseId: null,
+            exerciseId,
+            targetSnapshot: await valueLessTargetFor({ ...log, exerciseId }),
+          },
+        ],
       },
     });
 
     const refused = await applyWorkoutOperation({
       userId: userB,
-      operation: adHoc(customId),
+      operation: await adHoc(customId),
     });
     expect(refused.status).toBe("rejected");
     if (refused.status === "rejected") expect(refused.reason).toBe("not_found");
 
     const control = await applyWorkoutOperation({
       userId: userB,
-      operation: adHoc(catalog.idByIndex[0] as string),
+      operation: await adHoc(catalog.idByIndex[0] as string),
     });
     expect(control.status).toBe("applied");
   });

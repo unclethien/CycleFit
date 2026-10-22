@@ -317,6 +317,25 @@ carries the name, or the reordered plan fails a first-cycle check, the plan keep
 its own order and the review says "Couldn't start with Legs; this plan starts with
 Push." Endpoint contract: docs/DATA_MODEL.md.
 
+**Unplanned workout**: a workout logged outside the plan, started with "Log a
+workout". It is offered on Today and on the Start tab wherever there is no
+workout to start: a rest day, nothing planned, a plan that is not started or has
+not begun, a finished cycle, an old plan, and beside Start on a planned day that
+holds no exercises. The user picks exercises in the order to train them, from the
+favourites and the most recently trained that the phone already holds (a short
+list the offline snapshot carries, so it works from a cold launch with no
+network) or, with a connection, from a search of the library. Each exercise opens
+as an empty row with no target, prescription or "Last" line, and the user records
+what they did. It is one durable workout like any other: it is saved on the
+phone first, drains the same way, and cannot start while another workout is open.
+History names it "Unplanned workout". Its sets count toward records, estimated
+1RM and stats. It belongs to no cycle, so the review's adherence and set
+completion leave it out, though a record it sets is counted. The progression
+engine never reads it as a hit or a miss: a planned lift whose newest evidence is
+an unplanned workout holds once, and pain flagged in it still holds the planned
+lift. It counts as training that day, so a plan can then start only from the next
+day. Adding an exercise to a workout already under way is not part of it.
+
 **End and delete**: an active cycle can be ended at any time except while a
 workout on it is in progress. Ending archives it: its logged workouts stay in the
 history, it never gets a review, and the next plan follows nothing, so a user who
@@ -727,8 +746,9 @@ changes their training on:
    by the cycle's non-rest days. Days, not intentions: a second session on the
    same day counts once, and a rest-day rotation is invisible here because it
    moves a day's offset without changing how many days are workouts. Sessions
-   with no day left in the cycle (ad-hoc work, a day an edit removed) are
-   reported separately rather than folded in.
+   whose day an edit removed from the cycle are reported separately rather than
+   folded in. A workout logged outside the plan belongs to no cycle, so the
+   review does not see it at all; a record it sets is still counted.
 2. **Set completion %** — completed working sets over planned working sets,
    counted over completed sessions only: an unfinished workout has no honest
    denominator, and adherence already reports the ones abandoned. Captured
