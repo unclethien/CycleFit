@@ -309,7 +309,7 @@ step, [`finish-draft.ts`](../src/domain/planning/finish-draft.ts): the app's
 own cardio rows are taken out, a first cycle's short training days are filled
 toward the session length
 ([`fill-to-budget.ts`](../src/domain/planning/fill-to-budget.ts)), and the
-cardio block is placed again after the lifting
+cardio block is placed again last, after the lifting and any core circuit
 ([`cardio-block.ts`](../src/domain/planning/cardio-block.ts)). The order is the
 point: the model is asked for lifting only, and the gates judge the plan as it
 will be stored. The template runs the same fill and placement itself, and the
