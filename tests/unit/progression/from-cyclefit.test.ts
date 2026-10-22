@@ -597,6 +597,58 @@ describe("end to end", () => {
   });
 });
 
+describe("an assisted exercise left on a rule that reads a maximum", () => {
+  const assistedPullUp: ExerciseFacts = {
+    modality: "strength",
+    assisted: true,
+    targetMuscleSlugs: ["back"],
+  };
+
+  it.each([
+    ["training_max", { trainingMaxKg: 100 }],
+    ["percentage_based", { referenceMaxKg: 100 }],
+    ["wave_531", { trainingMaxKg: 100 }],
+    ["volume_progression", {}],
+  ])("prescribes no load under %s, with or without history", (strategy, reference) => {
+    const planned: PlannedTargets = {
+      ...plan,
+      progressionStrategy: strategy,
+      ...reference,
+    };
+    for (const sessions of [
+      [],
+      [session("s1", "2026-02-01T10:00:00.000Z", "0.00", [5, 5, 5])],
+    ]) {
+      const result = prescribe({
+        planned,
+        facts: assistedPullUp,
+        sessions,
+        unit: "kg",
+      });
+      expect(result).toEqual({ policy: "off", kind: "off" });
+    }
+  });
+
+  it("still reads the same rule on a loaded lift", () => {
+    const result = prescribe({
+      planned: { ...plan, progressionStrategy: "training_max", trainingMaxKg: 100 },
+      facts: barbell,
+      sessions: [],
+      unit: "kg",
+    });
+    expect(result.weight).toBe(90);
+  });
+
+  it("leaves a rule an assisted exercise may carry to the engine", () => {
+    const config = toExerciseConfig(
+      { ...plan, progressionStrategy: "double_progression" },
+      assistedPullUp,
+      "kg",
+    );
+    expect(config.policy).toBe("double");
+  });
+});
+
 describe("prescribe", () => {
   const clean = (id: string, day: string, weight: string) =>
     session(id, day, weight, [5, 5, 5]);

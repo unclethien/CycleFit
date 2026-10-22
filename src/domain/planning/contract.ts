@@ -77,6 +77,11 @@ export type PlanCandidate = {
   name: string;
   /** `exercises.modality` — decides which targets are even meaningful. */
   modality: string;
+  /**
+   * `exercises.assisted`: a set of it records assistance, never a load, so no
+   * rule that takes a share of a maximum applies. Absent reads as not assisted.
+   */
+  assisted?: boolean | undefined;
   laterality: string | null;
   difficulty: string | null;
   /** The rank-1 `movement_patterns.slug`. */

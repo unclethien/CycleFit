@@ -271,6 +271,9 @@ function candidateLine(candidate: PlanCandidate): string {
     candidate.difficulty ?? "unrated",
     // sets and restSeconds are always required, so they are not worth repeating
     // on three thousand lines; what varies is which of the rest apply.
-    allowed.length === 0 ? "sets+restSeconds only" : allowed.join("+"),
+    (allowed.length === 0 ? "sets+restSeconds only" : allowed.join("+")) +
+      (candidate.assisted === true
+        ? " (assisted: take no percentage, training-max, volume or wave rule)"
+        : ""),
   ].join(" | ");
 }

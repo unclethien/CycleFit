@@ -379,6 +379,42 @@ describe("POST /api/cycles", () => {
     expect(await db.select().from(trainingCycles)).toEqual([]);
   });
 
+  it("refuses a rule that takes a share of a maximum on an assisted exercise", async () => {
+    const assistedId = catalog.idByIndex[0] as string;
+    await db
+      .update(exercises)
+      .set({ assisted: true })
+      .where(eq(exercises.id, assistedId));
+    const plan = planWithSuperset();
+    const day = plan.days[0] as { exercises: Record<string, unknown>[] };
+    day.exercises[1] = {
+      ...day.exercises[1],
+      progressionStrategy: "training_max",
+      trainingMaxKg: 100,
+    };
+
+    const created = await createCycleRoute(json("/api/cycles", "POST", plan));
+    expect(created.status).toBe(400);
+    expect((await created.json()).error.message).toContain("records assistance");
+    expect(await db.select().from(trainingCycles)).toEqual([]);
+
+    // An assisted exercise still takes a rule it can carry.
+    day.exercises[1] = {
+      ...day.exercises[1],
+      progressionStrategy: "double_progression",
+      trainingMaxKg: null,
+    };
+    const cycleId = await createPlan(plan);
+
+    // The same refusal on the editor's own save.
+    day.exercises[1] = { ...day.exercises[1], progressionStrategy: "percentage_based" };
+    const saved = await updateCycleRoute(
+      json(`/api/cycles/${cycleId}`, "PUT", plan),
+      context(cycleId),
+    );
+    expect(saved.status).toBe(400);
+  });
+
   it("refuses an anonymous caller", async () => {
     authenticated = false;
     const response = await createCycleRoute(

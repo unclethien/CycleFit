@@ -449,6 +449,25 @@ describe("exercise settings sheet", () => {
     expect(screen.getByTestId("rest-0-1")).toBeDefined();
   });
 
+  it("withholds the percentage rules from an assisted exercise", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSettings(user, ASSISTED_PULL_UP);
+
+    await user.click(screen.getByTestId("progression-0-0"));
+    // An assisted set records assistance, so there is no weight to take a share
+    // of: the rule would prescribe a load the logger has no field for.
+    for (const rule of [
+      "percentage_based",
+      "training_max",
+      "volume_progression",
+      "wave_531",
+    ]) {
+      expect(screen.queryByTestId(`pick-progression-0-0-${rule}`)).toBeNull();
+    }
+    expect(screen.getByTestId("pick-progression-0-0-double_progression")).toBeDefined();
+  });
+
   it("says when a search matches nothing rather than showing an empty list", async () => {
     const user = userEvent.setup();
     vi.stubGlobal(

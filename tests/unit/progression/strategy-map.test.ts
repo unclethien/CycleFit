@@ -109,6 +109,22 @@ describe("which exercises may carry a percentage strategy", () => {
     }
   });
 
+  it("refuses the four on an assisted exercise, whatever its modality", () => {
+    // A set of an assisted exercise records assistance and no load, so there is
+    // no weight for a share of a maximum to be taken of.
+    for (const strategy of LOADED_REPS_STRATEGIES) {
+      expect(strategyAllowsModality(strategy, "strength", true)).toBe(false);
+      expect(strategyAllowsModality(strategy, "bodyweight", true)).toBe(false);
+      expect(strategyAllowsModality(strategy, "strength", false)).toBe(true);
+    }
+    expect(modalityCarriesLoadedReps("strength", true)).toBe(false);
+    expect(modalityCarriesLoadedReps("strength", false)).toBe(true);
+    for (const strategy of PROGRESSION_STRATEGIES) {
+      if (needsLoadedReps(strategy)) continue;
+      expect(strategyAllowsModality(strategy, "strength", true)).toBe(true);
+    }
+  });
+
   it("leaves every other strategy free of the restriction", () => {
     for (const strategy of PROGRESSION_STRATEGIES) {
       if (needsLoadedReps(strategy)) continue;
