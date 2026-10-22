@@ -83,9 +83,12 @@ async function waitForUnits(row: Locator): Promise<void> {
   });
 }
 
-/** A picker row, by the exercise's name. */
+/** A row of the list or the search results, by the exercise's name (not the Picked section's). */
 function pickerRow(page: Page, name: string): Locator {
-  return page.getByTestId("freestyle-picker").getByRole("button", { name });
+  return page
+    .getByTestId("freestyle-picker")
+    .getByTestId(/^freestyle-pick-[0-9a-f-]{36}$/)
+    .filter({ hasText: name });
 }
 
 /** Marks an exercise a favourite from its library page and waits for it to save. */
@@ -104,6 +107,13 @@ async function logFirstSet(
   entry: { load?: string; reps: string },
 ): Promise<void> {
   const card = page.getByTestId(/^exercise-[0-9a-f-]{36}$/).nth(index);
+  // A reopened workout lands on its first unfinished exercise, so the card may
+  // already be on screen; otherwise step forward to it.
+  const next = page.getByTestId("focus-next");
+  for (let step = 0; step < 4 && !(await card.isVisible()); step += 1) {
+    if (await next.isDisabled()) break;
+    await next.click();
+  }
   const row = card.getByTestId(/^set-row-/).first();
   if (entry.load !== undefined) {
     await waitForUnits(row);
@@ -186,15 +196,19 @@ test.describe("logging a workout of your own", () => {
       await waitForUnits(strengthRow);
       await expect(field(strengthRow, "load")).toBeVisible();
       await expect(field(strengthRow, "reps")).toBeVisible();
-      const bodyweightCard = page.getByTestId(/^exercise-[0-9a-f-]{36}$/).nth(1);
-      const bodyweightRow = bodyweightCard.getByTestId(/^set-row-/).first();
-      await expect(field(bodyweightRow, "reps")).toBeVisible();
-      await expect(field(bodyweightRow, "load")).toHaveCount(0);
       // Nothing was prescribed, so nothing claims to be a target.
       await expect(page.getByTestId(/^exercise-target-/)).toHaveCount(0);
       await expect(page.getByTestId(/^prescription-/)).toHaveCount(0);
 
       await logFirstSet(page, 0, { load: "50", reps: "8" });
+
+      // Two exercises are walked one at a time: the second card is on screen
+      // only after the next-exercise control.
+      await page.getByTestId("focus-next").click();
+      const bodyweightCard = page.getByTestId(/^exercise-[0-9a-f-]{36}$/).nth(1);
+      const bodyweightRow = bodyweightCard.getByTestId(/^set-row-/).first();
+      await expect(field(bodyweightRow, "reps")).toBeVisible();
+      await expect(field(bodyweightRow, "load")).toHaveCount(0);
       await logFirstSet(page, 1, { reps: "12" });
       await finishWorkout(page);
 
@@ -299,10 +313,9 @@ test.describe("logging a workout of your own", () => {
       // --- back online: the queue drains with no reload --------------------
       await logFirstSet(reopened, 1, { reps: "12" });
       await context.setOffline(false);
-      await expect(reopened.getByTestId("workout-sync-label")).not.toContainText(
-        "Offline",
-        { timeout: 30_000 },
-      );
+      await expect(reopened.getByTestId("workout-sync-label")).toHaveCount(0, {
+        timeout: 30_000,
+      });
       await expect(reopened.getByTestId(/^failed-operations/)).toHaveCount(0);
 
       await finishWorkout(reopened);
