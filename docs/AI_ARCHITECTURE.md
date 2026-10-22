@@ -330,13 +330,17 @@ How a lifting day is shaped is a prompt rule as well as a template one
 (`dayStructureRules` in `plan-rules.ts`, rule 16 in both prompts): compound
 first, then the same muscle from another angle, then isolation; main lifts as
 4-set 15/12/10/10 pyramids on manual progression; arm isolation as a superset;
-a core circuit to close every day except a dedicated leg day. The rule spells
+a core circuit to close a leg day (and a full-body, upper or lower day), and
+none on a push or pull day; every group of a push, pull or leg day gets an
+exercise before any group gets a second; and the rest between sets comes from
+the user's rest preference. The rule spells
 out a push, a pull and a leg day in order, and asks the model to name the exact
 lift (squat, deadlift, sumo deadlift, Romanian deadlift, rack pull), never two
 of the same lift on one day. The candidate pool spreads its hinge and knee
 picks across those styles (`hingeStyleOf` and `kneeStyleOf` in
 [`exercise-name-traits.ts`](../src/domain/planning/exercise-name-traits.ts)) so
-each is on offer. It is guidance, not a gate. The template's version of the same shape is
+each is on offer. The shape is guidance, but a model's first-cycle week is
+held to its muscle groups by gate 15 ([AI safety](./AI_SAFETY.md)). The template's version of the same shape is
 [`template-first-cycle.ts`](../src/domain/planning/template-first-cycle.ts)
 with its per-row prescriptions in
 [`prescribe-exercise.ts`](../src/domain/planning/prescribe-exercise.ts).

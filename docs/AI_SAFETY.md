@@ -170,6 +170,54 @@ approval):
 14. No historical mutation: validation runs against a plan targeting future
     `training_cycles`/`workout_days` only; nothing in the pipeline can write
     to a completed session, log, or past cycle.
+15. Muscle coverage: a push day trains chest, shoulders and triceps, a pull day
+    back, biceps and traps, and a leg day legs and abs
+    ([`muscle-coverage.ts`](../src/domain/planning/muscle-coverage.ts)). The
+    prompt states it as rule 16 in both planners, with the rest between sets
+    taken from the user's preference and the core circuit on leg days only.
+    The gate is
+    `coverageProblems` in
+    [`validate-first-cycle.ts`](../src/domain/planning/validate-first-cycle.ts),
+    and what it does depends on the caller's `coverage` mode:
+    - `error`: a gap refuses the draft. Model and template first-cycle drafts,
+      Kai's reset, Plan again, and a rewrite of the days ahead (only on the days
+      it replaces, through `coverageOffsets`; a gap on a day it leaves alone
+      warns).
+    - `warn`: a gap is a warning on the draft and nothing more. A first-cycle
+      draft gated again after a start-with reorder or seeded loads, and every
+      next-cycle draft, review or deterministic (`gateContextOf`): the review
+      caps each row at what it offered, so refusing for coverage would throw
+      away a draft that cannot be fixed.
+    - `off`: not checked. Activation, `revalidateStoredCycle` and Kai's
+      single-day edits, and any caller that names no mode. A stored or approved
+      plan is never refused for coverage, so a cycle drafted before this gate
+      existed, or one the user edited, still goes live.
+
+    The gate reads only a push, pull and legs week: it runs when the week has a
+    classified push day, pull day and leg day (`isSplitWeek`), and full-body,
+    upper/lower and short weeks are out of scope for errors and warnings alike.
+    A day is classified plainly when its lifts vote one way (opposing votes at
+    most one, and at least three times that many for its own kind), and
+    otherwise by its name ("Push A", "Pull", "Leg day") when a bare majority of
+    its lifts agree; a name that claims two kinds, or "Upper", "Lower" or "Full
+    body", claims nothing. A day that is none of the three is not looked at.
+
+    A group is refused only if `coverageFeasible` says the template can fit it
+    for this profile's session, cardio, rest and experience; a group the session
+    has no room for is a warning in the template's own words, never an error, so
+    falling back to the template always answers a refusal. A core circuit on a
+    push or pull day of a split week is a warning too.
+
+    One repair is spent on this gate, and only on a first-cycle week the model
+    wrote whole (`semanticIssues` in
+    [`structured-output.ts`](../src/server/ai/gateway/structured-output.ts)): when the
+    first answer parsed, needed no schema repair, was not cut off and the time
+    left is at least what it took, the week is finished as it will be stored
+    and checked in `error` mode, and the gaps go back in a `<plan-gaps>` block
+    for one corrected answer. If the corrected answer never arrives, is cut
+    off or does not parse, the first parse is kept; either way the gates judge
+    what is kept. A review draft is never sent for this repair. The run records
+    `repair_attempted` and `cost_metadata.repairKind = "coverage"`.
 
 One exception runs through gates 11-13 on a next cycle: the app's own cardio
 block. It answers to the user's toggle rather than to the review, and it is
@@ -210,7 +258,8 @@ re-checks the plan's revision and the sessions logged since
 Gates 11-13 apply only to a plan drafted from a cycle review. A first cycle has
 no previous fortnight to hold a target to and no `allowed_actions` to name, so
 [`validate-first-cycle.ts`](../src/domain/planning/validate-first-cycle.ts)
-stops at gate 9; from the second cycle on,
+stops at gate 9 and then gate 15 where its caller asks for it; from the second
+cycle on,
 [`validate-next-cycle.ts`](../src/domain/planning/validate-next-cycle.ts) runs
 those gates and then these three, against the review's own stored actions and
 the previous cycle rotated onto the new start date — the same rotation the
@@ -653,6 +702,11 @@ Defense layers:
    side of that line — it holds only sentences the server wrote about its own
    options, so it stays outside the fences, and nothing a user typed is ever
    interned into it.
+   The planners' candidate list is the same kind of surface: an exercise name
+   is the user's own text for a custom exercise, and a line is one candidate.
+   Each name goes through the same fence strip, then its line breaks (including
+   U+2028 and U+2029) become a space and a pipe becomes a slash, so a name can
+   neither open a fence, start another candidate line nor add a column.
 3. **Output is validated regardless of prompt content.** Even if an injection
    attempt partially succeeds in shaping the model's text, the structured-
    output pipeline (Zod → domain validation, AI_ARCHITECTURE) still enforces

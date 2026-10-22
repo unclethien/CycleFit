@@ -125,8 +125,8 @@ handlers stay thin. Repository layout per docs/ARCHITECTURE.md.
 
 display name, timezone (default America/Chicago), unit system, height, body
 weight, primary goal, training experience, preferred/available days, max workout
-duration, available equipment, preferred/disliked exercises, movement
-restrictions, recovery preferences, novelty preference, notes. (The RIR-or-RPE
+duration, rest between sets, available equipment, preferred/disliked exercises,
+movement restrictions, recovery preferences, novelty preference, notes. (The RIR-or-RPE
 preference is gone from every screen: the stored column keeps its default and a
 settings or onboarding save that omits it leaves it alone.)
 Cycle length: 14 calendar days, except the first cycle (§12).
@@ -138,7 +138,7 @@ height and timezone in Settings → Profile, travelling in the preferences PUT.
 Height is captured at onboarding and editable there afterwards, entered in the
 unit system on screen and stored as whole centimetres. Onboarding asks in four
 steps — about you (units, height, weight, goal, experience), your week (days,
-frequency, session length, optional cardio), equipment and restrictions, then the
+frequency, session length, optional cardio, rest between sets), equipment and restrictions, then the
 start date and variety — over one form and one save: nothing is written until
 the last step's button. Height and weight are required there, and the start
 date is the one answer that is not part of the profile at all; it names the day
@@ -151,6 +151,17 @@ is captured from the device at onboarding — the deployment default applies onl
 when the device reports no usable zone — and it decides which calendar day the
 snapshot, the planner, the rest-day rotation and the coach call "today", so a
 change moves which day is today from the next read on.
+
+**Rest between sets.** The "your week" step asks for the rest new plans write:
+short (30 seconds), standard (90 seconds after a main lift, 60 after anything
+else; the default, and what the app wrote before the choice existed) or long
+(150 and 90), with a main lift's seconds a step higher for an advanced lifter.
+The choice is stored as `rest_preference` (DATA_MODEL) and reaches the template,
+the fill, the coach's added accessory and the seconds the planner is told to
+write. The user changes it later from Settings through "Open training setup",
+which reopens onboarding with the saved answers, and it applies to the next plan,
+never to a plan already written. The rest timer's default in Settings is
+separate: it is only the fallback for an exercise with no rest of its own.
 
 **Optional cardio.** The "your week" step offers thirty minutes of cardio after
 the lifting (`includeCardio`, default off). The switch is disabled below a
@@ -174,14 +185,21 @@ owns the placement rules and the row's exact shape.
 **The shape of a planned day.** Generated plans are written the way a personal
 trainer writes a session. A day runs compound, then the same muscle from other
 angles, then isolation; the opening lifts are four sets pyramided 15, 12, 10, 10
-reps, with arm isolation as a superset and a core circuit to close every day but
-a leg day. The lifts are named exactly: a squat, a conventional deadlift, a
+reps, with arm isolation as a superset. Each day is named for what it trains:
+push is chest, shoulders and triceps, pull is back, biceps and traps, and legs
+is legs and abs, with every group getting a lift before any group gets a second.
+Only a leg day closes on a core circuit; a push or pull day has none, and a
+full-body, upper or lower day closes on one as before. A session too short for
+every group drops a group's extras first and its only lift last, and says which
+group it gave up. A generated first cycle with a push, pull and legs week is
+checked for this (AI_SAFETY, gate 15); a next cycle only warns, and a stored
+plan or an edit is never refused for it. The lifts are named exactly: a squat, a conventional deadlift, a
 sumo deadlift, a Romanian deadlift and a rack pull are different lifts, so a leg
 day opens on a sumo deadlift, then a squat, a Romanian deadlift, a hip
 extension and a split-squat superset, and a pull day carries a rack pull; the
 opening pyramid lifts are loaded lifts whenever the pool has one. A training day
-aims for 80 to 90 percent of the session length the user gave, which leaves the
-last tenth for a session that runs long: a first cycle that comes back short is
+aims for 80 to 90 percent of the session length the user gave (96 to 108 minutes of
+120), which leaves the last tenth for a session that runs long: a first cycle that comes back short is
 topped up with sets and a few more accessories rather than left for the user to
 fill, and a day the pool cannot fill carries a warning saying so. A next cycle is
 not topped up, because its sets are what the review offered; a day that runs past
