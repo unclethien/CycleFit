@@ -14,6 +14,7 @@ import {
 } from "@/domain/planning/edit-permissions";
 import { WEEK_TWO_GROUP_SUFFIX } from "@/domain/planning/mirror-week";
 import { targetRirOf } from "@/domain/progression/effort";
+import { strategyAllowsModality } from "@/domain/progression/strategy-map";
 import type { Unit } from "@/domain/progression/policies";
 import {
   needsManualSetProgression,
@@ -380,6 +381,31 @@ function carriesLoad(exercise: ReviewPlannedExercise): boolean {
   );
 }
 
+/**
+ * The rule a carried-over row keeps.
+ *
+ * A row stored before the editor and the gates refused the pairing may hold a
+ * maximum-based rule on an exercise whose set row has no load box to read it
+ * from (an assisted one). Carrying it forward would send the new plan into the
+ * same gate that refuses it, and the reviewed cycle is not a draft the lifter
+ * could repair. It becomes `manual` here, the rule the engine already reads
+ * such a row by, so the plan states no weight the row cannot show.
+ */
+export function carriedStrategy(
+  exercise: Pick<
+    ReviewPlannedExercise,
+    "progressionStrategy" | "modality" | "assisted"
+  >,
+): string {
+  return strategyAllowsModality(
+    exercise.progressionStrategy,
+    exercise.modality ?? "strength",
+    exercise.assisted,
+  )
+    ? exercise.progressionStrategy
+    : "manual";
+}
+
 /** One swap this draft carries out: the offer, and the candidate it applies. */
 type AppliedRefresh = { offer: RefreshOffer; candidate: RefreshCandidate };
 
@@ -449,7 +475,7 @@ function draftExercise(
     targetRir: targetRirOf(exercise),
     targetRpe: null,
     restSeconds: exercise.restSeconds ?? 0,
-    progressionStrategy: exercise.progressionStrategy,
+    progressionStrategy: carriedStrategy(exercise),
     // `progression` is the claim that the engine moved this row; a held target
     // is the same established exercise it was last cycle.
     sourceType: row.changed ? "progression" : "established",

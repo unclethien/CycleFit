@@ -23,6 +23,7 @@ import {
   exercises,
   movementPatterns,
   personalRecords,
+  plannedExercises,
   trainingCycles,
   userEquipment,
   userExercisePreferences,
@@ -404,6 +405,38 @@ describe("computing a review", () => {
       if (action.blocked) expect(action.blockingReasons.length).toBeGreaterThan(0);
       else expect(action.blockingReasons).toEqual([]);
     }
+  });
+
+  it("states no weight for an assisted exercise stored on a maximum-based rule", async () => {
+    await logTwoWorkouts();
+    await db
+      .update(exercises)
+      .set({ assisted: true })
+      .where(eq(exercises.id, target.exerciseId));
+    await db
+      .update(plannedExercises)
+      .set({
+        progressionStrategy: "training_max",
+        trainingMaxKg: "100.00",
+        progressionConfig: { percentOfMax: 80 },
+      })
+      .where(eq(plannedExercises.exerciseId, target.exerciseId));
+
+    const computed = await computeCycleReview(userId, plan.cycleId);
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+
+    // The set row of an assisted exercise has no weight box to read a share of
+    // a maximum from, so the review reads the row as one the engine does not
+    // progress, whatever the stored rule says.
+    const metrics = computed.review.metrics.exercises.find(
+      (exercise) => exercise.exerciseId === target.exerciseId,
+    );
+    expect(metrics?.status).toBe("off");
+    const loadMoves = computed.review.actions.filter(
+      (action) =>
+        action.exerciseId === target.exerciseId && action.action === "increase_weight",
+    );
+    expect(loadMoves.every((action) => action.blocked)).toBe(true);
   });
 
   it("offers the inbox action blocked while nothing has been approved", async () => {

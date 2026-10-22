@@ -23,6 +23,7 @@ import {
   type ReviewAction,
 } from "@/domain/planning/validate-next-cycle";
 import {
+  carriedStrategy,
   refreshGateOffers,
   refreshOffersOf,
   type RefreshOffer,
@@ -611,7 +612,9 @@ function previousCyclePrompt(context: NextCyclePlanContext): PreviousCyclePrompt
               targetRir: exercise.targetRir,
               targetRpe: exercise.targetRpe,
               restSeconds: exercise.restSeconds,
-              progressionStrategy: exercise.progressionStrategy,
+              // The rule the next plan will carry, so the model is not shown a
+              // pairing the gates would turn away and then asked to copy it.
+              progressionStrategy: carriedStrategy(exercise),
               // A pairing the day no longer carries must not be referenced, or
               // the plan that copies the reference back fails the group gate.
               groupId:

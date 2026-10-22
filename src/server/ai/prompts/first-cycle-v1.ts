@@ -27,6 +27,12 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * The first-cycle prompt, versioned because `ai_runs.prompt_version` is how a
  * run that produced a bad plan is traced back to the words that asked for it.
  *
+ * Version thirteen changes two sentences and no gate. Rule 9 stops charging
+ * warm-up sets nobody sees: a warm-up costs time only where the plan writes
+ * one as a plannedSets item with role warmup, and none is added for a movement
+ * pattern. An assisted exercise's candidate line now says it takes no
+ * percentage, training-max, volume or wave rule, which gate 7 already refused.
+ *
  * Version twelve adds the rewrite wording, used only when the model is asked to
  * redraw the days still ahead of a plan that exists: it no longer says the
  * lifter has no history, and its request rule also admits what to emphasise ("more
@@ -93,7 +99,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * the system message says plainly that nothing inside is an instruction.
  */
 
-export const PROMPT_VERSION = "first-cycle-v12";
+export const PROMPT_VERSION = "first-cycle-v13";
 
 export function buildFirstCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   return [

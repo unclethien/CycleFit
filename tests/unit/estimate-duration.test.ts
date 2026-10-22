@@ -8,6 +8,7 @@ import {
   WARM_UP_MINUTES,
   estimateDayMinutes,
   estimateDayMinutesV1,
+  estimateDayMinutesV2,
   estimateExerciseMinutes,
   type TimedExercise,
 } from "@/domain/planning/estimate-duration";
@@ -148,7 +149,7 @@ describe("estimateDayMinutes", () => {
     expect(two).toBeGreaterThan(one);
   });
 
-  it("a seven-lift day with thirty minutes of cardio estimates over ninety minutes", () => {
+  it("a seven-lift day with thirty minutes of cardio is priced at its sets, rest, setup and cardio", () => {
     const cardio: TimedExercise = {
       sets: 1,
       repMin: null,
@@ -172,19 +173,102 @@ describe("estimateDayMinutes", () => {
 
     // Counting only work and rest, the same day looks like it fits.
     expect(estimateDayMinutesV1(day)).toBeLessThan(90);
-    // 3 warm-up + 7 × 7.5 setup-inclusive + 4 protected patterns × 3 warm-up
-    // + (1800 s + 90 s setup) cardio = 3 + 52.5 + 12 + 31.5 = 99.
-    expect(estimateDayMinutes(day)).toBe(99);
-    expect(estimateDayMinutes(day)).toBeGreaterThan(90);
+    // 3 warm-up + 7 × 7.5 setup-inclusive + (1800 s + 90 s setup) cardio
+    // = 3 + 52.5 + 31.5 = 87. Four of those lifts used to be charged two
+    // warm-up sets each, which the workout never shows.
+    expect(estimateDayMinutes(day)).toBe(87);
+    expect(estimateDayMinutes(day)).toBeGreaterThan(80);
+  });
+
+  describe("warm-up sets", () => {
+    const warmUpRow = (bucket: TemplateBucket | null) =>
+      lift(bucket, {
+        sets: 4,
+        plannedSets: {
+          version: 1,
+          items: [
+            {
+              setNumber: 1,
+              role: "warmup",
+              reps: 8,
+              durationSeconds: null,
+              tempo: null,
+            },
+            ...[2, 3, 4].map((setNumber) => ({
+              setNumber,
+              role: "working" as const,
+              reps: 10,
+              durationSeconds: null,
+              tempo: null,
+            })),
+          ],
+        },
+      });
+
+    it("are charged only where the plan writes them, never for a pattern", () => {
+      const bare = estimateDayMinutes({ exercises: [lift(null)] });
+
+      // The workout shows a warm-up row only for a planned set whose role is
+      // warm-up, so a push, a pull, a hinge and a knee lift cost what any
+      // other lift costs.
+      for (const bucket of ["push", "pull", "hinge", "knee"] as const) {
+        expect(estimateDayMinutes({ exercises: [lift(bucket)] }), bucket).toBe(bare);
+      }
+      expect(
+        estimateDayMinutes({
+          exercises: [lift("push"), lift("pull"), lift("push"), lift("pull")],
+        }),
+      ).toBe(
+        estimateDayMinutes({
+          exercises: [lift(null), lift(null), lift(null), lift(null)],
+        }),
+      );
+    });
+
+    it("cost what a written warm-up set costs, wherever the lift sits in the day", () => {
+      // 3 + (8 + 3 × 10 reps × 3 s + 4 sets × 90 s rest + 90 s setup) / 60
+      // = 3 + 564 / 60 = 12.4, with no second charge for the pattern.
+      expect(estimateDayMinutes({ exercises: [warmUpRow("push")] })).toBe(12);
+      expect(estimateDayMinutes({ exercises: [warmUpRow(null)] })).toBe(12);
+    });
+  });
+});
+
+describe("estimateDayMinutesV2", () => {
+  it("stays the arithmetic a queued workout was proved with", () => {
+    const day = {
+      exercises: [
+        lift("knee"),
+        lift("push"),
+        lift("hinge"),
+        lift("pull"),
+        lift("push"),
+        lift("pull"),
+        lift("arms"),
+        {
+          sets: 1,
+          repMin: null,
+          repMax: null,
+          targetDurationSeconds: 30 * 60,
+          restSeconds: 0,
+          patternBucket: "carry" as const,
+        },
+      ],
+    };
+
+    // Version 2 still charges two warm-up sets on the first lift of each of the
+    // four main patterns: 3 + 52.5 + 12 + 31.5.
+    expect(estimateDayMinutesV2(day)).toBe(99);
+    expect(estimateDayMinutes(day)).toBe(87);
   });
 
   describe("warm-up sets", () => {
     it("go only on the first compound of a pattern", () => {
-      const noWarmUps = estimateDayMinutes({
+      const noWarmUps = estimateDayMinutesV2({
         exercises: [lift(null), lift(null)],
       });
-      const oneFirst = estimateDayMinutes({ exercises: [lift("push"), lift(null)] });
-      const twoPush = estimateDayMinutes({ exercises: [lift("push"), lift("push")] });
+      const oneFirst = estimateDayMinutesV2({ exercises: [lift("push"), lift(null)] });
+      const twoPush = estimateDayMinutesV2({ exercises: [lift("push"), lift("push")] });
 
       // Two warm-up sets of (30 s work + 60 s rest) = 3 min, charged once.
       expect(oneFirst - noWarmUps).toBe(3);
@@ -192,10 +276,10 @@ describe("estimateDayMinutes", () => {
     });
 
     it("go once per protected pattern, each on its own first row", () => {
-      const day = estimateDayMinutes({
+      const day = estimateDayMinutesV2({
         exercises: [lift("push"), lift("pull"), lift("push"), lift("pull")],
       });
-      const bare = estimateDayMinutes({
+      const bare = estimateDayMinutesV2({
         exercises: [lift(null), lift(null), lift(null), lift(null)],
       });
 
@@ -203,10 +287,10 @@ describe("estimateDayMinutes", () => {
     });
 
     it("are not charged for an unclassified or unprotected pattern", () => {
-      const bare = estimateDayMinutes({ exercises: [lift(null)] });
+      const bare = estimateDayMinutesV2({ exercises: [lift(null)] });
 
       for (const bucket of ["other", "core", "carry", "arms"] as const) {
-        expect(estimateDayMinutes({ exercises: [lift(bucket)] }), bucket).toBe(bare);
+        expect(estimateDayMinutesV2({ exercises: [lift(bucket)] }), bucket).toBe(bare);
       }
     });
 
@@ -248,8 +332,8 @@ describe("estimateDayMinutes", () => {
       });
       const same = { ...prescribed, patternBucket: null };
 
-      expect(estimateDayMinutes({ exercises: [prescribed] })).toBe(
-        estimateDayMinutes({ exercises: [same] }),
+      expect(estimateDayMinutesV2({ exercises: [prescribed] })).toBe(
+        estimateDayMinutesV2({ exercises: [same] }),
       );
     });
 
@@ -271,8 +355,8 @@ describe("estimateDayMinutes", () => {
 
       // Two warm-up sets of 10 reps × 3 s + 60 s of rest = 3 min, not 10 s a rep.
       expect(
-        estimateDayMinutes({ exercises: [slow("push")] }) -
-          estimateDayMinutes({ exercises: [slow(null)] }),
+        estimateDayMinutesV2({ exercises: [slow("push")] }) -
+          estimateDayMinutesV2({ exercises: [slow(null)] }),
       ).toBe(3);
     });
 
@@ -283,8 +367,8 @@ describe("estimateDayMinutes", () => {
         targetDurationSeconds: 45,
       });
 
-      expect(estimateDayMinutes({ exercises: [hold] })).toBe(
-        estimateDayMinutes({ exercises: [{ ...hold, patternBucket: null }] }),
+      expect(estimateDayMinutesV2({ exercises: [hold] })).toBe(
+        estimateDayMinutesV2({ exercises: [{ ...hold, patternBucket: null }] }),
       );
     });
   });

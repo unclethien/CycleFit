@@ -90,6 +90,7 @@ export function computeReview(input: ReviewCycleInput): ReviewComputation {
       planned: planned.targets,
       facts: {
         modality: planned.modality,
+        assisted: planned.assisted,
         targetMuscleSlugs: planned.targetMuscleSlugs,
       },
       sessions,
@@ -200,6 +201,7 @@ function stallsOf(
     planned.targets,
     {
       modality: planned.modality,
+      assisted: planned.assisted,
       targetMuscleSlugs: planned.targetMuscleSlugs,
     },
     unit,

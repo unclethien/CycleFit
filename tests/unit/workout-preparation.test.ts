@@ -92,7 +92,7 @@ describe("what a proof may state", () => {
     for (const [key, version] of [
       ["selectorVersion", 2],
       ["protectionPolicyVersion", 2],
-      ["durationEstimatorVersion", 3],
+      ["durationEstimatorVersion", 4],
     ] as const)
       expect(
         workoutPreparationFactsSchema.safeParse({ ...facts(), [key]: version }).success,
@@ -100,7 +100,7 @@ describe("what a proof may state", () => {
       ).toBe(false);
   });
 
-  it.each([1, 2])("reads a proof issued under estimator %i", (version) => {
+  it.each([1, 2, 3])("reads a proof issued under estimator %i", (version) => {
     expect(
       workoutPreparationFactsSchema.safeParse({
         ...facts(),

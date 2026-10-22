@@ -21,6 +21,7 @@ export {
 } from "./allowed-actions";
 export {
   buildDeterministicDraft,
+  carriedStrategy,
   reviewWindow,
   rotatePreviousCycle,
   type DeterministicDraftInput,

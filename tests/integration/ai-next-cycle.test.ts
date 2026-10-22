@@ -121,6 +121,7 @@ type PlannedRow = {
   laterality: string | null;
   modality: string;
   sourceType: string;
+  progressionStrategy: string;
 };
 
 /**
@@ -199,6 +200,7 @@ async function planOf(cycleId: string): Promise<PlannedRow[]> {
       laterality: exercises.laterality,
       modality: exercises.modality,
       sourceType: plannedExercises.sourceType,
+      progressionStrategy: plannedExercises.progressionStrategy,
     })
     .from(plannedExercises)
     .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
@@ -328,8 +330,10 @@ beforeEach(async () => {
     availableDays: AVAILABLE_DAYS,
     // A session length a person actually sets: the fill gives the same exercise
     // a different number of sets on different days, which is what the next
-    // cycle has to carry over day by day.
-    maxWorkoutMinutes: 90,
+    // cycle has to carry over day by day. Which lengths do that depends on the
+    // estimator's constants, and the uneven-counts case asserts that this one
+    // still does before it relies on it.
+    maxWorkoutMinutes: 80,
     onboardedAt: new Date(),
   });
   await equip(
@@ -517,6 +521,58 @@ describe("the model-written next cycle", () => {
     expect(newPlan.map((row) => [row.dayOffset, row.exerciseId])).toEqual(
       oldPlan.map((row) => [row.dayOffset, row.exerciseId]),
     );
+  });
+
+  it("shows the model an assisted exercise's stored maximum-based rule as manual, and keeps the plan it writes", async () => {
+    await trainAndReview();
+
+    // The reviewed cycle holds the pairing an older build could store.
+    const rows = await planOf(previousCycleId);
+    const stale = rows.find((row) => row.modality === "strength");
+    if (!stale) throw new Error("the plan has no strength exercise to make assisted");
+    await db
+      .update(exercises)
+      .set({ assisted: true })
+      .where(eq(exercises.id, stale.exerciseId));
+    await db
+      .update(plannedExercises)
+      .set({ progressionStrategy: "training_max" })
+      .where(
+        inArray(
+          plannedExercises.id,
+          rows
+            .filter((row) => row.exerciseId === stale.exerciseId)
+            .map((row) => row.id),
+        ),
+      );
+
+    const gateway = new CapturingGateway({ runs: aiRunWriter });
+    setAiGatewayForTests(gateway);
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+
+    // The model's own plan stands: it was not shown a rule the gates refuse and
+    // asked to copy it.
+    expect(outcome.source).toBe("ai");
+    expect(outcome.fallbackReason).toBeNull();
+
+    const shown = gateway.reviews
+      .flatMap((review) => review.previousCycle.days)
+      .flatMap((day) => day.exercises)
+      .filter((exercise) => exercise.exerciseId === stale.exerciseId);
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown.every((exercise) => exercise.progressionStrategy === "manual")).toBe(
+      true,
+    );
+
+    const carried = (await planOf(outcome.cycleId)).filter(
+      (row) => row.exerciseId === stale.exerciseId,
+    );
+    expect(carried.length).toBeGreaterThan(0);
+    expect(carried.every((row) => row.progressionStrategy === "manual")).toBe(true);
+
+    expect((await activateCycle(userId, outcome.cycleId)).ok).toBe(true);
   });
 
   it("keeps the model's plan, with each day ended sooner, when the days it copied now run past the session", async () => {

@@ -533,6 +533,7 @@ export async function findReviewEvidence(
           position: row.position,
           name: row.name,
           modality: row.modality as ExerciseModality,
+          assisted: row.assisted,
           targetMuscleSlugs: facts.get(row.exerciseId)?.targetMuscleSlugs ?? [],
           targets: engineTargets(row),
           plannedSets: readPlannedSets(row.plannedSets),

@@ -13,7 +13,7 @@ import {
   firstCycleProfileData,
   PROMPT_VERSION,
 } from "@/server/ai/prompts/first-cycle-v1";
-import { UNTRUSTED_DATA_NOTE } from "@/server/ai/prompts/plan-rules";
+import { candidatesBlock, UNTRUSTED_DATA_NOTE } from "@/server/ai/prompts/plan-rules";
 
 /**
  * What the model is actually told.
@@ -121,7 +121,7 @@ describe("the first-cycle prompt", () => {
   });
 
   it("is versioned, because a bad plan is traced back through this string", () => {
-    expect(PROMPT_VERSION).toBe("first-cycle-v12");
+    expect(PROMPT_VERSION).toBe("first-cycle-v13");
   });
 
   describe("a schedule request", () => {
@@ -247,6 +247,23 @@ describe("the first-cycle prompt", () => {
     expect(lines.find((line) => line.includes(CANDIDATES[1]!.exerciseId))).toContain(
       "targetDurationSeconds",
     );
+  });
+
+  it("tells the planner an assisted candidate takes no maximum-based rule", () => {
+    const assisted = {
+      ...CANDIDATES[0]!,
+      exerciseId: "00000000-0000-4000-8000-0000000000aa",
+      name: "Assisted Pull-Up",
+      assisted: true,
+    };
+    const lines = candidatesBlock([...CANDIDATES, assisted]);
+
+    expect(lines.find((line) => line.includes(assisted.exerciseId))).toContain(
+      "assisted: take no percentage",
+    );
+    expect(
+      lines.find((line) => line.includes(CANDIDATES[0]!.exerciseId)),
+    ).not.toContain("assisted");
   });
 
   it("hands over the trainable day offsets rather than the weekday numbers", () => {

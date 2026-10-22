@@ -86,28 +86,37 @@ export function needsLoadedReps(strategy: string): boolean {
 }
 
 /**
- * Whether this exercise's modality may carry this strategy.
+ * Whether this exercise may carry this strategy.
  *
  * Reads the same variant table the set row and gate 7 read, so "loaded reps"
  * means exactly what the logger means by it: a modality that shows both a LOAD
  * box and a REPS box. Bodyweight work shows reps and an ADDED load, which is
  * not a load the plan can take a percentage of; a plank and a treadmill
- * interval show neither.
+ * interval show neither. An assisted exercise shows reps and the assistance, no
+ * LOAD box either, so it cannot carry them whatever its modality.
  *
  * An unknown strategy is allowed: the enum is extensible by migration, and a
  * value this build does not know is already read as no progression at all.
  */
-export function strategyAllowsModality(strategy: string, modality: string): boolean {
-  return !needsLoadedReps(strategy) || modalityCarriesLoadedReps(modality);
+export function strategyAllowsModality(
+  strategy: string,
+  modality: string,
+  assisted?: boolean | null | undefined,
+): boolean {
+  return !needsLoadedReps(strategy) || modalityCarriesLoadedReps(modality, assisted);
 }
 
 /**
  * Whether this modality logs both a weight and reps, and so can carry any of
  * the four loaded-reps rules. Asked directly by the builder, which offers or
- * withholds the whole group rather than one rule at a time.
+ * withholds the whole group rather than one rule at a time. `assisted` is the
+ * exercise's own flag: an assisted set logs the assistance in place of a load.
  */
-export function modalityCarriesLoadedReps(modality: string): boolean {
-  const variant = setVariantFor({ modality });
+export function modalityCarriesLoadedReps(
+  modality: string,
+  assisted?: boolean | null | undefined,
+): boolean {
+  const variant = setVariantFor({ modality, assisted });
   return variantHasField(variant, "load") && variantHasField(variant, "reps");
 }
 

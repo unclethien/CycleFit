@@ -419,7 +419,7 @@ describe("an implementation version this build does not have", () => {
     ).toThrow(/not supported/);
   });
 
-  it.each([1, 2])("accepts the triple with estimator %i", (estimator) => {
+  it.each([1, 2, 3])("accepts the triple with estimator %i", (estimator) => {
     expect(
       select({
         slots: plainDay(),
@@ -431,7 +431,7 @@ describe("an implementation version this build does not have", () => {
   });
 
   it("scores with the estimator the versions name, and the newest when none is named", () => {
-    expect(DURATION_ESTIMATOR_VERSION).toBe(2);
+    expect(DURATION_ESTIMATOR_VERSION).toBe(3);
     const input = { slots: plainDay(), groups: NO_GROUPS, budgetMinutes: 21 };
 
     // Work and stated rest alone: 3 + 4 × 4.5 = 21.
@@ -441,15 +441,25 @@ describe("an implementation version this build does not have", () => {
     });
     expect(first.status).toBe("full-fits");
 
-    // Setup per exercise and warm-up sets on the knee lift: 3 + 4 × 6 + 3 = 30.
+    // Setup per exercise and two implicit warm-up sets on the knee lift:
+    // 3 + 4 × 6 + 3 = 30.
+    const second = selectTimeBudgetVariant({
+      ...input,
+      versions: { selector: 1, protection: 1, estimator: 2 },
+    });
+    expect(second.status).toBe("variant");
+    if (second.status !== "variant") return;
+    expect(second.baseEstimatedMinutes).toBe(30);
+
+    // Setup per exercise and no warm-up sets the plan did not write: 3 + 4 × 6 = 27.
     for (const versions of [
       undefined,
-      { selector: 1, protection: 1, estimator: 2 },
+      { selector: 1, protection: 1, estimator: 3 },
     ] as const) {
-      const second = selectTimeBudgetVariant({ ...input, versions });
-      expect(second.status).toBe("variant");
-      if (second.status !== "variant") return;
-      expect(second.baseEstimatedMinutes).toBe(30);
+      const third = selectTimeBudgetVariant({ ...input, versions });
+      expect(third.status).toBe("variant");
+      if (third.status !== "variant") return;
+      expect(third.baseEstimatedMinutes).toBe(27);
     }
   });
 });
