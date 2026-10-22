@@ -434,7 +434,11 @@ export function fillDayToBudget(
   let current = addSets(day, ceiling, floor, pool, TRAINER_SETS);
   const buckets = bucketsOf(day, pool);
   const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
-  const kind = classifyDay(day.exercises, (exerciseId) => byId.get(exerciseId));
+  const kind = classifyDay(
+    day.exercises,
+    (exerciseId) => byId.get(exerciseId),
+    day.name,
+  );
 
   for (
     let turn = 0;
@@ -535,14 +539,20 @@ export function trimDayToBudget(
   );
 
   const lookup = poolLookup(pool);
-  const kind = classifyDay(day.exercises, lookup);
+  const kind = classifyDay(day.exercises, lookup, day.name);
 
   let current = day;
   while (minutesOf(current, pool) > budget) {
     const lifting = growthUnits(current).filter(
       (unit) => !cardioIds.has(current.exercises[unit.index]?.exerciseId ?? ""),
     );
-    const next = unitToDrop(current, lifting, kind, lookup);
+    // A day that was mixed may become plainly one kind as it loses rows.
+    const next = unitToDrop(
+      current,
+      lifting,
+      kind ?? classifyDay(current.exercises, lookup, day.name),
+      lookup,
+    );
     if (lifting.length <= 1 || !next) break;
     current = withoutUnit(current, next);
   }

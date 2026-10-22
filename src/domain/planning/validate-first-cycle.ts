@@ -367,7 +367,7 @@ export function coverageProblems(
   for (const [index, day] of days.entries()) {
     if (day.isRest) continue;
     const name = day.name || `Day ${String(day.dayOffset + 1)}`;
-    const kind = classifyDay(day.exercises, lookup);
+    const kind = classifyDay(day.exercises, lookup, day.name);
     if (kind === null) continue;
 
     const missing = groupsMissingFrom(kind, day.exercises, lookup);

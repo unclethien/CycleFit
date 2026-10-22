@@ -188,22 +188,41 @@ function voteOf(candidate: PlanCandidate): Vote | null {
 }
 
 /**
- * What a day is, or null when it is none of the three. A day is a kind only
- * when its rows say so plainly: at most one row votes for another kind, and the
- * kind has at least three votes for every opposing one.
+ * The kind a day's name claims: "Push A", "Pull", "Legs", "Leg day". "Upper",
+ * "Lower" and "Full body" claim nothing, and a name that claims two kinds
+ * ("Push / Pull") claims none.
+ */
+function nameKind(name: string | null | undefined): DayKind | null {
+  if (name === undefined || name === null) return null;
+  const claimed: DayKind[] = [];
+  if (/\bpush\b/i.test(name)) claimed.push("push");
+  if (/\bpull\b/i.test(name)) claimed.push("pull");
+  if (/\blegs?\b/i.test(name)) claimed.push("legs");
+  return claimed.length === 1 ? (claimed[0] as DayKind) : null;
+}
+
+/**
+ * What a day is, or null when it is none of the three.
  *
- * One stray row must not switch the check off: a rear-delt row on a push day or
- * a rack pull on a pull day (a hinge, so it votes legs) still leaves the day
- * what it is. But a bare majority is not enough. An upper day of four pressing
- * rows and three pulling ones, or a full-body day trimmed to a squat, a deadlift
- * and a press, is not a push day or a leg day, and holding it to one would
- * demand abs of a lower day and shoulders of a bench-and-row day: shapes whose
- * own rules say otherwise. They are left alone, and a day that mixes two kinds
- * of work falls to null however it is weighted.
+ * A day is a kind plainly when at most one row votes for another kind and the
+ * kind has at least three votes for every opposing one. One stray row must not
+ * switch the check off: a rear-delt row on a push day or a rack pull on a pull
+ * day (a hinge, so it votes legs) still leaves the day what it is. A bare
+ * majority is not enough on its own, because an upper day of four pressing rows
+ * and three pulling ones, or a full-body day trimmed to a squat, a deadlift and
+ * a press, is not a push day or a leg day, and holding it to one would demand
+ * abs of a lower day and shoulders of a bench-and-row day.
+ *
+ * A day that is not plainly one kind but is named for one, and has more rows
+ * for that kind than for the others together, is that kind: a "Pull" of a
+ * pull-up, a row, a rack pull, a Romanian deadlift and curls is a pull day,
+ * and one ambiguous day must not switch off the check for the whole week. A day
+ * named "Upper" or "Full body" claims nothing, so a mixed day stays unclassified.
  */
 export function classifyDay(
   rows: readonly DayRow[],
   lookup: CandidateLookup,
+  name?: string | null,
 ): DayKind | null {
   const votes = strengthCandidates(rows, lookup).map(voteOf);
   const count = (vote: Vote) => votes.filter((cast) => cast === vote).length;
@@ -212,17 +231,22 @@ export function classifyDay(
     pull: count("pull"),
     lower: count("lower"),
   };
+  const opposingTo = (vote: Vote) =>
+    tally.push + tally.pull + tally.lower - tally[vote];
 
   const plainly = (vote: Vote): boolean => {
-    const own = tally[vote];
-    const opposing = tally.push + tally.pull + tally.lower - own;
-    return own > 0 && opposing <= 1 && own >= 3 * opposing;
+    const opposing = opposingTo(vote);
+    return tally[vote] > 0 && opposing <= 1 && tally[vote] >= 3 * opposing;
   };
 
   if (plainly("lower")) return "legs";
   if (plainly("push")) return "push";
   if (plainly("pull")) return "pull";
-  return null;
+
+  const named = nameKind(name);
+  if (named === null) return null;
+  const vote: Vote = named === "legs" ? "lower" : named;
+  return tally[vote] > opposingTo(vote) ? named : null;
 }
 
 /**
@@ -232,12 +256,16 @@ export function classifyDay(
  * and a two- to four-day plan with a push day and no pull day is not a split.
  */
 export function isSplitWeek(
-  days: readonly { isRest?: boolean; exercises: readonly DayRow[] }[],
+  days: readonly {
+    isRest?: boolean;
+    name?: string | null | undefined;
+    exercises: readonly DayRow[];
+  }[],
   lookup: CandidateLookup,
 ): boolean {
   const kinds = new Set(
     days.flatMap((day) =>
-      day.isRest === true ? [] : [classifyDay(day.exercises, lookup)],
+      day.isRest === true ? [] : [classifyDay(day.exercises, lookup, day.name)],
     ),
   );
   return kinds.has("push") && kinds.has("pull") && kinds.has("legs");
@@ -267,10 +295,10 @@ export function groupsMissingFrom(
 
 /** The groups a classified day requires that no row of it covers, in the order they are required. */
 export function missingGroups(
-  day: { exercises: readonly DayRow[] },
+  day: { name?: string | null | undefined; exercises: readonly DayRow[] },
   lookup: CandidateLookup,
 ): MuscleGroup[] {
-  const kind = classifyDay(day.exercises, lookup);
+  const kind = classifyDay(day.exercises, lookup, day.name);
   return kind === null ? [] : groupsMissingFrom(kind, day.exercises, lookup);
 }
 
@@ -280,10 +308,10 @@ export function missingGroups(
  * valid day.
  */
 export function coreOnUpperSplit(
-  day: { exercises: readonly DayRow[] },
+  day: { name?: string | null | undefined; exercises: readonly DayRow[] },
   lookup: CandidateLookup,
 ): boolean {
-  const kind = classifyDay(day.exercises, lookup);
+  const kind = classifyDay(day.exercises, lookup, day.name);
   if (kind !== "push" && kind !== "pull") return false;
 
   return strengthCandidates(day.exercises, lookup).some(
@@ -345,8 +373,9 @@ export function unitToDrop(
 export function rowsKeepingGroups<Row extends DayRow>(
   rows: readonly Row[],
   lookup: CandidateLookup,
+  name?: string | null,
 ): Set<Row> {
-  const kind = classifyDay(rows, lookup);
+  const kind = classifyDay(rows, lookup, name);
   const kept = new Set<Row>();
   if (kind === null) return kept;
 
