@@ -258,13 +258,13 @@ function WorkoutSlot({ ended }: { ended: ListedCycle | null }) {
   // not cover that workout meanwhile. While it waits, `WorkoutCard` draws the
   // saved copy, so nothing here reads "Loading…" over a cached workout. Only
   // the first read is waited for; a later refetch does not flip the slot.
-  const { session, snapshot, isPending } = useActiveSession();
+  const { session, isPending } = useActiveSession();
 
   if (ended !== null && !isPending && session === null) {
     return (
       <div className="grid gap-2">
         <EndedCycleCard cycle={ended} />
-        <FreestyleStart snapshot={snapshot} />
+        <FreestyleStart />
       </div>
     );
   }

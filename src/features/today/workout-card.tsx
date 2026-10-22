@@ -261,7 +261,7 @@ export function PlannedToday({
   return (
     <div className="grid gap-2">
       {body}
-      <FreestyleStart snapshot={snapshot} />
+      <FreestyleStart />
     </div>
   );
 }

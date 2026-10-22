@@ -33,6 +33,7 @@ const PAGE_SIZE = 10;
 export type ExerciseMatch = {
   id: string;
   name: string;
+  slug?: string;
   modality: string;
   laterality?: string | null;
   /** A set of it records assistance, never a load; absent reads as not assisted. */

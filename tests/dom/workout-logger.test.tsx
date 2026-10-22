@@ -14,6 +14,7 @@ import { resetUi, toast } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { Toast } from "@/features/ui/toast";
 import { WorkoutScreen } from "@/features/workouts/workout-screen";
+import { startFreestyleWorkout } from "@/features/workouts/start-workout";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { enqueueOperation, listAllOps, markFailed } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
@@ -1815,6 +1816,73 @@ describe("a workout logged outside the plan", () => {
       expect(ops.map((op) => op.kind)).toEqual(["add_set"]);
     });
     await waitFor(() => expect(screen.getAllByTestId(/^set-row-/)).toHaveLength(2));
+  });
+
+  /**
+   * A pick found by online search, started and then left alone with no network:
+   * the saved copy has never heard of it, so the start has to leave behind what
+   * its card is drawn from.
+   */
+  async function startSearchPicks(
+    picks: Parameters<typeof startFreestyleWorkout>[1],
+  ): Promise<void> {
+    const base = snapshot();
+    base.activeSession = null;
+    base.todayPlan = null;
+    base.exerciseNames = [];
+    await cache(base);
+    await startFreestyleWorkout(getOfflineDb(userId), picks, {
+      now: new Date("2026-08-29T15:00:00Z"),
+      timezone: "America/Chicago",
+    });
+  }
+
+  it("draws an assisted pick found by search with its name and an Assist box", async () => {
+    await startSearchPicks([
+      {
+        id: ASSISTED,
+        name: "Band chin up",
+        modality: "bodyweight",
+        laterality: "bilateral",
+        assisted: true,
+      },
+    ]);
+    renderLogger();
+
+    expect(await screen.findByText("Band chin up")).toBeDefined();
+    expect(screen.queryByText("Unnamed exercise")).toBeNull();
+    const inputs = [
+      ...document.querySelectorAll("[data-testid^='set-row-'] input[data-testid]"),
+    ].map((input) => input.getAttribute("data-testid")!.replace(/-[0-9a-f-]{36}$/, ""));
+    expect(inputs).toEqual(["set-reps", "set-assisted-load"]);
+  });
+
+  it("adds a left and a right row to a unilateral pick found by search", async () => {
+    await startSearchPicks([
+      {
+        id: UNILATERAL,
+        name: "Split squat",
+        modality: "strength",
+        laterality: "unilateral",
+        assisted: false,
+      },
+    ]);
+    renderLogger();
+    const add = await screen.findByTestId(/^add-set-/);
+    expect(screen.getAllByTestId(/^set-row-/)).toHaveLength(2);
+
+    await userEvent.click(add);
+
+    await waitFor(() => expect(screen.getAllByTestId(/^set-row-/)).toHaveLength(4));
+    await waitFor(async () => {
+      const ops = await listAllOps(getOfflineDb(userId));
+      const added = ops.filter((op) => op.kind === "add_set");
+      expect(added).toHaveLength(2);
+      expect(added.map((op) => (op.payload as { side?: string }).side).sort()).toEqual([
+        "left",
+        "right",
+      ]);
+    });
   });
 
   it("takes a card's row variant from its own captured modality when the snapshot does not name the exercise yet", async () => {

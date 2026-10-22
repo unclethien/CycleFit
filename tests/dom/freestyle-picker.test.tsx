@@ -8,7 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FreestyleStart } from "@/features/workouts/freestyle-picker";
 import { Sheets } from "@/features/ui/sheets";
 import { resetUi } from "@/features/ui/sheet-store";
-import { createOfflineDb, type OfflineDb } from "@/lib/offline/db";
+import {
+  createOfflineDb,
+  readSnapshot,
+  writeSnapshot,
+  type OfflineDb,
+} from "@/lib/offline/db";
 import { workoutOperationSchema } from "@/lib/workouts/operations";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
@@ -37,6 +42,13 @@ const sync = vi.hoisted(() => ({
 }));
 vi.mock("@/features/offline/sync-engine-provider", () => ({
   useSyncEngine: () => sync,
+}));
+
+// The sheet reads the saved copy as it is at the moment it draws, so a test can
+// swap what is on disk while the sheet is open.
+const saved = vi.hoisted(() => ({ value: null as unknown }));
+vi.mock("@/features/workouts/use-workout-snapshot", () => ({
+  useCachedSnapshot: () => saved.value,
 }));
 
 const id = (n: number) => `01936b3c-0000-7000-8000-${String(n).padStart(12, "0")}`;
@@ -80,7 +92,16 @@ function snapshotOf(
 }
 
 /** What the library search answers, by the typed text. */
-let library: { id: string; name: string; modality: string }[] = [];
+let library: {
+  id: string;
+  name: string;
+  modality: string;
+  slug?: string;
+  laterality?: string;
+  assisted?: boolean;
+}[] = [];
+/** Holds the next library answers back until released, to see the state in between. */
+let holdSearch: Promise<void> | null = null;
 let searchFails = false;
 let fetched: string[] = [];
 
@@ -88,12 +109,13 @@ let db: OfflineDb;
 let dbCount = 0;
 
 function renderStart(snapshot: WorkoutSnapshotPayload | null) {
+  saved.value = snapshot;
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
     <QueryClientProvider client={queryClient}>
-      <FreestyleStart snapshot={snapshot} />
+      <FreestyleStart />
       <Sheets />
     </QueryClientProvider>,
   );
@@ -134,21 +156,21 @@ beforeEach(() => {
   router.push.mockClear();
   library = [];
   searchFails = false;
+  holdSearch = null;
   fetched = [];
 
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string) => {
       fetched.push(url);
-      if (searchFails) {
-        return Promise.resolve(new Response("{}", { status: 500 }));
-      }
-      return Promise.resolve(
-        new Response(JSON.stringify({ rows: library }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-      );
+      const answer = () =>
+        searchFails
+          ? new Response("{}", { status: 500 })
+          : new Response(JSON.stringify({ rows: library }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+      return holdSearch === null ? Promise.resolve(answer()) : holdSearch.then(answer);
     }),
   );
 });
@@ -469,5 +491,188 @@ describe("the entry", () => {
     expect(within(picker).getByTestId("freestyle-begin").textContent).toBe(
       "Start workout",
     );
+  });
+});
+
+describe("the list follows the saved copy while the sheet is open", () => {
+  it("shows the list and the trained-day note as they are now, not as they were at open", async () => {
+    const user = userEvent.setup();
+    renderStart(snapshotOf([nameRow(1)], [id(1)]));
+    await openPicker(user);
+    expect(rowIds()).toEqual([id(1)]);
+    expect(screen.queryByTestId("freestyle-trained-note")).toBeNull();
+
+    // The live refresh lands: a new list, and a plan that is waiting.
+    saved.value = snapshotOf([nameRow(1), nameRow(2)], [id(2), id(1)], {
+      upcoming: true,
+    });
+    await user.type(screen.getByTestId("freestyle-search"), "x");
+    await user.clear(screen.getByTestId("freestyle-search"));
+
+    expect(rowIds()).toEqual([id(2), id(1)]);
+    expect(screen.getByTestId("freestyle-trained-note")).toBeTruthy();
+  });
+});
+
+describe("the picked exercises", () => {
+  it("lists them in the order tapped, whatever the search shows, and each can be removed", async () => {
+    const user = userEvent.setup();
+    library = [{ id: id(50), name: "Cable row", modality: "strength" }];
+    renderStart(snapshotOf([nameRow(1), nameRow(2)], [id(1), id(2)]));
+    await openPicker(user);
+    expect(screen.queryByTestId("freestyle-picked")).toBeNull();
+
+    await user.click(screen.getByTestId(`freestyle-pick-${id(2)}`));
+    await user.type(screen.getByTestId("freestyle-search"), "cab");
+    await user.click(await screen.findByTestId(`freestyle-pick-${id(50)}`));
+    await user.clear(screen.getByTestId("freestyle-search"));
+    await user.click(screen.getByTestId(`freestyle-pick-${id(1)}`));
+
+    // The search has moved on, and the picks are still all there, in order.
+    const picked = screen.getByTestId("freestyle-picked");
+    expect(
+      within(picked)
+        .getAllByTestId(/^freestyle-picked-/)
+        .map((row) => row.getAttribute("data-testid")),
+    ).toEqual([
+      `freestyle-picked-${id(2)}`,
+      `freestyle-picked-${id(50)}`,
+      `freestyle-picked-${id(1)}`,
+    ]);
+
+    await user.click(within(picked).getByRole("button", { name: "Remove Cable row" }));
+
+    expect(
+      within(screen.getByTestId("freestyle-picked"))
+        .getAllByTestId(/^freestyle-picked-/)
+        .map((row) => row.getAttribute("data-testid")),
+    ).toEqual([`freestyle-picked-${id(2)}`, `freestyle-picked-${id(1)}`]);
+    expect(screen.getByTestId("freestyle-count").textContent).toBe(
+      "2 exercises picked",
+    );
+
+    await user.click(screen.getByTestId("freestyle-begin"));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/workout"));
+    expect(
+      (await queuedStart()).payload.exerciseLogs.map((log) => log.exerciseId),
+    ).toEqual([id(2), id(1)]);
+  });
+});
+
+describe("a search in flight", () => {
+  it("says it is searching, with no list and no offline note, until the answer comes", async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => {};
+    holdSearch = new Promise<void>((resolve) => (release = resolve));
+    library = [{ id: id(50), name: "Cable row", modality: "strength" }];
+    renderStart(snapshotOf([nameRow(1)], [id(1)]));
+    await openPicker(user);
+
+    await user.type(screen.getByTestId("freestyle-search"), "cab");
+
+    expect((await screen.findByTestId("freestyle-searching")).textContent).toBe(
+      "Searching…",
+    );
+    expect(rowIds()).toEqual([]);
+    expect(screen.queryByTestId("freestyle-offline-note")).toBeNull();
+    expect(screen.queryByTestId("freestyle-no-match")).toBeNull();
+
+    await act(async () => release());
+    await screen.findByTestId(`freestyle-pick-${id(50)}`);
+    expect(screen.queryByTestId("freestyle-searching")).toBeNull();
+  });
+
+  it("keeps the note up while the next query is asked after a failed one", async () => {
+    const user = userEvent.setup();
+    searchFails = true;
+    renderStart(snapshotOf([nameRow(1, { name: "Back squat" })], [id(1)]));
+    await openPicker(user);
+
+    await user.type(screen.getByTestId("freestyle-search"), "squ");
+    await screen.findByTestId("freestyle-offline-note");
+
+    let release: () => void = () => {};
+    holdSearch = new Promise<void>((resolve) => (release = resolve));
+    await user.type(screen.getByTestId("freestyle-search"), "a");
+
+    // The new query is out and unanswered: the note neither blinks off nor is
+    // replaced by a searching line, and the phone's list is still filtered.
+    expect(screen.getByTestId("freestyle-offline-note")).toBeTruthy();
+    expect(screen.queryByTestId("freestyle-searching")).toBeNull();
+    expect(rowIds()).toEqual([id(1)]);
+    await act(async () => release());
+  });
+});
+
+describe("a pick found by search", () => {
+  it("adds what the card needs to the saved list of names once the start is queued", async () => {
+    const user = userEvent.setup();
+    const base = snapshotOf([nameRow(1)], [id(1)]);
+    await writeSnapshot(db, base);
+    library = [
+      {
+        id: id(60),
+        name: "Band chin up",
+        slug: "band-chin-up",
+        modality: "bodyweight",
+        laterality: "bilateral",
+        assisted: true,
+      },
+      {
+        id: id(61),
+        name: "Split squat",
+        slug: "split-squat",
+        modality: "strength",
+        laterality: "unilateral",
+      },
+    ];
+    renderStart(base);
+    await openPicker(user);
+
+    await user.type(screen.getByTestId("freestyle-search"), "chin");
+    await user.click(await screen.findByTestId(`freestyle-pick-${id(60)}`));
+    await user.clear(screen.getByTestId("freestyle-search"));
+    await user.click(screen.getByTestId(`freestyle-pick-${id(1)}`));
+    await user.type(screen.getByTestId("freestyle-search"), "split");
+    await user.click(await screen.findByTestId(`freestyle-pick-${id(61)}`));
+    await user.click(screen.getByTestId("freestyle-begin"));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/workout"));
+
+    const names = new Map(
+      (await readSnapshot(db))!.exerciseNames.map((row) => [row.id, row]),
+    );
+    // Already named: left exactly as the server wrote it.
+    expect(names.get(id(1))).toMatchObject({ name: "Exercise 1", substitutionFor: [] });
+    expect(names.get(id(60))).toMatchObject({
+      name: "Band chin up",
+      slug: "band-chin-up",
+      modality: "bodyweight",
+      laterality: "bilateral",
+      assisted: true,
+      substitutionFor: [],
+    });
+    expect(names.get(id(61))).toMatchObject({
+      name: "Split squat",
+      modality: "strength",
+      laterality: "unilateral",
+      assisted: false,
+      substitutionFor: [],
+    });
+    expect([...names.keys()]).toEqual([id(1), id(60), id(61)]);
+  });
+
+  it("still starts when there is no saved copy to add the names to", async () => {
+    const user = userEvent.setup();
+    library = [{ id: id(60), name: "Band chin up", modality: "bodyweight" }];
+    renderStart(null);
+    await openPicker(user);
+
+    await user.type(screen.getByTestId("freestyle-search"), "chin");
+    await user.click(await screen.findByTestId(`freestyle-pick-${id(60)}`));
+    await user.click(screen.getByTestId("freestyle-begin"));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/workout"));
+    expect(await readSnapshot(db)).toBeNull();
+    expect(await db.pendingOps.count()).toBe(1);
   });
 });

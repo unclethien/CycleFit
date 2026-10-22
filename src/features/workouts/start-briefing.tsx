@@ -274,9 +274,7 @@ export function StartBriefing({
                 startToday={startToday}
               />
               <RestTodayControl plan={plan} />
-              {offersFreestyle({ kind: "start", plan }) ? (
-                <FreestyleStart snapshot={snapshot} />
-              ) : null}
+              {offersFreestyle({ kind: "start", plan }) ? <FreestyleStart /> : null}
             </div>
           </section>
         </div>
