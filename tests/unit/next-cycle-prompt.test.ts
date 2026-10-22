@@ -279,7 +279,7 @@ function untrustedBlock(prompt: string, label: string): string | null {
 
 describe("the next-cycle prompt", () => {
   it("is versioned, because a rejected draft is traced back through this string", () => {
-    expect(NEXT_CYCLE_PROMPT_VERSION).toBe("next-cycle-v9");
+    expect(NEXT_CYCLE_PROMPT_VERSION).toBe("next-cycle-v10");
   });
 
   it("numbers its rules 1 to 16 once each, with the shared length limits and compact answer", () => {

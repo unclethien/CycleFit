@@ -261,7 +261,7 @@ versioned individual set targets; the runtime reader retains v1 compatibility.
 The strict wire schema is generated from
 [`plan-draft.ts`](../src/server/ai/schemas/plan-draft.ts); the prompt version is
 owned by [`first-cycle-v1.ts`](../src/server/ai/prompts/first-cycle-v1.ts), not its
-historical filename (`prompt_version` `first-cycle-v13`). Group/per-set business rules still run in domain validation
+historical filename (`prompt_version` `first-cycle-v14`). Group/per-set business rules still run in domain validation
 and again at activation. See [AI safety](./AI_SAFETY.md) for those boundaries.
 
 A reset can carry a schedule wish (`reset_plan.wish`, 1-200 trimmed characters,
@@ -353,7 +353,7 @@ sentence the plan screen shows the user.
 review. Without one it is a first cycle and uses the prompt above. With one it
 is a review-driven next cycle, always fourteen days, and uses
 [`next-cycle-v2.ts`](../src/server/ai/prompts/next-cycle-v2.ts)
-(`prompt_version` `next-cycle-v9`; the filename is historical), which shares its numbered rules with the
+(`prompt_version` `next-cycle-v10`; the filename is historical), which shares its numbered rules with the
 first-cycle prompt through
 [`plan-rules.ts`](../src/server/ai/prompts/plan-rules.ts) and replaces the one
 about progression: every kept exercise names one of the unblocked
@@ -431,6 +431,22 @@ before any caller sees the result:
 
 Every attempt — success, repair, or fallback — is one `ai_runs` row
 (`repair_attempted`, `validation_error_count`, `status`).
+
+A first-cycle week that parses can still leave a push, pull or leg day without
+a muscle group it is named for (chest, shoulders and triceps; back, biceps and
+traps; legs and abs). The planner call carries a semantic check for that
+(`PlanGenerationInput.semanticIssues`): the service finishes the week as it will
+be stored (fill, cardio block, coverage-aware trims) and asks the same coverage
+gate, in `error` mode, what is missing. A non-empty answer spends the exchange's
+one repair, never a second, and only while the answer was not cut off and the
+time left is at least what the first answer took. The repair resends the
+conversation with the model's answer and the gaps in a `<plan-gaps>` block; any
+way it fails, the first answer is kept and the gates judge it. The run records
+`cost_metadata.repairKind` (`schema` or `coverage`) beside `repair_attempted`.
+The coverage gate (gate 15) refuses a model's or the template's first-cycle
+draft only for a group the template could itself fit in the session; review and
+re-gated drafts only warn, and activation, stored-plan revalidation and Kai's
+single-day edits never check it.
 
 ### One planner run at a time
 
