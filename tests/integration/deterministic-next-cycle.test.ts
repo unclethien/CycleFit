@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { and, asc, eq, gte } from "drizzle-orm";
+import { and, asc, eq, gte, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
@@ -252,6 +252,33 @@ async function trainDay(dayOffset: number): Promise<void> {
   const day = await startDay(dayOffset);
   await tickEverySet(day);
   await finishDay(day);
+}
+
+/**
+ * Leaves the cycle holding an assisted exercise on a rule that reads a maximum
+ * in kilograms, the pairing a plan stored before the editor refused it can hold.
+ */
+async function storeAssistedOnTrainingMax(
+  cycleId: string,
+): Promise<{ exerciseId: string }> {
+  const rows = await planOf(cycleId);
+  const target = rows.find((row) => row.modality === "strength");
+  if (!target) throw new Error("the plan has no strength exercise to make assisted");
+
+  await db
+    .update(exercises)
+    .set({ assisted: true })
+    .where(eq(exercises.id, target.exerciseId));
+  await db
+    .update(plannedExercises)
+    .set({ progressionStrategy: "training_max" })
+    .where(
+      inArray(
+        plannedExercises.id,
+        rows.filter((row) => row.exerciseId === target.exerciseId).map((row) => row.id),
+      ),
+    );
+  return { exerciseId: target.exerciseId };
 }
 
 /** The offsets the cycle plans work on, in order. */
@@ -593,6 +620,44 @@ describe("planning the next cycle from a review", () => {
     // The draft is one a person can approve: the gates run again there.
     const activated = await activateCycle(userId, created.cycleId);
     expect(activated.ok).toBe(true);
+  });
+
+  it("carries an assisted exercise stored on a maximum-based rule forward as manual, and approval accepts it", async () => {
+    await trainAndReview();
+    const stale = await storeAssistedOnTrainingMax(previousCycleId);
+
+    const created = await createDeterministicNextCycle(userId, previousCycleId);
+    if (!created.ok)
+      throw new Error(`planning refused: ${created.reason} ${created.message ?? ""}`);
+
+    const carried = (await planOf(created.cycleId)).filter(
+      (row) => row.exerciseId === stale.exerciseId,
+    );
+    expect(carried.length).toBeGreaterThan(0);
+    expect(carried.every((row) => row.progressionStrategy === "manual")).toBe(true);
+
+    const activated = await activateCycle(userId, created.cycleId);
+    expect(activated.ok).toBe(true);
+  });
+
+  it("approves a draft stored before the pairing was refused, and reads its row as manual", async () => {
+    await trainAndReview();
+    const created = await createDeterministicNextCycle(userId, previousCycleId);
+    if (!created.ok)
+      throw new Error(`planning refused: ${created.reason} ${created.message ?? ""}`);
+
+    // The draft as an older build stored it: an assisted exercise on a rule
+    // that reads a maximum in kilograms.
+    const stale = await storeAssistedOnTrainingMax(created.cycleId);
+
+    const activated = await activateCycle(userId, created.cycleId);
+    expect(activated.ok).toBe(true);
+
+    const stored = (await planOf(created.cycleId)).filter(
+      (row) => row.exerciseId === stale.exerciseId,
+    );
+    expect(stored.length).toBeGreaterThan(0);
+    expect(stored.every((row) => row.progressionStrategy === "manual")).toBe(true);
   });
 
   it("refuses without a review, and while one is stale", async () => {

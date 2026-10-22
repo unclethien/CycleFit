@@ -536,6 +536,35 @@ describe("buildDeterministicDraft", () => {
     expect(storedPlanDraftSchema.safeParse(payload).success).toBe(true);
   });
 
+  it("carries an assisted row's maximum-based rule forward as manual", () => {
+    const { payload } = draft(
+      previousCycle({
+        days: days().map((day) => ({
+          ...day,
+          exercises: day.exercises.map((exercise) => {
+            if (exercise.exerciseId === BENCH)
+              return {
+                ...exercise,
+                assisted: true,
+                progressionStrategy: "training_max",
+              };
+            if (exercise.exerciseId === SQUAT)
+              return { ...exercise, progressionStrategy: "percentage_based" };
+            return exercise;
+          }),
+        })),
+      }),
+    );
+
+    // The set row of an assisted exercise has no load box, so the rule that
+    // reads a maximum has nothing to read and the next plan's own checks would
+    // refuse it. Only that row changes; a lift that does carry a load keeps
+    // the rule it had.
+    expect(rowFor(payload, BENCH).progressionStrategy).toBe("manual");
+    expect(rowFor(payload, SQUAT).progressionStrategy).toBe("percentage_based");
+    expect(storedPlanDraftSchema.safeParse(payload).success).toBe(true);
+  });
+
   it("applies an added set to the row and to its individual set targets", () => {
     const { payload, actions } = draft();
     const pushup = rowFor(payload, PUSHUP);
