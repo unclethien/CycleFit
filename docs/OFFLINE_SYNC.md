@@ -546,9 +546,16 @@ proof names, and that start drains. A build that does not know a newer version
 cannot read the facts in its proof, so its shorter-workout chooser says the saved
 plan and its time-budget facts disagree and asks for a refresh, which does not help
 until the app itself updates; plain Start is unaffected and nothing already queued
-is affected. Any other version is a conflict, which is also what an older server
-answers to a start queued under a version it has not heard of, so a deploy that adds
-a version is not rolled back while a device still holds such a start. The server's snapshot states today's `estimatedMinutes`
+is affected. Any other version is a conflict. An older server answers a start queued
+under a version it has not heard of with 400 `bad_request` ("Request body failed
+validation.", [`route.ts`](../src/app/api/workouts/ops/route.ts)), because its
+context schema cannot parse the number; the start parks as failed and can be
+retried once the newer build is redeployed. So a deploy that adds a version is
+not rolled back while a device still holds such a start. Rolling back past a
+protection-policy bump also misreads any stored version 2 session for as long as
+the old build runs: the old `readSessionStartContext` returns null, so history
+loses the "shortened" note, and completion and reviews count the deferred work as
+missed. The stored JSON is untouched, and redeploying fixes it. The server's snapshot states today's `estimatedMinutes`
 from the current estimator rather than the number stored when the plan was
 written, so Today and this chooser read one ruler
 ([`workout-snapshot.ts`](../src/server/services/workout-snapshot.ts)). A superset or circuit is one indivisible block, contiguous in

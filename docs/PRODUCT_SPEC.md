@@ -213,9 +213,10 @@ shapes and the fill live in
 [`template-first-cycle.ts`](../src/domain/planning/template-first-cycle.ts) and
 [`fill-to-budget.ts`](../src/domain/planning/fill-to-budget.ts). Today's
 "short on time" choice (§13) sets aside whole blocks from the end of the day,
-but protects the cardio block the way Plan again does: the cut takes lifting and
-the core circuit from the end and never the cardio, and when what is protected
-already exceeds the time it names the minimum instead.
+but protects any cardio the way Plan again does, including a cardio row the user
+placed: the cut takes lifting and the core circuit from the end and never a
+block holding cardio, and when what is protected already exceeds the time it
+names the minimum instead.
 
 ## 8. Novelty preference
 

@@ -420,6 +420,28 @@ describe("the duration chooser", () => {
     ).toBe("polite");
   });
 
+  it("keeps the cardio block and sets the core circuit aside when the proof states cardio last", async () => {
+    // The proof marks the last slot as cardio, as the server does for an
+    // exercise whose modality is cardio. Without the protection the same
+    // budget would keep Back Squat and Plank and set that last slot aside.
+    const cardioProof = facts({
+      protectionPolicyVersion: 2,
+      durationEstimatorVersion: 3,
+      slots: facts().slots.map((slot, index) => ({ ...slot, cardio: index === 2 })),
+    });
+    renderControl(plan({ preparation: token(cardioProof) }));
+    await previewFor("16");
+
+    const kept = screen.getByTestId("workout-duration-kept");
+    expect(kept.textContent).toContain("Back Squat");
+    expect(kept.textContent).toContain("Biceps Curl");
+    expect(kept.textContent).not.toContain("Plank");
+
+    const deferred = screen.getByTestId("workout-duration-deferred");
+    expect(deferred.textContent).toContain("Plank");
+    expect(deferred.textContent).not.toContain("Biceps Curl");
+  });
+
   it("queues one shortened start and then navigates", async () => {
     renderControl();
     await previewFor("12");
