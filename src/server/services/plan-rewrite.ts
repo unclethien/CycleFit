@@ -11,6 +11,8 @@ import {
 import { diffPlans } from "@/domain/planning/diff-plan";
 import { rewritableOffsets } from "@/domain/planning/rewritable-days";
 import { poolLookup } from "@/domain/planning/fill-to-budget";
+import { classifyDay, type DayKind } from "@/domain/planning/muscle-coverage";
+import { dayNameKey } from "@/domain/planning/start-with-day";
 import { rowsKeepingGroups } from "@/domain/planning/muscle-coverage";
 import { trimDayToSession } from "@/domain/planning/trim-day-to-session";
 import { UnsupportedScheduleError } from "@/domain/planning/workout-schedule";
@@ -455,7 +457,13 @@ export async function generateRewrite(
   });
   const drafted = attempt.ok
     ? attempt.drafted
-    : await trimRemainingDays(userId, read, planning, attempt.fallbackReason);
+    : await trimRemainingDays(
+        userId,
+        read,
+        planning,
+        attempt.fallbackReason,
+        recorded.payload.startWith,
+      );
   if (!drafted.ok) return drafted;
 
   const draftId = await storeProposal(
@@ -726,6 +734,12 @@ async function planWithModel(
 > {
   const { scope, editable } = read;
   const { wish, startWith } = intent;
+  // The first workout the rewrite replaces: where the order of the sessions
+  // opens, for the model's wording and for the rotation alike.
+  const firstWorkout =
+    scope.workoutOffsets.length > 0
+      ? Math.min(...scope.workoutOffsets)
+      : Math.min(...scope.offsets);
   const request = {
     userId,
     startsOn: editable.startsOn,
@@ -734,7 +748,7 @@ async function planWithModel(
     rewrite: true as const,
     // The model writes one week laid across the plan by weekday, and only the
     // days from here on are taken, so it is told where the rewrite starts.
-    rewriteFromOffset: Math.min(...scope.offsets),
+    rewriteFromOffset: firstWorkout,
     // A missing muscle group refuses the redrawn days only; the rest of the
     // plan is as stored and the rewrite cannot change it.
     coverageOffsets: scope.offsets,
@@ -762,14 +776,19 @@ async function planWithModel(
   // and the rest follow in the planner's order. This runs before the gates
   // judge the composite and before the redrawn rows are seeded, so both see the
   // days that will be stored.
-  const draft =
-    startWith === undefined
-      ? asked.draft
-      : openRewriteOnSession(asked.draft, {
-          ...request,
-          startWith,
-          startFrom: Math.min(...scope.workoutOffsets),
-        });
+  let draft = asked.draft;
+  if (startWith !== undefined) {
+    const opened = openRewriteOnSession(asked.draft, {
+      ...request,
+      startWith,
+      startFrom: firstWorkout,
+      ...startWithKindOf(editable, planning, startWith),
+    });
+    // The rotation can bring a session with a muscle-group gap onto a day the
+    // rewrite replaces; the gates refuse it there, as they do the model's own.
+    if (!opened.ok) return { ok: false, fallbackReason: "failed_gates" };
+    draft = opened.accepted;
+  }
   const startWithUnmet: RewriteStartWithUnmet | undefined =
     draft.payload.startWithUnmet === true &&
     draft.payload.startWithRequested !== undefined
@@ -822,6 +841,29 @@ async function planWithModel(
 }
 
 /**
+ * The kind (push, pull or legs) of the stored session named `startWith`: the
+ * names the model writes are its own, so "Pull A" of the plan may come back as
+ * "Back & Biceps", and the kind is what finds it. Nothing when the plan has no
+ * such day or the day is none of the three kinds.
+ */
+function startWithKindOf(
+  editable: RewriteInputs["editable"],
+  planning: PlanningContext,
+  startWith: string,
+): { startWithKind?: DayKind } {
+  const stored = editable.days.find(
+    (day) => !day.isRest && dayNameKey(day.name ?? "") === dayNameKey(startWith),
+  );
+  if (stored === undefined) return {};
+  const kind = classifyDay(
+    stored.exercises,
+    poolLookup(planning.pool.candidates),
+    stored.name,
+  );
+  return kind === null ? {} : { startWithKind: kind };
+}
+
+/**
  * The planning context with the schedule narrowed to the weekdays the plan
  * trains on.
  *
@@ -865,6 +907,7 @@ async function trimRemainingDays(
   read: RewriteInputs,
   planning: PlanningContext,
   fallbackReason: string | null,
+  startWith: string | undefined,
 ): Promise<Drafted> {
   const { scope, editable } = read;
   const budget = planning.profile.maxWorkoutMinutes;
@@ -894,7 +937,29 @@ async function trimRemainingDays(
     summary: trimSummary(shortened, budget),
     fallbackReason,
     gates: TRIM_REWRITE_GATES,
+    ...unmetStartOfTrim(read, startWith),
   });
+}
+
+/**
+ * What a trim says about the session the user asked to open on. A trim only
+ * shortens the days it has and never reorders them, so the first workout the
+ * rewrite replaces keeps the session it already is; when that is not the one
+ * named, the miss is told in the same words as a model's, so the review never
+ * implies the new days start with it.
+ */
+function unmetStartOfTrim(
+  read: RewriteInputs,
+  startWith: string | undefined,
+): { startWithUnmet?: RewriteStartWithUnmet } {
+  if (startWith === undefined) return {};
+  const replaced = new Set(read.scope.workoutOffsets);
+  const first = read.editable.days
+    .filter((day) => !day.isRest && replaced.has(day.dayOffset))
+    .sort((a, b) => a.dayOffset - b.dayOffset)[0];
+  const actual = first?.name ?? null;
+  if (actual !== null && dayNameKey(actual) === dayNameKey(startWith)) return {};
+  return { startWithUnmet: { requested: startWith.trim(), actual } };
 }
 
 function trimSummary(days: number, budget: number): string {

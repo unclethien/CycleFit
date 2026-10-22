@@ -2,6 +2,7 @@ import { WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 
 import type { PlanDraftDay } from "./contract";
 import { isWholeWeek, layWeekOntoCycle } from "./mirror-week";
+import type { DayKind } from "./muscle-coverage";
 
 /**
  * A fresh plan that opens on the session the lifter named.
@@ -71,6 +72,32 @@ function nameCloseness(dayName: string, wanted: string): 0 | 1 | 2 | null {
   return null;
 }
 
+/**
+ * The name without a trailing one-letter or number variant token: "Pull A" is
+ * "Pull" and "Legs 2" is "Legs". Null when there is no such token, or nothing
+ * would be left of the name.
+ */
+export function withoutVariantToken(name: string): string | null {
+  const match = /^(.*\S)\s+(?:\p{L}|\p{N}{1,2})$/u.exec(name.trim());
+  return match === null ? null : (match[1] as string);
+}
+
+/**
+ * Further ways to find the session when no day carries the name: for a plan
+ * rewritten from names the stored plan already has, which the planner was never
+ * shown and so does not repeat ("Pull A" against a week of "Pull", "Back &
+ * Biceps"). Tried in order once the name itself has matched nothing: the name
+ * without its variant token, then the session kind.
+ */
+export type StartWithFallbacks = {
+  /**
+   * The kind of the session the name stands for, and how to tell the kind of a
+   * day of the week being rotated. The first training day from the opening one
+   * of that kind is taken.
+   */
+  kind?: { wanted: DayKind; of: (day: PlanDraftDay) => DayKind | null };
+};
+
 export type StartWithOutcome =
   /** `days` is the input itself when the named session already opens the plan. */
   | { ok: true; days: PlanDraftDay[] }
@@ -99,12 +126,15 @@ export function firstTrainingDayName(
  * `days` with the first training day at or after `fromOffset` carrying the
  * session closest to `name`, the other sessions following in their own order.
  * `fromOffset` is a plan offset, read as its weekday in the week that is laid
- * across the plan; it is the plan's first day by default.
+ * across the plan; it is the plan's first day by default. Without `fallbacks`
+ * only the name is matched (a reset); with them a name that matches nothing is
+ * tried again without its variant token and then by session kind.
  */
 export function startWithDay(
   days: PlanDraftDay[],
   name: string,
   fromOffset = 0,
+  fallbacks?: StartWithFallbacks,
 ): StartWithOutcome {
   const firstDayName = firstTrainingDayName(days, fromOffset);
   const week = days
@@ -124,14 +154,29 @@ export function startWithDay(
   // Deadlift & Squat". The closest name wins, and among equally close ones the
   // first from the opening day on, so a day that already opens the order is
   // never moved for another that is no closer.
-  let shift = -1;
-  let best = Number.POSITIVE_INFINITY;
-  for (let step = 0; step < training.length; step += 1) {
-    const index = (opening + step) % training.length;
-    const closeness = nameCloseness((training[index] as PlanDraftDay).name, name);
-    if (closeness !== null && closeness < best) {
-      best = closeness;
-      shift = index;
+  const closest = (wanted: string): number => {
+    let found = -1;
+    let best = Number.POSITIVE_INFINITY;
+    for (let step = 0; step < training.length; step += 1) {
+      const index = (opening + step) % training.length;
+      const closeness = nameCloseness((training[index] as PlanDraftDay).name, wanted);
+      if (closeness !== null && closeness < best) {
+        best = closeness;
+        found = index;
+      }
+    }
+    return found;
+  };
+  let shift = closest(name);
+  if (shift < 0 && fallbacks !== undefined) {
+    const variant = withoutVariantToken(name);
+    if (variant !== null) shift = closest(variant);
+  }
+  if (shift < 0 && fallbacks?.kind !== undefined) {
+    const { wanted, of } = fallbacks.kind;
+    for (let step = 0; step < training.length && shift < 0; step += 1) {
+      const index = (opening + step) % training.length;
+      if (of(training[index] as PlanDraftDay) === wanted) shift = index;
     }
   }
   if (shift < 0) return { ok: false, firstDayName };
