@@ -210,7 +210,7 @@ async function readCounts(page: Page) {
     " ",
   );
   const match =
-    /(\d+) rows? read · (\d+) imported · (\d+) waiting for a name · (\d+) already imported · (\d+) reported/.exec(
+    /(\d+) rows? read · (\d+) imported · (\d+) waiting for an answer · (\d+) already imported · (\d+) reported/.exec(
       text,
     );
   if (match === null) throw new Error(`unreadable counts: ${text}`);
@@ -310,7 +310,7 @@ test.describe("finding an import again", () => {
       await expect(page).toHaveURL(/\/history\/import$/);
       const waiting = page.getByTestId(`import-pending-run-${runId}`);
       await expect(waiting).toContainText("strong.csv");
-      await expect(waiting).toContainText("5 waiting for a name");
+      await expect(waiting).toContainText("5 waiting for an answer");
       await expect(page.getByTestId(`import-recent-run-${runId}`)).toBeVisible();
 
       await page.goBack();
@@ -768,5 +768,106 @@ test.describe("confirming a discard", () => {
       expect(answered[0]).toBeLessThan(300);
       expect(await writtenFor(runId)).toEqual({ sessions: 0, sets: 0, total: 0 });
     });
+  });
+});
+
+/** A seeded exercise the next test marks assisted, and gives back afterwards. */
+const ASSISTED_EXERCISE = "Bench Variation 17";
+const ASSISTED_SLUG = "bench-variation-17";
+
+const ASSISTED_CSV = [
+  "Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE",
+  `2026-08-03 07:12:00,Pull Day,30m,${ASSISTED_EXERCISE},1,45,8,,,,,`,
+  `2026-08-03 07:12:00,Pull Day,30m,${ASSISTED_EXERCISE},2,30,6,,,,,`,
+  "",
+].join("\n");
+
+async function markAssisted(assisted: boolean): Promise<void> {
+  await withPool(async (pool) => {
+    const { rowCount } = await pool.query(
+      "update exercises set assisted = $2 where name = $1",
+      [ASSISTED_EXERCISE, assisted],
+    );
+    if (rowCount !== 1) throw new Error(`No seeded ${ASSISTED_EXERCISE} to flag`);
+  });
+}
+
+test.describe("reading an assisted exercise's weight", () => {
+  test("the weight waits for an answer, and the answer writes the workout", async ({
+    page,
+  }) => {
+    await markAssisted(true);
+
+    try {
+      await journey(page, async () => {
+        await page.goto("/history/import");
+        await expect(page.getByTestId("import-file")).toBeVisible();
+        await page.getByTestId("import-file").setInputFiles({
+          name: "assisted.csv",
+          mimeType: "text/csv",
+          buffer: Buffer.from(ASSISTED_CSV),
+        });
+        await page.getByTestId("pick-import-unit-lb").click();
+        await page.getByTestId("import-submit").click();
+        await expect(page.getByTestId("import-summary")).toBeVisible({
+          timeout: 30_000,
+        });
+        const runId = selectedRun(page);
+
+        // --- the name is in the library, so the only wait is the weight ------
+        expect(await readCounts(page)).toEqual({
+          rowsSeen: 2,
+          imported: 0,
+          pending: 2,
+          skipped: 0,
+          failed: 0,
+        });
+        await expect(page.getByTestId(/^import-mapping-/)).toHaveCount(0);
+        const question = page.getByTestId(`import-assisted-${ASSISTED_SLUG}`);
+        await expect(question).toBeVisible();
+        await expect(question).toContainText("2 sets list a weight, such as 45 lb");
+        expect(await writtenFor(runId)).toEqual({ sessions: 0, sets: 0, total: 0 });
+
+        // --- reading it as assistance writes the workout ---------------------
+        await page.getByTestId(`import-assisted-help-${ASSISTED_SLUG}`).click();
+        await expect(page.getByTestId("import-nothing-pending")).toBeVisible({
+          timeout: 30_000,
+        });
+        expect(await readCounts(page)).toEqual({
+          rowsSeen: 2,
+          imported: 2,
+          pending: 0,
+          skipped: 0,
+          failed: 0,
+        });
+        await expect(
+          page.getByTestId("import-written").getByTestId(/^import-session-/),
+        ).toHaveCount(1);
+        expect(await writtenFor(runId)).toEqual({ sessions: 1, sets: 2, total: 1 });
+
+        // The pounds are converted, and none of it is a load.
+        const sets = await withPool(async (pool) => {
+          const { rows } = await pool.query<{
+            load_kg: string | null;
+            assisted_load_kg: string | null;
+          }>(
+            `select s.load_kg, s.assisted_load_kg
+               from set_logs s
+               join exercise_logs e on e.id = s.exercise_log_id
+               join workout_sessions w on w.id = e.session_id
+              where w.import_run_id = $1
+              order by s.set_number`,
+            [runId],
+          );
+          return rows;
+        });
+        expect(sets).toEqual([
+          { load_kg: null, assisted_load_kg: "20.41" },
+          { load_kg: null, assisted_load_kg: "13.61" },
+        ]);
+      });
+    } finally {
+      await markAssisted(false);
+    }
   });
 });

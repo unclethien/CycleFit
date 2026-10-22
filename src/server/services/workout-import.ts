@@ -7,10 +7,14 @@ import { z } from "zod";
 import { matchCandidate, normalizeCandidate } from "@/domain/exercises/matching";
 import type { CatalogExercise } from "@/domain/exercises/matching";
 import {
+  assistedWeightAnswerSchema,
   countsBalance,
   MAX_IMPORT_ROWS,
   WORKOUT_IMPORT_PAGE_SIZE,
   workoutImportFilterSchema,
+  type AssistedWeightAnswer,
+  type AssistedWeightDecision,
+  type AssistedWeightQuestion,
   type DiscardWorkoutImportExpectation,
   type ImportMatch,
   type MappingDecision,
@@ -20,6 +24,7 @@ import {
   type WorkoutImportRunPage,
   type WorkoutImportUnit,
 } from "@/lib/imports/contract";
+import { setVariantFor } from "@/lib/workouts/modality";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { env } from "@/server/env";
 import { normalizeAlias } from "@/server/imports/exercise-database/normalize";
@@ -44,6 +49,7 @@ import {
   deleteImportRun,
   failStaleImportRuns,
   findImportedSessionKeys,
+  findImportTargetExercises,
   findNameMappings,
   findOwnedRun,
   findRunByHash,
@@ -60,6 +66,7 @@ import {
   refreshImportStatistics,
   rememberNameMapping,
   sessionKey,
+  setAssistedWeightAnswer,
   writeImportedSession,
   type FailedRecordRow,
   type ImportedExerciseInput,
@@ -123,6 +130,12 @@ export type MappingRefusal =
 
 export type ResolveMappingResult =
   { ok: true; run: WorkoutImportRun } | { ok: false; reason: MappingRefusal };
+
+export type AssistedWeightRefusal =
+  "not_found" | "run_failed" | "unknown_name" | "answered_differently";
+
+export type ResolveAssistedWeightResult =
+  { ok: true; run: WorkoutImportRun } | { ok: false; reason: AssistedWeightRefusal };
 
 /**
  * The score at which the ladder is allowed to answer for the person.
@@ -449,6 +462,121 @@ function resolveNames(
   return resolutions;
 }
 
+/**
+ * How a run's weights are read, for the exercises where a weight is not a load.
+ *
+ * An assisted exercise records the help a band or machine gave
+ * (`set_logs.assisted_load_kg`) and never a weight lifted, and Strong's sign
+ * convention for such a number is not known, so the person says how to read it.
+ * `exercises` is the assisted exercises the names resolved to (id to name);
+ * `answers` is what the person has said so far, by normalized name.
+ */
+type AssistedContext = {
+  exercises: ReadonlyMap<string, string>;
+  answers: ReadonlyMap<string, AssistedWeightAnswer>;
+};
+
+const assistedReportSchema = z.object({
+  assistedWeight: z.record(z.string(), assistedWeightAnswerSchema).nullish(),
+});
+
+/** The answers stored on the run, which is where a per-run answer is held. */
+function assistedAnswersOf(report: unknown): Map<string, AssistedWeightAnswer> {
+  const parsed = assistedReportSchema.safeParse(report);
+  return new Map(
+    Object.entries(parsed.success ? (parsed.data.assistedWeight ?? {}) : {}),
+  );
+}
+
+/**
+ * The assisted exercises among those the names resolved to.
+ *
+ * Decided by `setVariantFor`, the rule the logger and the history use, so an
+ * exercise is asked about exactly when its sets would be assisted sets there.
+ */
+async function loadAssistedContext(
+  handle: TransactionRunner,
+  userId: string,
+  resolutions: ReadonlyMap<string, NameResolution>,
+  report: unknown,
+): Promise<AssistedContext> {
+  const ids = [...resolutions.values()].flatMap((resolution) =>
+    resolution.kind === "mapped" ? [resolution.exerciseId] : [],
+  );
+
+  const found = await findImportTargetExercises(userId, ids, handle);
+  const assisted = new Map(
+    found
+      .filter((exercise) => setVariantFor(exercise).kind === "assisted")
+      .map((exercise) => [exercise.id, exercise.name] as const),
+  );
+
+  return { exercises: assisted, answers: assistedAnswersOf(report) };
+}
+
+/** A weight the file gave: zero and absent both mean no external weight at all. */
+function hasWeight(weightKg: number | null): weightKg is number {
+  return weightKg !== null && weightKg !== 0;
+}
+
+/**
+ * The assisted exercise a name resolved to, or null for any other name.
+ */
+function assistedExerciseOf(
+  resolution: NameResolution | undefined,
+  assisted: AssistedContext,
+): string | null {
+  return resolution?.kind === "mapped" && assisted.exercises.has(resolution.exerciseId)
+    ? resolution.exerciseId
+    : null;
+}
+
+/**
+ * The names still waiting for an answer about their weight.
+ *
+ * Read from the waiting records, so a name appears only while one of its sets
+ * that carries a weight has not been written yet. Only the records of names
+ * that resolved to an assisted exercise are parsed.
+ */
+function assistedQuestionsOf(
+  records: readonly PendingRecordRow[],
+  resolutions: ReadonlyMap<string, NameResolution>,
+  assisted: AssistedContext,
+): AssistedWeightQuestion[] {
+  if (assisted.exercises.size === 0) return [];
+
+  const questions = new Map<string, AssistedWeightQuestion>();
+
+  for (const record of records) {
+    if (record.exerciseNameRaw === null) continue;
+
+    const normalized = normalizeAlias(record.exerciseNameRaw);
+    if (assisted.answers.has(normalized)) continue;
+
+    const exerciseId = assistedExerciseOf(resolutions.get(normalized), assisted);
+    if (exerciseId === null) continue;
+
+    const parsed = stagedRowSchema.safeParse(record.rawData);
+    if (!parsed.success || !hasWeight(parsed.data.set.weightKg)) continue;
+
+    const existing = questions.get(normalized);
+    if (existing !== undefined) {
+      existing.rows += 1;
+      continue;
+    }
+
+    questions.set(normalized, {
+      sourceName: record.exerciseNameRaw,
+      slug: normalized,
+      exerciseName: assisted.exercises.get(exerciseId) ?? "",
+      rows: 1,
+      sampleWeight: { kg: parsed.data.set.weightKg, unit: parsed.data.set.unit },
+    });
+  }
+
+  return [...questions.values()];
+}
+
 function numericText(value: number | null): string | null {
   return value === null ? null : String(value);
 }
@@ -471,6 +599,7 @@ function completionOf(session: StagedSession): Date {
 function exercisesFor(
   session: StagedSession,
   resolutions: ReadonlyMap<string, NameResolution>,
+  assisted: AssistedContext,
 ): ImportedExerciseInput[] | null {
   const byExercise = new Map<string, ImportedExerciseInput>();
   const notes = new Map<string, string[]>();
@@ -484,6 +613,15 @@ function exercisesFor(
     // do, and there would be nothing left to add it to later.
     if (resolution === undefined || resolution.kind === "pending") return null;
 
+    // The same hold, for a weight that cannot be written until the person has
+    // said whether it is help or not a weight at all. A set with no weight has
+    // nothing to read, so it never waits.
+    const weightKg = staged.row.set.weightKg;
+    const assistedExercise = assistedExerciseOf(resolution, assisted) !== null;
+    const assistedWeight = assistedExercise && hasWeight(weightKg);
+    const answer = assisted.answers.get(normalized);
+    if (assistedWeight && answer === undefined) return null;
+
     let entry = byExercise.get(normalized);
     if (entry === undefined) {
       entry = { exerciseId: resolution.exerciseId, notes: null, sets: [] };
@@ -493,7 +631,11 @@ function exercisesFor(
     entry.sets.push({
       setNumber: entry.sets.length + 1,
       isWarmup: staged.row.set.warmup,
-      loadKg: numericText(staged.row.set.weightKg),
+      // On an assisted exercise the number is never a load, whatever its size:
+      // it is the help (its size, whatever the file's sign) or it is left out.
+      loadKg: assistedExercise ? null : numericText(weightKg),
+      assistedLoadKg:
+        assistedWeight && answer === "help" ? numericText(Math.abs(weightKg)) : null,
       reps: staged.row.set.reps,
       durationSeconds: staged.row.set.seconds,
       distanceM: numericText(staged.row.set.distanceM),
@@ -534,6 +676,7 @@ async function writeResolvedSessions(
     timeZone: string;
     sessions: readonly StagedSession[];
     resolutions: ReadonlyMap<string, NameResolution>;
+    assisted: AssistedContext;
     duplicateKeys: ReadonlySet<string>;
   },
 ): Promise<{
@@ -560,7 +703,7 @@ async function writeResolvedSessions(
       continue;
     }
 
-    const exercises = exercisesFor(session, input.resolutions);
+    const exercises = exercisesFor(session, input.resolutions, input.assisted);
     if (exercises === null) continue;
 
     const result = await writeImportedSession(tx, {
@@ -649,6 +792,10 @@ export async function startWorkoutImport(
   );
   const resolutions = resolveNames(names, mappings, catalog);
 
+  // A fresh run has no answers: a name that resolved to an assisted exercise
+  // and carries a weight holds its workouts until the person says how to read it.
+  const assisted = await loadAssistedContext(db, userId, resolutions, null);
+
   const startedAt = now();
 
   const runId = await db.transaction((tx) =>
@@ -679,6 +826,7 @@ export async function startWorkoutImport(
         timeZone: input.timeZone,
         batch,
         resolutions,
+        assisted,
         now,
       });
     }
@@ -748,9 +896,10 @@ async function writeBatch(input: {
   timeZone: string;
   batch: readonly StagedSession[];
   resolutions: ReadonlyMap<string, NameResolution>;
+  assisted: AssistedContext;
   now: () => Date;
 }): Promise<void> {
-  const { userId, runId, batch, resolutions } = input;
+  const { userId, runId, batch, resolutions, assisted } = input;
 
   await db.transaction(async (tx) => {
     const run = await lockOwnedRun(tx, userId, runId);
@@ -775,6 +924,7 @@ async function writeBatch(input: {
       timeZone: input.timeZone,
       sessions: batch,
       resolutions,
+      assisted,
       duplicateKeys,
     });
 
@@ -997,26 +1147,12 @@ export async function readWorkoutImport(
 
 async function presentRun(userId: string, state: RunState): Promise<WorkoutImportRun> {
   const { run, counts, pending, failed, sessions } = state;
-  const rowsByName = new Map<string, { sourceName: string; rows: number }>();
-
-  for (const record of pending) {
-    const raw = record.exerciseNameRaw;
-    if (raw === null) continue;
-
-    // A row whose own name is already resolved is waiting on a different name
-    // in the same workout, because a workout is written whole. Asking about it
-    // would be asking the person to answer a question they have answered.
-    if (record.exerciseId !== null) continue;
-
-    const normalized = normalizeAlias(raw);
-    const entry = rowsByName.get(normalized) ?? { sourceName: raw, rows: 0 };
-    entry.rows += 1;
-    rowsByName.set(normalized, entry);
-  }
 
   // A failed run's waiting rows cannot be answered, so none are offered.
-  const pendingNames =
-    run.status === "failed" ? [] : await describePendingNames(userId, rowsByName);
+  const { pendingNames, pendingAssisted } =
+    run.status === "failed"
+      ? { pendingNames: [], pendingAssisted: [] }
+      : await describeWaiting(userId, run, pending);
 
   const report = reportOf(run.report);
 
@@ -1027,6 +1163,7 @@ async function presentRun(userId: string, state: RunState): Promise<WorkoutImpor
     startedAt: run.startedAt.toISOString(),
     counts: countsOf(run, counts),
     pendingNames,
+    pendingAssisted,
     problems: failed.map((row) => ({
       row: row.rowNumber,
       reason: "failed",
@@ -1038,6 +1175,63 @@ async function presentRun(userId: string, state: RunState): Promise<WorkoutImpor
       startedAt: session.startedAt.toISOString(),
       setCount: session.setCount,
     })),
+  };
+}
+
+/**
+ * What a run is waiting on: names to match, and weights to read.
+ *
+ * Every waiting name is resolved the way the writer resolves it, so the weight
+ * question and what is written cannot disagree. A name not yet answered is a
+ * name to match. An answered name whose row is waiting is waiting on a
+ * different name of its workout, which a workout written whole makes common,
+ * or on how its weight is read; asking about it again would be asking the
+ * person the same question twice.
+ */
+async function describeWaiting(
+  userId: string,
+  run: ImportRunRow,
+  pending: readonly PendingRecordRow[],
+): Promise<{ pendingNames: PendingName[]; pendingAssisted: AssistedWeightQuestion[] }> {
+  // Distinct names: a name repeated on every row of a large file resolves once.
+  const names = [
+    ...new Set(
+      pending.flatMap((record) =>
+        record.exerciseNameRaw === null ? [] : [record.exerciseNameRaw],
+      ),
+    ),
+  ];
+  if (names.length === 0) return { pendingNames: [], pendingAssisted: [] };
+
+  const [catalog, mappings] = await Promise.all([
+    findMatchingCatalog(userId),
+    findNameMappings(userId),
+  ]);
+
+  const resolutions = resolveNames(names, mappings, catalog);
+  const rowsByName = new Map<string, { sourceName: string; rows: number }>();
+
+  for (const record of pending) {
+    const raw = record.exerciseNameRaw;
+    if (raw === null) continue;
+
+    // Answered already: resolved when the file was read, or by the person since.
+    // A name nobody answered is still asked even when it would now match by
+    // itself (an exercise just created for it, a catalog change): nothing
+    // writes its rows until a question about this run is answered.
+    const normalized = normalizeAlias(raw);
+    if (record.exerciseId !== null || mappings.has(normalized)) continue;
+
+    const entry = rowsByName.get(normalized) ?? { sourceName: raw, rows: 0 };
+    entry.rows += 1;
+    rowsByName.set(normalized, entry);
+  }
+
+  const assisted = await loadAssistedContext(db, userId, resolutions, run.report);
+
+  return {
+    pendingNames: await describePendingNames(userId, rowsByName, resolutions),
+    pendingAssisted: assistedQuestionsOf(pending, resolutions, assisted),
   };
 }
 
@@ -1063,19 +1257,9 @@ function reportOf(report: unknown): { fileName: string | null } {
 async function describePendingNames(
   userId: string,
   rowsByName: ReadonlyMap<string, { sourceName: string; rows: number }>,
+  resolutions: ReadonlyMap<string, NameResolution>,
 ): Promise<PendingName[]> {
   if (rowsByName.size === 0) return [];
-
-  const [catalog, mappings] = await Promise.all([
-    findMatchingCatalog(userId),
-    findNameMappings(userId),
-  ]);
-
-  const resolutions = resolveNames(
-    [...rowsByName.values()].map((entry) => entry.sourceName),
-    mappings,
-    catalog,
-  );
 
   const suggested = [...rowsByName.keys()].flatMap((normalized) => {
     const resolution = resolutions.get(normalized);
@@ -1195,57 +1379,169 @@ export async function resolveMapping(
 
     await rememberNameMapping(tx, userId, normalized, exerciseId);
 
-    const pending = await listPendingRecords(tx, runId);
-    const sessions = stageRecords(pending);
-
-    const mappings = await findNameMappings(userId, tx);
-    const resolutions = resolveNames(
-      sessions.flatMap((session) => session.sets.map((set) => set.row.exercise.name)),
-      mappings,
-      catalog,
-    );
-
-    const duplicateKeys = await findImportedSessionKeys(tx, userId, runId);
-
-    const { written, duplicated } = await writeResolvedSessions(tx, {
-      userId,
-      runId,
-      timeZone: timeZoneOf(run.report),
-      sessions,
-      resolutions,
-      duplicateKeys,
-    });
-
-    await markRecordsImported(tx, written);
-    await markRecordsSkipped(tx, duplicated, DUPLICATE_COPY);
-
-    const counts = await countRecordsByStatus(tx, runId);
-    assertBalanced(runId, run.rowsSeen, counts);
-    await completeWorkoutImportRun(tx, runId, { counts, completedAt: new Date() });
-
-    // Read back under the lock it still holds, so the answer carries the
-    // counts and status this transaction just wrote onto the run.
-    const updated = await findOwnedRun(userId, runId, tx);
-    if (updated === undefined)
-      throw new Error(`Import ${runId} vanished under its lock.`);
-
-    return loadRunState(tx, updated, "transaction");
+    return writeWaitingSessions(tx, { userId, run, catalog });
   });
 
   if (state === null) return { ok: false, reason: "not_found" };
 
+  return { ok: true, run: await presentBalanced(userId, state) };
+}
+
+/**
+ * One answer about how a name's weight is read.
+ *
+ * Asked only of a name that resolved to an assisted exercise and carries a
+ * weight; the answer is held on the run (`report.assistedWeight`), not
+ * remembered for the person, so the same name in another file asks again. It is
+ * stored and every workout that was only waiting on it is written in one
+ * transaction, locked in the order a name's answer takes (run, then the owner's
+ * records), so it serialises against an answer to a name, a repeat of itself
+ * and a discard exactly as they serialise against each other.
+ *
+ * A name that is not waiting on this answer is refused, except for a repeat of
+ * the answer already given, which writes nothing more and returns the run. A
+ * different answer to a name already answered is `answered_differently`: its earlier
+ * workouts are written, and reading half a file one way and half the other would
+ * be worse than saying no.
+ */
+export async function resolveAssistedWeight(
+  userId: string,
+  runId: string,
+  decision: AssistedWeightDecision,
+): Promise<ResolveAssistedWeightResult> {
+  if (!isRunId(runId)) return { ok: false, reason: "not_found" };
+
+  const known = await findOwnedRun(userId, runId);
+  if (known === undefined) return { ok: false, reason: "not_found" };
+  if (isImportRunInProgress(known, new Date()))
+    return { ok: false, reason: "not_found" };
+  if (known.status !== "completed") return { ok: false, reason: "run_failed" };
+
+  const normalized = normalizeAlias(decision.sourceName);
+  if (normalized === "") return { ok: false, reason: "unknown_name" };
+
+  const catalog = await findMatchingCatalog(userId);
+
+  const outcome = await db.transaction(async (tx) => {
+    const run = await lockOwnedRun(tx, userId, runId);
+    if (run === undefined) return { reason: "not_found" as const };
+
+    await lockOwnerRecords(tx, userId);
+
+    const given = assistedAnswersOf(run.report).get(normalized);
+
+    if (given === undefined) {
+      // Asked of the rows as they stand under the lock, so a name another tab
+      // has just answered is not answered twice.
+      const waiting = await listPendingRecords(tx, runId);
+      const mappings = await findNameMappings(userId, tx);
+      const resolutions = resolveNames(
+        waiting.flatMap((record) =>
+          record.exerciseNameRaw === null ? [] : [record.exerciseNameRaw],
+        ),
+        mappings,
+        catalog,
+      );
+      const assisted = await loadAssistedContext(tx, userId, resolutions, run.report);
+
+      const asked = assistedQuestionsOf(waiting, resolutions, assisted).some(
+        (question) => question.slug === normalized,
+      );
+      if (!asked) return { reason: "unknown_name" as const };
+
+      await setAssistedWeightAnswer(tx, runId, normalized, decision.answer);
+    } else if (given !== decision.answer) {
+      return { reason: "answered_differently" as const };
+    }
+
+    const stored = await findOwnedRun(userId, runId, tx);
+    if (stored === undefined)
+      throw new Error(`Import ${runId} vanished under its lock.`);
+
+    return { state: await writeWaitingSessions(tx, { userId, run: stored, catalog }) };
+  });
+
+  if ("reason" in outcome) return { ok: false, reason: outcome.reason };
+
+  return { ok: true, run: await presentBalanced(userId, outcome.state) };
+}
+
+/**
+ * Writes every session that was only waiting on what has just been answered,
+ * under the run's and the owner's locks, and reads the run back.
+ *
+ * Whatever is still unanswered stays pending, its records untouched. Marking
+ * the records and the run's counts happen here too, with the identity checked,
+ * so every answer ends in the same stored state a finished upload has.
+ */
+async function writeWaitingSessions(
+  tx: TransactionRunner,
+  input: {
+    userId: string;
+    run: ImportRunRow;
+    catalog: readonly CatalogExercise[];
+  },
+): Promise<RunState> {
+  const { userId, run, catalog } = input;
+  const runId = run.id;
+
+  const pending = await listPendingRecords(tx, runId);
+  const sessions = stageRecords(pending);
+
+  const mappings = await findNameMappings(userId, tx);
+  const resolutions = resolveNames(
+    sessions.flatMap((session) => session.sets.map((set) => set.row.exercise.name)),
+    mappings,
+    catalog,
+  );
+  const assisted = await loadAssistedContext(tx, userId, resolutions, run.report);
+
+  const duplicateKeys = await findImportedSessionKeys(tx, userId, runId);
+
+  const { written, duplicated } = await writeResolvedSessions(tx, {
+    userId,
+    runId,
+    timeZone: timeZoneOf(run.report),
+    sessions,
+    resolutions,
+    assisted,
+    duplicateKeys,
+  });
+
+  await markRecordsImported(tx, written);
+  await markRecordsSkipped(tx, duplicated, DUPLICATE_COPY);
+
+  const counts = await countRecordsByStatus(tx, runId);
+  assertBalanced(runId, run.rowsSeen, counts);
+  await completeWorkoutImportRun(tx, runId, { counts, completedAt: new Date() });
+
+  // Read back under the lock it still holds, so the answer carries the
+  // counts and status this transaction just wrote onto the run.
+  const updated = await findOwnedRun(userId, runId, tx);
+  if (updated === undefined)
+    throw new Error(`Import ${runId} vanished under its lock.`);
+
+  return loadRunState(tx, updated, "transaction");
+}
+
+/**
+ * The run as its screen reads it, after an answer, with the identity checked
+ * against the stored rows rather than trusted: a resolution that lost a row is
+ * a bug that must not reach the screen as a plausible-looking summary.
+ */
+async function presentBalanced(
+  userId: string,
+  state: RunState,
+): Promise<WorkoutImportRun> {
   const refreshed = await presentRun(userId, state);
 
-  // The identity is a promise about stored rows, so it is checked against them
-  // rather than trusted: a resolution that lost a row is a bug that must not
-  // reach the screen as a plausible-looking summary.
   if (!countsBalance(refreshed.counts)) {
     throw new Error(
-      `Import ${runId} no longer accounts for its rows (${refreshed.fileName ?? "upload"}).`,
+      `Import ${state.run.id} no longer accounts for its rows (${refreshed.fileName ?? "upload"}).`,
     );
   }
 
-  return { ok: true, run: refreshed };
+  return refreshed;
 }
 
 /**
