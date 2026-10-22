@@ -152,6 +152,11 @@ it is the newest evidence for a planned row, that row holds once with no weight
 change; it does not bridge a miss streak. It still feeds records, estimated 1RM
 and the pain hold.
 
+Every non-evaluable hold gives one reason, in words that are true whichever of
+the causes above made it: "Last time cannot be compared with this target, so it
+stays the same." Reasons stored under the earlier wordings read as this one
+(`legacy-why.ts`).
+
 Work a shorter version of the workout set aside is evidence of nothing. The
 session writes no log for it (`docs/DATA_MODEL.md`, `start_context`), so the
 engine never sees it: it is not a missed session, it cannot extend a stall, and
