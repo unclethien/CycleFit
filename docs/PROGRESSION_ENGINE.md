@@ -104,7 +104,12 @@ An assisted exercise logs the assistance in place of a load, so it carries none
 of the four, whatever its modality: `strategyAllowsModality` takes the exercise's
 `assisted` flag, planning gate 7 and the settings sheet read it, and a hand-written
 plan that pairs them is refused on save. A row stored with the pairing anyway is
-read as `manual` by `toExerciseConfig`, so the engine states no weight for it.
+read as `manual` by `toExerciseConfig`, so the engine states no weight for it; the
+review and its metrics pass the flag too, so they read it the same way. Where a row
+is copied or moved the rule goes to `manual` with it, never into a refusal: a next
+cycle carries the row forward as `manual`, a draft stored before the refusal is
+rewritten to `manual` when it is approved, and a Kai substitute that cannot read the
+row's rule takes `manual` (and drops the stored maximum) with the swap.
 
 **Rep target.** Weighted double progression earns load at the top of the range
 and nowhere else. Every other policy is judged against the bottom: a linear 8–12
