@@ -532,8 +532,12 @@ from its own build
 ([`materialize-session.ts`](../src/lib/workouts/materialize-session.ts)), so a
 snapshot cached before a newer estimator shipped still queues the version its
 proof names, and that start drains. A build that does not know a newer version
-reads its proof as absent and leaves the shorter-workout chooser off until the app
-updates; nothing already queued is affected. Any other version is a conflict. The server's snapshot states today's `estimatedMinutes`
+cannot read the facts in its proof, so its shorter-workout chooser says the saved
+plan and its time-budget facts disagree and asks for a refresh, which does not help
+until the app itself updates; plain Start is unaffected and nothing already queued
+is affected. Any other version is a conflict, which is also what an older server
+answers to a start queued under a version it has not heard of, so a deploy that adds
+a version is not rolled back while a device still holds such a start. The server's snapshot states today's `estimatedMinutes`
 from the current estimator rather than the number stored when the plan was
 written, so Today and this chooser read one ruler
 ([`workout-snapshot.ts`](../src/server/services/workout-snapshot.ts)). A superset or circuit is one indivisible block, contiguous in
