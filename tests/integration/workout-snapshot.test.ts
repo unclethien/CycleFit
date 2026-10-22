@@ -983,6 +983,17 @@ describe("the freestyle exercise list", () => {
     );
   });
 
+  it("leaves out an exercise marked not for me even when it was trained before", async () => {
+    const performed = new Date("2026-08-20T12:00:00Z");
+    await prefer(6, { disliked: true, lastPerformedAt: performed });
+    await prefer(7, { favorite: true });
+    await prefer(8, { lastPerformedAt: performed });
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.preferences.freestyleExerciseIds).toEqual([idAt(7), idAt(8)]);
+  });
+
   it("names every id with what the logger needs to draw its rows, offline", async () => {
     await prefer(0, { favorite: true });
     await prefer(1, { lastPerformedAt: new Date("2026-08-20T12:00:00Z") });

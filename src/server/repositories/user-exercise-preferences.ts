@@ -275,7 +275,9 @@ export async function listDislikedExerciseIds(
  * favourites first, then the ones they trained most recently.
  *
  * An exercise qualifies on a favourite flag or a recorded performance, so a row
- * written only by a dislike, an inbox score or a review offer never lists. Only
+ * written only by a dislike, an inbox score or a review offer never lists. One
+ * the user marked "Not for me" stays out even if they trained it before: the
+ * list is what they would pick from, and they said no. Only
  * active exercises the viewer may see are returned, which is what keeps a
  * retired or another user's custom exercise out of a list that is cached on the
  * phone and later sent in a start. The order is total (name and id break ties),
@@ -295,6 +297,7 @@ export async function findFreestyleExerciseIds(
     .where(
       and(
         eq(userExercisePreferences.userId, userId),
+        eq(userExercisePreferences.disliked, false),
         or(
           eq(userExercisePreferences.favorite, true),
           isNotNull(userExercisePreferences.lastPerformedAt),
