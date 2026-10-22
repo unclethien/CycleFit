@@ -74,6 +74,7 @@ const BLANK_STATE: OnboardingState = {
   availableDays: null,
   maxWorkoutMinutes: null,
   includeCardio: false,
+  restPreference: "standard",
   equipmentSlugs: [],
   restrictions: [],
 };
@@ -1481,5 +1482,84 @@ describe("cardio after lifting", () => {
     await setMinutes(user, 75);
     expect(cardioSwitch().hasAttribute("disabled")).toBe(false);
     expect(cardioSwitch().getAttribute("aria-checked")).toBe("false");
+  });
+});
+
+describe("rest between sets", () => {
+  const choice = (value: string): HTMLElement =>
+    screen.getByTestId(`rest-preference-${value}`);
+
+  it("starts on the standard rest and says what the choice is for", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillAboutYou(user);
+    await continueStep(user);
+
+    expect(choice("standard").getAttribute("aria-pressed")).toBe("true");
+    expect(choice("short").getAttribute("aria-pressed")).toBe("false");
+    expect(choice("long").getAttribute("aria-pressed")).toBe("false");
+    // Each option shows its seconds, for the level chosen on the first step.
+    expect(choice("short").textContent).toContain("30 seconds between sets");
+    expect(choice("standard").textContent).toContain(
+      "90 seconds after your main lifts, 60 on the rest",
+    );
+    expect(choice("long").textContent).toContain(
+      "150 seconds after your main lifts, 90 on the rest",
+    );
+    // The rest timer in Settings is a different thing, and the screen says so.
+    expect(
+      screen.getByTestId("rest-preference").parentElement?.textContent ?? "",
+    ).toContain("rest timer in Settings");
+  });
+
+  it("shows the longer rest an advanced lifter is given", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByTestId("goal-input"), "Squat 405");
+    await user.click(screen.getByTestId("experience-select-advanced"));
+    await user.type(screen.getByTestId("height-feet"), "5");
+    await user.type(screen.getByTestId("height-inches"), "10");
+    await user.type(screen.getByTestId("bodyweight-input"), "176");
+    await continueStep(user);
+
+    expect(choice("standard").textContent).toContain(
+      "120 seconds after your main lifts",
+    );
+    expect(choice("long").textContent).toContain("180 seconds after your main lifts");
+  });
+
+  it("sends the chosen rest and reads it back on the last step", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user);
+    await user.click(choice("short"));
+    expect(choice("short").getAttribute("aria-pressed")).toBe("true");
+    expect(choice("standard").getAttribute("aria-pressed")).toBe("false");
+
+    await continueStep(user);
+    await continueStep(user);
+    expect(screen.getByTestId("onboarding-answers").textContent).toContain(
+      "short rests",
+    );
+    await submitForm(user);
+
+    await waitFor(() => expect(sent[0]).toBeDefined());
+    expect(sent[0]?.body).toMatchObject({ restPreference: "short" });
+  });
+
+  it("shows a saved choice when the form is opened again", async () => {
+    const user = userEvent.setup();
+    renderForm({ ...BLANK_STATE, availableDays: [1, 4], restPreference: "long" });
+
+    await fillAboutYou(user);
+    await continueStep(user);
+
+    expect(choice("long").getAttribute("aria-pressed")).toBe("true");
+    expect(choice("standard").getAttribute("aria-pressed")).toBe("false");
   });
 });

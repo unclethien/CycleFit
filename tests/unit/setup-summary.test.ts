@@ -40,6 +40,21 @@ describe("setup summary", () => {
     expect(yourWeekSummary({ workoutsPerWeek: null })).toBe("every available day");
   });
 
+  it("reads the rest back after the cardio, in the words of the choice", () => {
+    expect(
+      yourWeekSummary({
+        availableDays: [1],
+        workoutsPerWeek: 1,
+        maxWorkoutMinutes: 90,
+        includeCardio: true,
+        restPreference: "short",
+      }),
+    ).toBe("Mon · 1 a week · 90 min · 30 min cardio · short rests");
+    expect(yourWeekSummary({ workoutsPerWeek: null, restPreference: "long" })).toBe(
+      "every available day · long rests",
+    );
+  });
+
   it("counts only restrictions that say something", () => {
     expect(
       equipmentSummary({

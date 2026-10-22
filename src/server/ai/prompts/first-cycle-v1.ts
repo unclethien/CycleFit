@@ -4,6 +4,7 @@ import {
   type PlannerProfile,
 } from "@/domain/planning/contract";
 import { wantsCardio } from "@/domain/planning/day-kind";
+import { restPreferenceOf } from "@/domain/planning/rest-preference";
 import { CYCLE_DAY_COUNT, cycleEndDate } from "@/lib/cycles/plan-input";
 import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 
@@ -130,6 +131,7 @@ export function firstCycleProfileData(
     // Whether the app adds cardio, not merely whether it was asked for: a
     // session too short to hold it is planned without it.
     includeCardio: wantsCardio(profile),
+    restPreference: restPreferenceOf(profile),
     noveltyPreference: profile.noveltyPreference,
     unitSystem: profile.unitSystem,
     restrictions: profile.restrictions.map((restriction) => ({

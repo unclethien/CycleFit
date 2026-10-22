@@ -9,6 +9,10 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+import {
+  DEFAULT_REST_PREFERENCE,
+  REST_PREFERENCES,
+} from "../../../domain/planning/rest-preference.ts";
 import { ACCENTS, THEMES } from "../../../lib/settings/appearance.ts";
 import { MAX_HEIGHT_CM, MIN_HEIGHT_CM } from "../../../lib/workouts/height-units.ts";
 import {
@@ -74,6 +78,16 @@ export const userProfiles = pgTable(
      * low-impact one on a dedicated leg day. Off until the user asks for it.
      */
     includeCardio: boolean("include_cardio").notNull().default(false),
+    /**
+     * How long the lifter rests between sets, as the rest new plans write. Text
+     * with a check constraint, like the appearance columns: the presets are a
+     * product decision that may grow, and a check is one migration to change.
+     * Defaulted to the rest the app wrote before the choice existed, so nobody's
+     * plan changes until they pick one.
+     */
+    restPreference: text("rest_preference", { enum: REST_PREFERENCES })
+      .notNull()
+      .default(DEFAULT_REST_PREFERENCE),
     recoveryPreference: text("recovery_preference"),
     noveltyPreference: noveltyPreference("novelty_preference")
       .notNull()
@@ -121,6 +135,10 @@ export const userProfiles = pgTable(
     check(
       "user_profiles_height_cm_check",
       sql`${table.heightCm} is null or ${table.heightCm} between ${sql.raw(String(MIN_HEIGHT_CM))} and ${sql.raw(String(MAX_HEIGHT_CM))}`,
+    ),
+    check(
+      "user_profiles_rest_preference_check",
+      sql`${table.restPreference} in (${sqlList(REST_PREFERENCES)})`,
     ),
     check("user_profiles_theme_check", sql`${table.theme} in (${sqlList(THEMES)})`),
     check("user_profiles_accent_check", sql`${table.accent} in (${sqlList(ACCENTS)})`),

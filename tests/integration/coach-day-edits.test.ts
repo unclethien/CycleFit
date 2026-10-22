@@ -678,6 +678,36 @@ describe("a coach proposal to add, remove and set targets", () => {
     expect(settled).toMatchObject({ status: "applied" });
   });
 
+  it("writes an added exercise's rest from the lifter's preference", async () => {
+    const addOne = async () => {
+      const exerciseId = await addableTo(SECOND);
+      const outcome = ok(
+        await draft([
+          {
+            mode: "add_exercise",
+            dayOffset: SECOND,
+            exerciseId,
+            sets: 3,
+            repMin: 10,
+            repMax: 12,
+          },
+        ]),
+      );
+      ok(await approve(outcome.requestId));
+      return (await rowsOn(SECOND)).find((row) => row.exerciseId === exerciseId)!;
+    };
+
+    // The fixture lifter is advanced: an accessory rests 60 s on the standard
+    // preference, and the chosen preference sets it on a row Kai adds.
+    expect((await addOne()).restSeconds).toBe(60);
+
+    await db
+      .update(userProfiles)
+      .set({ restPreference: "long" })
+      .where(eq(userProfiles.userId, userId));
+    expect((await addOne()).restSeconds).toBe(90);
+  });
+
   it("removes an exercise on approval and renumbers the day", async () => {
     const day = await rowsOn(THIRD);
     const doomed = day[1]!;

@@ -3,6 +3,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 
 import type { BodyweightLog, PlannerProfileColumns } from "@/domain/planning/contract";
+import type { RestPreference } from "@/domain/planning/rest-preference";
 import { db, type TransactionRunner } from "@/server/db/client";
 import type { Onboarding } from "@/lib/onboarding/profile";
 import type { Preferences } from "@/lib/settings/preferences";
@@ -136,6 +137,7 @@ export async function findPlannerProfile(
       unitSystem: userProfiles.unitSystem,
       heightCm: userProfiles.heightCm,
       includeCardio: userProfiles.includeCardio,
+      restPreference: userProfiles.restPreference,
     })
     .from(userProfiles)
     .where(eq(userProfiles.userId, userId))
@@ -209,6 +211,7 @@ export type OnboardingState = {
   workoutsPerWeek?: number | null;
   maxWorkoutMinutes: number | null;
   includeCardio: boolean;
+  restPreference: RestPreference;
   equipmentSlugs: string[];
   restrictions: { description: string; movementPatternSlug: string | null }[];
 };
@@ -222,6 +225,7 @@ export async function findOnboardingState(
       unitSystem: userProfiles.unitSystem,
       heightCm: userProfiles.heightCm,
       includeCardio: userProfiles.includeCardio,
+      restPreference: userProfiles.restPreference,
       effortScale: userProfiles.effortScale,
       noveltyPreference: userProfiles.noveltyPreference,
       primaryGoal: userProfiles.primaryGoal,
@@ -519,6 +523,11 @@ export async function saveOnboarding(
         ...(input.includeCardio === undefined
           ? {}
           : { includeCardio: input.includeCardio }),
+        // Absent means preserve, like the cardio toggle: a client that predates
+        // the choice must not reset it to the standard rest.
+        ...(input.restPreference === undefined
+          ? {}
+          : { restPreference: input.restPreference }),
         onboardedAt,
         // Set explicitly rather than by `$onUpdate`, matching the rest of the
         // repository layer, so the stamp does not depend on Drizzle's hook

@@ -1,3 +1,4 @@
+import { DEFAULT_REST_PREFERENCE, type RestPreference } from "./rest-preference";
 import type {
   EFFORT_SCALES,
   NOVELTY_PREFERENCES,
@@ -155,6 +156,12 @@ export type PlannerProfile = {
    * `heightCm` is; an absent answer is off.
    */
   includeCardio?: boolean | undefined;
+  /**
+   * How long the lifter rests between sets, which decides the rest the plan
+   * writes. Optional for the same reason `heightCm` is; an absent answer is
+   * `standard`, the rest the app has always written.
+   */
+  restPreference?: RestPreference | undefined;
 };
 
 /**
@@ -177,6 +184,7 @@ export const PLANNER_PROFILE_FIELDS = [
   "workoutsPerWeek",
   "maxWorkoutMinutes",
   "includeCardio",
+  "restPreference",
   "effortScale",
   "noveltyPreference",
   "unitSystem",
@@ -202,6 +210,7 @@ export type PlannerProfileColumns = {
   /** Nullable in the column and nullable here: an older profile never answered. */
   heightCm: number | null;
   includeCardio?: boolean | undefined;
+  restPreference?: RestPreference | undefined;
 };
 
 /**
@@ -248,6 +257,7 @@ export function toPlannerProfile(
     heightCm: columns.heightCm,
     bodyweightHistory,
     includeCardio: columns.includeCardio ?? false,
+    restPreference: columns.restPreference ?? DEFAULT_REST_PREFERENCE,
   };
 }
 

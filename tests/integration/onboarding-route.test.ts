@@ -15,6 +15,7 @@ import { env } from "@/server/env";
 import { apiError } from "@/server/http/request";
 import type { OnboardingInput } from "@/lib/onboarding/profile";
 import { saveOnboarding } from "@/server/repositories/profile";
+import { loadPlanningContext } from "@/server/services/planning-context";
 import { resetCatalog, seedCatalog } from "../fixtures/exercise-catalog";
 
 /**
@@ -566,6 +567,56 @@ describe("PUT /api/onboarding", () => {
       .from(userProfiles)
       .where(eq(userProfiles.userId, signedInUser.id));
     expect(off?.includeCardio).toBe(false);
+  });
+
+  it("round-trips the rest preference, and keeps it when a submission does not mention it", async () => {
+    expect((await (await GET()).json()).state.restPreference).toBe("standard");
+
+    expect((await PUT(put(validInput({ restPreference: "long" })))).status).toBe(200);
+    expect((await (await GET()).json()).state.restPreference).toBe("long");
+
+    const { restPreference: _rest, ...without } = validInput();
+    expect((await PUT(put(without))).status).toBe(200);
+    expect((await (await GET()).json()).state.restPreference).toBe("long");
+
+    expect((await PUT(put(validInput({ restPreference: "short" })))).status).toBe(200);
+    expect((await (await GET()).json()).state.restPreference).toBe("short");
+  });
+
+  it("refuses a rest the planner does not know, without writing", async () => {
+    await PUT(put(validInput({ restPreference: "long" })));
+
+    const response = await PUT(
+      put({ ...validInput(), restPreference: "never" } as unknown as OnboardingInput),
+    );
+
+    expect(response.status).toBe(400);
+    expect((await (await GET()).json()).state.restPreference).toBe("long");
+  });
+
+  it("defaults a profile that never chose a rest to the standard one, and checks the column", async () => {
+    // The registration row was written without the column: the default is the
+    // rest every plan wrote before there was a choice.
+    const [row] = await db
+      .select({ restPreference: userProfiles.restPreference })
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, signedInUser.id));
+    expect(row?.restPreference).toBe("standard");
+
+    // The database is the last line for a writer that skips the validator.
+    await expect(
+      pool.query("update user_profiles set rest_preference = $1 where user_id = $2", [
+        "never",
+        signedInUser.id,
+      ]),
+    ).rejects.toThrow(/user_profiles_rest_preference_check/);
+  });
+
+  it("hands the planner the chosen rest", async () => {
+    await PUT(put(validInput({ restPreference: "short" })));
+
+    const planning = await loadPlanningContext(signedInUser.id);
+    expect(planning?.profile.restPreference).toBe("short");
   });
 
   it("refuses a submission carrying neither, without writing", async () => {
