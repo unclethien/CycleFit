@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 import {
   restrictedPatternSlugsOf,
@@ -36,6 +36,31 @@ import { visibleExercisesFor } from "@/server/repositories/exercises";
  * default — the template picks by pattern and the gate checks by equipment, so
  * a row with neither is a row nothing downstream could reason about.
  */
+
+/**
+ * The slugs of the muscles an exercise works: its `target` muscles, or its
+ * `primary` ones when it has no `target`, since a custom exercise is written
+ * with `primary` only (docs/DATA_MODEL.md).
+ *
+ * A correlated subquery rather than a join, because the selects below are
+ * already multi-row joins and a one-to-many join would repeat every row once
+ * per muscle. The correlation is the literal `exercises.id` for the reason
+ * `aggregateRelations` in the exercise repository gives: an interpolated column
+ * renders unqualified inside a projection and silently correlates to nothing.
+ */
+const targetMuscleSlugs = sql<string[]>`(
+  select coalesce(array_agg(m.slug order by m.slug), '{}')
+  from exercise_muscles em
+  join muscles m on m.id = em.muscle_id
+  where em.exercise_id = exercises.id
+    and em.role = case
+      when exists (
+        select 1 from exercise_muscles et
+        where et.exercise_id = exercises.id and et.role = 'target'
+      ) then 'target'::exercise_muscle_role
+      else 'primary'::exercise_muscle_role
+    end
+)`;
 
 export type PlanningCandidatePool = {
   /** Already filtered and capped — safe to put in a prompt as-is. */
@@ -112,6 +137,7 @@ export async function findPlanningCandidates(
       difficulty: exercises.difficulty,
       patternSlug: movementPatterns.slug,
       equipmentSlug: equipment.slug,
+      targetMuscles: targetMuscleSlugs,
     })
     .from(exercises)
     .innerJoin(
@@ -180,6 +206,7 @@ export async function findPlanningCandidatesByIds(
       difficulty: exercises.difficulty,
       patternSlug: movementPatterns.slug,
       equipmentSlug: equipment.slug,
+      targetMuscles: targetMuscleSlugs,
     })
     .from(exercises)
     .innerJoin(

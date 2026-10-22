@@ -6,12 +6,20 @@ import { MAX_CANDIDATES_PER_PATTERN } from "@/domain/planning/candidate-pool";
 import { db, pool as dbPool } from "@/server/db/client";
 import {
   equipment,
+  exerciseEquipment,
+  exerciseMovementPatterns,
+  exerciseMuscles,
+  exercises,
   movementPatterns,
+  muscles,
   movementRestrictions,
   userEquipment,
   users,
 } from "@/server/db/schema";
-import { findPlanningCandidates } from "@/server/repositories/planning-candidates";
+import {
+  findPlanningCandidates,
+  findPlanningCandidatesByIds,
+} from "@/server/repositories/planning-candidates";
 import {
   CATALOG,
   EQUIPMENT_ITEMS,
@@ -247,5 +255,108 @@ describe("findPlanningCandidates", () => {
     const second = await findPlanningCandidates(userId, "advanced");
 
     expect(first.candidates).toEqual(second.candidates);
+  });
+});
+
+/**
+ * A user's own exercise: written with `primary` muscles only, because the
+ * custom-exercise form collects "what this works" and has no `target` level.
+ */
+async function seedCustomExercise(): Promise<string> {
+  const id = uuidv7();
+  const [muscle] = await db
+    .select({ id: muscles.id })
+    .from(muscles)
+    .where(eq(muscles.slug, "chest"));
+  const [equipmentRow] = await db
+    .select({ id: equipment.id })
+    .from(equipment)
+    .where(eq(equipment.slug, BARBELL.slug));
+  const [pattern] = await db
+    .select({ id: movementPatterns.id })
+    .from(movementPatterns)
+    .where(eq(movementPatterns.slug, PUSH.slug));
+
+  await db.insert(exercises).values({
+    id,
+    name: "My Own Chest Press",
+    slug: "my-own-chest-press",
+    modality: "strength",
+    difficulty: "beginner",
+    createdBy: userId,
+    sourceId: catalog.sourceId,
+  });
+  await db
+    .insert(exerciseMuscles)
+    .values({ exerciseId: id, muscleId: muscle?.id as string, role: "primary" });
+  await db.insert(exerciseEquipment).values({
+    exerciseId: id,
+    equipmentId: equipmentRow?.id as string,
+    role: "primary",
+    quantity: 1,
+  });
+  await db.insert(exerciseMovementPatterns).values({
+    exerciseId: id,
+    movementPatternId: pattern?.id as string,
+    rank: 1,
+  });
+
+  return id;
+}
+
+describe("candidate muscles", () => {
+  it("reads a catalog exercise's broad muscle group from the pool read", async () => {
+    await equip(BARBELL.slug, DUMBBELL.slug, EQUIPMENT_ITEMS[2].slug);
+
+    const { candidates } = await findPlanningCandidates(userId, "advanced");
+    const specById = new Map(
+      CATALOG.map((spec) => [catalog.idByIndex[spec.index] as string, spec]),
+    );
+
+    expect(candidates.length).toBeGreaterThan(0);
+    for (const row of candidates) {
+      // The fixture files each exercise under a `target` group and a `primary`
+      // specific muscle; the target group is the one the planner reads.
+      expect(row.targetMuscles).toEqual([specById.get(row.exerciseId)?.groupSlug]);
+    }
+  });
+
+  it("reads the same muscles from the read by id, one candidate per exercise", async () => {
+    await equip(BARBELL.slug, DUMBBELL.slug, EQUIPMENT_ITEMS[2].slug);
+
+    const spec = CATALOG.find(
+      (candidate) => candidate.active && candidate.equipmentSlug === BARBELL.slug,
+    ) as CatalogSpec;
+    const id = catalog.idByIndex[spec.index] as string;
+
+    const rows = await findPlanningCandidatesByIds(userId, [id]);
+
+    // Two muscle rows are seeded for the exercise, and the read still returns
+    // it once: a join on muscles would have repeated it.
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.targetMuscles).toEqual([spec.groupSlug]);
+  });
+
+  it("falls back to the primary muscles for a custom exercise", async () => {
+    await equip(BARBELL.slug);
+    const id = await seedCustomExercise();
+
+    const byId = await findPlanningCandidatesByIds(userId, [id]);
+    expect(byId).toHaveLength(1);
+    expect(byId[0]?.targetMuscles).toEqual(["chest"]);
+
+    const { candidates } = await findPlanningCandidates(userId, "advanced");
+    expect(candidates.find((row) => row.exerciseId === id)?.targetMuscles).toEqual([
+      "chest",
+    ]);
+  });
+
+  it("returns an empty list, not a missing one, for an exercise with no muscles", async () => {
+    await equip(BARBELL.slug);
+    const id = await seedCustomExercise();
+    await db.delete(exerciseMuscles).where(eq(exerciseMuscles.exerciseId, id));
+
+    const [row] = await findPlanningCandidatesByIds(userId, [id]);
+    expect(row?.targetMuscles).toEqual([]);
   });
 });
