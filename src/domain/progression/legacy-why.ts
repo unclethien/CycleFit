@@ -1,5 +1,6 @@
 /**
- * The engine's reasons as they were worded before the em dashes came out.
+ * The engine's reasons as they were worded before the em dashes came out, and
+ * the ones reworded since.
  *
  * A prescription's reason is frozen into the workout's target snapshot (and the
  * cycle review's stored metrics) as a template plus its arguments, so rows
@@ -14,7 +15,11 @@
 const LEGACY_WHY_PAIRS: readonly (readonly [legacy: string, current: string])[] = [
   [
     "Captured targets cannot be graded together — no progression or stall inferred.",
+    "Last time cannot be compared with this target, so it stays the same.",
+  ],
+  [
     "Captured targets cannot be graded together, so no progression or stall is inferred.",
+    "Last time cannot be compared with this target, so it stays the same.",
   ],
   [
     "Week {0} came up short — run it again: {1} {2} for {3}+ reps.",

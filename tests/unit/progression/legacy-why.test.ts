@@ -31,10 +31,10 @@ const source = (path: string): string =>
 describe("the old-to-current why table", () => {
   const pairs = [...LEGACY_WHY_TEMPLATES];
 
-  it("maps only wordings that had an em dash to ones that have none", () => {
+  it("maps an older wording to one that has no em dash", () => {
     expect(pairs.length).toBeGreaterThan(0);
     for (const [legacy, current] of pairs) {
-      expect(legacy).toContain("—");
+      expect(legacy).not.toBe(current);
       expect(current).not.toContain("—");
     }
   });
@@ -60,6 +60,11 @@ describe("the old-to-current why table", () => {
     expect(
       mapped(
         "Captured targets cannot be graded together — no progression or stall inferred.",
+      ),
+    ).toBe(NON_EVALUABLE_WHY);
+    expect(
+      mapped(
+        "Captured targets cannot be graded together, so no progression or stall is inferred.",
       ),
     ).toBe(NON_EVALUABLE_WHY);
     expect(mapped("Every set clean — same weight, {0} sets this time.")).toBe(
