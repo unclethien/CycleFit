@@ -45,6 +45,14 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  */
 
 /**
+ * Version ten carries the rewritten rule 16: the muscle groups of a push, pull
+ * and leg day, the arm superset as the biceps and triceps work, a core circuit
+ * only on a leg day, a full-body, upper or lower day, and the rest in seconds
+ * the lifter's rest choice resolves to. Rule 10 still wins over all of it: a
+ * group the previous cycle left out is said in warnings, and the gates only
+ * report it. The candidate table gains a muscles column, and a candidate's name
+ * is stripped of anything that could pass for the fence.
+ *
  * Version nine changes two sentences and no gate. Rule 9 stops charging
  * warm-up sets nobody sees: a warm-up costs time only where the plan writes one
  * as a plannedSets item with role warmup, and none is added for a movement
@@ -93,7 +101,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * in the run history is traced to the prompt that asked for it rather than to
  * whatever this file says today.
  */
-export const NEXT_CYCLE_PROMPT_VERSION = "next-cycle-v9";
+export const NEXT_CYCLE_PROMPT_VERSION = "next-cycle-v10";
 
 export function buildNextCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   const { review } = input;
@@ -130,7 +138,8 @@ function systemMessage(profile: PlannerProfile): string {
     ...lengthLimitRules(),
     ...bodyRules(),
     ...dayStructureRules(
-      "Where rule 10 keeps an exercise or fixes its targets, rule 10 wins; this rule then decides only the order and grouping of the day.",
+      profile,
+      "Where rule 10 keeps an exercise or fixes its targets, rule 10 wins; this rule then decides only the order and grouping of the day. Never add an exercise to reach a muscle group the previous cycle left out, because rule 10 allows no new exercise; say it in warnings instead.",
     ),
     "",
     UNTRUSTED_DATA_NOTE,

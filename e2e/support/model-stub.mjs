@@ -401,7 +401,7 @@ function refreshedExercise(exercise, swap) {
 /**
  * The loaded lifts the candidate table offers, in table order.
  *
- * Rows are `- id | name | pattern | equipment | laterality | difficulty | fields`
+ * Rows are `- id | name | pattern | equipment | laterality | difficulty | muscles | fields`
  * inside the `candidates` block; a lift is a row whose fields include reps and
  * effort, which is what the strength targets below need.
  */
@@ -420,9 +420,9 @@ function offeredLifts(prompt) {
         .split(" | ")
         .map((part) => part.trim()),
     )
-    .filter((parts) => parts.length === 7)
+    .filter((parts) => parts.length === 8)
     .filter(
-      ([, , , , , , fields]) =>
+      ([, , , , , , , fields]) =>
         fields.includes("repMin+repMax") && fields.includes("effort"),
     )
     .map(([exerciseId, name]) => ({ exerciseId, name }));

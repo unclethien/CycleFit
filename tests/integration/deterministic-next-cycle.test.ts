@@ -27,6 +27,7 @@ import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { sidesFor } from "@/lib/workouts/modality";
 import { seedOwnedTreadmill } from "../fixtures/cardio-catalog";
+import { seedShoulderAndTricepsLifts, splitWeekDays } from "../fixtures/group-lifts";
 import {
   EQUIPMENT_ITEMS,
   resetCatalog,
@@ -321,11 +322,9 @@ beforeEach(async () => {
     primaryGoal: "Get stronger",
     trainingExperience: "advanced",
     availableDays: AVAILABLE_DAYS,
-    // A session length a person actually sets: the fill gives the same exercise
-    // a different number of sets on different days, which is what the next
-    // cycle has to carry over day by day. Which lengths do that depends on the
-    // estimator's constants, and the uneven-counts case asserts that this one
-    // still does before it relies on it.
+    // A session length a person actually sets. The case that needs one exercise
+    // filled to different counts on different days plans its own fortnight at a
+    // length that does, and asserts that it still does before it relies on it.
     maxWorkoutMinutes: 80,
     onboardedAt: new Date(),
   });
@@ -751,6 +750,17 @@ function setsByDay(plan: readonly PlannedRow[]): Map<string, number[]> {
 
 describe("an exercise filled to different set counts on different days", () => {
   it("keeps each day's own count when the review holds it, and approval accepts that", async () => {
+    // A session length whose fill leaves some days room for a fifth set and
+    // others not, so one exercise carries two counts. The suite's own length
+    // fills every day to the same four sets, which proves nothing about a count
+    // held day by day.
+    await db.delete(trainingCycles).where(eq(trainingCycles.id, previousCycleId));
+    await db
+      .update(userProfiles)
+      .set({ maxWorkoutMinutes: 70 })
+      .where(eq(userProfiles.userId, userId));
+    await seedReviewedCycle();
+
     // The fixture is only worth anything while the fill really does give one
     // exercise two different counts.
     const before = setsByDay(await planOf(previousCycleId));
@@ -768,6 +778,54 @@ describe("an exercise filled to different set counts on different days", () => {
       ([exerciseId, counts]) => after.get(exerciseId)?.join() === counts.join(),
     );
     expect(kept.length).toBeGreaterThan(0);
+
+    const activated = await activateCycle(userId, created.cycleId);
+    expect(activated.ok ? "ok" : activated.reason).toBe("ok");
+  });
+});
+
+describe("a fortnight whose push days missed shoulders and triceps", () => {
+  it("is repeated with a note about it rather than refused, and approval accepts it", async () => {
+    // Planned with the two lifts in the pool, then trained as written down
+    // without them: a fortnight a user may have edited, or a plan from before
+    // a push day was held to its muscle groups.
+    await db.delete(trainingCycles).where(eq(trainingCycles.id, previousCycleId));
+    const { pressId, extensionId } = await seedShoulderAndTricepsLifts();
+    // Five days a week, a push, pull and legs week: the only kind the gate checks.
+    await db
+      .update(userProfiles)
+      .set({ availableDays: splitWeekDays(startsOnWeekday) })
+      .where(eq(userProfiles.userId, userId));
+    await seedReviewedCycle();
+    const dayIds = (
+      await db
+        .select({ id: workoutDays.id })
+        .from(workoutDays)
+        .where(eq(workoutDays.cycleId, previousCycleId))
+    ).map((day) => day.id);
+    const removed = await db
+      .delete(plannedExercises)
+      .where(
+        and(
+          inArray(plannedExercises.workoutDayId, dayIds),
+          inArray(plannedExercises.exerciseId, [pressId, extensionId]),
+        ),
+      )
+      .returning({ id: plannedExercises.id });
+    expect(removed.length).toBeGreaterThan(0);
+
+    await trainAndReview();
+    const created = await createDeterministicNextCycle(userId, previousCycleId);
+    if (!created.ok)
+      throw new Error(`planning refused: ${created.reason} ${created.message ?? ""}`);
+
+    const next = await cycleRow(created.cycleId);
+    const [draft] = await db
+      .select({ payload: planDrafts.payload })
+      .from(planDrafts)
+      .where(eq(planDrafts.id, next.planDraftId!));
+    const warnings = (draft?.payload as { warnings: string[] }).warnings;
+    expect(warnings.some((text) => text.includes("is a push day with no"))).toBe(true);
 
     const activated = await activateCycle(userId, created.cycleId);
     expect(activated.ok ? "ok" : activated.reason).toBe("ok");

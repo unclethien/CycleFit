@@ -17,7 +17,7 @@ import {
   type PlanDraftPayload,
 } from "@/domain/planning/contract";
 import { diffPlans, type DiffAction } from "@/domain/planning/diff-plan";
-import { finishDraft } from "@/domain/planning/finish-draft";
+import { finishDraft, withGateWarnings } from "@/domain/planning/finish-draft";
 import {
   validateFirstCycle,
   type FirstCycleContext,
@@ -210,7 +210,13 @@ export function buildNextCyclePayload(context: NextCyclePlanContext): PlannedNex
     };
   }
 
-  return { ok: true, payload, plan: validated.plan };
+  // A gap in a muscle group is told to the user and never refused: the days are
+  // the ones they just trained, and the review's actions leave no room to add.
+  return {
+    ok: true,
+    payload: withGateWarnings(payload, validated.warnings, MAX_PLAN_DRAFT_WARNINGS),
+    plan: validated.plan,
+  };
 }
 
 /**
@@ -221,10 +227,16 @@ export function buildNextCyclePayload(context: NextCyclePlanContext): PlannedNex
  * frequency the user requested because a generator chose its days; a next cycle
  * repeats the days the user has just trained on, so the only schedule questions
  * left are the ones approval asks of every draft — offered weekdays, and an
- * explicit frequency when the profile states one.
+ * explicit frequency when the profile states one. A muscle group a day leaves
+ * out is a warning here, never an error: a next cycle may not add an exercise.
  */
 export function gateContextOf(context: NextCyclePlanContext): FirstCycleContext {
-  return { ...context.planning.gates, startsOn: context.startsOn, newId: uuidv7 };
+  return {
+    ...context.planning.gates,
+    startsOn: context.startsOn,
+    newId: uuidv7,
+    coverage: "warn",
+  };
 }
 
 export type StoredNextCycle =

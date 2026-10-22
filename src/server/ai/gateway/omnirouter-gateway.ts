@@ -262,6 +262,14 @@ export class OmniRouterGateway implements AiGateway {
         ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
         policy: PLANNER_TRANSPORT_POLICY,
       },
+      // The caller's own question about the finished plan, asked of the week
+      // laid across the cycle exactly as the caller will read it.
+      input.semanticIssues === undefined
+        ? undefined
+        : {
+            semanticIssues: (week) =>
+              input.semanticIssues?.(mirrorWeek(week, input.dayCount)) ?? [],
+          },
     ).catch(async (error: unknown) => {
       await runs.finishRun(runId, { status: "failed_error" }).catch(() => undefined);
       throw error;
@@ -399,7 +407,7 @@ function finishInput(
     validationErrorCount: result.validationErrorCount,
     repairAttempted: result.repairAttempted,
     outputHash: result.raw === null ? null : sha256(result.raw),
-    costMetadata: costMetadata(result.attempts, inputBytes),
+    costMetadata: costMetadata(result, inputBytes),
   };
 }
 
@@ -504,7 +512,10 @@ export function resolveOmniRouterConfig(source: {
  * final one rather than replaced by it; a cost column that quietly dropped half
  * the spend would be worse than no column.
  */
-function costMetadata(attempts: ResponseMetadata[], inputBytes?: number): unknown {
+function costMetadata(
+  { attempts, repairKind }: Pick<StructuredResult<unknown>, "attempts" | "repairKind">,
+  inputBytes?: number,
+): unknown {
   const answered = attempts.at(-1);
 
   if (answered === undefined) return null;
@@ -522,9 +533,13 @@ function costMetadata(attempts: ResponseMetadata[], inputBytes?: number): unknow
       ? spend(answered)
       : { ...spend(answered), priorAttempts: earlier };
 
+  // Which repair the second request was, so a run history can tell a schema
+  // complaint from a missing muscle group without reading the prompt.
+  const withKind = repairKind === null ? recorded : { ...recorded, repairKind };
+
   // What the caller's own budget counted, kept beside what the provider billed
   // so the bytes-per-token rate the budget assumes can be checked against it.
-  return inputBytes === undefined ? recorded : { ...recorded, inputBytes };
+  return inputBytes === undefined ? withKind : { ...withKind, inputBytes };
 }
 
 /**

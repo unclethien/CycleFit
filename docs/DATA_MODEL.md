@@ -65,7 +65,8 @@ unit_system enum(`imperial`,`metric`), height_cm int nullable (check: null or
 120-260), primary_goal text, training_experience
 enum(`beginner`,`intermediate`,`advanced`), preferred_days int[] (0-6),
 available_days int[], workouts_per_week int nullable, max_workout_minutes int,
-include_cardio bool default false, recovery_preference text,
+include_cardio bool default false, rest_preference text default 'standard'
+(check `short`|`standard`|`long`), recovery_preference text,
 novelty_preference enum(`consistent`,`balanced`,`fresh`,`experimental`),
 effort_scale enum(`rir`,`rpe`) (no screen sets it any more: the logger asks for
 Hard, Right or Easy whatever it holds, and a save that omits it keeps the stored
@@ -83,6 +84,15 @@ lifting" (migration `0025`). The stored value is the preference as given;
 whether a plan actually carries cardio also depends on the session length, and
 [`wantsCardio`](../src/domain/planning/day-kind.ts) is the one place that
 decides.
+
+`rest_preference` is the onboarding answer to "how long do you rest between
+sets" (migration `0035`, additive: `NOT NULL` default `standard`, check
+`user_profiles_rest_preference_check`). It is the rest new plans write, not the
+rest timer's default. [`rest-preference.ts`](../src/domain/planning/rest-preference.ts)
+owns the three presets, in seconds as main lift, accessory and superset or
+circuit round: `short` 30, 30, 30; `standard` 90 (advanced 120), 60, 60; `long`
+150 (advanced 180), 90, 90. A save that omits the field keeps the stored value,
+so an older client never resets it.
 
 Availability is a set of possible weekdays; desired frequency is a separate
 choice. The existing product range remains 2–7 workouts, bounded by distinct

@@ -11,7 +11,8 @@ import {
   wantsCardio,
 } from "./day-kind";
 import { estimateDayMinutes } from "./estimate-duration";
-import { growthUnits, timedDay, withoutUnit } from "./fill-to-budget";
+import { growthUnits, poolLookup, timedDay, withoutUnit } from "./fill-to-budget";
+import { classifyDay, unitToDrop } from "./muscle-coverage";
 
 /**
  * The thirty minutes of cardio a user can ask to end their training days with.
@@ -180,12 +181,6 @@ function minutesOf(day: PlanDraftDay, pool: readonly PlanCandidate[]): number {
   return estimateDayMinutes(timedDay(day, pool));
 }
 
-/** The day without its last row or group, and without a group left empty. */
-function withoutLastUnit(day: PlanDraftDay): PlanDraftDay {
-  const last = growthUnits(day).at(-1);
-  return last ? withoutUnit(day, last) : day;
-}
-
 /**
  * The block goes after the lifting and ahead of a closing circuit: the core
  * work a trainer finishes on comes after the bike, not before it.
@@ -217,8 +212,10 @@ function withCardio(day: PlanDraftDay, row: PlanDraftExercise): PlanDraftDay {
  * bike they chose over the treadmill stays the bike. `previous` is the draft
  * the days came from, before any cardio was taken out of it.
  *
- * A day the block would push past the session loses lifting from its end, a
- * row or a whole group at a time, until it fits, and says so; the lifting is
+ * A day the block would push past the session loses lifting, a row or a whole
+ * group at a time, until it fits, and says so. On a push, pull or leg day an
+ * extra for a muscle group another unit covers goes first, and a group's last
+ * unit only when nothing else is left; any other day loses its end. The lifting is
  * the part a planner wrote to a guess, the thirty minutes are what the user
  * asked for. A day whose first unit alone leaves no room keeps its lifting and
  * goes without, and says that instead.
@@ -234,6 +231,7 @@ export function applyCardioBlock(
 ): { days: PlanDraftDay[]; warnings: string[] } {
   const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
   const patternOf = (exerciseId: string) => byId.get(exerciseId)?.patternSlug;
+  const lookup = poolLookup(pool);
   const isBlock = (row: PlanDraftExercise) =>
     isCardioBlockRow(row, byId.get(row.exerciseId));
   const stripped = days.map((day) => ({
@@ -290,13 +288,24 @@ export function applyCardioBlock(
         legDay ? LOW_IMPACT_CARDIO_EXPLANATION : CARDIO_BLOCK_EXPLANATION,
       );
 
+    // What the day was before any trimming, so it does not change shape as the
+    // trim takes rows: a push day keeps its triceps while an extra remains.
+    const kind = classifyDay(day.exercises, lookup, day.name);
     let lifting = day;
     let candidate = withCardio(lifting, block());
     while (
       minutesOf(candidate, pool) > profile.maxWorkoutMinutes &&
       growthUnits(lifting).length > 1
     ) {
-      lifting = withoutLastUnit(lifting);
+      // A day that was mixed may become plainly one kind as it loses rows.
+      const next = unitToDrop(
+        lifting,
+        growthUnits(lifting),
+        kind ?? classifyDay(lifting.exercises, lookup, day.name),
+        lookup,
+      );
+      if (!next) break;
+      lifting = withoutUnit(lifting, next);
       candidate = withCardio(lifting, block());
     }
 

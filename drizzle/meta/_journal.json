@@ -246,6 +246,13 @@
       "when": 1792348950386,
       "tag": "0034_assisted-exercises",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1792634874564,
+      "tag": "0035_rest-preference",
+      "breakpoints": true
     }
   ]
 }

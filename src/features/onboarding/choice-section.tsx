@@ -20,6 +20,7 @@ export function ChoiceSection<Value extends string>({
   value,
   onChange,
   error,
+  footer,
 }: {
   title: string;
   testId: string;
@@ -27,8 +28,10 @@ export function ChoiceSection<Value extends string>({
   value: Value | undefined;
   onChange: (value: Value) => void;
   error?: string | undefined;
+  /** A line under the choices that says what the choice changes. */
+  footer?: string | undefined;
 }) {
-  return (
+  const box = (
     <section className="nx-box" role="group" aria-label={title} data-testid={testId}>
       <h2 className="nx-box-head">{title}</h2>
       <div>
@@ -55,5 +58,15 @@ export function ChoiceSection<Value extends string>({
       </div>
       <FieldError message={error} testId={`${testId}-error`} />
     </section>
+  );
+
+  // The note sits under the box, as a section's footer does, so the box keeps
+  // the markup the other steps' choices have.
+  if (footer === undefined) return box;
+  return (
+    <>
+      {box}
+      <p className="nx-box-foot">{footer}</p>
+    </>
   );
 }

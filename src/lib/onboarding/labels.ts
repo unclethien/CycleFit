@@ -1,3 +1,4 @@
+import { restSecondsFor, type RestPreference } from "@/domain/planning/rest-preference";
 import type {
   NOVELTY_PREFERENCES,
   TRAINING_EXPERIENCES,
@@ -59,3 +60,31 @@ export const NOVELTY_PREFERENCE_LABELS: Record<
     description: "Try unfamiliar movements when they fit.",
   },
 };
+
+/**
+ * The three rest choices, each with its seconds so they can be compared without
+ * opening anything. The seconds after a main lift depend on experience, so the
+ * words are written for the level the lifter has just chosen.
+ */
+export function restPreferenceLabel(
+  preference: RestPreference,
+  experience: (typeof TRAINING_EXPERIENCES)[number],
+): ChoiceLabel {
+  const main = restSecondsFor(preference, experience, "main");
+  const accessory = restSecondsFor(preference, experience, "accessory");
+
+  return {
+    short: {
+      label: "Short rests",
+      description: `${String(main)} seconds between sets. Quick sessions.`,
+    },
+    standard: {
+      label: "Standard rests",
+      description: `${String(main)} seconds after your main lifts, ${String(accessory)} on the rest.`,
+    },
+    long: {
+      label: "Long rests",
+      description: `${String(main)} seconds after your main lifts, ${String(accessory)} on the rest. For heavy sets.`,
+    },
+  }[preference];
+}

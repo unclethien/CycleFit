@@ -1165,3 +1165,237 @@ describe("callForJson transport policy", () => {
     expect(delays).toEqual([TRANSPORT_RETRY_DELAYS_MS[0]]);
   });
 });
+
+describe("callForJson with a semantic check", () => {
+  const valid = (name: string) => completion(JSON.stringify({ name, count: 1 }));
+  const truncated = (name: string) =>
+    new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: { content: JSON.stringify({ name, count: 1 }) },
+            finish_reason: "length",
+          },
+        ],
+        usage: { total_tokens: 12 },
+      }),
+      { status: 200 },
+    );
+
+  /** Complains about every answer named "gappy". */
+  const check = {
+    semanticIssues: (data: { name: string }) =>
+      data.name === "gappy" ? ["Push A has no triceps."] : [],
+  };
+
+  it("sends no second request when the answer has nothing to complain about", async () => {
+    const { fetch, calls } = stubFetch([valid("whole")]);
+
+    const result = await callForJson(request, schema, deps(fetch), check);
+
+    expect(result.data).toEqual({ name: "whole", count: 1 });
+    expect(result.repairAttempted).toBe(false);
+    expect(result.repairKind).toBeNull();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("hands the model its own answer and the gaps, and keeps the corrected one", async () => {
+    const { fetch, calls } = stubFetch([valid("gappy"), valid("fixed")]);
+
+    const result = await callForJson(request, schema, deps(fetch), check);
+
+    expect(result.outcome).toBe("ok");
+    expect(result.data).toEqual({ name: "fixed", count: 1 });
+    expect(result.repaired).toBe(true);
+    expect(result.repairAttempted).toBe(true);
+    expect(result.repairKind).toBe("coverage");
+    expect(result.validationErrorCount).toBe(0);
+    expect(result.attempts).toHaveLength(2);
+
+    const messages = bodyOf(calls[1]?.init as RequestInit)["messages"] as {
+      role: string;
+      content: string;
+    }[];
+    expect(messages.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+    ]);
+    expect(messages[1]?.content).toBe(JSON.stringify({ name: "gappy", count: 1 }));
+    expect(messages[2]?.content).toContain(
+      "<plan-gaps>\n- Push A has no triceps.\n</plan-gaps>",
+    );
+    expect(messages[2]?.content).not.toContain("<schema-errors>");
+  });
+
+  it("never sends a third request: a second answer that is still gappy is returned as it is", async () => {
+    const { fetch, calls } = stubFetch([valid("gappy"), valid("gappy")]);
+
+    const result = await callForJson(request, schema, deps(fetch), check);
+
+    expect(result.outcome).toBe("ok");
+    expect(result.data).toEqual({ name: "gappy", count: 1 });
+    expect(result.repaired).toBe(true);
+    expect(result.validationErrorCount).toBe(1);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("keeps the first answer when the repair never answers", async () => {
+    const { fetch } = stubFetch([
+      valid("gappy"),
+      new Response("down", { status: 400 }),
+    ]);
+
+    const result = await callForJson(request, schema, deps(fetch), check);
+
+    expect(result.outcome).toBe("ok");
+    expect(result.data).toEqual({ name: "gappy", count: 1 });
+    expect(result.repaired).toBe(false);
+    expect(result.repairAttempted).toBe(true);
+    expect(result.repairKind).toBe("coverage");
+    expect(result.validationErrorCount).toBe(1);
+    expect(result.message).not.toBeNull();
+  });
+
+  it("keeps the first answer when the corrected one does not match the schema", async () => {
+    const { fetch } = stubFetch([valid("gappy"), completion("sorry, here is prose")]);
+
+    const result = await callForJson(request, schema, deps(fetch), check);
+
+    expect(result.outcome).toBe("ok");
+    expect(result.data).toEqual({ name: "gappy", count: 1 });
+    expect(result.repaired).toBe(false);
+    expect(result.message).toMatch(/corrected answer did not match the schema/);
+  });
+
+  it("keeps the first answer when the corrected one was cut off, even if it parses", async () => {
+    const { fetch } = stubFetch([valid("gappy"), truncated("fixed")]);
+
+    const result = await callForJson(request, schema, deps(fetch), check);
+
+    expect(result.data).toEqual({ name: "gappy", count: 1 });
+    expect(result.repaired).toBe(false);
+    expect(result.message).toMatch(/cut off/);
+  });
+
+  it("asks for no repair of an answer the provider cut off", async () => {
+    const { fetch, calls } = stubFetch([truncated("gappy")]);
+
+    const result = await callForJson(request, schema, deps(fetch), check);
+
+    expect(result.outcome).toBe("ok");
+    expect(result.data).toEqual({ name: "gappy", count: 1 });
+    expect(result.repairAttempted).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("asks for no repair when the policy forbids one", async () => {
+    const { fetch, calls } = stubFetch([valid("gappy")]);
+
+    const result = await callForJson(
+      request,
+      schema,
+      { ...deps(fetch), policy: { repair: false } },
+      check,
+    );
+
+    expect(result.data).toEqual({ name: "gappy", count: 1 });
+    expect(result.repairAttempted).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("asks for no repair when the time left is less than the first answer took", async () => {
+    let clock = 0;
+    const { fetch, calls } = stubFetch([valid("gappy"), valid("fixed")]);
+    const slowFetch: FetchLike = (url, init) => {
+      clock += 30_000;
+      return fetch(url, init);
+    };
+
+    const result = await callForJson(
+      request,
+      schema,
+      {
+        fetch: slowFetch,
+        now: () => clock,
+        sleep: () => Promise.resolve(),
+        policy: { totalDeadlineMs: 50_000, requestTimeoutMs: 50_000 },
+      },
+      check,
+    );
+
+    expect(result.outcome).toBe("ok");
+    expect(result.data).toEqual({ name: "gappy", count: 1 });
+    expect(result.repairAttempted).toBe(false);
+    expect(result.validationErrorCount).toBe(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("repairs when the time left covers another answer of the same length", async () => {
+    let clock = 0;
+    const { fetch, calls } = stubFetch([valid("gappy"), valid("fixed")]);
+    const slowFetch: FetchLike = (url, init) => {
+      clock += 20_000;
+      return fetch(url, init);
+    };
+
+    const result = await callForJson(
+      request,
+      schema,
+      {
+        fetch: slowFetch,
+        now: () => clock,
+        sleep: () => Promise.resolve(),
+        policy: { totalDeadlineMs: 50_000, requestTimeoutMs: 50_000 },
+      },
+      check,
+    );
+
+    expect(result.repaired).toBe(true);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("does not chain with the schema repair: a first answer that fails the schema is repaired for that and not judged", async () => {
+    const seen: string[] = [];
+    const { fetch, calls } = stubFetch([completion("prose"), valid("gappy")]);
+
+    const result = await callForJson(request, schema, deps(fetch), {
+      semanticIssues: (data) => {
+        seen.push(data.name);
+        return ["Push A has no triceps."];
+      },
+    });
+
+    expect(result.repairKind).toBe("schema");
+    expect(result.repaired).toBe(true);
+    expect(result.data).toEqual({ name: "gappy", count: 1 });
+    expect(calls).toHaveLength(2);
+    // The corrected answer is not sent back for a second repair, and the check
+    // was never asked about the answer that did not parse.
+    expect(seen).toEqual([]);
+  });
+
+  it("reads a check that throws as no complaint", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { fetch, calls } = stubFetch([valid("whole")]);
+
+    const result = await callForJson(request, schema, deps(fetch), {
+      semanticIssues: () => {
+        throw new Error("check broke");
+      },
+    });
+
+    quiet.mockRestore();
+    expect(result.data).toEqual({ name: "whole", count: 1 });
+    expect(result.repairAttempted).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("records a schema repair as a schema repair", async () => {
+    const { fetch } = stubFetch([completion("prose"), valid("fixed")]);
+
+    const result = await callForJson(request, schema, deps(fetch));
+
+    expect(result.repairKind).toBe("schema");
+  });
+});

@@ -4,6 +4,7 @@ import {
   type PlannerProfile,
 } from "@/domain/planning/contract";
 import { wantsCardio } from "@/domain/planning/day-kind";
+import { restPreferenceOf } from "@/domain/planning/rest-preference";
 import { CYCLE_DAY_COUNT, cycleEndDate } from "@/lib/cycles/plan-input";
 import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 
@@ -26,6 +27,17 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
 /**
  * The first-cycle prompt, versioned because `ai_runs.prompt_version` is how a
  * run that produced a bad plan is traced back to the words that asked for it.
+ *
+ * Version fourteen rewrites rule 16 around the muscle groups of each day type
+ * and adds one sentence, no new fence. A push day trains chest, shoulders and
+ * triceps, a pull day back, biceps and traps, and a leg day legs and abs, with
+ * the arm superset named as the biceps and triceps work and a core circuit
+ * only on a leg day, a full-body, upper or lower day. The same rule states the
+ * rest in seconds that the lifter's rest choice resolves to. The candidate
+ * table gains a muscles column, and a candidate's name is stripped of anything
+ * that could pass for the fence, as the next-cycle prompt already did. Gate 15
+ * refuses a first-cycle plan that leaves out a group the template could have
+ * fitted, and the answer gets one repair that names the gap.
  *
  * Version thirteen changes two sentences and no gate. Rule 9 stops charging
  * warm-up sets nobody sees: a warm-up costs time only where the plan writes
@@ -99,7 +111,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * the system message says plainly that nothing inside is an instruction.
  */
 
-export const PROMPT_VERSION = "first-cycle-v13";
+export const PROMPT_VERSION = "first-cycle-v14";
 
 export function buildFirstCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   return [
@@ -130,6 +142,7 @@ export function firstCycleProfileData(
     // Whether the app adds cardio, not merely whether it was asked for: a
     // session too short to hold it is planned without it.
     includeCardio: wantsCardio(profile),
+    restPreference: restPreferenceOf(profile),
     noveltyPreference: profile.noveltyPreference,
     unitSystem: profile.unitSystem,
     restrictions: profile.restrictions.map((restriction) => ({
@@ -217,7 +230,7 @@ function systemMessage(
     ...strategyAndLanguageRules(),
     ...lengthLimitRules(),
     ...bodyRules(),
-    ...dayStructureRules(),
+    ...dayStructureRules(profile),
     ...(scheduleWish === undefined ? [] : [wishRule]),
     "",
     UNTRUSTED_DATA_NOTE,

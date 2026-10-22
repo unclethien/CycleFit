@@ -549,7 +549,7 @@ function PreferencesForm({
             subtitle={
               availableDays == null
                 ? "Choose your available days in training setup."
-                : "Session length, variety and restrictions live here."
+                : "Session length, rest, variety and restrictions live here."
             }
             href="/onboarding"
             accessory="chevron"

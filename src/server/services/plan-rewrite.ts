@@ -10,6 +10,8 @@ import {
 } from "@/domain/planning/contract";
 import { diffPlans } from "@/domain/planning/diff-plan";
 import { rewritableOffsets } from "@/domain/planning/rewritable-days";
+import { poolLookup } from "@/domain/planning/fill-to-budget";
+import { rowsKeepingGroups } from "@/domain/planning/muscle-coverage";
 import { trimDayToSession } from "@/domain/planning/trim-day-to-session";
 import { UnsupportedScheduleError } from "@/domain/planning/workout-schedule";
 import {
@@ -725,6 +727,9 @@ async function planWithModel(
       dayCount: dayCountOf(editable.startsOn, editable.endsOn),
       planning: pinnedToPlanSchedule(planning, editable),
       rewrite: true,
+      // A missing muscle group refuses the redrawn days only; the rest of the
+      // plan is as stored and the rewrite cannot change it.
+      coverageOffsets: scope.offsets,
       ...(wish === undefined ? {} : { scheduleWish: wish }),
     });
   } catch (error) {
@@ -832,10 +837,17 @@ async function trimRemainingDays(
   const budget = planning.profile.maxWorkoutMinutes;
 
   const replaced = new Set(scope.offsets);
+  const lookup = poolLookup(planning.pool.candidates);
   let shortened = 0;
   const nextDays = editable.days.map((day) => {
     if (!replaced.has(day.dayOffset)) return planDayInput(day);
-    const trimmed = trimDayToSession(day, budget);
+    // An extra goes before the last lift for a muscle group, as everywhere a
+    // plan is shortened.
+    const trimmed = trimDayToSession(
+      day,
+      budget,
+      rowsKeepingGroups(day.exercises, lookup, day.name),
+    );
     if (trimmed.droppedExerciseIds.length > 0) shortened += 1;
     return withFreshIds(
       planDayInput({ ...day, groups: trimmed.groups, exercises: trimmed.exercises }),

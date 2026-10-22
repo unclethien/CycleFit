@@ -19,6 +19,7 @@ import {
   budgetCeilingMinutes,
   budgetFloorMinutes,
 } from "@/domain/planning/fill-to-budget";
+import { profileRestSeconds } from "@/domain/planning/rest-preference";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
 import { LOADED_REPS_STRATEGIES } from "@/domain/progression/strategy-map";
 import {
@@ -30,7 +31,7 @@ import {
 import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
 
-import { BLOCK } from "@/server/ai/prompts/user-data-block";
+import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
 import {
   MAX_CYCLE_TITLE_LENGTH,
   MAX_PLAN_DRAFT_WARNINGS,
@@ -180,26 +181,45 @@ export function bodyRules(): string[] {
 /**
  * How a personal trainer shapes a lifting day: rule 16.
  *
- * None of this is a gate. It is the difference between a plan that passes and
- * one that reads like a trainer wrote it — the chest worked flat, then from
- * above, then from below, then isolated, rather than four presses in whatever
- * order the candidate list happened to hold them. The pyramid is spelled out
- * field by field because rule 8 requires manual progression for varying set
- * targets, and a model told only "15, 12, 10, 10" would write a draft the
- * planned-set check refuses.
+ * The groups each day type trains are checked (gate 15), and the rest of it is
+ * not a gate: it is the difference between a plan that passes and one that reads
+ * like a trainer wrote it — the chest worked flat, then from above, then from
+ * below, then isolated, rather than four presses in whatever order the
+ * candidate list happened to hold them. The pyramid is spelled out field by
+ * field because rule 8 requires manual progression for varying set targets, and
+ * a model told only "15, 12, 10, 10" would write a draft the planned-set check
+ * refuses.
+ *
+ * The groups are named per day type because a push day of four chest presses
+ * and a pull day with no curl both passed every other rule. Biceps and triceps
+ * are the arm superset, said out loud, because the catalog files a chin-up under
+ * biceps and a close-grip press under triceps and neither is the arm work.
+ *
+ * The rest sentence states the seconds the lifter's rest choice resolves to, so
+ * the model writes the rest the template would have.
  *
  * `precedence` lets the next-cycle prompt say which rule wins when an
  * exercise is already fixed by the previous cycle.
  */
-export function dayStructureRules(precedence?: string): string[] {
+export function dayStructureRules(
+  profile: Pick<PlannerProfile, "restPreference" | "experience">,
+  precedence?: string,
+): string[] {
+  const main = String(profileRestSeconds(profile, "main"));
+  const accessory = String(profileRestSeconds(profile, "accessory"));
+  const group = String(profileRestSeconds(profile, "group"));
+
   return [
     [
       "16. Shape each lifting day the way a personal trainer writes one.",
-      "Order the work muscle group by muscle group: the heaviest compound first, then the same muscle from another angle or grip, then isolation. A chest day runs flat press, incline press, decline or close-grip press, then a fly. A pull day runs a vertical pull, a row, then a rack pull or deadlift, a second row or pullover, then a biceps superset. A leg day runs a sumo or conventional deadlift, a squat, a Romanian deadlift, then a single-leg superset such as a split squat with a lunge.",
+      "A push day trains chest, shoulders and triceps. A pull day trains back, biceps and traps. A leg day trains legs, then abs. Every group of a push, pull or leg day gets at least one exercise. Biceps and triceps mean curls and extensions, which is the arm superset, not a chin-up or a close-grip press.",
+      "Order the work muscle group by muscle group: the heaviest compound first, then the same muscle from another angle or grip, then isolation. A chest day runs flat press, incline press, decline or close-grip press, then a fly. A pull day runs a vertical pull, a row, then a rack pull or deadlift, a second row or pullover, then a shrug, then a biceps superset. A leg day runs a sumo or conventional deadlift, a squat, a Romanian deadlift, then a single-leg superset such as a split squat with a lunge.",
+      "Add a second exercise for a group only after every group the day trains has one.",
       "Name the exact lift: squats, deadlifts, sumo deadlifts, Romanian deadlifts and rack pulls are different lifts, so pick the specific one from the candidate list for each slot, and never two of the same lift on one day.",
       "Open the day with two to four main lifts whose candidate line permits repMin+repMax: 4 sets each, written as plannedSets of 15, 12, 10 and 10 working reps, with repMin 10, repMax 15, progressionStrategy manual, and an explanation that says to add weight each set.",
-      "Pair two arm isolation exercises as a superset of 4 rounds.",
-      "Finish every day except a dedicated leg day with a core circuit of 3 to 5 core moves for 3 rounds, when core candidates exist.",
+      "Pair two arm isolation exercises as a superset of 4 rounds: two triceps moves on a push day, two biceps moves on a pull day.",
+      "Finish a leg day with a core circuit of 3 to 5 core moves for 3 rounds, when core candidates exist. A push day or a pull day has no core circuit. Any other day, a full-body, upper or lower one, finishes with that circuit too.",
+      `Rest: write restSeconds ${main} on each of the opening main lifts, ${accessory} on every other lift, and ${group} as the rest after each round of a superset or circuit.`,
       ...(precedence ? [precedence] : []),
     ].join(" "),
   ];
@@ -246,7 +266,7 @@ export function trainableOffsets(startsOn: string, availableDays: number[]): str
 export function candidatesBlock(candidates: PlanCandidate[]): string[] {
   return [
     `${BLOCK.open} label="candidates">`,
-    "Every exercise you may name. Columns: id | name | movement pattern | equipment | laterality | difficulty | target fields you may set.",
+    "Every exercise you may name. Columns: id | name | movement pattern | equipment | laterality | difficulty | muscles worked | target fields you may set.",
     ...candidates.map(candidateLine),
     BLOCK.close,
   ];
@@ -262,11 +282,20 @@ function candidateLine(candidate: PlanCandidate): string {
 
   return [
     `- ${candidate.exerciseId}`,
-    candidate.name,
+    // A name is the user's own text for an exercise they created, and a line is
+    // one candidate: nothing in it may open a fence, start another line (a
+    // newline, or U+2028 and U+2029, which a reader may also break on) or add a
+    // column by writing the separator.
+    sanitizeUserText(candidate.name)
+      .replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ")
+      .replace(/\s*\|\s*/g, " / "),
     candidate.patternSlug,
     candidate.equipmentSlug,
     candidate.laterality ?? "unspecified laterality",
     candidate.difficulty ?? "unrated",
+    candidate.targetMuscles === undefined || candidate.targetMuscles.length === 0
+      ? "-"
+      : candidate.targetMuscles.join(","),
     // sets and restSeconds are always required, so they are not worth repeating
     // on three thousand lines; what varies is which of the rest apply.
     (allowed.length === 0 ? "sets+restSeconds only" : allowed.join("+")) +

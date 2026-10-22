@@ -1488,6 +1488,7 @@ const GATE_CAUSES: Record<number, string> = {
   5: "an exercise would use a movement or exercise the user has restricted",
   7: "an exercise would hold targets it cannot be given",
   8: "the plan would no longer hold together",
+  15: "a push, pull or leg day would miss a muscle group it trains",
 };
 
 /**

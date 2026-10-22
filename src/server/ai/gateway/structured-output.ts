@@ -183,6 +183,24 @@ export type ResponseMetadata = {
   usage: unknown;
 };
 
+/**
+ * What a caller may add to one exchange beyond the schema.
+ *
+ * `semanticIssues` reads an answer that already parsed and says what is wrong
+ * with it that no schema can, as sentences for the model. A non-empty answer
+ * spends the exchange's one repair, once, and only while it is affordable: the
+ * first answer parsed whole, no schema repair was used, and the time left is
+ * at least what the first request took. The repair never replaces a good answer
+ * with a worse one: any way it fails, the first parse is what comes back, and
+ * the caller's own gates decide what to do with it.
+ */
+export type SemanticCheck<T> = {
+  semanticIssues: (data: T) => string[];
+};
+
+/** Which kind of repair the second request was: a schema complaint or a semantic one. */
+export type RepairKind = "schema" | "coverage";
+
 export type StructuredOutcome = "ok" | "failed_validation" | "failed_error" | "timeout";
 
 export type StructuredResult<T> = {
@@ -198,6 +216,8 @@ export type StructuredResult<T> = {
   repairAttempted: boolean;
   /** Whether the repair worked. Implies `repairAttempted`. */
   repaired: boolean;
+  /** What the second request asked for, or null when none was sent. */
+  repairKind: RepairKind | null;
   validationErrorCount: number;
   /** Every request that came back as a chat completion, oldest first. */
   attempts: ResponseMetadata[];
@@ -284,25 +304,93 @@ export async function callForJson<T>(
   request: StructuredRequest,
   schema: z.ZodType<T>,
   deps: StructuredDeps,
+  check?: SemanticCheck<T>,
 ): Promise<StructuredResult<T>> {
   const now = deps.now ?? (() => Date.now());
   const startedAt = now();
   const budget = resolveBudget(deps.policy, now, startedAt);
   const attempts: ResponseMetadata[] = [];
   let repairAttempted = false;
+  let repairKind: RepairKind | null = null;
 
   const finish = (
     partial: Omit<
       StructuredResult<T>,
-      "attempts" | "measuredLatencyMs" | "repairAttempted" | "cancelled"
+      "attempts" | "measuredLatencyMs" | "repairAttempted" | "repairKind" | "cancelled"
     > & { cancelled?: boolean },
   ): StructuredResult<T> => ({
     ...partial,
     cancelled: partial.cancelled ?? false,
     attempts,
     repairAttempted,
+    repairKind,
     measuredLatencyMs: now() - startedAt,
   });
+
+  /**
+   * The one repair for an answer that parsed and said something wrong. The
+   * model is handed its own answer and the sentences, and whatever comes back
+   * is judged by the caller: a second answer that does not parse, was cut off,
+   * or never arrived leaves the first one standing.
+   */
+  const repairMeaning = async (
+    keptData: T,
+    keptContent: string,
+    issues: string[],
+  ): Promise<StructuredResult<T>> => {
+    repairAttempted = true;
+    repairKind = "coverage";
+
+    const kept = (stillWrong: number, message: string | null) =>
+      finish({
+        outcome: "ok",
+        data: keptData,
+        raw: keptContent,
+        repaired: false,
+        validationErrorCount: stillWrong,
+        message,
+      });
+
+    const second = await post(
+      request,
+      [
+        ...request.messages,
+        { role: "assistant", content: keptContent },
+        { role: "user", content: semanticRepairInstruction(issues) },
+      ],
+      deps,
+      budget,
+    );
+
+    if (!second.ok) return kept(issues.length, second.message);
+    attempts.push(second.metadata);
+    if (second.content === null) return kept(issues.length, second.envelopeError);
+    if (second.truncated) {
+      return kept(
+        issues.length,
+        "The model's corrected answer was cut off at the output limit.",
+      );
+    }
+
+    const secondParse = parseContent(second.content, schema);
+    if (!secondParse.ok) {
+      return kept(
+        issues.length,
+        `The model's corrected answer did not match the schema: ${secondParse.issues[0] ?? "no issue reported"}`,
+      );
+    }
+
+    return finish({
+      outcome: "ok",
+      data: secondParse.data,
+      raw: second.content,
+      repaired: true,
+      validationErrorCount: check
+        ? semanticIssuesOf(check, secondParse.data).length
+        : 0,
+      message: null,
+    });
+  };
 
   const first = await post(request, request.messages, deps, budget);
 
@@ -337,14 +425,28 @@ export async function callForJson<T>(
   const firstParse = parseContent(first.content, schema);
 
   if (firstParse.ok) {
-    return finish({
-      outcome: "ok",
-      data: firstParse.data,
-      raw: first.content,
-      repaired: false,
-      validationErrorCount: 0,
-      message: null,
-    });
+    const issues = check ? semanticIssuesOf(check, firstParse.data) : [];
+    const firstAnswered = now() - startedAt;
+
+    // Only an answer that parsed whole and was not cut off is worth a repair,
+    // and only one the clock can still pay for twice.
+    if (
+      issues.length === 0 ||
+      !budget.repair ||
+      first.truncated ||
+      budget.remaining() < firstAnswered
+    ) {
+      return finish({
+        outcome: "ok",
+        data: firstParse.data,
+        raw: first.content,
+        repaired: false,
+        validationErrorCount: issues.length,
+        message: null,
+      });
+    }
+
+    return repairMeaning(firstParse.data, first.content, issues);
   }
 
   // A truncated answer is the provider's ceiling speaking, not the model
@@ -372,6 +474,7 @@ export async function callForJson<T>(
   // the frames would ask a vision model to correct a description of images it
   // can no longer see.
   repairAttempted = true;
+  repairKind = "schema";
 
   const second = await post(
     request,
@@ -1142,6 +1245,31 @@ function unfence(text: string): string {
   return trimmed
     .replace(/^```[a-zA-Z]*[ \t]*\r?\n?/, "")
     .replace(/\r?\n?[ \t]*```$/, "");
+}
+
+/**
+ * A check that throws is a bug in the caller's check, not in the answer: it is
+ * logged and read as no complaint, so a fault there costs the user a repair they
+ * did not need rather than a plan they could have had.
+ */
+function semanticIssuesOf<T>(check: SemanticCheck<T>, data: T): string[] {
+  try {
+    return check.semanticIssues(data);
+  } catch (error) {
+    console.error("[planner] the semantic check threw; sending no repair", error);
+    return [];
+  }
+}
+
+function semanticRepairInstruction(issues: string[]): string {
+  return [
+    "Your previous answer matched the schema, but the plan is missing muscle groups on these days.",
+    "Add the missing work to those days without breaking any other rule, keep every other day as it is, and return the corrected week in full. Do not explain it or wrap it in prose.",
+    "",
+    "<plan-gaps>",
+    ...issues.slice(0, MAX_REPORTED_ISSUES).map((issue) => `- ${issue}`),
+    "</plan-gaps>",
+  ].join("\n");
 }
 
 function repairInstruction(issues: string[]): string {

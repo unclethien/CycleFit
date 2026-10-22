@@ -257,7 +257,7 @@ describe("the trainer's day", () => {
     const { system } = messagesFor([candidate(1)]);
 
     expect(system).toContain(
-      "A pull day runs a vertical pull, a row, then a rack pull or deadlift, a second row or pullover, then a biceps superset.",
+      "A pull day runs a vertical pull, a row, then a rack pull or deadlift, a second row or pullover, then a shrug, then a biceps superset.",
     );
     expect(system).toContain(
       "A leg day runs a sumo or conventional deadlift, a squat, a Romanian deadlift, then a single-leg superset such as a split squat with a lunge.",
@@ -271,9 +271,7 @@ describe("the trainer's day", () => {
       "squats, deadlifts, sumo deadlifts, Romanian deadlifts and rack pulls are different lifts",
     );
     expect(system).toContain("never two of the same lift on one day");
-    expect(system).toContain(
-      "Finish every day except a dedicated leg day with a core circuit",
-    );
+    expect(system).toContain("Finish a leg day with a core circuit");
   });
 });
 
