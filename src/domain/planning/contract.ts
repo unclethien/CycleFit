@@ -451,6 +451,15 @@ export type PlanGenerationInput = {
    * hash and out of every prompt; only the run record carries it.
    */
   requestId?: string | undefined;
+  /**
+   * What is wrong with the finished plan that no schema can say, as sentences
+   * for the model: the muscle groups a day leaves out. The gateway asks it of
+   * the answer once the week is laid across the cycle, and spends its one
+   * repair on the reply when it is not empty. Only a caller that may add
+   * exercises sets it; a review's next cycle cannot, so it never does. Not part
+   * of the input's identity: it judges the answer and changes nothing asked.
+   */
+  semanticIssues?: ((draft: PlanDraftPayload) => string[]) | undefined;
 };
 
 export type PlanDraftExercise = {
