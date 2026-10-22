@@ -165,6 +165,29 @@ function strengthCandidates(
   });
 }
 
+type Vote = "push" | "pull" | "lower";
+
+/**
+ * Which kind of day a row belongs to. A press, a pull, a squat or a hinge says
+ * so by its pattern. A curl, a pushdown, a lateral raise, a fly and a shrug are
+ * filed under the arms or no bucket at all, so they say it by the group they
+ * work: a shrug is pull work and a lateral raise is push work.
+ */
+function voteOf(candidate: PlanCandidate): Vote | null {
+  const bucket = bucketFor(candidate.patternSlug);
+  if (bucket === "push" || bucket === "pull") return bucket;
+  if (bucket === "knee" || bucket === "hinge") return "lower";
+
+  const groups = groupsOf(candidate);
+  if (groups.has("chest") || groups.has("shoulders") || groups.has("triceps")) {
+    return "push";
+  }
+  if (groups.has("back") || groups.has("biceps") || groups.has("traps")) {
+    return "pull";
+  }
+  return null;
+}
+
 /**
  * What a day is, by the majority of its pressing, pulling and leg rows, or null
  * when it is none of the three.
@@ -180,13 +203,11 @@ export function classifyDay(
   lookup: CandidateLookup,
 ): DayKind | null {
   const strength = strengthCandidates(rows, lookup);
-  const buckets = strength.map((candidate) => bucketFor(candidate.patternSlug));
+  const votes = strength.map(voteOf);
 
-  const push = buckets.filter((bucket) => bucket === "push").length;
-  const pull = buckets.filter((bucket) => bucket === "pull").length;
-  const lower = buckets.filter(
-    (bucket) => bucket === "knee" || bucket === "hinge",
-  ).length;
+  const push = votes.filter((vote) => vote === "push").length;
+  const pull = votes.filter((vote) => vote === "pull").length;
+  const lower = votes.filter((vote) => vote === "lower").length;
 
   const patternOf = (exerciseId: string) =>
     strength.find((candidate) => candidate.exerciseId === exerciseId)?.patternSlug;
@@ -201,20 +222,35 @@ export function classifyDay(
   return null;
 }
 
+/** The groups the strength rows of a day work, whatever the day is. */
+export function coveredGroups(
+  rows: readonly DayRow[],
+  lookup: CandidateLookup,
+): ReadonlySet<MuscleGroup> {
+  const covered = new Set<MuscleGroup>();
+  for (const candidate of strengthCandidates(rows, lookup)) {
+    for (const group of groupsOf(candidate)) covered.add(group);
+  }
+  return covered;
+}
+
+/** The groups a day of `kind` requires that none of `rows` covers, in the order they are required. */
+export function groupsMissingFrom(
+  kind: DayKind,
+  rows: readonly DayRow[],
+  lookup: CandidateLookup,
+): MuscleGroup[] {
+  const covered = coveredGroups(rows, lookup);
+  return REQUIRED_GROUPS[kind].filter((group) => !covered.has(group));
+}
+
 /** The groups a classified day requires that no row of it covers, in the order they are required. */
 export function missingGroups(
   day: { exercises: readonly DayRow[] },
   lookup: CandidateLookup,
 ): MuscleGroup[] {
   const kind = classifyDay(day.exercises, lookup);
-  if (kind === null) return [];
-
-  const covered = new Set<MuscleGroup>();
-  for (const candidate of strengthCandidates(day.exercises, lookup)) {
-    for (const group of groupsOf(candidate)) covered.add(group);
-  }
-
-  return REQUIRED_GROUPS[kind].filter((group) => !covered.has(group));
+  return kind === null ? [] : groupsMissingFrom(kind, day.exercises, lookup);
 }
 
 /**
