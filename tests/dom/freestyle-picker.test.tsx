@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -176,6 +176,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  onlineManager.setOnline(true);
   resetUi();
   vi.unstubAllGlobals();
   db.close();
@@ -334,6 +335,27 @@ describe("search", () => {
     expect(screen.getByTestId("freestyle-offline-note").textContent).toBe(
       "You’re offline. Only exercises saved on this phone are shown.",
     );
+    expect(rowIds()).toEqual([id(2)]);
+    expect(fetched).toEqual([]);
+  });
+
+  it("falls back to the phone's list when the browser is offline before the engine knows", async () => {
+    const user = userEvent.setup();
+    onlineManager.setOnline(false);
+    renderStart(
+      snapshotOf(
+        [nameRow(1, { name: "Back squat" }), nameRow(2, { name: "Bench press" })],
+        [id(1), id(2)],
+      ),
+    );
+    await openPicker(user);
+
+    await user.type(screen.getByTestId("freestyle-search"), "ben");
+
+    expect((await screen.findByTestId("freestyle-offline-note")).textContent).toBe(
+      "You’re offline. Only exercises saved on this phone are shown.",
+    );
+    expect(screen.queryByTestId("freestyle-searching")).toBeNull();
     expect(rowIds()).toEqual([id(2)]);
     expect(fetched).toEqual([]);
   });
