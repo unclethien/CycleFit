@@ -2855,6 +2855,37 @@ describe("a shorter workout", () => {
     });
   });
 
+  it("refuses an estimator claim that differs from a proof issued under the same policy", async () => {
+    // Policy 1 with the current estimator is a pair the server supports, so the
+    // refusal can only be about the proof and the claim disagreeing.
+    const { operation } = await staleProofStart(1, withoutCardio);
+    expect(contextOf(operation).timeBudget.durationEstimatorVersion).toBe(3);
+    contextOf(operation).timeBudget.durationEstimatorVersion = 1;
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome).toMatchObject({
+      status: "rejected",
+      reason: "conflict",
+      message:
+        "The time-budget proof describes a different workout. Keep this workout on this phone.",
+    });
+  });
+
+  it("refuses a second-policy claim against a proof issued under the first", async () => {
+    const { operation } = await firstPolicyStart(1);
+    contextOf(operation).timeBudget.protectionPolicyVersion = 2;
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome).toMatchObject({
+      status: "rejected",
+      reason: "conflict",
+      message:
+        "The time-budget proof describes a different workout. Keep this workout on this phone.",
+    });
+  });
+
   /**
    * The ungrouped tail of the fixture day, made into a cardio block: the unit
    * the first policy would set aside first.
