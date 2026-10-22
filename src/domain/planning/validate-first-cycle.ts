@@ -506,11 +506,13 @@ function checkExercises(
        * exercise could never be given.
        */
       const strategy = exercise.progressionStrategy ?? "manual";
-      if (!strategyAllowsModality(strategy, candidate.modality)) {
+      if (!strategyAllowsModality(strategy, candidate.modality, candidate.assisted)) {
         fail(
           7,
           `${path}.progressionStrategy`,
-          `${candidate.name} is a ${candidate.modality} exercise, so it cannot progress by "${strategy}", which reads a maximum in kilograms.`,
+          candidate.assisted === true
+            ? `${candidate.name} is an assisted exercise, so it cannot progress by "${strategy}", which reads a maximum in kilograms.`
+            : `${candidate.name} is a ${candidate.modality} exercise, so it cannot progress by "${strategy}", which reads a maximum in kilograms.`,
         );
       }
     }

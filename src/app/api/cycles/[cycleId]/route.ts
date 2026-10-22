@@ -10,6 +10,7 @@ import {
   IncompatiblePrescriptionError,
   findEditableCycle,
   replaceCyclePlan,
+  IncompatibleRuleError,
   UnknownExerciseError,
   InvalidPlanEstimateError,
   WrongCycleLengthError,
@@ -72,6 +73,9 @@ export async function PUT(request: Request, context: Context): Promise<NextRespo
       error instanceof IncompatiblePrescriptionError
     ) {
       return apiError("conflict", error.message);
+    }
+    if (error instanceof IncompatibleRuleError) {
+      return apiError("bad_request", error.message, { details: error.exerciseIds });
     }
     if (error instanceof UnknownExerciseError) {
       return apiError("bad_request", error.message, { details: error.exerciseIds });

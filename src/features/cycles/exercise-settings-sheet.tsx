@@ -164,7 +164,8 @@ export function ExerciseSettingsSheet({
   const usesShare = strategy === "percentage_based";
   const share = exercise.percentOfMax ?? null;
   /** A weight and reps on the same set row: what the four loaded rules need. */
-  const carriesLoadedReps = modality == null || modalityCarriesLoadedReps(modality);
+  const carriesLoadedReps =
+    modality == null || modalityCarriesLoadedReps(modality, assisted);
   const ruleOptions = needsManualSetProgression(exercise.plannedSets)
     ? PROGRESSION_OPTIONS.filter((option) => option.value === "manual")
     : timed || !carriesLoadedReps

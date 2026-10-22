@@ -22,6 +22,7 @@ import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import { bucketForSlug } from "@/domain/planning/pattern-slugs";
 import { readPercentOfMax } from "@/domain/progression/from-cyclefit";
+import { needsLoadedReps } from "@/domain/progression/strategy-map";
 import {
   startingLoadKey,
   type StartingLoadRecord,
@@ -609,6 +610,23 @@ export class UnknownExerciseError extends Error {
   }
 }
 
+/**
+ * A hand-written plan gives an assisted exercise a rule that takes a share of a
+ * maximum. A set of it records assistance and no load, so the rule would state a
+ * weight the logger has no field for.
+ */
+export class IncompatibleRuleError extends Error {
+  constructor(
+    readonly exerciseIds: string[],
+    names: string[],
+  ) {
+    super(
+      `${names.join(", ")} records assistance, not a weight, so it cannot use a percentage, training-max, volume or wave rule. Pick another rule.`,
+    );
+    this.name = "IncompatibleRuleError";
+  }
+}
+
 export class InvalidPlanEstimateError extends Error {
   constructor() {
     super(
@@ -761,6 +779,10 @@ export async function createCycle(
       origin.sizedAsFirstCycle === true,
     );
     await assertExercisesExist(tx, userId, plan);
+    // Only what a person writes by hand is refused here. A generated plan has
+    // been through the planning gates, which ask the same question of the same
+    // flag and say why in the words a rewrite or a retry can act on.
+    if (origin.source === "manual") await assertRulesFit(tx, userId, plan);
 
     await tx.insert(trainingCycles).values({
       id: cycleId,
@@ -847,6 +869,7 @@ export async function replaceCyclePlan(
 
     await assertCycleLength(tx, userId, plan, cycle.previousCycleId, cycle);
     await assertExercisesExist(tx, userId, plan);
+    await assertRulesFit(tx, userId, plan);
 
     await captureCycleRevision(tx, userId, cycleId);
     // Ownership is repeated in the statement rather than left to the read
@@ -948,6 +971,42 @@ async function assertExercisesExist(
   const missing = ids.filter((id) => !known.has(id));
 
   if (missing.length > 0) throw new UnknownExerciseError(missing);
+}
+
+/**
+ * Refuses a rule that takes a share of a maximum on an assisted exercise.
+ *
+ * The editor sheet withholds those rules, so this is the server saying the same
+ * thing to a client that did not listen. Only the assisted flag is asked about:
+ * the other modality mismatches are the planning gates' question, as before.
+ */
+async function assertRulesFit(
+  tx: TransactionRunner,
+  userId: string,
+  plan: Pick<CyclePlan, "days">,
+): Promise<void> {
+  const rules = plan.days.flatMap((day) =>
+    day.exercises
+      .filter((exercise) => needsLoadedReps(exercise.progressionStrategy))
+      .map((exercise) => exercise.exerciseId),
+  );
+  if (rules.length === 0) return;
+
+  const assisted = await tx
+    .select({ id: exercises.id, name: exercises.name })
+    .from(exercises)
+    .where(
+      and(
+        inArray(exercises.id, [...new Set(rules)]),
+        eq(exercises.assisted, true),
+        visibleExercisesFor(userId),
+      ),
+    );
+  if (assisted.length > 0)
+    throw new IncompatibleRuleError(
+      assisted.map((row) => row.id),
+      assisted.map((row) => row.name),
+    );
 }
 
 /**
