@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 
@@ -13,6 +14,9 @@ import {
 } from "@/features/today/use-start-today";
 import { openSheet } from "@/features/ui/sheet-store";
 import { startFreestyleWorkout } from "@/features/workouts/start-workout";
+import { useCachedSnapshot } from "@/features/workouts/use-workout-snapshot";
+import { readSnapshot } from "@/lib/offline/db";
+import { workoutKeys } from "@/lib/query/keys";
 import { MAX_EXERCISE_LOGS_PER_SESSION } from "@/lib/workouts/operations";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
@@ -30,6 +34,7 @@ import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 type Candidate = {
   id: string;
   name: string;
+  slug?: string | undefined;
   modality: string;
   laterality: string | null;
   assisted: boolean;
@@ -50,6 +55,7 @@ function savedExercises(snapshot: WorkoutSnapshotPayload | null): Candidate[] {
       {
         id: row.id,
         name: row.name,
+        slug: row.slug,
         modality: row.modality,
         laterality: row.laterality ?? null,
         assisted: row.assisted === true,
@@ -72,19 +78,39 @@ function mayCountAsTrainingToday(snapshot: WorkoutSnapshotPayload | null): boole
 }
 
 /**
+ * Tells the screens that read the saved copy that the start added names to it.
+ * The start adds the picks the snapshot did not name, so a card drawn before the
+ * server has seen the workout has a name, a laterality and an assisted flag.
+ */
+async function showNamesOnDisk(
+  db: NonNullable<ReturnType<typeof useSyncEngine>["db"]>,
+  queryClient: ReturnType<typeof useQueryClient>,
+  owner: string | null,
+): Promise<void> {
+  if (owner === null) return;
+  const saved = await readSnapshot(db);
+  // Only a live copy that exists is replaced: creating one here would let the
+  // logger skip its wait for the server's own answer.
+  if (saved !== null) {
+    queryClient.setQueryData<WorkoutSnapshotPayload>(
+      workoutKeys.liveSnapshot(owner),
+      (current) => (current === undefined ? undefined : saved),
+    );
+  }
+  await queryClient.invalidateQueries({ queryKey: workoutKeys.cachedSnapshot(owner) });
+}
+
+/**
  * The button that opens the picker, and the start that follows it.
  *
  * Rendered by the cards that have nothing to start (`offersFreestyle`). The
  * start lives here rather than in the sheet so its failure has somewhere to
  * show after the sheet has closed, and so one in-flight start refuses a second.
  */
-export function FreestyleStart({
-  snapshot,
-}: {
-  snapshot: WorkoutSnapshotPayload | null;
-}) {
+export function FreestyleStart() {
   const router = useRouter();
-  const { engine, db } = useSyncEngine();
+  const queryClient = useQueryClient();
+  const { engine, db, queueOwnerId } = useSyncEngine();
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A ref as well as state: a second tap lands before the next render.
@@ -109,19 +135,16 @@ export function FreestyleStart({
       return;
     }
 
+    // The workout is on disk. Telling the readers of the saved copy is a
+    // courtesy that must not turn a started workout into a reported failure.
+    await showNamesOnDisk(db, queryClient, queueOwnerId).catch(() => undefined);
+
     await openStartedWorkout(engine, router);
   }
 
   function open(): void {
-    const saved = savedExercises(snapshot);
-    const trainedNote = mayCountAsTrainingToday(snapshot);
     openSheet((close) => (
-      <FreestyleSheet
-        saved={saved}
-        trainedNote={trainedNote}
-        close={close}
-        onBegin={(picks) => void begin(picks)}
-      />
+      <FreestyleSheet close={close} onBegin={(picks) => void begin(picks)} />
     ));
   }
 
@@ -145,17 +168,19 @@ export function FreestyleStart({
 }
 
 function FreestyleSheet({
-  saved,
-  trainedNote,
   close,
   onBegin,
 }: {
-  saved: readonly Candidate[];
-  trainedNote: boolean;
   close: () => void;
   onBegin: (picks: readonly Candidate[]) => void;
 }) {
   const { state } = useSyncEngine();
+  // Read here rather than at open: Today draws its saved copy at once, so a tap
+  // made before the refresh lands would otherwise keep a stale list, and the
+  // trained-day note, for as long as the sheet is open.
+  const cached = useCachedSnapshot();
+  const saved = savedExercises(cached);
+  const trainedNote = mayCountAsTrainingToday(cached);
   const [query, setQuery] = useState("");
   // In the order they were tapped, which is the order of the workout.
   const [picked, setPicked] = useState<readonly Candidate[]>([]);
@@ -163,20 +188,32 @@ function FreestyleSheet({
   const reachable = state.reachable !== false;
   const { trimmed, typedEnough, results } = useExerciseNameSearch(query, reachable);
 
+  // Whether the last answer was a failure, held across the next request so the
+  // note below does not blink off while each keystroke is being asked.
+  const [searchFailing, setSearchFailing] = useState(false);
+  if (results.isError && !searchFailing) setSearchFailing(true);
+  if (results.isSuccess && searchFailing) setSearchFailing(false);
+
   // A search that cannot be asked, or that failed, falls back to the phone's
   // own list rather than to nothing.
-  const savedOnly = typedEnough && (!reachable || results.isError);
+  const savedOnly =
+    typedEnough &&
+    (!reachable || results.isError || (searchFailing && results.isPending));
+  const searching = typedEnough && !savedOnly && results.isPending;
   const shown: readonly Candidate[] = !typedEnough
     ? saved
     : savedOnly
       ? saved.filter((row) => row.name.toLowerCase().includes(trimmed.toLowerCase()))
-      : (results.data?.rows ?? []).map((row) => ({
-          id: row.id,
-          name: row.name,
-          modality: row.modality,
-          laterality: row.laterality ?? null,
-          assisted: row.assisted === true,
-        }));
+      : searching
+        ? []
+        : (results.data?.rows ?? []).map((row) => ({
+            id: row.id,
+            name: row.name,
+            slug: row.slug,
+            modality: row.modality,
+            laterality: row.laterality ?? null,
+            assisted: row.assisted === true,
+          }));
 
   const atCap = picked.length >= MAX_EXERCISE_LOGS_PER_SESSION;
   const isPicked = (id: string): boolean => picked.some((row) => row.id === id);
@@ -232,6 +269,16 @@ function FreestyleSheet({
         </p>
       ) : null}
 
+      {searching ? (
+        <p
+          className="nx-picker-note"
+          aria-live="polite"
+          data-testid="freestyle-searching"
+        >
+          Searching…
+        </p>
+      ) : null}
+
       {searchDone && shown.length === 0 ? (
         <p className="nx-picker-note" data-testid="freestyle-no-match">
           Nothing matches “{trimmed}”.
@@ -257,6 +304,23 @@ function FreestyleSheet({
               />
             );
           })}
+        </div>
+      ) : null}
+
+      {picked.length > 0 ? (
+        <div className="nx-box" data-testid="freestyle-picked">
+          <h4 className="nx-box-head">Picked</h4>
+          {picked.map((row) => (
+            <Row
+              key={row.id}
+              title={row.name}
+              subtitle={row.modality}
+              value={<Icon name="minus" />}
+              aria-label={`Remove ${row.name}`}
+              onClick={() => toggle(row)}
+              testId={`freestyle-picked-${row.id}`}
+            />
+          ))}
         </div>
       ) : null}
 
