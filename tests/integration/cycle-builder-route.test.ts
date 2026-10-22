@@ -208,16 +208,16 @@ it("recalculates scalar duration after clearing the final individual sequence", 
     await readCycleRoute(json("/", "GET"), context(cycleId))
   ).json();
   // 5-second phases make a rep ten seconds: 3 min warm-up + 3 × 120 s of work
-  // + 90 s setup + two warm-up sets of 12 reps at 3 s and 60 s of rest.
-  expect(before.cycle.days[0].estimatedMinutes).toBe(14);
-  plan.days[0]!.estimatedMinutes = 14;
+  // + 90 s setup, and no warm-up sets because the plan wrote none.
+  expect(before.cycle.days[0].estimatedMinutes).toBe(11);
+  plan.days[0]!.estimatedMinutes = 11;
   plan.days[0]!.exercises[0]!.plannedSets = null;
   expect(
     (await updateCycleRoute(json("/", "PUT", plan), context(cycleId))).status,
   ).toBe(200);
   const after = await (await readCycleRoute(json("/", "GET"), context(cycleId))).json();
-  // Scalar again: 3 sets of 12 reps at 3 s, no rest, plus setup and warm-up sets.
-  expect(after.cycle.days[0].estimatedMinutes).toBe(10);
+  // Scalar again: 3 sets of 12 reps at 3 s, no rest, plus the general warm-up and setup.
+  expect(after.cycle.days[0].estimatedMinutes).toBe(6);
 });
 
 beforeEach(async () => {

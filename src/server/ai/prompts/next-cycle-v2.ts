@@ -50,9 +50,10 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * scale. Nothing about how a next cycle picks its targets changed.
  *
  * Version seven carries the new rule 9: a day is measured with a setup
- * allowance per exercise, warm-up sets on the first lift of each main pattern
- * and a default rest where none is written, and is asked to land between 80%
- * and 90% of the budget.
+ * allowance per exercise and a default rest where none is written, and is asked
+ * to land between 80% and 90% of the budget. It first also charged warm-up sets
+ * on the first lift of each main pattern; only warm-ups the plan writes are
+ * charged now.
  *
  * Version six adds the shared rule 16, the shape a personal trainer gives a
  * lifting day, with a sentence saying rule 10 wins wherever the previous cycle

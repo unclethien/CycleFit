@@ -186,8 +186,8 @@ topped up with sets and a few more accessories rather than left for the user to
 fill, and a day the pool cannot fill carries a warning saying so. A next cycle is
 not topped up, because its sets are what the review offered; a day that runs past
 the session is shortened from its end instead. The minutes are a gym session's,
-not the sets alone: every exercise carries a setup allowance, the first lift of
-each main pattern earns warm-up sets, and rest defaults where the plan names
+not the sets alone: every exercise carries a setup allowance, a warm-up set
+costs time only where the plan writes one, and rest defaults where the plan names
 none. The session-length gate stays a ceiling (AI_SAFETY, gate 9). The estimator
 is [`estimate-duration.ts`](../src/domain/planning/estimate-duration.ts); the
 shapes and the fill live in
@@ -545,7 +545,7 @@ and the editor's week groups all read these weeks.
   one-off duration for that day alone. The user names the minutes they have and
   sees, before committing to anything, which whole blocks would be kept, which
   would wait, the estimated minutes either way, and a note on what the
-  estimate counts (sets, rest, warm-up sets and a short setup per exercise) and
+  estimate counts (sets, rest, the warm-up sets the plan writes and a short setup per exercise) and
   what it leaves out (getting to the gym, a busy floor). A budget the whole day already
   fits in sends them back to Start; a budget the protected work cannot fit names
   the minimum it needs and refuses. Nothing is written until the user accepts,
