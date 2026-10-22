@@ -39,6 +39,7 @@ export const CLIENT_ADDRESS = {
   previousPerformance: "192.0.2.9",
   privateMedia: "192.0.2.22",
   push: "192.0.2.15",
+  restPreference: "192.0.2.45",
   safeArea: "192.0.2.17",
   securityHeaders: "192.0.2.43",
   stats: "192.0.2.14",
