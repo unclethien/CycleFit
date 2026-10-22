@@ -5,6 +5,8 @@ import { uuidv7 } from "uuidv7";
 import type { PlanDraftPayload, PlannerProfile } from "@/domain/planning/contract";
 import { liftingCandidates } from "@/domain/planning/cardio-block";
 import { finishDraft, withGateWarnings } from "@/domain/planning/finish-draft";
+import { poolLookup } from "@/domain/planning/fill-to-budget";
+import { classifyDay, type DayKind } from "@/domain/planning/muscle-coverage";
 import { startWithDay, firstTrainingDayName } from "@/domain/planning/start-with-day";
 import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
 import { UnsupportedScheduleError } from "@/domain/planning/workout-schedule";
@@ -389,6 +391,12 @@ type CycleRequest = {
    */
   startFrom?: number;
   /**
+   * The kind of the session `startWith` stands for, for a rewrite that names a
+   * session of the stored plan: when no session of the new week carries the
+   * name, the first of this kind opens it instead.
+   */
+  startWithKind?: DayKind;
+  /**
    * The instant the seeded weights are read as of; their history window ends
    * here. The current time when absent.
    */
@@ -485,20 +493,53 @@ export async function planCycleDraft(request: CycleRequest): Promise<Accepted> {
 
 /**
  * A model's plan for a rewrite, reordered so the first day the rewrite
- * replaces that trains opens on `request.startWith` (`withStartingDay`, from
- * `request.startFrom`). A plan that cannot open on it stays as it was and says
- * so in its payload. Not seeded: the rewrite seeds the days it takes.
+ * replaces that trains opens on `request.startWith`, from `request.startFrom`.
+ * The name is the stored plan's own, which the model was never shown, so a name
+ * that matches nothing is tried without its variant token and then by
+ * `request.startWithKind`.
+ *
+ * Unlike a reset, the reordered week is judged with muscle coverage refusing on
+ * the days the rewrite replaces: the rotation can bring a session with a gap
+ * from a day the rewrite does not replace onto one it does, and a plan the
+ * gates refuse is `{ ok: false }` rather than a plan kept in its old order,
+ * because the rewrite then answers with its trim. A name nothing matches leaves
+ * the plan as it was and says so in its payload. Not seeded: the rewrite seeds
+ * the days it takes.
  */
 export function openRewriteOnSession(
   accepted: Accepted,
   request: CycleRequest & { startWith: string },
-): Accepted {
-  return withStartingDay(
-    accepted,
+): { ok: true; accepted: Accepted } | { ok: false } {
+  const profile = plannerProfileOf(request.planning);
+  const lookup = poolLookup(request.planning.pool.candidates);
+  const wanted = request.startWithKind;
+  const ordered = startWithDay(
+    accepted.payload.days,
     request.startWith,
-    request,
-    plannerProfileOf(request.planning),
+    request.startFrom,
+    wanted === undefined
+      ? {}
+      : {
+          kind: {
+            wanted,
+            of: (day) => classifyDay(day.exercises, lookup, day.name),
+          },
+        },
   );
+  if (!ordered.ok)
+    return {
+      ok: true,
+      accepted: withStartWithMiss(accepted, request.startWith, ordered.firstDayName),
+    };
+  if (ordered.days === accepted.payload.days) return { ok: true, accepted };
+
+  const payload: PlanDraftPayload = { ...accepted.payload, days: ordered.days };
+  const gated = validateFirstCycle(payload, cycleContextOf(request, profile, "error"));
+  if (!gated.ok) return { ok: false };
+  return {
+    ok: true,
+    accepted: { ...accepted, payload, plan: gated.plan, warnings: gated.warnings },
+  };
 }
 
 /**
@@ -535,6 +576,15 @@ function withStartingDay(
   const actual = ordered.ok
     ? firstTrainingDayName(accepted.payload.days, request.startFrom)
     : ordered.firstDayName;
+  return withStartWithMiss(accepted, startWith, actual);
+}
+
+/** The draft with the session it could not open on, and the one it does, recorded. */
+function withStartWithMiss(
+  accepted: Accepted,
+  startWith: string,
+  actual: string | null,
+): Accepted {
   return {
     ...accepted,
     payload: {

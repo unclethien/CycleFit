@@ -278,7 +278,7 @@ function userMessage(input: PlanGenerationInput): string {
  * Where a rewrite starts, for a model that is only ever shown one week.
  *
  * The week it writes is laid across the plan by weekday, and the days before
- * the rewrite stay as they are, so the weekday of the first replaced offset is
+ * the rewrite stay as they are, so the weekday of the first replaced workout is
  * where "which focus comes first" has to begin. The offset, date and weekday are
  * the server's, never the lifter's. Nothing for a first plan, a reset, or a
  * rewrite that was not told its start.

@@ -6,7 +6,9 @@ import {
   dayNameKey,
   firstTrainingDayName,
   startWithDay,
+  withoutVariantToken,
 } from "@/domain/planning/start-with-day";
+import type { DayKind } from "@/domain/planning/muscle-coverage";
 
 /**
  * A plan opens on the session the lifter named by rotating the week's training
@@ -400,6 +402,104 @@ describe("startWithDay from an offset", () => {
       ok: false,
       firstDayName: "Pull A",
     });
+  });
+});
+
+describe("withoutVariantToken", () => {
+  it("drops a trailing one-letter or number token", () => {
+    expect(withoutVariantToken("Pull A")).toBe("Pull");
+    expect(withoutVariantToken("Legs 2")).toBe("Legs");
+    expect(withoutVariantToken("Upper Body B")).toBe("Upper Body");
+    expect(withoutVariantToken("  Push  b ")).toBe("Push");
+  });
+
+  it("leaves a name with no such token, or nothing but one", () => {
+    expect(withoutVariantToken("Pull")).toBeNull();
+    expect(withoutVariantToken("Upper Body")).toBeNull();
+    expect(withoutVariantToken("A")).toBeNull();
+    expect(withoutVariantToken("Day 123")).toBeNull();
+  });
+});
+
+describe("startWithDay for a name the planner was never shown", () => {
+  /** Friday-first, as the planner wrote it: no variant letters, one session named its own way. */
+  const week = () => [
+    training(0, "Pull"),
+    training(1, "Legs"),
+    training(2, "Back & Biceps"),
+    rest(3),
+    rest(4),
+    rest(5),
+    training(6, "Push"),
+  ];
+  const laid = () => layWeekOntoCycle(week(), 17);
+  const kinds: Record<string, DayKind> = {
+    Pull: "pull",
+    Legs: "legs",
+    "Back & Biceps": "pull",
+    Push: "push",
+  };
+  const kind = (wanted: DayKind) => ({
+    kind: { wanted, of: (day: PlanDraftDay) => kinds[day.name] ?? null },
+  });
+
+  it("does not look past the name without fallbacks", () => {
+    expect(startWithDay(laid(), "Pull A", 6)).toMatchObject({ ok: false });
+  });
+
+  it("finds the session by the name without its variant token", () => {
+    const result = startWithDay(laid(), "Pull A", 6, {});
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.days[6]?.name).toBe("Pull");
+  });
+
+  it("prefers a session that carries the whole name to one found without the token", () => {
+    const days = layWeekOntoCycle(
+      [
+        training(0, "Pull"),
+        training(1, "Pull B"),
+        rest(2),
+        rest(3),
+        rest(4),
+        rest(5),
+        training(6, "Push"),
+      ],
+      14,
+    );
+
+    const result = startWithDay(days, "Pull B", 6, {});
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.days[6]?.name).toBe("Pull B");
+  });
+
+  it("finds the first session of the same kind when no name matches", () => {
+    const result = startWithDay(laid(), "Chest and Back A", 6, kind("pull"));
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // From Thursday on, wrapping round the week: Push, then Pull.
+    expect(result.days[6]?.name).toBe("Pull");
+  });
+
+  it("takes the first of the kind from the opening day, not the first of the week", () => {
+    const result = startWithDay(laid(), "Anything", 2, kind("pull"));
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // Offset 2 is the first training day at or after it: Back & Biceps is a pull.
+    expect(result.days[2]?.name).toBe("Back & Biceps");
+  });
+
+  it("reports the miss when neither the name nor the kind finds a session", () => {
+    const result = startWithDay(laid(), "Mobility", 6, {
+      kind: { wanted: "legs", of: () => null },
+    });
+
+    expect(result).toEqual({ ok: false, firstDayName: "Push" });
   });
 });
 
