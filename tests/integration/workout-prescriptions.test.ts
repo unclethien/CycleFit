@@ -6,6 +6,8 @@ import { FEEL_TAPS_SINCE } from "@/domain/progression/effort";
 import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/effort";
 import { db, pool } from "@/server/db/client";
 import { exercises, plannedExercises, userProfiles, users } from "@/server/db/schema";
+import { materializeFreestyleSession } from "@/lib/workouts/materialize-session";
+import { workoutOperationSchema } from "@/lib/workouts/operations";
 import { findPlannedExercises } from "@/server/repositories/cycles";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { getPrescriptions } from "@/server/services/workout-prescriptions";
@@ -531,5 +533,159 @@ describe("prescriptions that listen to how the last set felt", () => {
     const prescription = await prescriptionFor(target);
     expect(prescription).toMatchObject({ kind: "hold", weight: 60 });
     expect(prescription?.why).toEqual([FEEL_HOLD_WHY]);
+  });
+});
+
+describe("prescriptions after a workout logged outside the plan", () => {
+  async function setup() {
+    const plan = await seedPlan({
+      userId,
+      catalog,
+      startsOn: localDateIn("America/Chicago"),
+    });
+    const target = strengthOn(plan, 0);
+    await makeBilateral([target]);
+    return { plan, target };
+  }
+
+  async function prescriptionFor(target: SeededPlannedExercise) {
+    const planned = await findPlannedExercises(target.workoutDayId);
+    return (await getPrescriptions(userId, planned, "metric", contextFor(target))).get(
+      target.id,
+    );
+  }
+
+  /** One finished workout of just this exercise, started the way the phone starts one. */
+  async function performFreestyle(input: {
+    target: SeededPlannedExercise;
+    startedAt: string;
+    loadKg: number;
+    reps: number;
+    painFlag?: boolean;
+  }): Promise<void> {
+    const session = materializeFreestyleSession(
+      [
+        {
+          id: input.target.exerciseId,
+          modality: input.target.modality,
+          laterality: input.target.laterality,
+        },
+      ],
+      { now: new Date(input.startedAt), timezone: "America/Chicago" },
+    );
+    const start = workoutOperationSchema.options[0].parse({
+      operationId: uuidv7(),
+      kind: "start_session",
+      entityId: session.sessionId,
+      payload: session.payload,
+    });
+    const started = await applyWorkoutOperation({ userId, operation: start });
+    if (started.status === "rejected") {
+      throw new Error(`freestyle start refused: ${started.message}`);
+    }
+
+    const log = start.payload.exerciseLogs[0]!;
+    const setId = log.setLogs[0]!.id;
+    const operations = [
+      {
+        operationId: uuidv7(),
+        kind: "complete_set" as const,
+        entityId: setId,
+        payload: {
+          completedAt: new Date(Date.parse(input.startedAt) + 60_000).toISOString(),
+          reps: input.reps,
+          loadKg: input.loadKg,
+        },
+      },
+      ...(input.painFlag
+        ? [
+            {
+              operationId: uuidv7(),
+              kind: "flag_pain" as const,
+              entityId: log.id,
+              payload: { painFlag: true },
+            },
+          ]
+        : []),
+      {
+        operationId: uuidv7(),
+        kind: "finish_session" as const,
+        entityId: start.entityId,
+        payload: {
+          completedAt: new Date(Date.parse(input.startedAt) + 3_600_000).toISOString(),
+        },
+      },
+    ];
+    for (const operation of operations) {
+      const outcome = await applyWorkoutOperation({ userId, operation });
+      if (outcome.status === "rejected") {
+        throw new Error(`${operation.kind} refused: ${outcome.message}`);
+      }
+    }
+  }
+
+  it("keeps the prescription a planned row had, whatever the freestyle workout lifted", async () => {
+    const { plan, target } = await setup();
+    await performSession({
+      plan,
+      target,
+      startedAt: "2026-08-11T17:00:00Z",
+      loadKg: 60,
+      reps: [12, 12, 12],
+    });
+    const before = await prescriptionFor(target);
+    // The planned history alone earns a step up.
+    expect(before?.kind).toBe("up");
+
+    // A far lighter, shorter workout of the same lift, later. Were it graded
+    // against the plan it would read as a miss and pull the target down.
+    await performFreestyle({
+      target,
+      startedAt: "2026-08-13T17:00:00Z",
+      loadKg: 20,
+      reps: 3,
+    });
+
+    expect(await prescriptionFor(target)).toEqual(before);
+  });
+
+  it("holds, and never goes up, when a freestyle workout is a row's only history", async () => {
+    const { target } = await setup();
+    // A perfect workout by any plan's measure.
+    await performFreestyle({
+      target,
+      startedAt: "2026-08-13T17:00:00Z",
+      loadKg: 60,
+      reps: 12,
+    });
+
+    const prescription = await prescriptionFor(target);
+
+    expect(prescription).toMatchObject({ kind: "hold", weight: null });
+    expect(prescription?.kind).not.toBe("up");
+  });
+
+  it("holds a planned lift when pain was flagged on a freestyle workout of it", async () => {
+    const { plan, target } = await setup();
+    await performSession({
+      plan,
+      target,
+      startedAt: "2026-08-11T17:00:00Z",
+      loadKg: 60,
+      reps: [12, 12, 12],
+    });
+    expect((await prescriptionFor(target))?.kind).toBe("up");
+
+    await performFreestyle({
+      target,
+      startedAt: "2026-08-13T17:00:00Z",
+      loadKg: 60,
+      reps: 12,
+      painFlag: true,
+    });
+
+    const prescription = await prescriptionFor(target);
+    expect(prescription?.kind).toBe("hold");
+    expect(prescription?.why?.[0]).toContain("Pain was flagged");
   });
 });

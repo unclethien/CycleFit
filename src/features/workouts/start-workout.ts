@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  materializeFreestyleSession,
   materializeSession,
+  type FreestylePick,
   type MaterializedSession,
 } from "@/lib/workouts/materialize-session";
 import { enqueueOperation } from "@/lib/offline/queue";
@@ -88,6 +90,35 @@ export async function startWorkout(
 
   if (options.timeBudget) assertVariantSurvivesMaterialization(session.payload);
 
+  return enqueueStart(db, session);
+}
+
+/**
+ * Begins a workout the user assembled themselves, with no plan day behind it.
+ *
+ * The same durable-first, one-write rule as `startWorkout`: the exercises are
+ * picked from the list on the phone, so this works from a cold launch in
+ * airplane mode. Throws before queueing anything when the picks cannot make a
+ * workout (none, or more than a workout holds).
+ */
+export async function startFreestyleWorkout(
+  db: OfflineDb,
+  picks: readonly FreestylePick[],
+  options: { now?: Date; timezone?: string } = {},
+): Promise<string> {
+  const session = materializeFreestyleSession(picks, {
+    now: options.now ?? new Date(),
+    timezone: options.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+
+  return enqueueStart(db, session);
+}
+
+/** Queues a materialized start under its session's group and names the session. */
+async function enqueueStart(
+  db: OfflineDb,
+  session: MaterializedSession,
+): Promise<string> {
   await enqueueOperation(db, {
     operation: {
       operationId: newOperationId(),

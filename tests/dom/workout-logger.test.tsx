@@ -1679,3 +1679,163 @@ it("starts and reopens aggregated 240-row history with complete PR and bonus-set
   ).toEqual(expectedBonus);
   expect(log.targetSnapshot!.sets).toHaveLength(2);
 });
+
+describe("a workout logged outside the plan", () => {
+  const STRENGTH = "01936b3c-0000-7000-8000-0000000000f1";
+  const BODYWEIGHT = "01936b3c-0000-7000-8000-0000000000f2";
+  const ASSISTED = "01936b3c-0000-7000-8000-0000000000f3";
+  const TIMED = "01936b3c-0000-7000-8000-0000000000f4";
+  const UNILATERAL = "01936b3c-0000-7000-8000-0000000000f5";
+
+  const names = (
+    [
+      [STRENGTH, "Bench press", "strength", "bilateral", false],
+      [BODYWEIGHT, "Push up", "bodyweight", "bilateral", false],
+      [ASSISTED, "Band chin up", "bodyweight", "bilateral", true],
+      [TIMED, "Plank", "isometric", "bilateral", false],
+      [UNILATERAL, "Split squat", "strength", "unilateral", false],
+    ] as const
+  ).map(([id, name, modality, laterality, assisted]) => ({
+    id,
+    name,
+    modality,
+    laterality,
+    assisted,
+    substitutionFor: [],
+    mediaGifPath: null,
+    mediaImagePath: null,
+  }));
+
+  /**
+   * The snapshot a freestyle start leaves behind, with a plan for today that
+   * names the same bench press and carries a target, a prescription and a
+   * "Last" line. None of it may reach the freestyle workout's card.
+   */
+  async function freestyleSnapshot(picks: readonly string[], listed = names) {
+    const { materializeFreestyleSession, sessionSnapshotFrom } =
+      await import("@/lib/workouts/materialize-session");
+    const session = materializeFreestyleSession(
+      picks.map((id) => {
+        const exercise = names.find((row) => row.id === id)!;
+        return { id, modality: exercise.modality, laterality: exercise.laterality };
+      }),
+      { now: new Date("2026-08-29T15:00:00Z"), timezone: "America/Chicago" },
+    );
+    const base = snapshot({ previousLoadKg: "100" });
+    const planned = base.todayPlan!.plannedExercises[0]!;
+    planned.exerciseId = STRENGTH;
+    planned.targetLoadKg = "100.00";
+    planned.prescription = {
+      policy: "linear",
+      kind: "up",
+      unit: "kg",
+      weight: 102.5,
+      reps: 5,
+      sets: null,
+      seconds: null,
+      why: ["Up to {0} kg.", 102.5],
+    };
+    base.activeSession = sessionSnapshotFrom(session);
+    base.exerciseNames = listed.map((row) => ({ ...row }));
+    return base;
+  }
+
+  it("is a plain workout: no day name, target, why or last line, even beside a plan for the same lift", async () => {
+    const payload = await freestyleSnapshot([STRENGTH, BODYWEIGHT]);
+    await cache(payload);
+    renderLogger();
+
+    expect((await screen.findByTestId("workout-title")).textContent).toBe("Workout");
+    for (const log of payload.activeSession!.exerciseLogs) {
+      expect(screen.getByTestId(`exercise-${log.id}`)).toBeDefined();
+      for (const part of ["exercise-target", "prescription", "why", "previous"]) {
+        expect(screen.queryByTestId(`${part}-${log.id}`), part).toBeNull();
+      }
+    }
+    const [bench] = payload.activeSession!.exerciseLogs;
+    expect(screen.getByTestId(`exercise-name-${bench!.id}`).textContent).toContain(
+      "Bench press",
+    );
+    // Nothing was prefilled from today's plan: the load box is empty.
+    const setId = bench!.setLogs[0]!.id;
+    expect((screen.getByTestId(`set-load-${setId}`) as HTMLInputElement).value).toBe(
+      "",
+    );
+    expect(await listAllOps(getOfflineDb(userId))).toHaveLength(0);
+  });
+
+  it("poses each modality's own cells", async () => {
+    const payload = await freestyleSnapshot([STRENGTH, BODYWEIGHT, ASSISTED, TIMED]);
+    await cache(payload);
+    renderLogger();
+    await screen.findByTestId("workout-title");
+
+    const cells = (logIndex: number) => {
+      const set = payload.activeSession!.exerciseLogs[logIndex]!.setLogs[0]!;
+      return [
+        ...screen
+          .getByTestId(`set-row-${set.id}`)
+          .querySelectorAll("input[data-testid]"),
+      ].map((input) => input.getAttribute("data-testid")?.replace(`-${set.id}`, ""));
+    };
+
+    expect(cells(0)).toEqual(["set-load", "set-reps"]);
+    expect(cells(1)).toEqual(["set-reps", "set-added-load"]);
+    expect(cells(3)).toEqual(["set-duration"]);
+    // The assisted flag is on the exercise's name row, so its box asks for
+    // Assist rather than an added load.
+    expect(cells(2)).toEqual(["set-reps", "set-assisted-load"]);
+    const timedSet = payload.activeSession!.exerciseLogs[3]!.setLogs[0]!;
+    expect(screen.getByTestId(`work-toggle-${timedSet.id}`)).toBeDefined();
+  });
+
+  it("draws a unilateral exercise as a left and a right row", async () => {
+    const payload = await freestyleSnapshot([UNILATERAL]);
+    await cache(payload);
+    renderLogger();
+    await screen.findByTestId("workout-title");
+
+    const rows = payload.activeSession!.exerciseLogs[0]!.setLogs;
+    expect(rows.map((row) => row.side)).toEqual(["left", "right"]);
+    for (const row of rows) {
+      expect(screen.getByTestId(`set-row-${row.id}`)).toBeDefined();
+    }
+  });
+
+  it("adds a set, and logs one with a tick that is queued behind the start", async () => {
+    const payload = await freestyleSnapshot([STRENGTH]);
+    await cache(payload);
+    renderLogger();
+    const log = payload.activeSession!.exerciseLogs[0]!;
+
+    await userEvent.click(await screen.findByTestId(`add-set-${log.id}`));
+
+    await waitFor(async () => {
+      const ops = await listAllOps(getOfflineDb(userId));
+      expect(ops.map((op) => op.kind)).toEqual(["add_set"]);
+    });
+    await waitFor(() => expect(screen.getAllByTestId(/^set-row-/)).toHaveLength(2));
+  });
+
+  it("takes a card's row variant from its own captured modality when the snapshot does not name the exercise yet", async () => {
+    // An exercise picked from online search, then the app went offline before
+    // the first drain: the names list has not learned it.
+    const payload = await freestyleSnapshot([TIMED], []);
+    await cache(payload);
+    renderLogger();
+    await screen.findByTestId("workout-title");
+
+    const set = payload.activeSession!.exerciseLogs[0]!.setLogs[0]!;
+    expect(
+      screen.getByTestId(`exercise-name-${payload.activeSession!.exerciseLogs[0]!.id}`)
+        .textContent,
+    ).toContain("Unnamed exercise");
+    expect(
+      [
+        ...screen
+          .getByTestId(`set-row-${set.id}`)
+          .querySelectorAll("input[data-testid]"),
+      ].map((input) => input.getAttribute("data-testid")?.replace(`-${set.id}`, "")),
+    ).toEqual(["set-duration"]);
+  });
+});

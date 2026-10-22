@@ -9,6 +9,7 @@ import {
 import { sessionsFor, stallCount } from "@/domain/progression/next-prescription";
 import { computeTrend } from "@/domain/metrics/trends";
 import type { ExerciseTargetSnapshot } from "@/domain/workouts/exercise-target-snapshot";
+import { materializeFreestyleSession } from "@/lib/workouts/materialize-session";
 
 const exerciseId = "11111111-1111-4111-8111-111111111111";
 const otherId = "22222222-2222-4222-8222-222222222222";
@@ -296,5 +297,187 @@ describe("a captured workout with nothing ticked", () => {
     });
     expect(next).toMatchObject({ kind: "hold", weight: 0 });
     expect(next.why?.[0]).toMatch(/^Bodyweight/);
+  });
+});
+
+describe("a workout logged outside the plan", () => {
+  const MODALITIES = [
+    "strength",
+    "bodyweight",
+    "timed",
+    "isometric",
+    "cardio",
+    "distance",
+  ] as const;
+  const strengthPlan = {
+    sets: 3,
+    repMin: 5,
+    repMax: 5,
+    targetDurationSeconds: null,
+    progressionStrategy: "linear",
+  };
+  const strengthFacts = { modality: "strength" as const, targetMuscleSlugs: [] };
+
+  /** The rows a freestyle workout leaves behind, built by the real builder. */
+  function freestyleRows(input: {
+    modality: string;
+    laterality?: string;
+    sessionId: string;
+    startedAt: string;
+    /** Ticks every row with these actuals; false leaves them unticked. */
+    ticked?: boolean;
+    withSnapshot?: boolean;
+  }): HistorySetRow[] {
+    const { payload } = materializeFreestyleSession(
+      [{ id: exerciseId, modality: input.modality, laterality: input.laterality }],
+      { now: new Date(input.startedAt), timezone: "UTC" },
+    );
+    const log = payload.exerciseLogs[0]!;
+    return log.setLogs.map((set) =>
+      row({
+        sessionId: input.sessionId,
+        startedAt: input.startedAt,
+        exerciseLogId: log.id,
+        setNumber: set.setNumber,
+        side: set.side ?? "both",
+        completed: input.ticked ?? true,
+        loadKg: input.ticked === false ? null : 60,
+        reps: input.ticked === false ? null : 12,
+        durationSeconds: input.ticked === false ? null : 60,
+        targetSnapshot: input.withSnapshot === false ? null : log.targetSnapshot,
+      }),
+    );
+  }
+  const plannedRows = (reps: number, sessionId: string, startedAt: string) =>
+    [1, 2, 3].map((setNumber) =>
+      row({
+        sessionId,
+        startedAt,
+        setNumber,
+        loadKg: 60,
+        reps,
+        durationSeconds: null,
+        completed: true,
+        targetSnapshot: {
+          ...snapshot(),
+          modality: "strength",
+          sets: [1, 2, 3].map((n) => ({
+            ...snapshot().sets[0]!,
+            setNumber: n,
+            values: {
+              ...snapshot().sets[0]!.values,
+              loadKg: 60,
+              reps: 5,
+              durationSeconds: null,
+            },
+            sources: {
+              ...snapshot().sets[0]!.sources,
+              loadKg: "plan" as const,
+              reps: "plan" as const,
+              durationSeconds: "unknown" as const,
+            },
+          })),
+        },
+        exerciseLogId: `${sessionId}-log`,
+      }),
+    );
+
+  it("is not evaluable for any modality, ticked or not, so it is never a hit or a miss", () => {
+    for (const modality of MODALITIES) {
+      for (const ticked of [true, false]) {
+        for (const laterality of ["bilateral", "unilateral"]) {
+          const sessions = history(
+            freestyleRows({
+              modality,
+              laterality,
+              ticked,
+              sessionId: "free",
+              startedAt: "2026-09-02T10:00:00Z",
+            }),
+          );
+          const entry = toGradingEntry(sessions[0]!, "kg");
+
+          expect(entry.evaluation, `${modality} ${laterality} ${ticked}`).toBe(
+            "non-evaluable",
+          );
+          expect(sessionsFor([entry])[0]?.ok).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("raises nothing: after planned hits, the next target holds with no weight", () => {
+    const planned = history(plannedRows(5, "planned-1", "2026-09-01T10:00:00Z"));
+    expect(
+      prescribe({
+        planned: strengthPlan,
+        facts: strengthFacts,
+        sessions: planned,
+        unit: "kg",
+      }),
+    ).toMatchObject({ kind: "up" });
+
+    const sessions = history([
+      ...plannedRows(5, "planned-1", "2026-09-01T10:00:00Z"),
+      ...freestyleRows({
+        modality: "strength",
+        sessionId: "free",
+        startedAt: "2026-09-02T10:00:00Z",
+      }),
+    ]);
+    const next = prescribe({
+      planned: strengthPlan,
+      facts: strengthFacts,
+      sessions,
+      unit: "kg",
+    });
+
+    expect(next.kind).toBe("hold");
+    expect(next.weight).toBeUndefined();
+  });
+
+  it("is not a miss either: it neither adds to a stall run nor bridges one", () => {
+    const sessions = history([
+      ...plannedRows(3, "planned-1", "2026-09-01T10:00:00Z"),
+      ...freestyleRows({
+        modality: "strength",
+        sessionId: "free",
+        startedAt: "2026-09-02T10:00:00Z",
+      }),
+      ...plannedRows(3, "planned-2", "2026-09-03T10:00:00Z"),
+    ]);
+    const entries = sessions.map((session) => toGradingEntry(session, "kg"));
+
+    expect(entries.map((entry) => entry.evaluation)).toEqual([
+      "graded",
+      "non-evaluable",
+      "graded",
+    ]);
+    // Only the miss after it counts; the one before is not bridged.
+    expect(stallCount(sessionsFor(entries))).toBe(1);
+  });
+
+  it("would be graded against the current plan without its captured target, which is why it carries one", () => {
+    const withoutSnapshot = history(
+      freestyleRows({
+        modality: "strength",
+        sessionId: "free",
+        startedAt: "2026-09-02T10:00:00Z",
+        withSnapshot: false,
+      }).map((set) => ({ ...set, reps: 5 })),
+    );
+    const entry = toGradingEntry(withoutSnapshot[0]!, "kg");
+
+    expect(entry.evaluation).toBe("legacy-unknown");
+    expect(
+      prescribe({
+        // One row is all a freestyle workout opens with, so one set is what
+        // the plan has to ask for for that row to read as a clean workout.
+        planned: { ...strengthPlan, sets: 1 },
+        facts: strengthFacts,
+        sessions: withoutSnapshot,
+        unit: "kg",
+      }),
+    ).toMatchObject({ kind: "up" });
   });
 });

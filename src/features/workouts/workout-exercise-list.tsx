@@ -117,7 +117,9 @@ export function WorkoutExerciseList({
         mediaGifPath={exercise?.mediaGifPath ?? null}
         mediaImagePath={exercise?.mediaImagePath ?? null}
         demoVideos={exercise?.demoVideos ?? NO_VIDEOS}
-        modality={exercise?.modality ?? "strength"}
+        modality={
+          exercise?.modality ?? entry.log.targetSnapshot?.modality ?? "strength"
+        }
         assisted={exercise?.assisted ?? false}
         laterality={exercise?.laterality ?? null}
         partnerLabel={entry.partnerLabel}
