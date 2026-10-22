@@ -219,7 +219,7 @@ export function dayStructureRules(
       "Open the day with two to four main lifts whose candidate line permits repMin+repMax: 4 sets each, written as plannedSets of 15, 12, 10 and 10 working reps, with repMin 10, repMax 15, progressionStrategy manual, and an explanation that says to add weight each set.",
       "Pair two arm isolation exercises as a superset of 4 rounds: two triceps moves on a push day, two biceps moves on a pull day.",
       "Finish a leg day with a core circuit of 3 to 5 core moves for 3 rounds, when core candidates exist. A push day or a pull day has no core circuit. Any other day, a full-body, upper or lower one, finishes with that circuit too.",
-      `Rest: write restSeconds ${main} on the first lift of the day, ${accessory} on every other lift, and ${group} as the rest after each round of a superset or circuit.`,
+      `Rest: write restSeconds ${main} on each of the opening main lifts, ${accessory} on every other lift, and ${group} as the rest after each round of a superset or circuit.`,
       ...(precedence ? [precedence] : []),
     ].join(" "),
   ];
@@ -283,8 +283,12 @@ function candidateLine(candidate: PlanCandidate): string {
   return [
     `- ${candidate.exerciseId}`,
     // A name is the user's own text for an exercise they created, and a line is
-    // one candidate: nothing in it may open a fence or start another line.
-    sanitizeUserText(candidate.name).replace(/\s*[\r\n]+\s*/g, " "),
+    // one candidate: nothing in it may open a fence, start another line (a
+    // newline, or U+2028 and U+2029, which a reader may also break on) or add a
+    // column by writing the separator.
+    sanitizeUserText(candidate.name)
+      .replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ")
+      .replace(/\s*\|\s*/g, " / "),
     candidate.patternSlug,
     candidate.equipmentSlug,
     candidate.laterality ?? "unspecified laterality",
