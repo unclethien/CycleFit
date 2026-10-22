@@ -576,6 +576,12 @@ function KnownProposalReview({
           {proposal.kind === "rewrite" && rewrite !== null ? (
             <div className="nx-coach-replacement" data-testid="coach-proposal-rewrite">
               <p data-testid="coach-proposal-rewrite-summary">{rewrite.summary}</p>
+              {rewrite.startWithUnmet ? (
+                <StartWithUnmetNote
+                  unmet={rewrite.startWithUnmet}
+                  subject="the new days start"
+                />
+              ) : null}
               {rewrite.warnings.length > 0 ? (
                 <ul className="nx-draft-warnings">
                   {rewrite.warnings.map((warning) => (

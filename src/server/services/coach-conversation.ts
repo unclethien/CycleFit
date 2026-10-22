@@ -516,6 +516,9 @@ async function offersFor(
   const startWithDays = capabilities.has("reset_start_with")
     ? assembled.trainingDayNames
     : undefined;
+  const rewriteStartWithDays = capabilities.has("rewrite_start_with")
+    ? assembled.trainingDayNames
+    : undefined;
   const today = assembled.context.today;
   // A kind the client cannot show is not even previewed: an offer nobody can
   // display is budget spent on a proposal the model must be told not to make.
@@ -624,7 +627,9 @@ async function offersFor(
           },
       resetOffer(resetNow, resetLater, today, canChooseStart, startWithDays),
       ...(end === null ? [] : [controlOffer("end_plan", end)]),
-      ...(rewrite === null ? [] : [controlOffer("rewrite_days", rewrite)]),
+      ...(rewrite === null
+        ? []
+        : [controlOffer("rewrite_days", rewrite, rewriteStartWithDays)]),
       ...(extended.some((previewed) => previewed === null)
         ? []
         : [
@@ -764,10 +769,23 @@ function resetOffer(
 function controlOffer(
   kind: "end_plan" | "rewrite_days",
   previewed: Awaited<ReturnType<typeof previewPlanControl>>,
+  startWithDays?: string[],
 ): OfferWithPreview {
+  // Listed on available and unavailable offers alike, as a reset's are: a name
+  // the offer lists but cannot honour right now drops the proposal and keeps
+  // the reply, where a name it never listed is a forgery. Only a rewrite names
+  // a session to open with.
+  const withDays =
+    kind === "rewrite_days" && startWithDays !== undefined ? { startWithDays } : {};
   return previewed.ok
-    ? { offer: { kind, available: true, reason: null }, preview: previewed.preview }
-    : { offer: { kind, available: false, reason: previewed.message }, preview: null };
+    ? {
+        offer: { kind, available: true, reason: null, ...withDays },
+        preview: previewed.preview,
+      }
+    : {
+        offer: { kind, available: false, reason: previewed.message, ...withDays },
+        preview: null,
+      };
 }
 
 /**
@@ -982,7 +1000,11 @@ function acceptProposal(
       case "end_plan":
         return offer.kind === "end_plan" && offer.available;
       case "rewrite_days":
-        return offer.kind === "rewrite_days" && offer.available;
+        return (
+          offer.kind === "rewrite_days" &&
+          offer.available &&
+          startWithListed(proposal.startWith, offer.startWithDays)
+        );
       case "extend_plan":
         return (
           offer.kind === "extend_plan" &&
@@ -1058,10 +1080,17 @@ function acceptProposal(
       return { ok: true, offer: null };
     return { ok: false };
   }
+  if (proposal.kind === "rewrite_days") {
+    const offered = offers.find(({ offer }) => offer.kind === "rewrite_days")?.offer;
+    if (
+      offered?.kind === "rewrite_days" &&
+      startWithListed(proposal.startWith, offered.startWithDays)
+    )
+      return { ok: true, offer: null };
+    return { ok: false };
+  }
   if (
-    (proposal.kind === "end_plan" ||
-      proposal.kind === "rewrite_days" ||
-      proposal.kind === "extend_plan") &&
+    (proposal.kind === "end_plan" || proposal.kind === "extend_plan") &&
     offers.some(({ offer }) => offer.kind === proposal.kind)
   )
     return { ok: true, offer: null };
@@ -1147,17 +1176,31 @@ function resetVerdict(
 }
 
 /**
- * The plan's own spelling of the training day a reset proposal opens with. The
- * offer holds the names the server read; the model's casing and padding never
- * reach the preview, the recorded request or the card. Null when the proposal
- * names none, or none the offer lists.
+ * Whether a session a proposal opens with is one the offer listed. No name is
+ * always fine; a name needs the list, and a client that was never shown one
+ * (`names` absent) can never name one.
+ */
+function startWithListed(
+  startWith: string | null | undefined,
+  names: readonly string[] | undefined,
+): boolean {
+  if (startWith === null || startWith === undefined) return true;
+  return names?.some((name) => dayNameKey(name) === dayNameKey(startWith)) ?? false;
+}
+
+/**
+ * The plan's own spelling of the training day a reset or rewrite proposal opens
+ * with. The offer holds the names the server read; the model's casing and
+ * padding never reach the preview, the recorded request or the card. Null when
+ * the proposal names none, or none the offer lists.
  */
 function canonicalStartWith(
-  proposal: Extract<CoachProposal, { kind: "reset_plan" }>,
+  proposal: Extract<CoachProposal, { kind: "reset_plan" | "rewrite_days" }>,
   offer: CoachActionOffer,
 ): string | null {
   const wanted = proposal.startWith;
-  if (!wanted || offer.kind !== "reset_plan") return null;
+  if (!wanted) return null;
+  if (offer.kind !== "reset_plan" && offer.kind !== "rewrite_days") return null;
   return (
     offer.startWithDays?.find((name) => dayNameKey(name) === dayNameKey(wanted)) ?? null
   );
@@ -1428,10 +1471,11 @@ async function recordProposal(
   // A named start day or opening session is previewed on its own, as a swap's
   // pair is: the card must show what the proposal names, and the server judges
   // that exact day against the plan it reads now.
-  const resetStartWith =
-    proposal.kind === "reset_plan"
+  const openingSession =
+    proposal.kind === "reset_plan" || proposal.kind === "rewrite_days"
       ? canonicalStartWith(proposal, accepted.offer)
       : null;
+  const resetStartWith = proposal.kind === "reset_plan" ? openingSession : null;
   if (proposal.kind === "reset_plan" && (proposal.startsOn || resetStartWith)) {
     const previewed = await previewPlanControl(
       userId,
@@ -1441,6 +1485,27 @@ async function recordProposal(
         expectedRevision: cycle.revision,
         ...(proposal.startsOn ? { startsOn: proposal.startsOn } : {}),
         ...(resetStartWith ? { startWith: resetStartWith } : {}),
+      },
+      now,
+    );
+    if (!previewed.ok) throw notRecorded(previewed.reason);
+    preview = previewed.preview;
+  }
+  if (
+    proposal.kind === "rewrite_days" &&
+    openingSession &&
+    preview.kind === "rewrite"
+  ) {
+    // The date is the offer preview's, which the server read from the user's
+    // zone; only the session the model named is added.
+    const previewed = await previewPlanControl(
+      userId,
+      cycleId,
+      {
+        kind: "rewrite",
+        expectedRevision: cycle.revision,
+        requestedDate: preview.today,
+        startWith: openingSession,
       },
       now,
     );
@@ -1464,7 +1529,7 @@ async function recordProposal(
     proposal.kind === "reset_plan" && proposal.startsOn
       ? { startsOn: proposal.startsOn }
       : {};
-  const startWith = resetStartWith ? { startWith: resetStartWith } : {};
+  const startWith = openingSession ? { startWith: openingSession } : {};
   let request: PlanChangeRequest;
   switch (preview.kind) {
     case "skip":
@@ -1480,7 +1545,13 @@ async function recordProposal(
     case "rewrite":
       // The date is the preview's, which the server read from the user's zone;
       // nothing the model wrote reaches it.
-      request = { ...base, kind: "rewrite", requestedDate: preview.today, ...wish };
+      request = {
+        ...base,
+        kind: "rewrite",
+        requestedDate: preview.today,
+        ...wish,
+        ...startWith,
+      };
       break;
     default:
       // A swap or a reschedule was recorded above; no other offer has a preview.
@@ -1528,6 +1599,14 @@ async function recordedProposalView(
     recorded.kind === "reset" &&
     recorded.payload.startWith !== undefined &&
     !capabilities.has("reset_start_with")
+  )
+    return null;
+  // A rewrite that names its opening session is withheld the same way: the
+  // review is where its miss is said.
+  if (
+    recorded.kind === "rewrite" &&
+    recorded.payload.startWith !== undefined &&
+    !capabilities.has("rewrite_start_with")
   )
     return null;
   return {

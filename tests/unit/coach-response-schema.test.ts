@@ -46,6 +46,27 @@ const addItem = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+/** The provider-facing schema of one proposal kind. */
+function proposalVariantOf(kind: string): {
+  properties: Record<string, unknown>;
+  required: string[];
+} {
+  const proposal = (
+    coachResponseJsonSchema["properties"] as Record<string, { anyOf: unknown[] }>
+  )["proposal"]!;
+  const variants = proposal.anyOf.filter(
+    (variant): variant is { properties: Record<string, unknown>; required: string[] } =>
+      typeof variant === "object" &&
+      variant !== null &&
+      "properties" in variant &&
+      JSON.stringify(
+        (variant as { properties: Record<string, unknown> }).properties["kind"],
+      ).includes(`"${kind}"`),
+  );
+  expect(variants).toHaveLength(1);
+  return variants[0]!;
+}
+
 function response(overrides: Record<string, unknown> = {}) {
   return {
     schemaVersion: COACH_RESPONSE_SCHEMA_VERSION,
@@ -192,22 +213,53 @@ describe("coachResponseSchema", () => {
     });
 
     it("is a required string-or-null in the schema the provider is sent", () => {
-      const proposal = (
-        coachResponseJsonSchema["properties"] as Record<string, { anyOf: unknown[] }>
-      )["proposal"]!;
-      const variants = proposal.anyOf.filter(
-        (
-          variant,
-        ): variant is { properties: Record<string, unknown>; required: string[] } =>
-          typeof variant === "object" &&
-          variant !== null &&
-          "properties" in variant &&
-          "startWith" in (variant as { properties: object }).properties,
-      );
+      const variant = proposalVariantOf("reset_plan");
 
-      expect(variants).toHaveLength(1);
-      expect(variants[0]!.required).toContain("startWith");
-      expect(JSON.stringify(variants[0]!.properties["startWith"])).toContain('"null"');
+      expect(variant.required).toContain("startWith");
+      expect(JSON.stringify(variant.properties["startWith"])).toContain('"null"');
+    });
+  });
+
+  describe("a rewrite proposal's opening session", () => {
+    const rewrite = (startWith?: unknown) =>
+      coachResponseSchema.safeParse(
+        response({
+          proposal: {
+            kind: "rewrite_days",
+            wish: null,
+            ...(startWith === undefined ? {} : { startWith }),
+          },
+          proposalReason: "You asked to plan the days ahead again.",
+        }),
+      );
+    const startWithOf = (parsed: ReturnType<typeof rewrite>) => {
+      if (!parsed.success) throw new Error("expected a parse");
+      const proposal = parsed.data.proposal;
+      if (proposal?.kind !== "rewrite_days") throw new Error("expected a rewrite");
+      return proposal.startWith;
+    };
+
+    it("is a session name, trimmed, or null to keep the planner's own order", () => {
+      expect(startWithOf(rewrite("  Pull "))).toBe("Pull");
+      expect(startWithOf(rewrite(null))).toBeNull();
+    });
+
+    it("is absent on a proposal stored before the field existed", () => {
+      expect(startWithOf(rewrite())).toBeUndefined();
+    });
+
+    it("turns a blank or over-long name into none, and refuses what is not a string", () => {
+      expect(startWithOf(rewrite("   "))).toBeNull();
+      expect(startWithOf(rewrite("x".repeat(81)))).toBeNull();
+      for (const startWith of [5, true, ["Pull"]])
+        expect(rewrite(startWith).success, String(startWith)).toBe(false);
+    });
+
+    it("is a required string-or-null in the schema the provider is sent", () => {
+      const variant = proposalVariantOf("rewrite_days");
+
+      expect(variant.required).toContain("startWith");
+      expect(JSON.stringify(variant.properties["startWith"])).toContain('"null"');
     });
   });
 

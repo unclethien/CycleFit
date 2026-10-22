@@ -142,6 +142,8 @@ export const rewritePreviewSchema = z.object({
   dates: z.array(rewriteDateSchema),
   includesToday: z.boolean(),
   budgetMinutes: z.int().nullable(),
+  /** The session the first replaced training day should carry, when one was asked for. */
+  startWith: z.string().optional(),
 });
 export type RewritePreview = z.infer<typeof rewritePreviewSchema>;
 

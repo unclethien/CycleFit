@@ -247,15 +247,18 @@ export function ResetPreviewDetails({
 export function StartWithUnmetNote({
   unmet,
   className = "nx-moves-note",
+  subject = "this plan starts",
 }: {
   unmet: { requested: string; actual: string | null };
   className?: string;
+  /** What starts with the other session, verb included: "this plan starts", "the new days start". */
+  subject?: string;
 }) {
   return (
     <p className={className} data-testid="start-with-unmet">
       {unmet.actual === null
         ? `Couldn't start with ${unmet.requested}.`
-        : `Couldn't start with ${unmet.requested}; this plan starts with ${unmet.actual}.`}
+        : `Couldn't start with ${unmet.requested}; ${subject} with ${unmet.actual}.`}
     </p>
   );
 }
@@ -345,6 +348,11 @@ export function RewritePreviewDetails({
         Days behind you and workouts you have trained stay as they are. Nothing changes
         until you approve the new days.
       </p>
+      {preview.startWith ? (
+        <p className="nx-moves-note" data-testid="rewrite-starts-with">
+          Starts with {preview.startWith}
+        </p>
+      ) : null}
       {wish ? (
         <p className="nx-moves-note" data-testid="rewrite-asked-for">
           Asked for: {wish}

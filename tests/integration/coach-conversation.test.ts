@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { z } from "zod";
 
@@ -35,6 +35,7 @@ import {
   type CoachReplyInput,
 } from "@/server/ai/gateway";
 import { COACH_OFF_TOPIC_REPLY } from "@/lib/coach/contracts";
+import { planChangeRequestSchema } from "@/lib/cycles/plan-controls";
 import { FakeGateway, type FakeGatewayFault } from "@/server/ai/gateway/fake-gateway";
 import type { CoachProposal, CoachReply } from "@/server/ai/gateway/types";
 import { buildCoachMessages } from "@/server/ai/prompts/coach-v1";
@@ -2903,6 +2904,170 @@ describe("ending and rewriting the plan", () => {
       expect(recorded).toMatchObject({ kind: "rewrite" });
       expect(recorded!.payload).toMatchObject({ requestedDate: TODAY });
       expect(recorded!.payload).not.toHaveProperty("wish");
+    });
+
+    describe("that opens with a named session", () => {
+      const WITH_NAME = [...ALL_CONTROLS, "rewrite_start_with"];
+      // The fixture plan trains offsets 0, 1, 3, 7, 8 and 10, one name each.
+      const NAMES = ["Day 0", "Day 1", "Day 3", "Day 7", "Day 8", "Day 10"];
+
+      function rewriteOfferOf(capture: { seen: () => CoachReplyInput }) {
+        const offer = capture
+          .seen()
+          .offers.find((entry) => entry.kind === "rewrite_days");
+        if (offer?.kind !== "rewrite_days") throw new Error("no rewrite offer");
+        return offer;
+      }
+
+      it("lists the plan's training days to a client that claims the capability, and to no other", async () => {
+        const capture = captureInput();
+        const threadId = await openThread();
+        await send(threadId, "What is my plan?", uuidv7(), WITH_NAME);
+        expect(rewriteOfferOf(capture).startWithDays).toEqual(NAMES);
+
+        await send(threadId, "And now?", uuidv7(), ALL_CONTROLS);
+        expect(rewriteOfferOf(capture)).not.toHaveProperty("startWithDays");
+      });
+
+      it("tells the model about the names only when the offer lists them", async () => {
+        const capture = captureInput();
+        const threadId = await openThread();
+        await send(threadId, "What is my plan?", uuidv7(), WITH_NAME);
+        const withNames = buildCoachMessages(capture.seen())
+          .map((message) => message.content)
+          .join("\n");
+        expect(withNames).toContain("rewriteStartWith lists name keys");
+
+        await send(threadId, "And now?", uuidv7(), ALL_CONTROLS);
+        const without = buildCoachMessages(capture.seen())
+          .map((message) => message.content)
+          .join("\n");
+        expect(without).not.toContain("rewriteStartWith");
+      });
+
+      it("records the name with the intent, as the plan spells it, and echoes it on the preview", async () => {
+        answerWithProposal(
+          { kind: "rewrite_days", wish: null, startWith: " day 3 " },
+          "New days, opening with Day 3.",
+        );
+        const threadId = await openThread();
+        const { response, json } = await send(
+          threadId,
+          "Rewrite from today and start with Day 3",
+          uuidv7(),
+          WITH_NAME,
+        );
+
+        expect(response.status).toBe(200);
+        expect(json["proposal"]).toMatchObject({
+          kind: "rewrite",
+          cycleId,
+          preview: { kind: "rewrite", startWith: "Day 3" },
+        });
+        const [recorded] = await requests();
+        expect(recorded!.payload).toMatchObject({
+          kind: "rewrite",
+          requestedDate: TODAY,
+          startWith: "Day 3",
+        });
+        // A request recorded this way is one the schema reads back whole.
+        expect(planChangeRequestSchema.safeParse(recorded!.payload).success).toBe(true);
+      });
+
+      it("records no name when the coach named none", async () => {
+        answerWithProposal({
+          kind: "rewrite_days",
+          wish: "more legs",
+          startWith: null,
+        });
+        const threadId = await openThread();
+        await send(threadId, "Rewrite", uuidv7(), WITH_NAME);
+
+        const [recorded] = await requests();
+        expect(recorded!.payload).toMatchObject({ kind: "rewrite", wish: "more legs" });
+        expect(recorded!.payload).not.toHaveProperty("startWith");
+      });
+
+      it("fails the turn for a name the offer never listed, or for a client shown none", async () => {
+        answerWithProposal({ kind: "rewrite_days", wish: null, startWith: "Legs" });
+        const threadId = await openThread();
+        const unlisted = await send(threadId, "Legs first", uuidv7(), WITH_NAME);
+        expect(unlisted.response.status).toBe(503);
+
+        answerWithProposal({ kind: "rewrite_days", wish: null, startWith: "Day 3" });
+        const unshown = await send(threadId, "Day 3 first", uuidv7(), ALL_CONTROLS);
+        expect(unshown.response.status).toBe(503);
+        expect(await requests()).toHaveLength(0);
+      });
+
+      it("keeps the reply but drops a proposal when the rewrite cannot be offered right now", async () => {
+        // Every workout from today on already trained leaves nothing to rewrite.
+        const ahead = await db
+          .select({ id: workoutDays.id })
+          .from(workoutDays)
+          .where(
+            and(
+              eq(workoutDays.cycleId, cycleId),
+              eq(workoutDays.isRest, false),
+              gte(workoutDays.dayOffset, 1),
+            ),
+          );
+        for (const day of ahead)
+          await seedSessionWithSets({
+            userId: ownerId,
+            cycleId,
+            workoutDayId: day.id,
+            exerciseId,
+            status: "completed",
+            completedSets: 1,
+          });
+        const capture = captureInput();
+        const threadId = await openThread();
+        await send(threadId, "What is my plan?", uuidv7(), WITH_NAME);
+        // The closed offer still lists the names, so the listed one is not forged.
+        expect(rewriteOfferOf(capture)).toMatchObject({
+          available: false,
+          startWithDays: NAMES,
+        });
+
+        answerWithProposal({ kind: "rewrite_days", wish: null, startWith: "Day 3" });
+        const { response, json } = await send(
+          threadId,
+          "Day 3 first",
+          uuidv7(),
+          WITH_NAME,
+        );
+
+        expect(response.status).toBe(200);
+        expect(json["proposal"]).toBeNull();
+        expect(await requests()).toHaveLength(0);
+      });
+
+      it("withholds a recorded name from a client that cannot show it, without withdrawing it", async () => {
+        answerWithProposal({ kind: "rewrite_days", wish: null, startWith: "Day 3" });
+        const threadId = await openThread();
+        const original = await send(threadId, "Day 3 first", uuidv7(), WITH_NAME);
+        const proposalId = (original.json["proposal"] as { proposalId: string })
+          .proposalId;
+
+        const older = await send(
+          threadId,
+          "Day 3 first",
+          original.requestId,
+          ALL_CONTROLS,
+        );
+        expect(older.json["replayed"]).toBe(true);
+        expect(older.json["proposal"]).toBeNull();
+        const shown = await send(
+          threadId,
+          "Day 3 first",
+          original.requestId,
+          WITH_NAME,
+        );
+        expect(shown.json["proposal"]).toMatchObject({ proposalId, kind: "rewrite" });
+        const [recorded] = await requests();
+        expect(recorded).toMatchObject({ id: proposalId, status: "pending" });
+      });
     });
 
     it("returns the same proposal when the turn is replayed", async () => {

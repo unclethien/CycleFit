@@ -1650,6 +1650,35 @@ describe("CoachProposalReview for a rewrite", () => {
     });
   });
 
+  it("says when the new days could not open with the session asked for", async () => {
+    stubNetwork({
+      "/rewrite": () =>
+        json({
+          rewrite: {
+            ...draft,
+            startWithUnmet: { requested: "Pull", actual: "Legs A" },
+          },
+        }),
+    });
+    const user = renderReview(rewriteProposal());
+
+    await user.click(screen.getByTestId("coach-proposal-draft"));
+
+    await screen.findByTestId("coach-proposal-rewrite-summary");
+    expect(screen.getByTestId("start-with-unmet").textContent).toBe(
+      "Couldn't start with Pull; the new days start with Legs A.",
+    );
+  });
+
+  it("says nothing about a starting session when the draft met it", async () => {
+    const user = renderReview(rewriteProposal());
+
+    await user.click(screen.getByTestId("coach-proposal-draft"));
+
+    await screen.findByTestId("coach-proposal-rewrite-summary");
+    expect(screen.queryByTestId("start-with-unmet")).toBeNull();
+  });
+
   it("shows the drafting bar while the new days are planned, and keeps the buttons off", async () => {
     let finish: (response: Response) => void = () => {};
     stubNetwork({
