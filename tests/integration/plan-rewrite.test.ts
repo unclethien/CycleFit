@@ -3,11 +3,14 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import type * as SeedModule from "@/server/services/seed-starting-loads";
+import type { PlanDraftDay } from "@/domain/planning/contract";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import { poolLookup } from "@/domain/planning/fill-to-budget";
 import { classifyDay } from "@/domain/planning/muscle-coverage";
 import { bucketForSlug } from "@/domain/planning/pattern-slugs";
+import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
+import { WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { rewriteProposalSchema } from "@/lib/cycles/rewrite-proposal";
 import { renderWhy } from "@/lib/progression/why-copy";
 import { workoutOperationSchema } from "@/lib/workouts/operations";
@@ -1277,6 +1280,11 @@ describe("generating with the planner", () => {
   /**
    * A planner whose push days, on the offsets named, work the chest and nothing
    * else, and fill the session with it so nothing is left to add the rest.
+   *
+   * The plan trains three days a week, which the template writes as full-body
+   * days, and only a push, pull and legs week is held to its muscle groups. So
+   * the planner writes those three days as a push, a pull and a legs day, taken
+   * from the template's own push, pull and legs week.
    */
   async function bindChestOnlyPlanner(offsets: readonly number[]) {
     await seedShoulderAndTricepsLifts();
@@ -1288,12 +1296,57 @@ describe("generating with the planner", () => {
     vi.spyOn(gateway, "generateWorkoutPlan").mockImplementation(async (input) => {
       const result = await plannerOwn(input);
       if (result.outcome !== "ok") return result;
+
+      const split = templateFirstCycle(
+        {
+          ...input.profile,
+          availableDays: [0, 1, 2, 3, 4, 5, 6],
+          workoutsPerWeek: 5,
+        },
+        candidates,
+        input.startsOn,
+        input.dayCount,
+      );
+      const kinds = ["Push", "Pull", "Legs"].map((name) => {
+        const written = split.days.find((day) => day.name === name);
+        if (written === undefined) throw new Error(`the template wrote no ${name} day`);
+        return written;
+      });
+
       let emptied = 0;
+      const trainedBefore = new Map<number, number>();
       const days = result.data.days.map((day) => {
-        if (!offsets.includes(day.dayOffset)) return day;
-        if (day.isRest || classifyDay(day.exercises, lookup) !== "push") return day;
+        if (day.isRest) return day;
+        const week = Math.floor(day.dayOffset / WEEK_DAY_COUNT);
+        const position = trainedBefore.get(week) ?? 0;
+        trainedBefore.set(week, position + 1);
+
+        const kind = kinds[position % kinds.length] as PlanDraftDay;
+        // Group ids are unique across the cycle, so each copy gets its own.
+        const groups = (kind.groups ?? []).map((group) => ({
+          ...group,
+          id: `${group.id}-at-${String(day.dayOffset)}`,
+        }));
+        const written: PlanDraftDay = {
+          ...kind,
+          dayOffset: day.dayOffset,
+          groups,
+          exercises: kind.exercises.map((row) => ({
+            ...row,
+            ...(row.groupId == null
+              ? {}
+              : { groupId: `${row.groupId}-at-${String(day.dayOffset)}` }),
+          })),
+        };
+
+        if (
+          !offsets.includes(day.dayOffset) ||
+          classifyDay(written.exercises, lookup) !== "push"
+        ) {
+          return written;
+        }
         emptied += 1;
-        return asChestOnlyDay(day, candidates, input.profile.maxWorkoutMinutes);
+        return asChestOnlyDay(written, candidates, input.profile.maxWorkoutMinutes);
       });
       if (emptied === 0) throw new Error("the planner's week had no push day to empty");
       return { ...result, data: { ...result.data, days } };

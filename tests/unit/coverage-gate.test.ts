@@ -121,9 +121,26 @@ const CHEST_ONLY = day(0, "Push A", [BENCH, INCLINE]);
 /** A whole push day. */
 const WHOLE_PUSH = day(0, "Push A", [BENCH, PRESS, SKULL_CRUSHER]);
 
+/**
+ * Whole days that make a draft a push, pull and legs week, which is the only
+ * kind of week the gate looks at. They work every group, so they say nothing.
+ */
+const WHOLE_FILLERS = [
+  day(3, "Whole push", [BENCH, PRESS, SKULL_CRUSHER]),
+  day(4, "Whole pull", [ROW, CURL, SHRUG]),
+  day(5, "Whole legs", [SQUAT, PLANK]),
+];
+const inSplitWeek = (...days: PlanDraftDay[]): PlanDraftDay[] => [
+  ...days,
+  ...WHOLE_FILLERS,
+];
+
 describe("coverageProblems", () => {
   it("refuses a push day with no shoulders or triceps in error mode, naming the day and the groups", () => {
-    const { errors, warnings } = coverageProblems([CHEST_ONLY], context("error"));
+    const { errors, warnings } = coverageProblems(
+      inSplitWeek(CHEST_ONLY),
+      context("error"),
+    );
 
     expect(warnings).toEqual([]);
     expect(errors).toHaveLength(1);
@@ -136,7 +153,10 @@ describe("coverageProblems", () => {
   });
 
   it("only warns about the same day in warn mode", () => {
-    const { errors, warnings } = coverageProblems([CHEST_ONLY], context("warn"));
+    const { errors, warnings } = coverageProblems(
+      inSplitWeek(CHEST_ONLY),
+      context("warn"),
+    );
 
     expect(errors).toEqual([]);
     expect(warnings).toEqual([
@@ -146,7 +166,7 @@ describe("coverageProblems", () => {
 
   it("says nothing when the mode is off or absent", () => {
     for (const mode of ["off", undefined] as const) {
-      expect(coverageProblems([CHEST_ONLY], context(mode))).toEqual({
+      expect(coverageProblems(inSplitWeek(CHEST_ONLY), context(mode))).toEqual({
         errors: [],
         warnings: [],
       });
@@ -161,8 +181,14 @@ describe("coverageProblems", () => {
   });
 
   it("holds a pull day to back, biceps and traps, and a leg day to legs and abs", () => {
-    const pull = coverageProblems([day(1, "Pull A", [ROW, PULL_UP])], context("error"));
-    const legs = coverageProblems([day(2, "Legs A", [SQUAT, HINGE])], context("error"));
+    const pull = coverageProblems(
+      inSplitWeek(day(1, "Pull A", [ROW, PULL_UP])),
+      context("error"),
+    );
+    const legs = coverageProblems(
+      inSplitWeek(day(2, "Legs A", [SQUAT, HINGE])),
+      context("error"),
+    );
 
     expect(pull.errors[0]?.message).toBe(
       "Pull A is a pull day with no biceps or traps, and pull days train back, biceps and traps.",
@@ -172,7 +198,10 @@ describe("coverageProblems", () => {
     );
     expect(
       coverageProblems(
-        [day(1, "Pull A", [ROW, CURL, SHRUG]), day(2, "Legs A", [SQUAT, PLANK])],
+        inSplitWeek(
+          day(1, "Pull A", [ROW, CURL, SHRUG]),
+          day(2, "Legs A", [SQUAT, PLANK]),
+        ),
         context("error"),
       ),
     ).toEqual({ errors: [], warnings: [] });
@@ -195,7 +224,7 @@ describe("coverageProblems", () => {
       profile: profile({ maxWorkoutMinutes: 30, restPreference: "standard" }),
     });
     const { errors, warnings } = coverageProblems(
-      [day(0, "Push A", [BENCH, PRESS])],
+      inSplitWeek(day(0, "Push A", [BENCH, PRESS])),
       tight,
     );
 
@@ -209,7 +238,7 @@ describe("coverageProblems", () => {
     const tight = context("error", {
       profile: profile({ maxWorkoutMinutes: 30, restPreference: "standard" }),
     });
-    const { errors, warnings } = coverageProblems([CHEST_ONLY], tight);
+    const { errors, warnings } = coverageProblems(inSplitWeek(CHEST_ONLY), tight);
 
     expect(errors.map((error) => error.message)).toEqual([
       "Push A is a push day with no shoulders, and push days train chest, shoulders and triceps.",
@@ -227,7 +256,7 @@ describe("coverageProblems", () => {
       ),
     });
     const { errors, warnings } = coverageProblems(
-      [day(1, "Pull A", [ROW, CURL])],
+      inSplitWeek(day(1, "Pull A", [ROW, CURL])),
       thinned,
     );
 
@@ -239,7 +268,7 @@ describe("coverageProblems", () => {
 
   it("warns about a core circuit on a push or pull day", () => {
     const { errors, warnings } = coverageProblems(
-      [day(0, "Push A", [BENCH, PRESS, SKULL_CRUSHER, PLANK])],
+      inSplitWeek(day(0, "Push A", [BENCH, PRESS, SKULL_CRUSHER, PLANK])),
       context("error"),
     );
 
@@ -250,10 +279,10 @@ describe("coverageProblems", () => {
   });
 
   it("refuses only the days in scope, and warns about the rest", () => {
-    const week = [
+    const week = inSplitWeek(
       { ...CHEST_ONLY, dayOffset: 0 },
       { ...CHEST_ONLY, dayOffset: 7, name: "Push B" },
-    ];
+    );
     const { errors, warnings } = coverageProblems(
       week,
       context("error", { coverageOffsets: [7] }),
@@ -265,18 +294,74 @@ describe("coverageProblems", () => {
     expect(warnings[0]).toContain("Push A is a push day");
   });
 
+  it("still refuses a day in scope when the same day out of scope warned in the same words first", () => {
+    const week = inSplitWeek(
+      { ...CHEST_ONLY, dayOffset: 0, name: "Push" },
+      { ...CHEST_ONLY, dayOffset: 7, name: "Push" },
+    );
+    const { errors, warnings } = coverageProblems(
+      week,
+      context("error", { coverageOffsets: [7] }),
+    );
+
+    expect(errors.map((error) => error.path)).toEqual(["days[1].exercises"]);
+    expect(errors[0]?.message).toContain("Push is a push day with no shoulders");
+    // The out-of-scope day is still told as a warning.
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toBe(errors[0]?.message);
+  });
+
+  it("refuses the same words once, however many days in scope repeat them", () => {
+    const week = inSplitWeek(
+      { ...CHEST_ONLY, dayOffset: 7, name: "Push" },
+      { ...CHEST_ONLY, dayOffset: 10, name: "Push" },
+    );
+
+    expect(
+      coverageProblems(week, context("error", { coverageOffsets: [7, 10] })).errors,
+    ).toHaveLength(1);
+  });
+
+  it("leaves an upper day, which mixes pressing and pulling, alone even in a push, pull and legs week", () => {
+    const upper = day(1, "Upper", [BENCH, ROW, INCLINE, PULL_UP, SKULL_CRUSHER, CURL]);
+
+    expect(coverageProblems(inSplitWeek(upper), context("error"))).toEqual({
+      errors: [],
+      warnings: [],
+    });
+  });
+
+  it("says nothing of a week that is not push, pull and legs, its days weighted as they may be", () => {
+    // An upper day of four pressing rows to three pulling ones, and a lower
+    // day: the reported plan. Neither is held to shoulders, triceps or abs.
+    const upper = day(0, "Upper", [BENCH, ROW, INCLINE, PULL_UP, SKULL_CRUSHER, CURL]);
+    const lower = day(1, "Lower", [SQUAT, HINGE]);
+    expect(coverageProblems([upper, lower], context("error"))).toEqual({
+      errors: [],
+      warnings: [],
+    });
+
+    // A push day and a pull day with no legs day is no split either.
+    expect(
+      coverageProblems(
+        [day(0, "Push A", [BENCH, INCLINE]), day(1, "Pull A", [ROW, PULL_UP])],
+        context("error"),
+      ),
+    ).toEqual({ errors: [], warnings: [] });
+  });
+
   it("says a message once when a week repeats across the cycle", () => {
-    const week = [
+    const week = inSplitWeek(
       { ...CHEST_ONLY, dayOffset: 0 },
       { ...CHEST_ONLY, dayOffset: 7 },
-    ];
+    );
 
     expect(coverageProblems(week, context("warn")).warnings).toHaveLength(1);
   });
 
   it("names a day with no name by its position", () => {
     const { warnings } = coverageProblems(
-      [{ ...CHEST_ONLY, name: "" }],
+      inSplitWeek({ ...CHEST_ONLY, name: "" }),
       context("warn"),
     );
 
@@ -302,10 +387,15 @@ function draftOf(days: PlanDraftDay[]): PlanDraftPayload {
 }
 
 describe("validateFirstCycle with the coverage gate", () => {
-  const gappy = draftOf([CHEST_ONLY, { ...CHEST_ONLY, dayOffset: 7 }]);
+  const week = inSplitWeek(CHEST_ONLY);
+  const gappy = draftOf([
+    ...week,
+    ...week.map((trained) => ({ ...trained, dayOffset: trained.dayOffset + 7 })),
+  ]);
+  const weekdays = { profile: profile({ availableDays: [1, 4, 5, 6] }) };
 
   it("refuses a chest-only push day as gate 15 in error mode", () => {
-    const result = validateFirstCycle(gappy, context("error"));
+    const result = validateFirstCycle(gappy, context("error", weekdays));
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -315,7 +405,7 @@ describe("validateFirstCycle with the coverage gate", () => {
   it("accepts it with a warning in warn mode, once, after the draft's own warnings", () => {
     const result = validateFirstCycle(
       { ...gappy, warnings: ["Take it easy."] },
-      context("warn"),
+      context("warn", weekdays),
     );
 
     expect(result.ok).toBe(true);
@@ -327,7 +417,7 @@ describe("validateFirstCycle with the coverage gate", () => {
   });
 
   it("accepts it without a word when the mode is off", () => {
-    const result = validateFirstCycle(gappy, context("off"));
+    const result = validateFirstCycle(gappy, context("off", weekdays));
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -335,10 +425,12 @@ describe("validateFirstCycle with the coverage gate", () => {
   });
 
   it("never refuses a stored plan: the stored-plan check does not look at coverage", () => {
-    const accepted = validateFirstCycle(gappy, context("off"));
+    const accepted = validateFirstCycle(gappy, context("off", weekdays));
     expect(accepted.ok).toBe(true);
     if (!accepted.ok) return;
 
-    expect(revalidateStoredCycle(accepted.plan, context("error"))).toEqual([]);
+    expect(revalidateStoredCycle(accepted.plan, context("error", weekdays))).toEqual(
+      [],
+    );
   });
 });

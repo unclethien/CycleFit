@@ -64,6 +64,8 @@ const SIDE_PLANK = candidate(8, "anti-lateral-flexion", {
 });
 const ROW = candidate(9, "horizontal-pull");
 const FLY = candidate(10, "horizontal-push");
+const DECLINE = candidate(11, "horizontal-push");
+const PUSHDOWN = candidate(12, "elbow-extension");
 const TREADMILL = cardio(20, "treadmill");
 const BIKE = cardio(21, "stationary-bike");
 const ROWER = cardio(22, "rowing-machine");
@@ -542,14 +544,14 @@ describe("applyCardioBlock", () => {
   });
 
   it("drops an extra lift before a group's only work on a push day", () => {
-    // Press, incline, fly and a triceps superset; the cardio needs room. The
+    // Four presses and a triceps superset; the cardio needs room. The
     // fly and the incline press repeat a group the press covers, and the
     // superset is the day's only triceps work, so the superset stays.
     const heavy = day(
       [
-        ...[PRESS, INCLINE, FLY, ROW].map((exercise) => row(exercise, { sets: 5 })),
+        ...[PRESS, INCLINE, FLY, DECLINE].map((exercise) => row(exercise, { sets: 5 })),
         row(TRICEPS, { groupId: "arms", sets: 5, restSeconds: 0 }),
-        row(BICEPS, { groupId: "arms", sets: 5, restSeconds: 0 }),
+        row(PUSHDOWN, { groupId: "arms", sets: 5, restSeconds: 0 }),
       ],
       { groups: [group("arms", "superset", 5)] },
     );
@@ -566,7 +568,7 @@ describe("applyCardioBlock", () => {
     expect(minutes(placed)).toBeLessThanOrEqual(PROFILE.maxWorkoutMinutes);
     // The old trim would have taken the superset first, as the last unit.
     expect(kept).not.toEqual(
-      [PRESS, INCLINE, FLY, ROW, TREADMILL].map((exercise) => exercise.exerciseId),
+      [PRESS, INCLINE, FLY, DECLINE, TREADMILL].map((exercise) => exercise.exerciseId),
     );
   });
 

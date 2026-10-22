@@ -7,7 +7,11 @@ import {
   type TemplateBucket,
 } from "@/domain/planning/pattern-slugs";
 import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
+import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
+import { budgetFloorMinutes, timedDay } from "@/domain/planning/fill-to-budget";
+import type { PlanDraftDay, PlanDraftExercise } from "@/domain/planning/contract";
 import {
+  askThePlanner,
   generateFirstCycle,
   TemplateRejectedError,
 } from "@/server/services/first-cycle-generation";
@@ -15,6 +19,7 @@ import { PlannerBusyError } from "@/server/repositories/ai-runs";
 import { PlannerContractError } from "@/server/ai/gateway/types";
 import type { PlanningContext } from "@/server/services/planning-context";
 import type * as SeedModule from "@/server/services/seed-starting-loads";
+import { catalogPool } from "../fixtures/catalog-pool";
 
 const stubs = vi.hoisted(() => ({
   load: vi.fn(),
@@ -762,5 +767,92 @@ describe("planning that is cut, repeated or raced", () => {
       reason: "already_active",
     });
     expect(stubs.insert).not.toHaveBeenCalled();
+  });
+});
+
+describe("the planner's coverage repair check", () => {
+  const SESSION = 60;
+  const STARTS_ON = "2026-09-07";
+  const pool = catalogPool({ cardio: false });
+  const split: PlannerProfile = {
+    ...PROFILE,
+    availableDays: [1, 2, 3, 4, 5, 6, 0],
+    workoutsPerWeek: 5,
+    maxWorkoutMinutes: SESSION,
+    includeCardio: false,
+  };
+
+  /** A day of horizontal presses alone, as many as the session holds, so the fill adds nothing. */
+  function chestOnly(day: PlanDraftDay): PlanDraftDay {
+    const rowOf = (exerciseId: string): PlanDraftExercise => ({
+      exerciseId,
+      allowedActionId: null,
+      sets: 4,
+      repMin: 8,
+      repMax: 10,
+      targetDurationSeconds: null,
+      targetRir: 2,
+      targetRpe: null,
+      restSeconds: 90,
+      groupId: null,
+      plannedSets: null,
+      progressionStrategy: "double_progression",
+      sourceType: "established",
+      explanation: "Chest work for the day.",
+    });
+    let chest: PlanDraftDay = { ...day, groups: [], exercises: [] };
+    for (const lift of pool.filter(
+      (entry) => entry.patternSlug === "horizontal-push",
+    )) {
+      chest = { ...chest, exercises: [...chest.exercises, rowOf(lift.exerciseId)] };
+      if (estimateDayMinutes(timedDay(chest, pool)) >= budgetFloorMinutes(SESSION))
+        break;
+    }
+    return chest;
+  }
+
+  /** The check the planner hands the gateway for a request, as the gateway calls it. */
+  async function checkFor(coverageOffsets: readonly number[]) {
+    const context = planning(pool);
+    context.profile = split;
+    context.gates.profile = split;
+    let check: ((week: unknown) => string[]) | undefined;
+    stubs.gateway.mockReturnValue({
+      generateWorkoutPlan: (input: { semanticIssues?: typeof check }) => {
+        check = input.semanticIssues;
+        return Promise.resolve({ outcome: "unavailable" });
+      },
+    });
+    await askThePlanner({
+      userId: "user-id",
+      startsOn: STARTS_ON,
+      dayCount: 14,
+      planning: context,
+      rewrite: true,
+      coverageOffsets,
+    });
+    if (check === undefined) throw new Error("the planner passed no semantic check");
+    return check;
+  }
+
+  const gappyCycle = () => {
+    const cycle = templateFirstCycle(split, pool, STARTS_ON, 14);
+    return {
+      ...cycle,
+      days: cycle.days.map((day) =>
+        day.name === "Push" && !day.isRest ? chestOnly(day) : day,
+      ),
+    };
+  };
+
+  it("asks for a repair of an in-scope push day, though the same day out of scope warned first", async () => {
+    const issues = (await checkFor([7, 8, 9, 10, 11, 12, 13]))(gappyCycle());
+
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatch(/^Push is a push day with no shoulders or triceps/);
+  });
+
+  it("asks for nothing when the rewrite redraws no day", async () => {
+    expect((await checkFor([]))(gappyCycle())).toEqual([]);
   });
 });
