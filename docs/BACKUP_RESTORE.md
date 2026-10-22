@@ -92,6 +92,39 @@ large media sets (incremental, resumable):
 rsync -a --delete "${CYCLEFIT_MEDIA_PATH}/" /mnt/<pool>/backups/cyclefit-media/
 ```
 
+### The dump and the media archive are not one moment
+
+`scripts/backup.sh` dumps the database first and archives the media volume
+afterwards, with the app still running, so the archive is taken minutes after
+the dump (longer as the volume grows). The two files are each internally
+consistent and do not describe the same instant.
+
+Two columns hold a path into the media volume, relative to its root:
+`exercise_media.storage_path` (nullable; a row that only links to a third-party
+video has none) and `inspiration_media.storage_path` (never null). A restore can
+therefore bring back a row whose file is not in the archive; the media route
+answers that file with a 404, so one exercise still or one inspiration card shows
+as broken. The opposite, a file with no row, is unused disk and harms nothing.
+
+What opens the gap in today's order (dump, then archive): deleting an
+inspiration removes its rows first and its directory second
+(`deleteInspiration`), so a delete that lands between the two steps leaves a row
+in the dump and no file in the archive. It is a window of minutes at 03:30 local
+time, so it is rare.
+
+Taking the archive first does not cure it, it moves the hole. An upload, a
+URL-resolved file and `pnpm media:fetch` all write the file before the row
+(`stageMedia` then `attachStaged`; "files first, rows second" in the fetch), so
+with the archive first a file written after the archive started whose row is
+committed before the dump leaves a row without its file. A gap-free pair needs
+writes stopped or a single volume snapshot of the database and the media, which
+this setup does not do; the cost is a handful of broken images, and the restore
+drill below counts them so a large number is noticed.
+
+To repair a missing file after a restore: an inspiration is deleted and added
+again; exercise images come back by running `pnpm media:fetch`, which skips files
+already on the volume and downloads only the absent ones.
+
 ## scripts/backup.sh / scripts/restore.sh (M0 deliverable)
 
 Implemented wrappers around the commands above so operators don't hand-type flags:
@@ -217,12 +250,34 @@ docker exec cyclefit-drill psql -U postgres -d drill -At -c "$q" > "$drill/drill
 docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "$1"' sh "$q" > "$drill/prod.txt"
 diff "$drill/prod.txt" "$drill/drill.txt" && echo "row counts match"
 
+# Media rows whose file is not in the restored archive (see "The dump and the
+# media archive are not one moment"). Unpack the archive beside the drill, list
+# every stored path from the restored database, and count the ones with no file.
+media=$(ls -1 "$drill"/backups/media-2*.tar.gz | sed -n 1p)
+mkdir "$drill/media" && tar -C "$drill/media" -xzf "$media"
+docker exec cyclefit-drill psql -U postgres -d drill -At -c \
+  "select storage_path from exercise_media where storage_path is not null
+   union all select storage_path from inspiration_media" > "$drill/media-paths.txt"
+total=0; missing=0
+while IFS= read -r path; do
+  total=$((total + 1))
+  [ -f "$drill/media/$path" ] || { missing=$((missing + 1)); echo "missing: $path"; }
+done < "$drill/media-paths.txt"
+echo "$missing of $total media rows have no file"
+
 docker rm -f cyclefit-drill && rm -rf -- "$drill"
 ```
 
 The invariant: restore into something that is not the production volume or
 dataset, verify the data, then discard it. Prod rows written after the dump
 show up as small differences; compare against a fresh dump if that matters.
+
+The missing-file count is expected to be 0 or a handful: a delete that landed
+between the dump and the archive leaves one row behind. A count that is large,
+or that grows from drill to drill, means the media archive is incomplete or its
+paths no longer match the database (a changed `MEDIA_STORAGE_PATH` layout), and
+the backup is not safe to rely on. Rows with no file are broken images, not lost
+data; the repair is under "The dump and the media archive are not one moment".
 
 ## Never `TRUNCATE ... CASCADE` on this schema
 
