@@ -432,7 +432,8 @@ What the model may and may not do:
   nothing: it only drives a reorder and is shown as escaped text, and the
   preview checks it against the live plan again. So for a rewrite a name that
   differs from listed names only by the variant letter ("Pull" for "Pull A" and
-  "Pull B") is the first of them in plan order, and any other, fitting unrelated
+  "Pull B") is the one the rewrite meets first (else the first in plan order;
+  "Day 1" and "Day 2" are no variants of "Day"), and any other, fitting unrelated
   names, or from a client shown no list, is dropped while the proposal and the
   reply stay; the reply then says the new days start wherever the planner puts
   them, so nothing claims an order the server will not guarantee. A reset keeps its strict

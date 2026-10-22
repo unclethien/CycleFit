@@ -73,6 +73,14 @@ function nameCloseness(dayName: string, wanted: string): 0 | 1 | 2 | null {
 }
 
 /**
+ * Whether a name says no session at all ("Day", "Workout", "Session", in any
+ * case): "Day 1" and "Day 2" are separate sessions, not variants of one.
+ */
+export function isGenericDayName(name: string): boolean {
+  return FILLER_WORDS.has(dayNameKey(name));
+}
+
+/**
  * The name without a trailing one-letter or number variant token: "Pull A" is
  * "Pull" and "Legs 2" is "Legs". Null when there is no such token, or nothing
  * would be left of the name.
