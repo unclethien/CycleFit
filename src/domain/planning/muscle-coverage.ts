@@ -1,0 +1,235 @@
+import type { PlanCandidate } from "./contract";
+import { isLegDay } from "./day-kind";
+import { bucketFor, type TemplateBucket } from "./pattern-slugs";
+
+/**
+ * Which muscle groups a training day works.
+ *
+ * A push day is chest, shoulders and triceps; a pull day is back, biceps and
+ * traps; a leg day is legs and abs. This module says what a day is, which of
+ * its required groups no row covers, and nothing else: it is pure, reads only
+ * the candidates a day was drawn from, and is shared by the template (what to
+ * keep when time is short), the prompt and the gates (what to ask for and what
+ * to refuse), so all of them judge a day the same way.
+ *
+ * Coverage is read from the exercise's muscles and, where those are missing or
+ * too blunt, its movement pattern. The catalog's muscle tags are coarse: a
+ * chin-up is filed under biceps, a rack pull and a sumo deadlift under back, and
+ * a rear-delt row under shoulders. Each restriction below exists because one of
+ * those would otherwise let a day pass without the work the group stands for.
+ */
+
+export const MUSCLE_GROUPS = [
+  "chest",
+  "shoulders",
+  "triceps",
+  "back",
+  "biceps",
+  "traps",
+  "legs",
+  "abs",
+] as const;
+
+export type MuscleGroup = (typeof MUSCLE_GROUPS)[number];
+
+/** The day shapes a coverage check applies to. Full-body and upper days are not checked. */
+export type DayKind = "push" | "pull" | "legs";
+
+export const REQUIRED_GROUPS: Readonly<Record<DayKind, readonly MuscleGroup[]>> = {
+  push: ["chest", "shoulders", "triceps"],
+  pull: ["back", "biceps", "traps"],
+  legs: ["legs", "abs"],
+};
+
+/** The name a user reads for a group, in a warning or a prompt. */
+export const GROUP_LABEL: Readonly<Record<MuscleGroup, string>> = {
+  chest: "chest",
+  shoulders: "shoulders",
+  triceps: "triceps",
+  back: "back",
+  biceps: "biceps",
+  traps: "traps",
+  legs: "legs",
+  abs: "abs",
+};
+
+/** The day name a warning uses: "on push days". */
+export const KIND_LABEL: Readonly<Record<DayKind, string>> = {
+  push: "push",
+  pull: "pull",
+  legs: "leg",
+};
+
+/** Finds the candidate behind a draft row. A row it does not know covers nothing. */
+export type CandidateLookup = (exerciseId: string) => PlanCandidate | undefined;
+
+/**
+ * Patterns that settle a group on their own.
+ *
+ * Biceps and triceps are here and in no other table, and only for the arm
+ * isolation patterns: a chin-up targets biceps and a close-grip press targets
+ * triceps in the catalog, but a day of chin-ups and close-grip presses has not
+ * done the curls and extensions a trainer writes the arm superset for.
+ */
+const PATTERN_GROUPS: Readonly<Record<string, MuscleGroup>> = {
+  "horizontal-push": "chest",
+  "horizontal-adduction": "chest",
+  "vertical-push": "shoulders",
+  "shoulder-abduction": "shoulders",
+  "vertical-pull": "back",
+  "horizontal-pull": "back",
+  "scapular-elevation": "traps",
+  "elbow-flexion": "biceps",
+  "elbow-extension": "triceps",
+};
+
+/**
+ * Muscles that settle a group, optionally only on a row from one of `buckets`.
+ *
+ * `shoulders` and `back` are limited to the buckets that train them, because
+ * the catalog tags some hinges as back (rack pull, sumo deadlift) and some rows
+ * as shoulders (rear-delt rows), and neither is a day's pressing or pulling.
+ * Both the broad group the importer files under role `target` and the specific
+ * muscle it files under `primary` are listed, since a custom exercise carries
+ * only the specific one.
+ */
+const MUSCLE_RULES: readonly {
+  group: MuscleGroup;
+  muscles: ReadonlySet<string>;
+  buckets?: readonly TemplateBucket[];
+}[] = [
+  { group: "chest", muscles: new Set(["chest", "pectoralis-major"]) },
+  {
+    group: "shoulders",
+    muscles: new Set([
+      "shoulders",
+      "anterior-deltoids",
+      "lateral-deltoids",
+      "posterior-deltoids",
+    ]),
+    buckets: ["push", "arms"],
+  },
+  {
+    group: "back",
+    muscles: new Set(["back", "latissimus-dorsi"]),
+    buckets: ["pull"],
+  },
+  { group: "traps", muscles: new Set(["trapezius", "upper-trapezius"]) },
+  {
+    group: "legs",
+    muscles: new Set([
+      "quadriceps",
+      "quadriceps-femoris",
+      "glutes",
+      "gluteus-maximus",
+      "hamstrings",
+      "biceps-femoris",
+    ]),
+  },
+  { group: "abs", muscles: new Set(["abdominals", "rectus-abdominis", "obliques"]) },
+];
+
+/**
+ * The groups one exercise works. Cardio works none: a bike is not a day's legs.
+ */
+export function groupsOf(candidate: PlanCandidate): ReadonlySet<MuscleGroup> {
+  const groups = new Set<MuscleGroup>();
+  if (candidate.modality === "cardio") return groups;
+
+  const bucket = bucketFor(candidate.patternSlug);
+  const byPattern = PATTERN_GROUPS[candidate.patternSlug];
+  if (byPattern) groups.add(byPattern);
+  if (bucket === "knee" || bucket === "hinge") groups.add("legs");
+  if (bucket === "core") groups.add("abs");
+
+  for (const rule of MUSCLE_RULES) {
+    if (rule.buckets && !rule.buckets.includes(bucket)) continue;
+    if (candidate.targetMuscles?.some((slug) => rule.muscles.has(slug))) {
+      groups.add(rule.group);
+    }
+  }
+
+  return groups;
+}
+
+type DayRow = { exerciseId: string };
+
+/** The rows of a day that are lifting, as candidates: cardio and unknown rows are left out. */
+function strengthCandidates(
+  rows: readonly DayRow[],
+  lookup: CandidateLookup,
+): PlanCandidate[] {
+  return rows.flatMap((row) => {
+    const candidate = lookup(row.exerciseId);
+    return candidate && candidate.modality !== "cardio" ? [candidate] : [];
+  });
+}
+
+/**
+ * What a day is, by the majority of its pressing, pulling and leg rows, or null
+ * when it is none of the three.
+ *
+ * Majority rather than "no opposing row": one rear-delt row on a push day, or a
+ * rack pull on a pull day, must not switch the check off. A rack pull is a
+ * hinge, so it counts toward legs and the pull day still needs more pulls than
+ * hinges and presses together. A full-body or upper day has no majority and is
+ * left alone.
+ */
+export function classifyDay(
+  rows: readonly DayRow[],
+  lookup: CandidateLookup,
+): DayKind | null {
+  const strength = strengthCandidates(rows, lookup);
+  const buckets = strength.map((candidate) => bucketFor(candidate.patternSlug));
+
+  const push = buckets.filter((bucket) => bucket === "push").length;
+  const pull = buckets.filter((bucket) => bucket === "pull").length;
+  const lower = buckets.filter(
+    (bucket) => bucket === "knee" || bucket === "hinge",
+  ).length;
+
+  const patternOf = (exerciseId: string) =>
+    strength.find((candidate) => candidate.exerciseId === exerciseId)?.patternSlug;
+  const legDay = isLegDay(
+    strength.map((candidate) => ({ exerciseId: candidate.exerciseId })),
+    patternOf,
+  );
+
+  if (legDay || lower > push + pull) return "legs";
+  if (push > pull + lower) return "push";
+  if (pull > push + lower) return "pull";
+  return null;
+}
+
+/** The groups a classified day requires that no row of it covers, in the order they are required. */
+export function missingGroups(
+  day: { exercises: readonly DayRow[] },
+  lookup: CandidateLookup,
+): MuscleGroup[] {
+  const kind = classifyDay(day.exercises, lookup);
+  if (kind === null) return [];
+
+  const covered = new Set<MuscleGroup>();
+  for (const candidate of strengthCandidates(day.exercises, lookup)) {
+    for (const group of groupsOf(candidate)) covered.add(group);
+  }
+
+  return REQUIRED_GROUPS[kind].filter((group) => !covered.has(group));
+}
+
+/**
+ * Whether a push or pull day carries a core circuit, which only a leg day does.
+ * For a warning: a day the user or a model chose to finish on abs is still a
+ * valid day.
+ */
+export function coreOnUpperSplit(
+  day: { exercises: readonly DayRow[] },
+  lookup: CandidateLookup,
+): boolean {
+  const kind = classifyDay(day.exercises, lookup);
+  if (kind !== "push" && kind !== "pull") return false;
+
+  return strengthCandidates(day.exercises, lookup).some(
+    (candidate) => bucketFor(candidate.patternSlug) === "core",
+  );
+}

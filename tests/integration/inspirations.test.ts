@@ -598,6 +598,9 @@ describe("deciding what a candidate is", () => {
         difficulty: row.difficulty,
         patternSlug: "squat",
         equipmentSlug: "bodyweight",
+        // Written with a primary muscle only, which is what the planner reads
+        // when an exercise has no target group.
+        targetMuscles: ["quadriceps"],
       },
     ]);
 

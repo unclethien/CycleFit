@@ -88,6 +88,13 @@ export type PlanCandidate = {
   patternSlug: string;
   /** The `role = 'primary'` `equipment.slug`. */
   equipmentSlug: string;
+  /**
+   * The slugs of the muscles the exercise works: its `target` muscles, or its
+   * `primary` ones when it has no `target` (a custom exercise is written with
+   * `primary` only). Absent or empty reads as "not known", and the movement
+   * pattern is all a coverage check has to go on.
+   */
+  targetMuscles?: string[] | undefined;
 };
 
 /** A restriction as the planner sees it: prose, plus a pattern when one maps. */
