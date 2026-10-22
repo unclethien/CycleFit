@@ -186,7 +186,12 @@ function FreestyleSheet({
   const [picked, setPicked] = useState<readonly Candidate[]>([]);
 
   const reachable = state.reachable !== false;
-  const { trimmed, typedEnough, results } = useExerciseNameSearch(query, reachable);
+  // No retries: a request that cannot get through is the answer, and waiting
+  // out the usual backoff would leave the list blank for seconds before the
+  // phone's own list takes over.
+  const { trimmed, typedEnough, results } = useExerciseNameSearch(query, reachable, {
+    retry: false,
+  });
 
   // Whether the last answer was a failure, held across the next request so the
   // note below does not blink off while each keystroke is being asked.
@@ -195,10 +200,11 @@ function FreestyleSheet({
   if (results.isSuccess && searchFailing) setSearchFailing(false);
 
   // A search that cannot be asked, or that failed, falls back to the phone's
-  // own list rather than to nothing.
+  // own list rather than to nothing. A paused query is the browser saying it is
+  // offline before the engine has noticed, and nothing is going to answer it.
+  const offline = !reachable || results.fetchStatus === "paused";
   const savedOnly =
-    typedEnough &&
-    (!reachable || results.isError || (searchFailing && results.isPending));
+    typedEnough && (offline || results.isError || (searchFailing && results.isPending));
   const searching = typedEnough && !savedOnly && results.isPending;
   const shown: readonly Candidate[] = !typedEnough
     ? saved
@@ -256,9 +262,9 @@ function FreestyleSheet({
 
       {savedOnly ? (
         <p className="nx-picker-note" data-testid="freestyle-offline-note">
-          {reachable
-            ? "Search isn’t working right now. Only exercises saved on this phone are shown."
-            : "You’re offline. Only exercises saved on this phone are shown."}
+          {offline
+            ? "You’re offline. Only exercises saved on this phone are shown."
+            : "Search isn’t working right now. Only exercises saved on this phone are shown."}
         </p>
       ) : null}
 

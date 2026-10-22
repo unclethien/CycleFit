@@ -50,7 +50,11 @@ export type ExerciseMatch = {
  * Below two characters every query returns most of a 3,240-row catalog, which
  * is a slow way to show the user nothing they were looking for.
  */
-export function useExerciseNameSearch(query: string, enabled = true) {
+export function useExerciseNameSearch(
+  query: string,
+  enabled = true,
+  options: { retry?: false } = {},
+) {
   const trimmed = query.trim();
   const typedEnough = trimmed.length >= 2;
 
@@ -66,6 +70,7 @@ export function useExerciseNameSearch(query: string, enabled = true) {
         `/api/exercises?q=${encodeURIComponent(trimmed)}&pageSize=${PAGE_SIZE}`,
       ),
     enabled: typedEnough && enabled,
+    ...(options.retry === undefined ? {} : { retry: options.retry }),
   });
 
   return { trimmed, typedEnough, results };
