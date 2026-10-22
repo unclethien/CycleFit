@@ -5,7 +5,9 @@ import {
 } from "@/domain/planning/contract";
 import { wantsCardio } from "@/domain/planning/day-kind";
 import { restPreferenceOf } from "@/domain/planning/rest-preference";
+import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
 import { CYCLE_DAY_COUNT, cycleEndDate } from "@/lib/cycles/plan-input";
+import { shiftDate } from "@/lib/cycles/start-date";
 import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 
 import type { ChatMessage } from "@/server/ai/gateway/structured-output";
@@ -21,12 +23,21 @@ import {
   strategyAndLanguageRules,
   trainableOffsets,
   UNTRUSTED_DATA_NOTE,
+  WEEKDAY_NAMES,
 } from "@/server/ai/prompts/plan-rules";
 import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
 
 /**
  * The first-cycle prompt, versioned because `ai_runs.prompt_version` is how a
  * run that produced a bad plan is traced back to the words that asked for it.
+ *
+ * Version fifteen tells a rewrite where it starts. The user message states the
+ * first day offset the rewrite replaces, with its date and weekday, and says
+ * that a request for which focus comes first means the first training day from
+ * that weekday on, the other focuses following in order. The week is laid across
+ * the plan by weekday, so without the sentence "first" meant the cycle's first
+ * day, which is a day the rewrite does not touch. A first plan and a reset read
+ * exactly as version fourteen did.
  *
  * Version fourteen rewrites rule 16 around the muscle groups of each day type
  * and adds one sentence, no new fence. A push day trains chest, shoulders and
@@ -111,7 +122,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * the system message says plainly that nothing inside is an instruction.
  */
 
-export const PROMPT_VERSION = "first-cycle-v14";
+export const PROMPT_VERSION = "first-cycle-v15";
 
 export function buildFirstCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   return [
@@ -247,6 +258,7 @@ function userMessage(input: PlanGenerationInput): string {
 
   return [
     `The cycle starts on ${startsOn}, which is day offset 0, and runs ${String(dayCount)} days to ${cycleEndDate(startsOn, dayCount)}. Write day offsets 0 to 6; the app repeats that week by weekday across the cycle's dates.`,
+    ...rewriteStartLines(input),
     "",
     "Trainable day offsets (every other offset must be a rest day):",
     trainableOffsets(startsOn, profile.availableDays),
@@ -260,6 +272,24 @@ function userMessage(input: PlanGenerationInput): string {
     ...scheduleRequestBlock(input.scheduleWish),
     ...candidatesBlock(candidates),
   ].join("\n");
+}
+
+/**
+ * Where a rewrite starts, for a model that is only ever shown one week.
+ *
+ * The week it writes is laid across the plan by weekday, and the days before
+ * the rewrite stay as they are, so the weekday of the first replaced offset is
+ * where "which focus comes first" has to begin. The offset, date and weekday are
+ * the server's, never the lifter's. Nothing for a first plan, a reset, or a
+ * rewrite that was not told its start.
+ */
+function rewriteStartLines(input: PlanGenerationInput): string[] {
+  const from = input.rewriteFromOffset;
+  if (input.rewrite !== true || from === undefined) return [];
+  const weekday = WEEKDAY_NAMES[weekdayForOffset(input.startsOn, from)] ?? "unknown";
+  return [
+    `The rewrite replaces the days from offset ${String(from)} (${weekday} ${shiftDate(input.startsOn, from)}) on; the days before it stay as they are. The week you write is laid across the plan by weekday, so that weekday is where its order begins: a request for which focus comes first means the first training day from ${weekday} on, and the order of the other focuses should run on from there.`,
+  ];
 }
 
 /**

@@ -31,6 +31,7 @@ import {
   type RewriteDate,
   type RewriteDraft,
   type RewriteProposal,
+  type RewriteStartWithUnmet,
 } from "@/lib/cycles/rewrite-proposal";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { planChangeRequests, planDrafts, trainingCycles } from "@/server/db/schema";
@@ -57,7 +58,10 @@ import {
   trainedDayIds,
   type PlanControlContext,
 } from "@/server/services/plan-control-context";
-import { askThePlanner } from "@/server/services/first-cycle-generation";
+import {
+  askThePlanner,
+  openRewriteOnSession,
+} from "@/server/services/first-cycle-generation";
 import {
   seedStartingLoads,
   withPlanLoads,
@@ -445,13 +449,10 @@ export async function generateRewrite(
 
   // The model first, which can take minutes; the trim answers for every way it
   // can come back without a usable plan.
-  const attempt = await planWithModel(
-    userId,
-    read,
-    planning,
-    now,
-    recorded.payload.wish,
-  );
+  const attempt = await planWithModel(userId, read, planning, now, {
+    wish: recorded.payload.wish,
+    startWith: recorded.payload.startWith,
+  });
   const drafted = attempt.ok
     ? attempt.drafted
     : await trimRemainingDays(userId, read, planning, attempt.fallbackReason);
@@ -560,6 +561,8 @@ type Composition = {
   aiRunId?: string | null;
   /** Exercises the days name that the stored plan does not. */
   addedExerciseIds?: readonly string[];
+  /** Set when the rewrite was asked to open on a named session and does not. */
+  startWithUnmet?: RewriteStartWithUnmet;
 };
 
 /**
@@ -662,6 +665,9 @@ async function composeProposal(
     changedExercises: changedExercisesOf(diff),
     warnings,
     fallbackReason: composition.fallbackReason,
+    ...(composition.startWithUnmet === undefined
+      ? {}
+      : { startWithUnmet: composition.startWithUnmet }),
   };
   const checked = rewriteProposalSchema.safeParse(proposal);
   if (!checked.success) return { ok: false, reason: "rewrite_invalid" };
@@ -713,25 +719,30 @@ async function planWithModel(
   read: RewriteInputs,
   planning: PlanningContext,
   now: Date,
-  wish: string | undefined,
+  intent: { wish: string | undefined; startWith: string | undefined },
 ): Promise<
   | { ok: true; drafted: Extract<Drafted, { ok: true }> }
   | { ok: false; fallbackReason: string | null }
 > {
   const { scope, editable } = read;
+  const { wish, startWith } = intent;
+  const request = {
+    userId,
+    startsOn: editable.startsOn,
+    dayCount: dayCountOf(editable.startsOn, editable.endsOn),
+    planning: pinnedToPlanSchedule(planning, editable),
+    rewrite: true as const,
+    // The model writes one week laid across the plan by weekday, and only the
+    // days from here on are taken, so it is told where the rewrite starts.
+    rewriteFromOffset: Math.min(...scope.offsets),
+    // A missing muscle group refuses the redrawn days only; the rest of the
+    // plan is as stored and the rewrite cannot change it.
+    coverageOffsets: scope.offsets,
+    ...(wish === undefined ? {} : { scheduleWish: wish }),
+  };
   let asked: Awaited<ReturnType<typeof askThePlanner>>;
   try {
-    asked = await askThePlanner({
-      userId,
-      startsOn: editable.startsOn,
-      dayCount: dayCountOf(editable.startsOn, editable.endsOn),
-      planning: pinnedToPlanSchedule(planning, editable),
-      rewrite: true,
-      // A missing muscle group refuses the redrawn days only; the rest of the
-      // plan is as stored and the rewrite cannot change it.
-      coverageOffsets: scope.offsets,
-      ...(wish === undefined ? {} : { scheduleWish: wish }),
-    });
+    asked = await askThePlanner(request);
   } catch (error) {
     // A schedule the planner cannot fill is the profile's, not the model's;
     // the trim does not read it.
@@ -745,7 +756,28 @@ async function planWithModel(
       fallbackReason: asked.reason === "ai_off" ? null : asked.reason,
     };
 
-  const { draft } = asked;
+  // The model only ever sees the request as a wish and cannot be trusted to
+  // open on the day named, so the finished week is rotated among the sessions
+  // the rewrite replaces: the first one that trains takes the named session
+  // and the rest follow in the planner's order. This runs before the gates
+  // judge the composite and before the redrawn rows are seeded, so both see the
+  // days that will be stored.
+  const draft =
+    startWith === undefined
+      ? asked.draft
+      : openRewriteOnSession(asked.draft, {
+          ...request,
+          startWith,
+          startFrom: Math.min(...scope.workoutOffsets),
+        });
+  const startWithUnmet: RewriteStartWithUnmet | undefined =
+    draft.payload.startWithUnmet === true &&
+    draft.payload.startWithRequested !== undefined
+      ? {
+          requested: draft.payload.startWithRequested,
+          actual: draft.payload.startWithActual ?? null,
+        }
+      : undefined;
   const replaced = new Set(scope.offsets);
   const planned = new Map(draft.plan.days.map((day) => [day.dayOffset, day]));
   // Every workout the plan has in the rewrite needs a workout of the model's
@@ -783,6 +815,7 @@ async function planWithModel(
     addedExerciseIds: [...planned.values()].flatMap((day) =>
       day.exercises.map((exercise) => exercise.exerciseId),
     ),
+    ...(startWithUnmet === undefined ? {} : { startWithUnmet }),
   });
   if (!composed.ok) return { ok: false, fallbackReason: "failed_gates" };
   return { ok: true, drafted: composed };
@@ -892,6 +925,9 @@ function viewOf(
     summary: proposal.summary,
     warnings: proposal.warnings,
     fallbackReason: proposal.fallbackReason,
+    ...(proposal.startWithUnmet === undefined
+      ? {}
+      : { startWithUnmet: proposal.startWithUnmet }),
     diff: proposal.diff,
     changedExercises: proposal.changedExercises,
     dates,

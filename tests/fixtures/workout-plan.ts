@@ -129,10 +129,14 @@ export async function seedPlan(input: {
   startsOn?: string;
   /** Fourteen, or a first cycle's 11-17; the training offsets past it are dropped. */
   dayCount?: number;
+  /** The offsets that train; `TRAINING_DAY_OFFSETS` when absent. */
+  trainingOffsets?: readonly number[];
 }): Promise<SeededPlan> {
   const cycleId = uuidv7();
   const startsOn = input.startsOn ?? "2026-08-24";
   const dayCount = input.dayCount ?? CYCLE_DAYS;
+  const trainingOffsets: readonly number[] =
+    input.trainingOffsets ?? TRAINING_DAY_OFFSETS;
 
   await db.insert(trainingCycles).values({
     id: cycleId,
@@ -148,9 +152,7 @@ export async function seedPlan(input: {
   const planned: SeededPlannedExercise[] = [];
 
   for (let offset = 0; offset < dayCount; offset += 1) {
-    const isTrainingDay = TRAINING_DAY_OFFSETS.includes(
-      offset as (typeof TRAINING_DAY_OFFSETS)[number],
-    );
+    const isTrainingDay = trainingOffsets.includes(offset);
     const workoutDayId = uuidv7();
     dayIdByOffset.push(workoutDayId);
 
@@ -165,9 +167,7 @@ export async function seedPlan(input: {
 
     if (!isTrainingDay) continue;
 
-    const trainingIndex = TRAINING_DAY_OFFSETS.indexOf(
-      offset as (typeof TRAINING_DAY_OFFSETS)[number],
-    );
+    const trainingIndex = trainingOffsets.indexOf(offset);
 
     for (let position = 0; position < EXERCISES_PER_DAY; position += 1) {
       // Walks the catalog so no two planned exercises in the cycle share an

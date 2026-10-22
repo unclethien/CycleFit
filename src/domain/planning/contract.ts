@@ -440,6 +440,13 @@ export type PlanGenerationInput = {
    */
   rewrite?: true | undefined;
   /**
+   * For a rewrite, the first day offset it replaces, which is not the cycle's
+   * first day once the plan is under way. The prompt states it with its date
+   * and weekday so "which focus comes first" has a day to start from. Part of
+   * the input's identity, since it changes what was asked.
+   */
+  rewriteFromOffset?: number | undefined;
+  /**
    * Present exactly when `cycleReviewId` is set: the review the next fortnight
    * is adapted from, and the cycle it reviewed. Absent for a first cycle, which
    * has nothing to adapt.
