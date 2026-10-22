@@ -539,6 +539,7 @@ async function buildTodayPlan(
 
   const exerciseIds = [...new Set(planned.map((row) => row.exerciseId))];
   const slugs = await findPatternSlugs(exerciseIds, tx);
+  const cardioExerciseIds = await findCardioExerciseIds(exerciseIds, userId, tx);
 
   return {
     cycleId: cycle.id,
@@ -565,6 +566,7 @@ async function buildTodayPlan(
       planned,
       groups,
       slugs,
+      cardioExerciseIds,
     }),
     name: day.name,
     isRest: day.isRest,
@@ -704,6 +706,7 @@ function buildPreparationProof(input: {
   planned: PlannedExerciseRow[];
   groups: ExerciseGroupRow[];
   slugs: ReadonlyMap<string, string | null>;
+  cardioExerciseIds: ReadonlySet<string>;
 }): string | null {
   if (input.isRest || input.planned.length === 0) return null;
 
@@ -737,6 +740,9 @@ function buildPreparationProof(input: {
         // drop it. Guessing from today's live taxonomy would be worse: the
         // answer would change under a queued start.
         patternBucket: typeof slug === "string" ? bucketFor(slug) : null,
+        // The exercise's own modality, the identity a plan rewrite protects
+        // cardio by. A loaded carry is not cardio, whatever bucket it shares.
+        cardio: input.cardioExerciseIds.has(row.exerciseId),
       };
     }),
   });
@@ -836,6 +842,27 @@ function withoutAssistedLoadTargets(
         : row,
     ),
   };
+}
+
+/** Which of these exercises the user would log as cardio. */
+async function findCardioExerciseIds(
+  ids: string[],
+  userId: string,
+  tx: SnapshotReader,
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+
+  const rows = await tx
+    .select({ id: exercises.id })
+    .from(exercises)
+    .where(
+      and(
+        inArray(exercises.id, ids),
+        eq(exercises.modality, "cardio"),
+        visibleExercisesFor(userId),
+      ),
+    );
+  return new Set(rows.map((row) => row.id));
 }
 
 async function findExerciseNames(

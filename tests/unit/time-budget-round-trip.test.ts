@@ -228,7 +228,13 @@ const BUCKETS: Record<string, "knee" | "arms" | "core" | "other"> = {
 
 type Estimator = 1 | 2 | 3;
 
-function goldenFacts(estimator: Estimator = 2): WorkoutPreparationFacts {
+/** A proof issued under protection policy 2 states which slots are cardio. */
+type Protection = { policy: 1 | 2; cardioSlotIds?: readonly string[] };
+
+function goldenFacts(
+  estimator: Estimator = 2,
+  protection: Protection = { policy: 1 },
+): WorkoutPreparationFacts {
   const plan = goldenPlan();
   return workoutPreparationFactsSchema.parse({
     version: 1,
@@ -238,7 +244,7 @@ function goldenFacts(estimator: Estimator = 2): WorkoutPreparationFacts {
     planRevision: 4,
     plannedFor: plan.date,
     selectorVersion: 1,
-    protectionPolicyVersion: 1,
+    protectionPolicyVersion: protection.policy,
     durationEstimatorVersion: estimator,
     groups: plan.groups.map((group) => ({
       id: group.id,
@@ -252,6 +258,9 @@ function goldenFacts(estimator: Estimator = 2): WorkoutPreparationFacts {
       position: row.position,
       groupId: row.groupId,
       patternBucket: BUCKETS[row.id]!,
+      ...(protection.policy === 2
+        ? { cardio: protection.cardioSlotIds?.includes(row.id) ?? false }
+        : {}),
     })),
   });
 }
@@ -264,7 +273,11 @@ function unsignedToken(facts: WorkoutPreparationFacts): string {
 }
 
 /** What the duration chooser's preview would compute, from the cached plan. */
-function previewSelection(budgetMinutes: number, estimator: Estimator = 2) {
+function previewSelection(
+  budgetMinutes: number,
+  estimator: Estimator = 2,
+  protection: Protection = { policy: 1 },
+) {
   const plan = goldenPlan();
   const names = goldenNames();
   const slots: TimeBudgetSlot[] = plan.plannedExercises.map((row) => ({
@@ -280,12 +293,13 @@ function previewSelection(budgetMinutes: number, estimator: Estimator = 2) {
     restSeconds: row.restSeconds,
     plannedSets: row.plannedSets ?? null,
     patternBucket: BUCKETS[row.id]!,
+    cardio: protection.cardioSlotIds?.includes(row.id) ?? false,
   }));
   return selectTimeBudgetVariant({
     slots,
     groups: plan.groups,
     budgetMinutes,
-    versions: { selector: 1, protection: 1, estimator },
+    versions: { selector: 1, protection: protection.policy, estimator },
   });
 }
 
@@ -420,6 +434,60 @@ describe("the two estimators disagree about this day", () => {
         misjudged,
       ),
     ).toBe(false);
+  });
+
+  it("stamps a new start with the protection policy its proof names", () => {
+    for (const policy of [1, 2] as const) {
+      const protection = { policy, cardioSlotIds: [SLOT_IDS[2]] };
+      const selection = previewSelection(20, 3, protection);
+      if (selection.status !== "variant") throw new Error(selection.status);
+      const session = materializeSession(goldenPlan(), {
+        now: NOW,
+        timezone: "America/Chicago",
+        exerciseNames: goldenNames(),
+        timeBudget: {
+          selection,
+          budgetMinutes: 20,
+          proof: unsignedToken(goldenFacts(3, protection)),
+        },
+      });
+      const context = session.payload.startContext!;
+      if (context.version !== 2) throw new Error("expected a shorter-workout context");
+      expect(context.timeBudget.protectionPolicyVersion).toBe(policy);
+    }
+  });
+
+  it("re-derives a choice that protects cardio from the queued context and its proof", () => {
+    const protection = { policy: 2 as const, cardioSlotIds: [SLOT_IDS[2]] };
+    const selection = previewSelection(20, 3, protection);
+    if (selection.status !== "variant") throw new Error(selection.status);
+    // The last unit would have gone first without the protection.
+    expect(selection.retainedUnitIds).toEqual([SLOT_IDS[0], SLOT_IDS[2]]);
+    expect(selection.deferredUnitIds).toEqual([GROUP_ID]);
+
+    const facts = goldenFacts(3, protection);
+    const session = materializeSession(goldenPlan(), {
+      now: NOW,
+      timezone: "America/Chicago",
+      exerciseNames: goldenNames(),
+      timeBudget: { selection, budgetMinutes: 20, proof: unsignedToken(facts) },
+    });
+    const context = session.payload.startContext!;
+    if (context.version !== 2) throw new Error("expected a shorter-workout context");
+
+    const rerun = selectTimeBudgetVariant(timeBudgetInputFromContext(context, facts));
+    if (rerun.status !== "variant") throw new Error(rerun.status);
+    expect(
+      timeBudgetMatchesSelection(context.timeBudget, context.acceptedSlotIds, rerun),
+    ).toBe(true);
+
+    // The same bytes judged by the first policy defer the cardio slot instead.
+    const replay = selectTimeBudgetVariant({
+      ...timeBudgetInputFromContext(context, facts),
+      versions: { selector: 1, protection: 1, estimator: 3 },
+    });
+    if (replay.status !== "variant") throw new Error(replay.status);
+    expect(replay.deferredUnitIds).toEqual([GROUP_ID, SLOT_IDS[2]]);
   });
 
   it("stamps a new start with the estimator its proof names", () => {

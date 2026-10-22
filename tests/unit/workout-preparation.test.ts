@@ -91,13 +91,41 @@ describe("what a proof may state", () => {
   it("rejects an implementation version it cannot dispatch", () => {
     for (const [key, version] of [
       ["selectorVersion", 2],
-      ["protectionPolicyVersion", 2],
+      ["protectionPolicyVersion", 3],
       ["durationEstimatorVersion", 4],
     ] as const)
       expect(
         workoutPreparationFactsSchema.safeParse({ ...facts(), [key]: version }).success,
         key,
       ).toBe(false);
+  });
+
+  it.each([1, 2])("reads a proof issued under protection policy %i", (version) => {
+    expect(
+      workoutPreparationFactsSchema.safeParse({
+        ...facts(),
+        protectionPolicyVersion: version,
+      }).success,
+    ).toBe(true);
+  });
+
+  it("states cardio only when told to, leaving an earlier proof's bytes alone", () => {
+    const [first, second] = facts().slots;
+    const earlier = serializePreparationFacts(facts());
+    expect(earlier).not.toContain("cardio");
+
+    const stated = facts({
+      protectionPolicyVersion: 2,
+      slots: [
+        { ...first!, cardio: true },
+        { ...second!, cardio: false },
+      ],
+    });
+    const body = JSON.parse(serializePreparationFacts(stated)) as {
+      slots: { cardio?: boolean }[];
+    };
+    expect(body.slots.map((row) => row.cardio)).toEqual([true, false]);
+    expect(readPreparationFacts(encode(stated))?.slots[0]?.cardio).toBe(true);
   });
 
   it.each([1, 2, 3])("reads a proof issued under estimator %i", (version) => {

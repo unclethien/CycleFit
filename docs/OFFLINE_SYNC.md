@@ -511,7 +511,7 @@ device — including offline — and re-decided by the server when the start syn
 
 `todayPlan.preparation` carries the server's own signed statement of the day the
 choice is made against: the plan's identity and revision, its date, its blocks,
-its slots and each slot's movement-pattern role. It is optional and nullable, so
+its slots, each slot's movement-pattern role and whether the exercise is cardio. It is optional and nullable, so
 a snapshot cached before it existed reads as "no shorter version on offer" rather
 than as a broken cache, and a rest day carries none. The statement contains no
 issue time and never expires: a refetch on window focus would otherwise
@@ -554,6 +554,22 @@ written, so Today and this chooser read one ruler
 ([`workout-snapshot.ts`](../src/server/services/workout-snapshot.ts)). A superset or circuit is one indivisible block, contiguous in
 the plan or not, and the first block and any pressing, pulling, hinge or
 knee-dominant work are never deferred.
+
+Which blocks are never deferred is the protection policy, and `timeBudget` records
+that too (`protectionPolicyVersion`). Policy 2 also protects a cardio block, the
+way Plan again does, so a cut takes lifting or the core circuit from the end and
+never the cardio; a block holding any cardio slot is kept whole. A slot is cardio
+when its exercise's modality is cardio, which the proof states per slot
+(`cardio`) rather than leaving the device to guess — a loaded carry shares the
+carry bucket and is not cardio. Policy 1, which let the cardio go like any other
+tail block, stays supported for starts queued under it: it is paired with
+estimators 1, 2 and 3, while policy 2 is paired with estimator 3 only, and a proof
+issued under policy 1 states no `cardio` field and keeps its signed bytes. As with
+the estimator, the device copies the policy from the proof it holds, so a snapshot
+cached before policy 2 shipped still previews and queues policy 1, and that start
+drains under policy 1. If the protected blocks alone exceed the budget the answer
+is the same as before: no shorter version, naming the minimum, which now includes
+the cardio.
 
 The device's answer is never taken on trust. The server verifies the signature,
 checks the statement against the plan rows it still holds, and re-runs the same

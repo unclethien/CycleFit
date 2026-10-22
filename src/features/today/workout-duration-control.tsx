@@ -122,6 +122,7 @@ export function WorkoutDurationControl({
     }
 
     const buckets = new Map(facts.slots.map((slot) => [slot.id, slot.patternBucket]));
+    const cardio = new Map(facts.slots.map((slot) => [slot.id, slot.cardio]));
     const laterality = new Map(
       exerciseNames.map((exercise) => [exercise.id, exercise.laterality ?? null]),
     );
@@ -140,6 +141,7 @@ export function WorkoutDurationControl({
       // A slot the proof does not describe reads as an unknown pattern, which
       // protects it — the same direction the selector and the server take.
       patternBucket: buckets.get(planned.id) ?? null,
+      cardio: cardio.get(planned.id) === true,
     }));
 
     setPreview({
