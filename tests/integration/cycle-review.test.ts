@@ -11,7 +11,11 @@ import {
   selectTimeBudgetVariant,
   type TimeBudgetSelection,
 } from "@/domain/workouts/time-budget-variant";
-import { materializeSession } from "@/lib/workouts/materialize-session";
+import {
+  materializeFreestyleSession,
+  materializeSession,
+} from "@/lib/workouts/materialize-session";
+import { workoutOperationSchema } from "@/lib/workouts/operations";
 import { workoutSnapshotSchema } from "@/lib/workouts/snapshot";
 import { readPreparationFacts } from "@/lib/workouts/workout-preparation";
 import { db, pool } from "@/server/db/client";
@@ -552,6 +556,97 @@ describe("computing a review", () => {
     expect(computed.review.metrics.abandonedWorkouts).toBe(1);
     expect(computed.review.metrics.completedWorkouts).toBe(2);
     expect(computed.review.metrics.plannedSets).toBe(18);
+  });
+});
+
+/**
+ * A finished workout logged outside the plan, on a day inside the window: the
+ * strength exercise at a load above anything the planned workouts set.
+ */
+async function logWorkoutOutsideThePlan(
+  dayOffset: number,
+  loadKg: number,
+): Promise<{ sessionId: string; setId: string }> {
+  const day = addDays(STARTS_ON, dayOffset);
+  const session = materializeFreestyleSession(
+    [{ id: target.exerciseId, modality: "strength", laterality: "bilateral" }],
+    { now: new Date(`${day}T19:00:00.000Z`), timezone: "UTC" },
+  );
+  const start = workoutOperationSchema.parse({
+    operationId: uuidv7(),
+    kind: "start_session",
+    entityId: session.sessionId,
+    payload: session.payload,
+  });
+  const started = await applyWorkoutOperation({ userId, operation: start });
+  if (started.status === "rejected")
+    throw new Error(`start refused: ${started.message}`);
+
+  const set = session.payload.exerciseLogs[0]!.setLogs[0]!;
+  const completed = await applyWorkoutOperation({
+    userId,
+    operation: workoutOperationSchema.parse({
+      operationId: uuidv7(),
+      kind: "complete_set",
+      entityId: set.id,
+      payload: { completedAt: `${day}T19:10:00.000Z`, reps: 5, loadKg },
+    }),
+  });
+  if (completed.status === "rejected")
+    throw new Error(`set refused: ${completed.message}`);
+
+  await finishSession(session.sessionId, `${day}T19:30:00.000Z`);
+  return { sessionId: session.sessionId, setId: set.id };
+}
+
+describe("a workout logged outside the plan", () => {
+  it("leaves adherence, completion and the planned set counts as they were", async () => {
+    await logTwoWorkouts();
+    await logWorkoutOutsideThePlan(3, 100);
+
+    const computed = await computeCycleReview(userId, plan.cycleId);
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+    const { review } = computed;
+
+    // The numbers the same two planned workouts give with nothing else logged.
+    expect(review.metrics.scheduledWorkouts).toBe(6);
+    expect(review.metrics.completedWorkouts).toBe(2);
+    expect(review.metrics.abandonedWorkouts).toBe(0);
+    expect(review.metrics.plannedSets).toBe(18);
+    expect(review.metrics.completedSets).toBe(6);
+    expect(review.adherencePct).toBeCloseTo(33.33, 2);
+    expect(review.setCompletionPct).toBeCloseTo(33.33, 2);
+
+    const stored = await storedReview();
+    expect(Number(stored?.adherencePct)).toBeCloseTo(33.33, 2);
+  });
+
+  it("is no unscheduled session of the cycle, because it belongs to none", async () => {
+    await logTwoWorkouts();
+    const freestyle = await logWorkoutOutsideThePlan(3, 100);
+
+    const evidence = await findReviewEvidence(userId, plan.cycleId);
+    const ids = evidence?.metrics.sessions.map((session) => session.id) ?? [];
+
+    expect(ids).toHaveLength(2);
+    expect(ids).not.toContain(freestyle.sessionId);
+  });
+
+  it("still counts a record it set", async () => {
+    await logTwoWorkouts();
+    const freestyle = await logWorkoutOutsideThePlan(3, 100);
+
+    const [record] = await db
+      .select()
+      .from(personalRecords)
+      .where(eq(personalRecords.setLogId, freestyle.setId));
+    expect(record).toBeDefined();
+
+    const computed = await computeCycleReview(userId, plan.cycleId);
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+
+    expect(computed.review.metrics.records).toBe(await recordsInWindow());
+    expect(computed.review.metrics.records).toBeGreaterThan(0);
   });
 });
 
