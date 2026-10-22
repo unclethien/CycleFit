@@ -511,6 +511,35 @@ describe("a workout is written whole", () => {
   });
 });
 
+describe("a name that only matches after the upload", () => {
+  it("is still asked, so its waiting rows can be written", async () => {
+    const runId = await importText(
+      file(
+        workout("2026-08-04", "Pull Day", [
+          { name: UNKNOWN_NAME, order: "1", weight: "30", reps: 8 },
+        ]),
+      ),
+    );
+
+    // An exercise created for the name now matches it by itself, but nothing
+    // was answered, so nothing was written.
+    const created = await customExercise(userId, UNKNOWN_NAME, false);
+    const waiting = await mustRead(runId);
+    expect(waiting.pendingNames.map((name) => name.sourceName)).toEqual([UNKNOWN_NAME]);
+    expect(waiting.counts.pending).toBe(1);
+    expect(await writtenSets(runId)).toEqual([]);
+
+    const mapped = await resolveMapping(userId, runId, {
+      sourceName: UNKNOWN_NAME,
+      exerciseId: created,
+    });
+    expect(mapped.ok).toBe(true);
+    expect(await writtenSets(runId)).toEqual([
+      expect.objectContaining({ exerciseId: created, loadKg: "30.00" }),
+    ]);
+  });
+});
+
 describe("answering the weight", () => {
   it("writes each workout once when the same answer arrives twice", async () => {
     const runId = await importText(

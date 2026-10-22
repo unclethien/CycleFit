@@ -1181,11 +1181,11 @@ async function presentRun(userId: string, state: RunState): Promise<WorkoutImpor
 /**
  * What a run is waiting on: names to match, and weights to read.
  *
- * Every waiting name is resolved the way the writer resolves it, so what is
- * asked and what is written cannot disagree. A name still unresolved is a name
- * to match. A resolved name whose row is waiting is waiting on a different name
- * of its workout, which a workout written whole makes common, or on how its
- * weight is read; asking about a name already answered would be asking the
+ * Every waiting name is resolved the way the writer resolves it, so the weight
+ * question and what is written cannot disagree. A name not yet answered is a
+ * name to match. An answered name whose row is waiting is waiting on a
+ * different name of its workout, which a workout written whole makes common,
+ * or on how its weight is read; asking about it again would be asking the
  * person the same question twice.
  */
 async function describeWaiting(
@@ -1215,8 +1215,12 @@ async function describeWaiting(
     const raw = record.exerciseNameRaw;
     if (raw === null) continue;
 
+    // Answered already: resolved when the file was read, or by the person since.
+    // A name nobody answered is still asked even when it would now match by
+    // itself (an exercise just created for it, a catalog change): nothing
+    // writes its rows until a question about this run is answered.
     const normalized = normalizeAlias(raw);
-    if (resolutions.get(normalized)?.kind !== "pending") continue;
+    if (record.exerciseId !== null || mappings.has(normalized)) continue;
 
     const entry = rowsByName.get(normalized) ?? { sourceName: raw, rows: 0 };
     entry.rows += 1;
