@@ -188,8 +188,9 @@ angles, then isolation; the opening lifts are four sets pyramided 15, 12, 10, 10
 reps, with arm isolation as a superset. Each day is named for what it trains:
 push is chest, shoulders and triceps, pull is back, biceps and traps, and legs
 is legs and abs, with every group getting a lift before any group gets a second.
-Only a leg day closes on a core circuit; a push or pull day has none, and a
-full-body, upper or lower day closes on one as before. A session too short for
+Only a leg day closes its lifting on a core circuit, with the cardio block
+after it when cardio is on; a push or pull day has none, and a full-body, upper
+or lower day closes on one as before. A session too short for
 every group drops a group's extras first and its only lift last, and says which
 group it gave up. A generated first cycle with a push, pull and legs week is
 checked for this (AI_SAFETY, gate 15); a next cycle only warns, and a stored
@@ -211,8 +212,10 @@ is [`estimate-duration.ts`](../src/domain/planning/estimate-duration.ts); the
 shapes and the fill live in
 [`template-first-cycle.ts`](../src/domain/planning/template-first-cycle.ts) and
 [`fill-to-budget.ts`](../src/domain/planning/fill-to-budget.ts). Today's
-"short on time" choice (§13) is unchanged and sets aside whole blocks from the
-end of the day, so it gives up the cardio first and then the core circuit.
+"short on time" choice (§13) sets aside whole blocks from the end of the day,
+but protects the cardio block the way Plan again does: the cut takes lifting and
+the core circuit from the end and never the cardio, and when what is protected
+already exceeds the time it names the minimum instead.
 
 ## 8. Novelty preference
 
@@ -584,8 +587,8 @@ and the editor's week groups all read these weeks.
   would wait, the estimated minutes either way, and a note on what the
   estimate counts (sets, rest, the warm-up sets the plan writes and a short setup per exercise) and
   what it leaves out (getting to the gym, a busy floor). A budget the whole day already
-  fits in sends them back to Start; a budget the protected work cannot fit names
-  the minimum it needs and refuses. Nothing is written until the user accepts,
+  fits in sends them back to Start; a budget the protected work, including the
+  cardio block, cannot fit names the minimum it needs and refuses. Nothing is written until the user accepts,
   and accepting starts the workout in one durable operation; cancelling changes
   nothing. The plan, its dates and its targets are never touched — this is a way
   of performing today, not a change to the cycle. An accepted session says so

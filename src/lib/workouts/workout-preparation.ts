@@ -53,6 +53,10 @@ export const preparationGroupSchema = z.strictObject({
  * pattern at the moment the snapshot was built. Null means the exercise has no
  * ranked pattern, which the selector treats as a reason to PROTECT the unit
  * rather than as permission to drop it.
+ *
+ * `cardio` is whether the exercise's modality is cardio, stated from protection
+ * policy 2 onward. A proof issued under policy 1 omits it, and its bytes stay
+ * exactly as they were signed.
  */
 export const preparationSlotSchema = z.strictObject({
   id: z.uuid(),
@@ -60,6 +64,7 @@ export const preparationSlotSchema = z.strictObject({
   position: z.int().min(0).max(200),
   groupId: z.uuid().nullable(),
   patternBucket: z.enum(TEMPLATE_BUCKETS).nullable(),
+  cardio: z.boolean().optional(),
 });
 
 /**
@@ -84,7 +89,7 @@ export const workoutPreparationFactsSchema = z.strictObject({
   planRevision: z.int().min(0),
   plannedFor: z.iso.date(),
   selectorVersion: z.literal(1),
-  protectionPolicyVersion: z.literal(1),
+  protectionPolicyVersion: z.union([z.literal(1), z.literal(2)]),
   durationEstimatorVersion: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   groups: z.array(preparationGroupSchema).max(40),
   slots: z.array(preparationSlotSchema).max(40),
@@ -139,6 +144,7 @@ export function serializePreparationFacts(facts: WorkoutPreparationFacts): strin
       position: slot.position,
       groupId: slot.groupId,
       patternBucket: slot.patternBucket,
+      ...(slot.cardio === undefined ? {} : { cardio: slot.cardio }),
     })),
   });
 }

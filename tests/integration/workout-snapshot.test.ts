@@ -1784,6 +1784,7 @@ describe("today's estimated minutes", () => {
     if (!today || !facts) throw new Error("today's plan carries no proof");
 
     const buckets = new Map(facts.slots.map((slot) => [slot.id, slot.patternBucket]));
+    const cardio = new Map(facts.slots.map((slot) => [slot.id, slot.cardio]));
     const lateralities = new Map(
       snapshot.exerciseNames.map((name) => [name.id, name.laterality]),
     );
@@ -1801,6 +1802,7 @@ describe("today's estimated minutes", () => {
         restSeconds: row.restSeconds,
         plannedSets: row.plannedSets ?? null,
         patternBucket: buckets.get(row.id) ?? null,
+        cardio: cardio.get(row.id) === true,
       })),
       groups: today.groups,
       budgetMinutes: 240,
@@ -1870,7 +1872,7 @@ describe("the preparation proof", () => {
       planRevision: 0,
       plannedFor: localDateIn("America/Chicago"),
       selectorVersion: 1,
-      protectionPolicyVersion: 1,
+      protectionPolicyVersion: 2,
       durationEstimatorVersion: 3,
     });
     expect(facts?.groups).toEqual([
@@ -1891,6 +1893,24 @@ describe("the preparation proof", () => {
     expect(facts?.slots.find((slot) => slot.id === first.id)?.patternBucket).toBe(
       bucketFor(catalog.specByIndex[0]?.patternSlug ?? ""),
     );
+  });
+
+  it("states which slots are cardio by the exercise's own modality", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const [first, second] = plannedForDay(plan, 0);
+    if (!first || !second) throw new Error("fixture is empty");
+    await db
+      .update(exercises)
+      .set({ modality: "cardio" })
+      .where(eq(exercises.id, second.exerciseId));
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const token = snapshot.todayPlan?.preparation;
+    if (token == null) throw new Error("today's plan carries no preparation proof");
+    const facts = verifyPreparationProof(token);
+
+    expect(facts?.slots.find((slot) => slot.id === first.id)?.cardio).toBe(false);
+    expect(facts?.slots.find((slot) => slot.id === second.id)?.cardio).toBe(true);
   });
 
   it("states the same bytes on every refresh of the same day", async () => {
