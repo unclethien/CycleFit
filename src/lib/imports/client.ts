@@ -4,6 +4,7 @@ import {
   workoutImportRunPageSchema,
   workoutImportRunSchema,
   WORKOUT_IMPORT_FAILURES,
+  type AssistedWeightDecision,
   type DiscardWorkoutImportExpectation,
   type MappingDecision,
   type WorkoutImportFailure,
@@ -184,6 +185,24 @@ export async function postWorkoutImportMapping(
     headers: { "content-type": "application/json" },
     body: JSON.stringify(decision),
   });
+
+  return run;
+}
+
+/** How a name's weight is read, for a name that resolved to an assisted exercise. */
+export async function postWorkoutImportAssistedWeight(
+  runId: string,
+  decision: AssistedWeightDecision,
+): Promise<WorkoutImportRun> {
+  const { run } = await request(
+    runResponseSchema,
+    imports(`/${runId}/assisted-weight`),
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(decision),
+    },
+  );
 
   return run;
 }

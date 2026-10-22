@@ -18,6 +18,7 @@ const STATUS: Record<string, ApiErrorCode> = {
   empty: "bad_request",
   unknown_exercise: "bad_request",
   unknown_taxonomy: "bad_request",
+  unknown_name: "bad_request",
   already_imported: "conflict",
   slug_taken: "conflict",
   too_many_rows: "conflict",
@@ -25,6 +26,7 @@ const STATUS: Record<string, ApiErrorCode> = {
   too_large: "payload_too_large",
   changed: "conflict",
   run_failed: "conflict",
+  answered_differently: "conflict",
 };
 
 const MESSAGES: Record<string, string> = {
@@ -33,6 +35,7 @@ const MESSAGES: Record<string, string> = {
   empty: "That file has a header and no workouts.",
   unknown_exercise: "That exercise does not exist.",
   unknown_taxonomy: "One of those muscles or pieces of equipment does not exist.",
+  unknown_name: "That name is not waiting on an answer in this import.",
   already_imported: "You have already imported that file.",
   slug_taken: "An exercise with that name already exists in your library.",
   too_many_rows: "That file has more rows than an import accepts.",
@@ -42,6 +45,8 @@ const MESSAGES: Record<string, string> = {
     "This import changed since you opened it. Check the numbers and confirm again.",
   run_failed:
     "That import did not finish, so its names cannot be answered. Discard it and send the file again.",
+  answered_differently:
+    "That weight was already answered another way. Reading this import again.",
 };
 
 /** A refusal response: the reason, the code and a sentence about it. */

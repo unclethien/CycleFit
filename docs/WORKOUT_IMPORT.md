@@ -106,6 +106,9 @@ A weight of `0` is stored as NO load rather than as zero: `0` is the export's
 placeholder for a set carrying no external load, and a 0 kg barbell is a claim
 the history should not make.
 
+On an assisted exercise the weight is not a load at all; see "Reading the weight
+of an assisted exercise" below.
+
 ### Times
 
 The export's timestamps are local wall-clock with no offset, so they are resolved
@@ -172,6 +175,71 @@ name is known and it is waiting on a different name in the same workout. The
 screen only asks about the rows whose own name is still unknown, so a person is
 never asked to answer the same question twice — which is also why the number of
 rows waiting is larger than the sets carrying the name being asked about.
+
+### Reading the weight of an assisted exercise
+
+An assisted exercise (`exercises.assisted` in a strength or bodyweight modality,
+the rule `setVariantFor` applies in the logger) records the assistance a band
+or machine gave in `set_logs.assisted_load_kg` and never a weight lifted in
+`load_kg`. Strong's sign for such a number is not known: it may be the assistance
+as a positive figure, or a negative figure meaning "weight taken off". Writing it
+to `load_kg` anyway would put the assistance into volume, heaviest-set and e1RM
+figures, which is the data migration `0034` repaired, so the importer asks.
+
+The question is asked when a name has resolved to an assisted exercise **and**
+at least one of its waiting sets has a non-zero weight. It does not matter how
+the name got there: a remembered mapping, the ladder's exact and alias rungs
+and a person's own answer all reach it. A name whose sets have no weight, or
+the export's placeholder zero, is never asked about, and its reps import as
+usual. A name that resolved to any other exercise imports exactly as before.
+
+One answer per name per run:
+
+| Answer                         | Written                                                      |
+| ------------------------------ | ------------------------------------------------------------ |
+| "The number is the assistance" | `assisted_load_kg` = the number's size, `load_kg` left empty |
+| "Leave the weight out"         | neither column; the set keeps its reps                       |
+
+The assistance takes the absolute value, so `-15` and `15` both mean 15 of assistance, and the
+number is converted from the unit it was read in (`entry_unit` is unchanged).
+Neither answer ever writes `load_kg`, and zero or absent weights stay empty
+under both. That is keyed on the exercise, not on the weight, so a weight that
+rounds to zero kilograms is empty too.
+
+**The answer is held on the run, not on the person.** It lives in the run's
+`report` (`report.assistedWeight`, keyed by the normalized name) beside the
+timezone and the file name, so it needs no table or column and goes with the run
+when it is discarded. It is deliberately not remembered like a name mapping: a
+mapping says what a name IS, which is true of every file, while this says how
+one file's numbers are signed, so the same name in another file asks again.
+
+**A workout is written whole, for this too.** A session waits while any name in
+it is unresolved _or_ any of its assisted weights is unanswered, and every
+waiting row keeps its `pending_mapping` record until then, so the counts
+identity is unchanged. Answering writes the sessions that were only waiting on
+it, in the same transaction as the answer. The run's `pendingNames` lists the
+names to match and its `pendingAssisted` the weights to read, each with the
+assisted exercise's name, how many waiting sets list a weight and the first of
+them as the file gave it; a name answered by a person that is still held back
+by another name is in neither, so it is never asked twice.
+
+`POST /api/imports/[runId]/assisted-weight` takes `{ sourceName, answer }` with
+`answer` one of `help` or `omit`, and answers the refreshed run like the
+mapping endpoint. It takes the same locks in the same order (the run, then the
+owner's records) and serialises against answers to names, repeats and a discard
+the same way. A repeat of the answer already given writes nothing more and
+returns the run; a different answer to a name already answered is `409
+answered_differently`, because its earlier workouts are written and reading half a file one
+way and half another would be worse than refusing; a name that is not waiting
+on a weight is `400 unknown_name`; a foreign, missing or non-UUID run is `404`,
+and a run that did not finish is `409 run_failed`.
+
+Rows imported before this question existed are not repaired by it. Migration
+`0034` moved assisted-exercise weights out of `load_kg` for the rows that existed
+when it ran, which covered imported rows too, but a Strong import run after
+that migration, onto an assisted exercise, wrote the weights as loads again, and
+`scripts/repair-assisted-records.sql` only writes the least-assistance records
+for sets already holding `assisted_load_kg`: it never moves a load.
 
 ### Answering with a new exercise
 
@@ -338,17 +406,18 @@ Two different questions, answered separately:
 
 ## Limits and refusals
 
-| Refusal                                                | When                                                                       |
-| ------------------------------------------------------ | -------------------------------------------------------------------------- |
-| `unsupported_type`                                     | not a CSV by content type or `.csv` name, decided from the part headers    |
-| `too_large`                                            | over 5 MB, counted as the upload streams; the rest is never read           |
-| `unknown_format`                                       | no importer claims the header                                              |
-| `empty`                                                | a header and no data rows                                                  |
-| `too_many_rows`                                        | over 100,000 data rows                                                     |
-| `already_imported`                                     | this user has uploaded this exact file before                              |
-| `not_found`                                            | the run is not this user's, does not exist, or its id is not a UUID        |
-| `unknown_exercise` / `slug_taken` / `unknown_taxonomy` | a mapping decision that cannot be applied                                  |
-| `changed`                                              | a discard's `expected` counts no longer match what the delete would remove |
+| Refusal                                                | When                                                                            |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `unsupported_type`                                     | not a CSV by content type or `.csv` name, decided from the part headers         |
+| `too_large`                                            | over 5 MB, counted as the upload streams; the rest is never read                |
+| `unknown_format`                                       | no importer claims the header                                                   |
+| `empty`                                                | a header and no data rows                                                       |
+| `too_many_rows`                                        | over 100,000 data rows                                                          |
+| `already_imported`                                     | this user has uploaded this exact file before                                   |
+| `not_found`                                            | the run is not this user's, does not exist, or its id is not a UUID             |
+| `unknown_exercise` / `slug_taken` / `unknown_taxonomy` | a mapping decision that cannot be applied                                       |
+| `changed`                                              | a discard's `expected` counts no longer match what the delete would remove      |
+| `unknown_name` / `answered_differently`                | a weight answer for a name that is not asked, or one already answered otherwise |
 
 The upload form carries only `file` and `unit` (at most 16 bytes), each at most
 once; anything else is a 400 before the file is read further. A refusal made
@@ -412,10 +481,21 @@ cannot disagree about which run an address names.
   lower-case form every link and cache key uses.
 - **An upload** primes the run's cache entry with the upload's own answer and
   pushes its address, so the run opens without a second read.
-- **With no run selected** the screen lists "Waiting for a name" (`pending`,
+- **With no run selected** the screen lists "Waiting for an answer" (`pending`,
   hidden when empty) and "Recent imports" (`recent`), each an infinite query
   under `importKeys.list(filter)` whose "Show more" passes `nextCursor` back.
   A 400 on a cursored page starts that list again from page one.
+- **A weight to read** has its own section, "How is the weight read?", under
+  the names to match and listed from the run's `pendingAssisted`. Each question
+  is a group named by its exercise's title, with two buttons: "The number is the
+  assistance" and "Leave the weight out". It sends the answer through the same
+  mutation key as a name answer, so the discard confirmation waits on it, and a
+  saved answer replaces the cached run without a second read. A `409
+answered_differently` or a `400 unknown_name` means another tab got there
+  first: the row shows the server's sentence ("That weight was already answered
+  another way. Reading this import again.") and the run is read again. The
+  summary and the lists count rows held on a name or a weight alike as "waiting
+  for an answer".
 - **Moving between the list and a run** writes a history entry with
   `history.pushState`, which the App Router folds into `useSearchParams`; it is
   a cache read, not a server navigation, so back and forward keep the
@@ -473,8 +553,8 @@ cannot disagree about which run an address names.
 
 ## Concurrency
 
-Every mutation of an existing run — answering a name, discarding the run —
-opens its transaction by locking the owned run row `FOR UPDATE`, with the owner
+Every mutation of an existing run — answering a name, answering how an
+assisted weight is read, discarding the run — opens its transaction by locking the owned run row `FOR UPDATE`, with the owner
 and kind in the locking read, and reads the waiting records only once it holds
 the lock. Two mutations of one run are therefore serialised, and the second
 sees what the first committed:
@@ -482,7 +562,11 @@ sees what the first committed:
 - **The same answer twice**, in sequence or at once, writes each waiting
   workout once. The second finds the records already `imported`.
 - **Two different answers at once** for one workout that needs both: the
-  second finds the first's remembered name and writes the workout whole.
+  second finds the first's remembered name and writes the workout whole. A name
+  and a weight answer are two such answers, in either order.
+- **Two different readings of one weight** (help against omit, from two tabs):
+  the first is stored under the run lock and the second is refused as
+  `answered_differently`, since the workouts it released are already written.
 - **An answer against a discard.** Whichever reaches the run first wins
   outright. If the answer does, it completes, and the discard then deletes
   every session it wrote along with the rest. If the discard does, the answer
