@@ -41,22 +41,20 @@ export type ExerciseMatch = {
   primaryPatternSlug?: string | null;
 };
 
-export function ExercisePickerSheet({
-  onPick,
-  close,
-}: {
-  onPick: (exercise: ExerciseMatch) => void;
-  close: () => void;
-}) {
-  const [query, setQuery] = useState("");
-
+/**
+ * The name search both pickers run: the catalog listing, from two typed
+ * characters, one page. `enabled` is a way for a caller to hold the request
+ * back (a phone that cannot reach the server), on top of the length rule.
+ *
+ * Below two characters every query returns most of a 3,240-row catalog, which
+ * is a slow way to show the user nothing they were looking for.
+ */
+export function useExerciseNameSearch(query: string, enabled = true) {
   const trimmed = query.trim();
-  // Below two characters every query returns most of a 3,240-row catalog, which
-  // is a slow way to show the user nothing they were looking for.
-  const enabled = trimmed.length >= 2;
+  const typedEnough = trimmed.length >= 2;
 
   const params = exerciseListParamsSchema.parse({
-    ...(enabled ? { q: trimmed } : {}),
+    ...(typedEnough ? { q: trimmed } : {}),
     pageSize: PAGE_SIZE,
   });
 
@@ -66,8 +64,22 @@ export function ExercisePickerSheet({
       fetchJson<{ rows: ExerciseMatch[] }>(
         `/api/exercises?q=${encodeURIComponent(trimmed)}&pageSize=${PAGE_SIZE}`,
       ),
-    enabled,
+    enabled: typedEnough && enabled,
   });
+
+  return { trimmed, typedEnough, results };
+}
+
+export function ExercisePickerSheet({
+  onPick,
+  close,
+}: {
+  onPick: (exercise: ExerciseMatch) => void;
+  close: () => void;
+}) {
+  const [query, setQuery] = useState("");
+
+  const { trimmed, typedEnough: enabled, results } = useExerciseNameSearch(query);
 
   const rows = results.data?.rows ?? [];
 

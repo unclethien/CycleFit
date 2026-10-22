@@ -43,6 +43,8 @@ export type RowProps = {
   danger?: boolean | undefined;
   /** A button row that cannot be pressed; half opacity. */
   disabled?: boolean | undefined;
+  /** A button row that toggles: whether it is on, read aloud as pressed. */
+  pressed?: boolean | undefined;
   children?: ReactNode;
   className?: string;
   testId?: string | undefined;
@@ -64,6 +66,7 @@ export function Row({
   href,
   danger,
   disabled,
+  pressed,
   children,
   className,
   testId,
@@ -106,7 +109,13 @@ export function Row({
   }
   if (onClick) {
     return (
-      <button type="button" onClick={onClick} disabled={disabled} {...shared}>
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={disabled}
+        aria-pressed={pressed}
+        {...shared}
+      >
         {content}
       </button>
     );
