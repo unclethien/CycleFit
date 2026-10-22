@@ -75,12 +75,14 @@ type LegacyCompatibleSnapshot = Omit<
     | "upcomingCycleHasEarlierPlan"
     | "endedCycleEndsOn"
     | "draftCycle"
+    | "freestyleExerciseIds"
   > & {
     timezone?: string | null | undefined;
     upcomingCycleStartsOn?: string | null | undefined;
     upcomingCycleHasEarlierPlan?: boolean | undefined;
     endedCycleEndsOn?: string | null | undefined;
     draftCycle?: WorkoutSnapshot["preferences"]["draftCycle"] | undefined;
+    freestyleExerciseIds?: string[] | undefined;
   };
 };
 const clientFitsServer: Extends<WorkoutSnapshotPayload, LegacyCompatibleSnapshot> =
@@ -253,6 +255,9 @@ const populated: WorkoutSnapshot = {
     endedCycleEndsOn: null,
     // Null for the same reason: a plan for today means a live cycle exists.
     draftCycle: null,
+    // The exercise the picker would offer on a rest day, which the snapshot
+    // carries whatever today holds.
+    freestyleExerciseIds: ["018f9c3a-0000-7000-8000-000000000006"],
   },
 };
 
@@ -348,6 +353,39 @@ describe("the snapshot wire contract", () => {
     expect(fallback?.plannedSets).toBeNull();
     expect(fallback?.repMin).toBe(6);
   });
+  it("carries the freestyle exercise list in order and reads an older cache as absent", () => {
+    const first = "018f9c3a-0000-7000-8000-0000000000a1";
+    const second = "018f9c3a-0000-7000-8000-0000000000a2";
+    const parsed = workoutSnapshotSchema.parse({
+      ...populated,
+      preferences: { ...populated.preferences, freestyleExerciseIds: [second, first] },
+    });
+    expect(parsed.preferences.freestyleExerciseIds).toEqual([second, first]);
+
+    const { freestyleExerciseIds: _omitted, ...legacy } = populated.preferences;
+    const cached = workoutSnapshotSchema.parse({ ...populated, preferences: legacy });
+    expect(cached.preferences.freestyleExerciseIds).toBeUndefined();
+  });
+
+  it("has no ceiling on the freestyle list, so a server that raises its bound cannot pin a stale cache", () => {
+    const ids = Array.from(
+      { length: 120 },
+      (_, index) => `018f9c3a-0000-7000-8000-${String(index).padStart(12, "0")}`,
+    );
+    expect(
+      workoutSnapshotSchema.safeParse({
+        ...populated,
+        preferences: { ...populated.preferences, freestyleExerciseIds: ids },
+      }).success,
+    ).toBe(true);
+    expect(
+      workoutSnapshotSchema.safeParse({
+        ...populated,
+        preferences: { ...populated.preferences, freestyleExerciseIds: ["not-an-id"] },
+      }).success,
+    ).toBe(false);
+  });
+
   it("describes the same shape as the server's own type, in both directions", () => {
     expect(serverFitsClient).toBe(true);
     expect(clientFitsServer).toBe(true);

@@ -449,6 +449,18 @@ const snapshotPreferences = z.object({
     })
     .nullable()
     .optional(),
+  /**
+   * The exercises offered when the user logs a workout outside the plan,
+   * favourites first and then the most recently trained; each id is also in
+   * `exerciseNames`, which carries its name and modality. The order is
+   * meaningful, so keep it.
+   *
+   * Optional for the usual reason: a copy cached before it existed reads as
+   * absent, which the picker treats as an empty list. No `.max()`, so a later
+   * server that raises the bound can never fail an installed client's parse
+   * and pin a stale cache.
+   */
+  freestyleExerciseIds: z.array(z.uuid()).optional(),
 });
 
 export const workoutSnapshotSchema = z.object({

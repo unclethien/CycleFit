@@ -1,8 +1,9 @@
 import "server-only";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 
 import { db, type TransactionRunner } from "@/server/db/client";
-import { userExercisePreferences } from "@/server/db/schema";
+import { exercises, userExercisePreferences } from "@/server/db/schema";
+import { visibleExercisesFor } from "@/server/repositories/exercises";
 
 /**
  * What one user thinks of one exercise (DATA_MODEL.md "Domain: exercises").
@@ -265,6 +266,50 @@ export async function listDislikedExerciseIds(
         eq(userExercisePreferences.disliked, true),
       ),
     );
+
+  return rows.map((row) => row.exerciseId);
+}
+
+/**
+ * The exercises a user is likeliest to pick for a workout outside the plan:
+ * favourites first, then the ones they trained most recently.
+ *
+ * An exercise qualifies on a favourite flag or a recorded performance, so a row
+ * written only by a dislike, an inbox score or a review offer never lists. Only
+ * active exercises the viewer may see are returned, which is what keeps a
+ * retired or another user's custom exercise out of a list that is cached on the
+ * phone and later sent in a start. The order is total (name and id break ties),
+ * so two refreshes of the same data return the same list.
+ *
+ * Reads the `(user_id, exercise_id)` primary-key prefix.
+ */
+export async function findFreestyleExerciseIds(
+  userId: string,
+  limit: number,
+  tx: TransactionRunner = db,
+): Promise<string[]> {
+  const rows = await tx
+    .select({ exerciseId: userExercisePreferences.exerciseId })
+    .from(userExercisePreferences)
+    .innerJoin(exercises, eq(exercises.id, userExercisePreferences.exerciseId))
+    .where(
+      and(
+        eq(userExercisePreferences.userId, userId),
+        or(
+          eq(userExercisePreferences.favorite, true),
+          isNotNull(userExercisePreferences.lastPerformedAt),
+        ),
+        eq(exercises.active, true),
+        visibleExercisesFor(userId),
+      ),
+    )
+    .orderBy(
+      desc(userExercisePreferences.favorite),
+      sql`${userExercisePreferences.lastPerformedAt} desc nulls last`,
+      exercises.name,
+      exercises.id,
+    )
+    .limit(limit);
 
   return rows.map((row) => row.exerciseId);
 }
