@@ -431,9 +431,11 @@ What the model may and may not do:
   on the rewrite offer, the same names a reset's list carries. A name grants
   nothing: it only drives a reorder and is shown as escaped text, and the
   preview checks it against the live plan again. So for a rewrite a name that
-  differs from one listed name only by its variant letter ("Pull" for "Pull A")
-  is that name, and any other, ambiguous, or from a client shown no list, is
-  dropped while the proposal and the reply stay. A reset keeps its strict
+  differs from listed names only by the variant letter ("Pull" for "Pull A" and
+  "Pull B") is the first of them in plan order, and any other, fitting unrelated
+  names, or from a client shown no list, is dropped while the proposal and the
+  reply stay; the reply then says the new days start wherever the planner puts
+  them, so nothing claims an order the server will not guarantee. A reset keeps its strict
   check: an unlisted name there fails the turn. A listed name on an offer that
   is closed drops the proposal and keeps the reply, a name the live plan no
   longer carries is refused at preview, and a recorded rewrite carrying
@@ -441,7 +443,8 @@ What the model may and may not do:
   capability. The server rotates the planner's redrawn sessions to put it first
   on the first workout the rewrite replaces and never moves a rest day or a day
   outside the rewrite. It does not always manage: when no session matches, or
-  the model's days cannot be used and the plan's own days are shortened instead
+  the rotated week would fail muscle coverage on a day the rewrite replaces (the
+  model's own week is kept), or the model's days cannot be used and the plan's own days are shortened instead
   (which reorders nothing), the review says "Couldn't start with ..." and the
   card does not claim the new days start with it.
 - **Every number and date in a proposal is an offered value or passes a pure

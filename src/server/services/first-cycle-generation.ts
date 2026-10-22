@@ -500,16 +500,15 @@ export async function planCycleDraft(request: CycleRequest): Promise<Accepted> {
  *
  * Unlike a reset, the reordered week is judged with muscle coverage refusing on
  * the days the rewrite replaces: the rotation can bring a session with a gap
- * from a day the rewrite does not replace onto one it does, and a plan the
- * gates refuse is `{ ok: false }` rather than a plan kept in its old order,
- * because the rewrite then answers with its trim. A name nothing matches leaves
- * the plan as it was and says so in its payload. Not seeded: the rewrite seeds
- * the days it takes.
+ * from a day the rewrite does not replace onto one it does. A week the gates
+ * refuse is not worth losing the model's own, which passed them: the plan stays
+ * in the planner's order and says so in its payload, as does a name nothing
+ * matches. Not seeded: the rewrite seeds the days it takes.
  */
 export function openRewriteOnSession(
   accepted: Accepted,
   request: CycleRequest & { startWith: string },
-): { ok: true; accepted: Accepted } | { ok: false } {
+): Accepted {
   const profile = plannerProfileOf(request.planning);
   const lookup = poolLookup(request.planning.pool.candidates);
   const wanted = request.startWithKind;
@@ -527,19 +526,22 @@ export function openRewriteOnSession(
         },
   );
   if (!ordered.ok)
-    return {
-      ok: true,
-      accepted: withStartWithMiss(accepted, request.startWith, ordered.firstDayName),
-    };
-  if (ordered.days === accepted.payload.days) return { ok: true, accepted };
+    return withStartWithMiss(accepted, request.startWith, ordered.firstDayName);
+  if (ordered.days === accepted.payload.days) return accepted;
 
   const payload: PlanDraftPayload = { ...accepted.payload, days: ordered.days };
   const gated = validateFirstCycle(payload, cycleContextOf(request, profile, "error"));
-  if (!gated.ok) return { ok: false };
-  return {
-    ok: true,
-    accepted: { ...accepted, payload, plan: gated.plan, warnings: gated.warnings },
-  };
+  if (gated.ok)
+    return { ...accepted, payload, plan: gated.plan, warnings: gated.warnings };
+  console.warn(
+    "reordered rewrite refused by the planning gates; keeping the planner's order",
+    gated.errors.map((error) => `${error.path}: ${error.message}`),
+  );
+  return withStartWithMiss(
+    accepted,
+    request.startWith,
+    firstTrainingDayName(accepted.payload.days, request.startFrom),
+  );
 }
 
 /**

@@ -776,19 +776,15 @@ async function planWithModel(
   // and the rest follow in the planner's order. This runs before the gates
   // judge the composite and before the redrawn rows are seeded, so both see the
   // days that will be stored.
-  let draft = asked.draft;
-  if (startWith !== undefined) {
-    const opened = openRewriteOnSession(asked.draft, {
-      ...request,
-      startWith,
-      startFrom: firstWorkout,
-      ...startWithKindOf(editable, planning, startWith),
-    });
-    // The rotation can bring a session with a muscle-group gap onto a day the
-    // rewrite replaces; the gates refuse it there, as they do the model's own.
-    if (!opened.ok) return { ok: false, fallbackReason: "failed_gates" };
-    draft = opened.accepted;
-  }
+  const draft =
+    startWith === undefined
+      ? asked.draft
+      : openRewriteOnSession(asked.draft, {
+          ...request,
+          startWith,
+          startFrom: firstWorkout,
+          ...startWithKindOf(editable, planning, startWith),
+        });
   const startWithUnmet: RewriteStartWithUnmet | undefined =
     draft.payload.startWithUnmet === true &&
     draft.payload.startWithRequested !== undefined

@@ -533,10 +533,12 @@ named. Owner: [`plan-rewrite.ts`](../src/server/services/plan-rewrite.ts).
   `startWith`, a training-day name chosen from the `rewriteStartWith` keys the
   coach prompt lists (only to clients claiming `rewrite_start_with`; coach v16),
   recorded on the `rewrite` request like a reset's. A name the list does not
-  carry is never a forgery here: one that differs from a listed name only by its
-  variant letter ("Pull" for "Pull A") is taken for it when exactly one listed
-  name fits, and any other (junk, ambiguous, or from a client shown no list) is
-  dropped, the proposal and the reply staying. A reset keeps its strict check.
+  carry is never a forgery here: one that differs from listed names only by the
+  variant letter ("Pull" for "Pull A" and "Pull B") is taken for the first of
+  them in plan order, and any other (junk, fitting unrelated names, or from a
+  client shown no list) is dropped, the proposal and the reply staying, with a
+  line added to the reply that the new days start wherever the planner puts
+  them. A reset keeps its strict check.
   After the planner answers, `planWithModel` reorders the week
   (`startWithDay`, through `openRewriteOnSession`) from the first workout the
   rewrite replaces, the same offset the prompt names: the week's sessions rotate
@@ -549,9 +551,10 @@ named. Owner: [`plan-rewrite.ts`](../src/server/services/plan-rewrite.ts).
   and by the kind (push, pull or legs; `classifyDay`) of the stored day that
   carries it. A reset matches only the written name. The reordered week is then
   judged again with muscle coverage refusing on the days the rewrite replaces
-  (a rotation can bring a gap from a day it leaves alone onto one it takes); a
-  refusal is a miss of the model rung, answered by the trim. When no session
-  matches, the planner's order stands and the proposal records `startWithUnmet`
+  (a rotation can bring a gap from a day it leaves alone onto one it takes). A
+  refusal keeps the model's own, unrotated week, which passed the gates, rather
+  than falling to the trim. When that happens, or no session matches, the
+  planner's order stands and the proposal records `startWithUnmet`
   (the name asked for and the session the first replaced day carries). The trim
   rung never reorders sessions, so under it the first workout keeps the session
   it is: unless that is already the one named, the trim's proposal carries
