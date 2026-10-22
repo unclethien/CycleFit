@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { planDiffSchema } from "@/lib/cycles/plan-diff";
-import { cyclePlanSchema } from "@/lib/cycles/plan-input";
+import { cyclePlanSchema, MAX_DAY_NAME_LENGTH } from "@/lib/cycles/plan-input";
 
 /**
  * The versioned envelope a rewrite of the rest of a plan is recorded as.
@@ -37,6 +37,19 @@ export type RewriteChangedExercise = z.infer<typeof rewriteChangedExerciseSchema
 
 export const REWRITE_SOURCES = ["trim", "model"] as const;
 
+/**
+ * Set when the rewrite was asked to open on a named session and could not: no
+ * redrawn day carried the name, or reordering them broke a check. The days are
+ * the planner's own order, and the review says so, as a reset's does. The name
+ * asked for and the session the first day it replaces carries instead, or null
+ * when there is none.
+ */
+export const rewriteStartWithUnmetSchema = z.strictObject({
+  requested: z.string().min(1).max(MAX_DAY_NAME_LENGTH),
+  actual: z.string().max(MAX_DAY_NAME_LENGTH).nullable(),
+});
+export type RewriteStartWithUnmet = z.infer<typeof rewriteStartWithUnmetSchema>;
+
 export const rewriteProposalSchema = z
   .strictObject({
     kind: z.literal("rewrite_proposal"),
@@ -54,6 +67,8 @@ export const rewriteProposalSchema = z
     warnings: z.array(z.string()),
     /** Why the model's rewrite stood down for the trim, when it was asked. */
     fallbackReason: z.string().nullable(),
+    /** Optional, so a proposal stored before the field existed still parses. */
+    startWithUnmet: rewriteStartWithUnmetSchema.optional(),
   })
   .superRefine((envelope, ctx) => {
     const offsets = new Set(envelope.rewritableOffsets);
@@ -89,6 +104,8 @@ export const rewriteDraftSchema = z.object({
   summary: z.string(),
   warnings: z.array(z.string()),
   fallbackReason: z.string().nullable(),
+  /** Set when the rewrite was asked to open on a named session and does not. */
+  startWithUnmet: rewriteStartWithUnmetSchema.optional(),
   diff: planDiffSchema,
   changedExercises: z.array(rewriteChangedExerciseSchema),
   dates: z.array(rewriteDateSchema),

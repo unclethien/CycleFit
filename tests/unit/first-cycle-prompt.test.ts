@@ -121,7 +121,7 @@ describe("the first-cycle prompt", () => {
   });
 
   it("is versioned, because a bad plan is traced back through this string", () => {
-    expect(PROMPT_VERSION).toBe("first-cycle-v14");
+    expect(PROMPT_VERSION).toBe("first-cycle-v15");
   });
 
   describe("a schedule request", () => {
@@ -420,7 +420,7 @@ describe("the first-cycle prompt", () => {
 });
 
 describe("the rewrite wording", () => {
-  const rewriteMessages = (scheduleWish?: string) => {
+  const rewriteMessages = (scheduleWish?: string, rewriteFromOffset?: number) => {
     const input: PlanGenerationInput = {
       userId: "user-1",
       cycleReviewId: null,
@@ -431,6 +431,7 @@ describe("the rewrite wording", () => {
       allowedActions: [],
       rewrite: true,
       ...(scheduleWish === undefined ? {} : { scheduleWish }),
+      ...(rewriteFromOffset === undefined ? {} : { rewriteFromOffset }),
     };
     const [system, user] = buildFirstCycleMessages(input);
     return { system: contentText(system?.content), user: contentText(user?.content) };
@@ -465,6 +466,44 @@ describe("the rewrite wording", () => {
     const { system } = messagesFor(profileWith(), undefined, "start with Pull");
     expect(system).toContain("17. The lifter's schedule request");
     expect(system).not.toContain("emphasise");
+  });
+
+  it("says which offset the rewrite replaces from, with its date and weekday, and what first means", () => {
+    // 2026-09-05 is a Saturday, so offset 6 is Friday 2026-09-11.
+    const { user } = rewriteMessages("start with Pull", 6);
+
+    expect(user).toContain(
+      "The rewrite replaces the days from offset 6 (Friday 2026-09-11) on",
+    );
+    expect(user).toContain("the days before it stay as they are");
+    expect(user).toContain("means the first training day from Friday on");
+    expect(user).toContain("the order of the other focuses should run on from there");
+    // The sentence belongs with the cycle's dates, ahead of the data blocks.
+    expect(user.indexOf("The rewrite replaces")).toBeLessThan(
+      user.indexOf("Trainable day offsets"),
+    );
+    expect(rewriteMessages("start with Pull", 0).user).toContain(
+      "from offset 0 (Saturday 2026-09-05) on",
+    );
+  });
+
+  it("says nothing of a start to a rewrite that was not told one, a first plan or a reset", () => {
+    expect(rewriteMessages("start with Pull").user).not.toContain(
+      "The rewrite replaces",
+    );
+    const first = messagesFor(profileWith(), undefined, "start with Pull").user;
+    expect(first).not.toContain("The rewrite replaces");
+    const notRewrite = buildFirstCycleMessages({
+      userId: "user-1",
+      cycleReviewId: null,
+      startsOn: STARTS_ON,
+      dayCount: 14,
+      profile: profileWith(),
+      candidates: CANDIDATES,
+      allowedActions: [],
+      rewriteFromOffset: 6,
+    });
+    expect(contentText(notRewrite[1]?.content)).not.toContain("The rewrite replaces");
   });
 
   it("writes no request rule when there is no wish", () => {

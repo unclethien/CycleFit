@@ -114,7 +114,12 @@ export type PlanControlPreview =
         /** Present when the arrangement is a catch-up the server computed. */
         catchUp?: CatchUpPreview;
       })
-  | (PreviewBase & RewritePreviewDetails & { kind: "rewrite" })
+  | (PreviewBase &
+      RewritePreviewDetails & {
+        kind: "rewrite";
+        /** The session the first replaced training day should carry, when one was asked for. */
+        startWith?: string;
+      })
   | (PreviewBase & {
       kind: "end";
       /** Workouts that stay in the history, from the sessions the fingerprint covers. */
@@ -271,18 +276,19 @@ export async function previewPlanControl(
       if (request.kind === "reset") {
         const refusal = await resetRefusal(tx, userId, context, request.startsOn);
         if (refusal !== null) return fail(refusal);
-        // A session to open with has to be one this plan trains; the card names
-        // it, so a name the plan does not carry is not previewed.
-        if (
-          request.startWith !== undefined &&
-          !context.days.some(
-            (day) =>
-              !day.isRest &&
-              dayNameKey(day.name ?? "") === dayNameKey(request.startWith ?? ""),
-          )
-        )
-          return fail("invalid_request");
       }
+      // A session to open with has to be one this plan trains; the card names
+      // it, so a name the plan does not carry is not previewed. Only a reset or
+      // a rewrite carries one.
+      if (
+        request.startWith !== undefined &&
+        !context.days.some(
+          (day) =>
+            !day.isRest &&
+            dayNameKey(day.name ?? "") === dayNameKey(request.startWith ?? ""),
+        )
+      )
+        return fail("invalid_request");
       const base: PreviewBase = {
         cycleId,
         expectedRevision: context.cycle.revision,
@@ -333,7 +339,17 @@ export async function previewPlanControl(
       if (request.kind === "rewrite") {
         const rewrite = previewRewriteDetails(context);
         if (!rewrite.ok) return fail(rewrite.reason);
-        return { ok: true, preview: { ...base, ...rewrite.details, kind: "rewrite" } };
+        return {
+          ok: true,
+          preview: {
+            ...base,
+            ...rewrite.details,
+            kind: "rewrite",
+            ...(request.startWith === undefined
+              ? {}
+              : { startWith: request.startWith }),
+          },
+        };
       }
       if (request.kind === "swap") {
         if (request.requestedDates === undefined) return fail("invalid_request");

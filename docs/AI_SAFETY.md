@@ -426,6 +426,28 @@ What the model may and may not do:
   never an instruction. The server, not the model, puts the day first, and when it
   cannot (no day carries the name, or a gate refuses the reordered plan) it keeps
   the original order and says so on the review card.
+- **A rewrite's opening session is an offered name, and a near miss is not a
+  forgery.** A client that claims `rewrite_start_with` is offered `startWithDays`
+  on the rewrite offer, the same names a reset's list carries. A name grants
+  nothing: it only drives a reorder and is shown as escaped text, and the
+  preview checks it against the live plan again. So for a rewrite a name that
+  differs from listed names only by the variant letter ("Pull" for "Pull A" and
+  "Pull B") is the one the rewrite meets first (else the first in plan order;
+  "Day 1" and "Day 2" are no variants of "Day"), and any other, fitting unrelated
+  names, or from a client shown no list, is dropped while the proposal and the
+  reply stay; the reply then says the new days start wherever the planner puts
+  them, so nothing claims an order the server will not guarantee. A reset keeps its strict
+  check: an unlisted name there fails the turn. A listed name on an offer that
+  is closed drops the proposal and keeps the reply, a name the live plan no
+  longer carries is refused at preview, and a recorded rewrite carrying
+  `startWith` is withheld on replay from a client that does not claim the
+  capability. The server rotates the planner's redrawn sessions to put it first
+  on the first workout the rewrite replaces and never moves a rest day or a day
+  outside the rewrite. It does not always manage: when no session matches, or
+  the rotated week would fail muscle coverage on a day the rewrite replaces (the
+  model's own week is kept), or the model's days cannot be used and the plan's own days are shortened instead
+  (which reorders nothing), the review says "Couldn't start with ..." and the
+  card does not claim the new days start with it.
 - **Every number and date in a proposal is an offered value or passes a pure
   bound.** A swap or a reschedule names only dates the server listed this turn.
   A rewrite names no date at all: the server records its own today (in the

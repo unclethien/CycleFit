@@ -559,6 +559,9 @@ function hashInput(input: PlanGenerationInput): string {
       // Likewise: a run with no wish keeps the hash it always had.
       ...(input.scheduleWish === undefined ? {} : { scheduleWish: input.scheduleWish }),
       ...(input.rewrite === undefined ? {} : { rewrite: input.rewrite }),
+      ...(input.rewriteFromOffset === undefined
+        ? {}
+        : { rewriteFromOffset: input.rewriteFromOffset }),
       profile: firstCycleProfileData(input.profile),
       candidateIds: input.candidates.map((candidate) => candidate.exerciseId),
     }),

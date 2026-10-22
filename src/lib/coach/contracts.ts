@@ -52,6 +52,7 @@ export const COACH_CAPABILITIES = [
   "end_plan",
   "delete_plan",
   "rewrite_days",
+  "rewrite_start_with",
   "extend_plan",
   "coach_day_edits",
 ] as const;
@@ -72,6 +73,7 @@ export const COACH_CLIENT_CAPABILITIES = [
   "reset_start_with",
   "end_plan",
   "rewrite_days",
+  "rewrite_start_with",
   "extend_plan",
   "coach_day_edits",
 ] as const satisfies readonly CoachClientCapability[];

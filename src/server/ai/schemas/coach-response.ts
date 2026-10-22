@@ -184,9 +184,18 @@ export const coachProposalSchema = z.discriminatedUnion("kind", [
      * What the user asked the rewritten days to emphasise or how to order them
      * ("more legs"), in their words and at most 200 characters, or null. Passed
      * to the planner as an untrusted request, under the same fit-to-length rule
-     * as a reset's wish.
+     * as a reset's wish. The session to open with goes in `startWith` instead.
      */
     wish: modelWishSchema,
+    /**
+     * The training day the first rewritten day carries ("start with Pull"),
+     * one of the names the rewrite offer lists, or null to keep the planner's
+     * own order. Checked against that list by the server; a name it never
+     * listed is a forgery. Strict structured output has no optional field, so
+     * the model always writes it, and an older stored proposal without it
+     * still parses.
+     */
+    startWith: modelStartWithSchema,
   }),
   z.strictObject({
     kind: z.literal("apply_target_option"),
