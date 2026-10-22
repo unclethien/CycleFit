@@ -338,7 +338,7 @@ describe("isCardioBlockRow", () => {
 });
 
 describe("applyCardioBlock", () => {
-  it("places the block ahead of a closing circuit, after the superset", () => {
+  it("places the block last, after the superset and the closing circuit", () => {
     const { days, warnings } = applyCardioBlock([pushDayWithGroups()], PROFILE, POOL);
     const ids = days[0]?.exercises.map((exercise) => exercise.exerciseId);
 
@@ -348,11 +348,11 @@ describe("applyCardioBlock", () => {
       INCLINE.exerciseId,
       TRICEPS.exerciseId,
       BICEPS.exerciseId,
-      TREADMILL.exerciseId,
       PLANK.exerciseId,
       SIDE_PLANK.exerciseId,
+      TREADMILL.exerciseId,
     ]);
-    expect(days[0]?.exercises[4]).toEqual(cardioRow(TREADMILL));
+    expect(days[0]?.exercises.at(-1)).toEqual(cardioRow(TREADMILL));
   });
 
   it("appends the block to a day without a circuit", () => {

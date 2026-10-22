@@ -182,24 +182,11 @@ function minutesOf(day: PlanDraftDay, pool: readonly PlanCandidate[]): number {
 }
 
 /**
- * The block goes after the lifting and ahead of a closing circuit: the core
- * work a trainer finishes on comes after the bike, not before it.
+ * The block goes last, after every lift and the core circuit, as the prompt
+ * tells the planner: the abs come straight after the lifting, then the cardio.
  */
 function withCardio(day: PlanDraftDay, row: PlanDraftExercise): PlanDraftDay {
-  const circuits = new Set(
-    (day.groups ?? [])
-      .filter((group) => group.kind === "circuit")
-      .map((group) => group.id),
-  );
-  const firstCircuitRow = day.exercises.findIndex(
-    (exercise) => exercise.groupId != null && circuits.has(exercise.groupId),
-  );
-  const at = firstCircuitRow === -1 ? day.exercises.length : firstCircuitRow;
-
-  return {
-    ...day,
-    exercises: [...day.exercises.slice(0, at), row, ...day.exercises.slice(at)],
-  };
+  return { ...day, exercises: [...day.exercises, row] };
 }
 
 /**

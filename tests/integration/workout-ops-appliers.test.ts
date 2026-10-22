@@ -31,7 +31,10 @@ import {
   type SnapshotTodayPlanPayload,
   type WorkoutSnapshotPayload,
 } from "@/lib/workouts/snapshot";
-import { readPreparationFacts } from "@/lib/workouts/workout-preparation";
+import {
+  readPreparationFacts,
+  type WorkoutPreparationFacts,
+} from "@/lib/workouts/workout-preparation";
 import type { SessionStartContextV2 } from "@/domain/workouts/session-start-context";
 import {
   selectTimeBudgetVariant,
@@ -2415,6 +2418,7 @@ function previewSelection(
   const facts = readPreparationFacts(proof);
   if (!facts) throw new Error("the proof does not read back on the device");
   const bucket = new Map(facts.slots.map((slot) => [slot.id, slot.patternBucket]));
+  const cardio = new Map(facts.slots.map((slot) => [slot.id, slot.cardio]));
   const laterality = new Map(
     snapshot.exerciseNames.map((name) => [name.id, name.laterality ?? null]),
   );
@@ -2433,6 +2437,7 @@ function previewSelection(
       restSeconds: row.restSeconds,
       plannedSets: row.plannedSets ?? null,
       patternBucket: bucket.get(row.id) ?? null,
+      cardio: cardio.get(row.id) === true,
     })),
     groups: today.groups,
     budgetMinutes,
@@ -2723,14 +2728,17 @@ describe("a shorter workout", () => {
   });
 
   /**
-   * The same day, proved by a server that still signed with the first
-   * estimator: what a phone queued offline before a deploy carries.
+   * The same day, proved by a server that still signed with an older
+   * implementation: what a phone queued offline before a deploy carries.
    */
-  async function firstEstimatorStart(shaveMinutes: number) {
+  async function staleProofStart(
+    shaveMinutes: number,
+    rewrite: (facts: WorkoutPreparationFacts) => WorkoutPreparationFacts,
+  ) {
     const { snapshot, today, proof } = await cachedToday();
     const facts = readPreparationFacts(proof);
     if (!facts) throw new Error("the proof does not read back");
-    const oldProof = signPreparationProof({ ...facts, durationEstimatorVersion: 1 });
+    const oldProof = signPreparationProof(rewrite(facts));
 
     const whole = previewSelection(snapshot, today, oldProof, 240);
     if (whole.status !== "full-fits") throw new Error(whole.status);
@@ -2758,6 +2766,22 @@ describe("a shorter workout", () => {
     };
   }
 
+  /** A proof signed before protection knew about cardio states no cardio at all. */
+  const withoutCardio = (facts: WorkoutPreparationFacts): WorkoutPreparationFacts => ({
+    ...facts,
+    protectionPolicyVersion: 1,
+    slots: facts.slots.map(({ cardio: _cardio, ...slot }) => slot),
+  });
+
+  const firstEstimatorStart = (shaveMinutes: number) =>
+    staleProofStart(shaveMinutes, (facts) => ({
+      ...withoutCardio(facts),
+      durationEstimatorVersion: 1,
+    }));
+
+  const firstPolicyStart = (shaveMinutes: number) =>
+    staleProofStart(shaveMinutes, withoutCardio);
+
   it("still accepts a start proved with the first estimator, judged by that estimator", async () => {
     const { operation, selection, budgetMinutes } = await firstEstimatorStart(1);
     // The same budget under the current estimator reports different minutes for
@@ -2781,6 +2805,61 @@ describe("a shorter workout", () => {
   it("refuses a first-estimator claim against a proof issued under the current one", async () => {
     const base = await baseMinutes();
     const { operation } = await shorterStart(base - 1);
+    // A pair the server still supports, so the refusal is about the proof.
+    contextOf(operation).timeBudget.durationEstimatorVersion = 1;
+    contextOf(operation).timeBudget.protectionPolicyVersion = 1;
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome).toMatchObject({
+      status: "rejected",
+      reason: "conflict",
+      message:
+        "The time-budget proof describes a different workout. Keep this workout on this phone.",
+    });
+  });
+
+  it("records the current protection policy on a new start, and accepts it", async () => {
+    const base = await baseMinutes();
+    const { operation } = await shorterStart(base - 1);
+
+    expect(contextOf(operation).timeBudget.protectionPolicyVersion).toBe(2);
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+    if (outcome.status === "rejected") throw new Error(outcome.message);
+    expect(outcome.status).toBe("applied");
+  });
+
+  it("still accepts a start queued under the first protection policy, judged by it", async () => {
+    const { operation } = await firstPolicyStart(1);
+
+    expect(contextOf(operation).timeBudget.protectionPolicyVersion).toBe(1);
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+    if (outcome.status === "rejected") throw new Error(outcome.message);
+    expect(outcome.status).toBe("applied");
+  });
+
+  it("refuses a first-policy claim against a proof issued under the current one", async () => {
+    const base = await baseMinutes();
+    const { operation } = await shorterStart(base - 1);
+    contextOf(operation).timeBudget.protectionPolicyVersion = 1;
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome).toMatchObject({
+      status: "rejected",
+      reason: "conflict",
+      message:
+        "The time-budget proof describes a different workout. Keep this workout on this phone.",
+    });
+  });
+
+  it("refuses an estimator claim that differs from a proof issued under the same policy", async () => {
+    // Policy 1 with the current estimator is a pair the server supports, so the
+    // refusal can only be about the proof and the claim disagreeing.
+    const { operation } = await staleProofStart(1, withoutCardio);
+    expect(contextOf(operation).timeBudget.durationEstimatorVersion).toBe(3);
     contextOf(operation).timeBudget.durationEstimatorVersion = 1;
 
     const outcome = await applyWorkoutOperation({ userId, operation });
@@ -2791,5 +2870,71 @@ describe("a shorter workout", () => {
       message:
         "The time-budget proof describes a different workout. Keep this workout on this phone.",
     });
+  });
+
+  it("refuses a second-policy claim against a proof issued under the first", async () => {
+    const { operation } = await firstPolicyStart(1);
+    contextOf(operation).timeBudget.protectionPolicyVersion = 2;
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome).toMatchObject({
+      status: "rejected",
+      reason: "conflict",
+      message:
+        "The time-budget proof describes a different workout. Keep this workout on this phone.",
+    });
+  });
+
+  /**
+   * The ungrouped tail of the fixture day, made into a cardio block: the unit
+   * the first policy would set aside first.
+   */
+  async function makeTailCardio(): Promise<void> {
+    const workoutDayId = plan.dayIdByOffset[0];
+    const tail = plannedForDay(plan, 0)[2];
+    if (workoutDayId === undefined || !tail) throw new Error("fixture has no tail");
+    await db
+      .update(exercises)
+      .set({ modality: "cardio" })
+      .where(eq(exercises.id, tail.exerciseId));
+    await db
+      .update(plannedExercises)
+      .set({
+        sets: 1,
+        repMin: null,
+        repMax: null,
+        targetLoadKg: null,
+        targetDurationSeconds: 1800,
+        restSeconds: 0,
+      })
+      .where(eq(plannedExercises.id, tail.id));
+  }
+
+  it("keeps a cardio block and sets the superset aside instead, and the server agrees", async () => {
+    await makeTailCardio();
+    const tail = plannedForDay(plan, 0)[2]!;
+    const base = await baseMinutes();
+    const { operation, selection } = await shorterStart(base - 1);
+
+    expect(selection.deferredUnitIds).toEqual([shortenable.groupId]);
+    expect(selection.retainedUnitIds).toContain(tail.id);
+    expect(contextOf(operation).timeBudget.protectionPolicyVersion).toBe(2);
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+    if (outcome.status === "rejected") throw new Error(outcome.message);
+    expect(outcome.status).toBe("applied");
+  });
+
+  it("keeps setting a cardio block aside for a start queued under the first policy", async () => {
+    await makeTailCardio();
+    const tail = plannedForDay(plan, 0)[2]!;
+    const { operation, selection } = await firstPolicyStart(1);
+
+    expect(selection.deferredUnitIds).toEqual([tail.id]);
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+    if (outcome.status === "rejected") throw new Error(outcome.message);
+    expect(outcome.status).toBe("applied");
   });
 });
