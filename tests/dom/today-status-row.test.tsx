@@ -425,6 +425,7 @@ beforeEach(() => {
     reachable: true,
     initialized: true,
     snapshotStale: false,
+    drainRefreshes: 0,
   };
   sync.engine.isDraining.mockReturnValue(false);
   update.ready = false;
