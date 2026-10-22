@@ -16,6 +16,7 @@ import { CheckinSection } from "@/features/today/checkin-form";
 import { TodayGraph } from "@/features/today/today-graph";
 import { TodayStatusRow } from "@/features/today/today-status-row";
 import { WorkoutCard } from "@/features/today/workout-card";
+import { FreestyleStart } from "@/features/workouts/freestyle-picker";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { useCachedSnapshot } from "@/features/workouts/use-workout-snapshot";
 import { profileToday } from "@/lib/dates/profile-today";
@@ -257,10 +258,15 @@ function WorkoutSlot({ ended }: { ended: ListedCycle | null }) {
   // not cover that workout meanwhile. While it waits, `WorkoutCard` draws the
   // saved copy, so nothing here reads "Loading…" over a cached workout. Only
   // the first read is waited for; a later refetch does not flip the slot.
-  const { session, isPending } = useActiveSession();
+  const { session, snapshot, isPending } = useActiveSession();
 
   if (ended !== null && !isPending && session === null) {
-    return <EndedCycleCard cycle={ended} />;
+    return (
+      <div className="grid gap-2">
+        <EndedCycleCard cycle={ended} />
+        <FreestyleStart snapshot={snapshot} />
+      </div>
+    );
   }
   return <WorkoutCard />;
 }

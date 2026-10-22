@@ -417,6 +417,24 @@ describe("today screen", () => {
     );
   });
 
+  it("offers a workout of your own under the review card, since no plan is waiting", async () => {
+    renderScreen(true, null, USER, [
+      {
+        id: "01936b3c-0000-7000-8000-0000000000c1",
+        status: "active",
+        endsOn: "2020-01-01",
+      },
+    ]);
+
+    const card = await screen.findByTestId("cycle-ended");
+    const entry = await screen.findByTestId("freestyle-start");
+
+    expect(entry.textContent).toContain("Log a workout");
+    expect(
+      card.compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("says nothing about a review while the cycle is still running", async () => {
     renderScreen(true, null, USER, [
       {
@@ -573,9 +591,18 @@ describe("today in four blocks", () => {
    */
   function blocks(): string[] {
     const root = document.querySelector(".nx-today");
-    return [...(root?.children ?? [])]
-      .filter((child) => (child.textContent ?? "").trim() !== "")
-      .map((child) => child.getAttribute("data-testid") ?? child.tagName);
+    return (
+      [...(root?.children ?? [])]
+        .filter((child) => (child.textContent ?? "").trim() !== "")
+        // The workout block can hold a button for a workout of the user's own
+        // under its card; the card inside is what names the block.
+        .map(
+          (child) =>
+            child.getAttribute("data-testid") ??
+            child.firstElementChild?.getAttribute("data-testid") ??
+            child.tagName,
+        )
+    );
   }
 
   async function expectBlocks(expected: string[]): Promise<void> {

@@ -9,6 +9,7 @@ import {
   TimeBudgetPreflightError,
 } from "@/features/workouts/start-workout";
 import { usePlanRefresh } from "@/features/today/use-plan-refresh";
+import type { SyncEngine } from "@/lib/offline/sync-engine";
 import { stalePlanDate } from "@/lib/dates/profile-today";
 import type {
   SnapshotTodayPlanPayload,
@@ -22,6 +23,23 @@ import type {
  */
 export const NO_DEVICE_STORAGE_MESSAGE =
   "This browser cannot save workouts on this device. Try another browser.";
+
+/**
+ * What happens once a start is on disk, for every way of starting a workout.
+ *
+ * The engine reads its state first, so nothing sees the queue before it is
+ * counted; the drain carries the start without anyone waiting for it; and the
+ * logger opens last. One function so the order cannot drift between the planned
+ * start and a workout logged outside the plan.
+ */
+export async function openStartedWorkout(
+  engine: SyncEngine | null,
+  router: { push: (href: string) => void },
+): Promise<void> {
+  await engine?.refreshState();
+  void engine?.triggerDrain();
+  router.push("/workout");
+}
 
 /** What a start offers beyond the plan itself. */
 export type StartTodayOptions = {
@@ -161,9 +179,7 @@ export function useStartToday(
 
     // The session is on disk; let the engine see it before anything reads its
     // state, and let the drain carry it without waiting for it here.
-    await engine?.refreshState();
-    void engine?.triggerDrain();
-    router.push("/workout");
+    await openStartedWorkout(engine, router);
     return null;
   }
 

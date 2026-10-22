@@ -22,6 +22,7 @@ import { WorkoutDurationControl } from "@/features/today/workout-duration-contro
 import { CycleStrip } from "@/features/workouts/cycle-strip";
 import { CHIP_CLASS } from "@/features/workouts/exercise-card-parts";
 import { FailedOperations } from "@/features/workouts/failed-operations";
+import { FreestyleStart } from "@/features/workouts/freestyle-picker";
 import type { PrescriptionKind } from "@/domain/progression/next-prescription";
 import type { PendingOp } from "@/lib/offline/db";
 import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
@@ -38,6 +39,7 @@ import {
   type WorkoutSnapshotPayload,
 } from "@/lib/workouts/snapshot";
 import { targetLine } from "@/lib/workouts/target-copy";
+import { offersFreestyle } from "@/lib/workouts/today-card";
 
 /**
  * The Start tab when today is a workout to start: the whole day as a briefing,
@@ -272,6 +274,9 @@ export function StartBriefing({
                 startToday={startToday}
               />
               <RestTodayControl plan={plan} />
+              {offersFreestyle({ kind: "start", plan }) ? (
+                <FreestyleStart snapshot={snapshot} />
+              ) : null}
             </div>
           </section>
         </div>
