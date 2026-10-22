@@ -332,6 +332,28 @@ async function validateHalfPlannedStart(
   return null;
 }
 
+/**
+ * What a workout outside the plan captures for each exercise: no target value,
+ * no source, no prescription and no earlier workout. The engine reads that as
+ * evidence it cannot grade, so it never raises a planned target.
+ *
+ * Without it a log would read as a record from before targets were captured and
+ * be graded against whatever the plan says today, which is the one thing an
+ * unplanned workout must not do.
+ */
+function isValueLessTarget(
+  target: NonNullable<StartPayload["exerciseLogs"][number]["targetSnapshot"]>,
+): boolean {
+  return (
+    !target.manual &&
+    target.previousSessionId === null &&
+    target.displayPrescription == null &&
+    target.sets.every((set) =>
+      Object.values(set.values).every((value) => value === null),
+    )
+  );
+}
+
 /** A workout with no plan: only visible, active exercises with valid sets. */
 async function validateAdHocStart(
   tx: TransactionRunner,
@@ -370,6 +392,17 @@ async function validateAdHocStart(
     const exercise = byId.get(log.exerciseId);
     if (!exercise) return notFound("That exercise does not exist.");
     if (!exercise.active) return conflict("That exercise is no longer active.");
+
+    const target = log.targetSnapshot;
+    if (
+      !target ||
+      target.modality !== exercise.modality ||
+      !isValueLessTarget(target)
+    ) {
+      return conflict(
+        "An ad-hoc workout must record each exercise with empty targets of its own kind.",
+      );
+    }
 
     for (const set of log.setLogs) {
       const error = validateSetPayload(exercise, {
