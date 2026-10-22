@@ -354,6 +354,16 @@ export async function sendCoachMessage(
           cycleId: assembled.cycle.id,
           requestId: recorded.request.requestId,
         };
+        // The reply may say the new days start with a session the server did
+        // not keep, so it is told that it will not be guaranteed.
+        const named = result.data.proposal;
+        if (
+          named.kind === "rewrite_days" &&
+          named.startWith &&
+          recorded.request.kind === "rewrite" &&
+          recorded.request.startWith === undefined
+        )
+          refusalNote = unmatchedStartNote(named.startWith);
       } catch (error) {
         if (error instanceof EditRefusal) refusalNote = error.message;
         else if (error instanceof CoachRepositoryError)
@@ -1180,11 +1190,15 @@ function resetVerdict(
  * spelling, or null when it stands for none or for more than one.
  *
  * The model copies names from the plan ("Pull A") but may drop or add the
- * variant token ("Pull"), so a name that is not listed is taken for the one
- * listed name that differs from it only by that token. A name that names
- * nothing, or fits two ("Pull" among "Pull A" and "Pull B"), is dropped: it
- * grants nothing, only drives a reorder and escaped text, and the preview
- * checks the name again, so the proposal and the reply stay without it.
+ * variant token ("Pull"), so a name that is not listed is taken for the listed
+ * names that differ from it only by that token. When those are one session
+ * under several variants ("Pull A" and "Pull B" for "Pull"), the first in plan
+ * order stands for it, and the planner's own names are matched from there
+ * (`startWithDay`). A name that names nothing, or fits listed names that are
+ * not variants of one another, is dropped: it grants nothing, only drives a
+ * reorder and escaped text, and the preview checks the name again, so the
+ * proposal and the reply stay without it, and the reply says so
+ * (`UNMATCHED_START_NOTE`).
  *
  * A reset keeps its strictness (`resetVerdict`): an unlisted name there is a
  * forged one and fails the turn.
@@ -1201,7 +1215,9 @@ function resolveRewriteStartWith(
   const near = names.filter(
     (name) => dayNameKey(name) === stem(wanted) || stem(name) === key,
   );
-  return new Set(near.map(dayNameKey)).size === 1 ? (near[0] as string) : null;
+  const [first] = near;
+  if (first === undefined) return null;
+  return near.every((name) => stem(name) === stem(first)) ? first : null;
 }
 
 /**
@@ -1646,6 +1662,15 @@ async function recordedProposalView(
 
 /** Said after a reply whose proposal the server could not turn into a card. */
 const NOT_DRAFTED_NOTE = "I could not draft that change.";
+
+/**
+ * Said after a reply whose rewrite named a session the server could not match
+ * to a day of the plan: the rewrite stands, but nothing guarantees its order.
+ * The name is the model's own words, shown as text and cut short.
+ */
+function unmatchedStartNote(name: string): string {
+  return `I couldn't match "${name.trim().slice(0, 40)}" to a day in your plan, so the new days start wherever the planner puts them.`;
+}
 
 /**
  * The stored message is what the coach said, as one message. The proposal's

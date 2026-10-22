@@ -521,6 +521,33 @@ describe("a rewrite named for a session of the stored plan", () => {
     expect(namesAt(byOffset, [6, 7, 9])).toEqual(["Pull", "Legs", "Push"]);
   });
 
+  it("opens on the planner's Pull for the first of an A and B plan's Pull days", async () => {
+    await seedScenario({
+      names: new Map([
+        [0, "Pull A"],
+        [2, "Legs A"],
+        [6, "Push A"],
+      ]),
+    });
+    // The second week's Pull is the plan's own "Pull B".
+    await db
+      .update(workoutDays)
+      .set({ name: "Pull B" })
+      .where(and(eq(workoutDays.cycleId, plan.cycleId), eq(workoutDays.dayOffset, 7)));
+    bindPlanner(
+      new Map([
+        [0, "Pull"],
+        [2, "Legs"],
+        [6, "Push"],
+      ]),
+    );
+
+    const { byOffset, outcome } = await draftedDays({ startWith: "Pull A" });
+
+    expect(outcome.startWithUnmet).toBeUndefined();
+    expect(namesAt(byOffset, [6, 7, 9])).toEqual(["Pull", "Legs", "Push"]);
+  });
+
   it("finds the session by its kind when the planner named it its own way", async () => {
     await seedScenario({
       names: new Map([
@@ -675,19 +702,15 @@ describe("a rotation that would bring a muscle-group gap into the rewrite", () =
     expect(namesAt(byOffset, [13])).toEqual(["Legs"]);
   });
 
-  it("refuses the rotated week when its push day lands on the day it replaces", async () => {
+  it("keeps the model's own week, and says so, when the rotated one would put the push day on the day it replaces", async () => {
     await bindSplitPlanner({ chestOnlyPush: true });
-    const { requestId } = await recordRewrite({ startWith: "Push" });
 
-    const outcome = await generateRewrite(
-      userId,
-      plan.cycleId,
-      { requestId, regenerate: false },
-      now,
-    );
+    const { byOffset, outcome, envelope } = await draftedDays({ startWith: "Push" });
 
-    // The plan's day already fits the session, so with the model's week
-    // refused there is nothing for the trim to offer.
-    expect(outcome).toMatchObject({ ok: false, reason: "nothing_to_trim" });
+    // Not the trim, and not a loss of the week that passed the gates.
+    expect(outcome.source).toBe("model");
+    expect(outcome.startWithUnmet).toEqual({ requested: "Push", actual: "Legs" });
+    expect(envelope.startWithUnmet).toEqual({ requested: "Push", actual: "Legs" });
+    expect(namesAt(byOffset, [13])).toEqual(["Legs"]);
   });
 });
