@@ -1,15 +1,19 @@
 "use client";
 
 import {
+  materializeFreestyleSession,
   materializeSession,
+  type FreestylePick,
   type MaterializedSession,
 } from "@/lib/workouts/materialize-session";
 import { enqueueOperation } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { OfflineDb } from "@/lib/offline/db";
-import type {
-  SnapshotTodayPlanPayload,
-  WorkoutSnapshotPayload,
+import {
+  workoutSnapshotSchema,
+  type SnapshotExerciseNamePayload,
+  type SnapshotTodayPlanPayload,
+  type WorkoutSnapshotPayload,
 } from "@/lib/workouts/snapshot";
 import { readPreparationFacts } from "@/lib/workouts/workout-preparation";
 import {
@@ -88,6 +92,103 @@ export async function startWorkout(
 
   if (options.timeBudget) assertVariantSurvivesMaterialization(session.payload);
 
+  return enqueueStart(db, session);
+}
+
+/** A pick with what the logger needs to draw its card before the server has seen the workout. */
+export type FreestyleNamedPick = FreestylePick & {
+  /** Without a name the pick is not remembered; the server's list names it later. */
+  name?: string | undefined;
+  slug?: string | undefined;
+  assisted?: boolean | undefined;
+};
+
+/**
+ * Begins a workout the user assembled themselves, with no plan day behind it.
+ *
+ * The same durable-first, one-write rule as `startWorkout`: the exercises are
+ * picked from the list on the phone, so this works from a cold launch in
+ * airplane mode. Throws before queueing anything when the picks cannot make a
+ * workout (none, or more than a workout holds).
+ *
+ * A pick found by an online search may be missing from the cached snapshot's
+ * exercise names, which is all the logger reads a name, an assisted flag and a
+ * laterality from until the server has seen the workout. Those are added once
+ * the start is safely queued, so the card is right even if the radio drops
+ * straight after.
+ */
+export async function startFreestyleWorkout(
+  db: OfflineDb,
+  picks: readonly FreestyleNamedPick[],
+  options: { now?: Date; timezone?: string } = {},
+): Promise<string> {
+  const session = materializeFreestyleSession(picks, {
+    now: options.now ?? new Date(),
+    timezone: options.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+
+  const sessionId = await enqueueStart(db, session);
+
+  try {
+    await rememberPickedNames(db, picks);
+  } catch {
+    // The start is on disk and valid. A card drawn without a name until the
+    // server's own list arrives is better than a workout that did not start.
+  }
+
+  return sessionId;
+}
+
+/**
+ * Adds the picks the cached snapshot does not name to its exercise names, in
+ * place and in one transaction. Does nothing without a readable cached list:
+ * writing a lone key would leave a snapshot `readSnapshot` cannot read.
+ *
+ * The next online refresh replaces the whole list, as it always does, and by
+ * then the server has been told about the workout and names its exercises.
+ */
+async function rememberPickedNames(
+  db: OfflineDb,
+  picks: readonly FreestyleNamedPick[],
+): Promise<void> {
+  await db.transaction("rw", db.snapshot, async () => {
+    const row = await db.snapshot.get("exerciseNames");
+    if (!row) return;
+
+    const known = workoutSnapshotSchema.shape.exerciseNames.safeParse(row.value);
+    if (!known.success) return;
+
+    const named = new Set(known.data.map((entry) => entry.id));
+    const added: SnapshotExerciseNamePayload[] = [];
+    for (const pick of picks) {
+      if (pick.name === undefined || named.has(pick.id)) continue;
+      named.add(pick.id);
+      added.push({
+        id: pick.id,
+        name: pick.name,
+        modality: pick.modality,
+        laterality: pick.laterality ?? null,
+        assisted: pick.assisted === true,
+        substitutionFor: [],
+        mediaGifPath: null,
+        mediaImagePath: null,
+        ...(pick.slug === undefined ? {} : { slug: pick.slug }),
+      });
+    }
+    if (added.length === 0) return;
+
+    await db.snapshot.put({
+      key: "exerciseNames",
+      value: [...known.data, ...added],
+    });
+  });
+}
+
+/** Queues a materialized start under its session's group and names the session. */
+async function enqueueStart(
+  db: OfflineDb,
+  session: MaterializedSession,
+): Promise<string> {
   await enqueueOperation(db, {
     operation: {
       operationId: newOperationId(),

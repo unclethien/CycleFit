@@ -18,7 +18,12 @@ import {
   type OperationOf,
 } from "@/lib/workouts/operations";
 import { resetCatalog, seedCatalog } from "../fixtures/exercise-catalog";
-import { resetWorkouts, seedPlan, type SeededPlan } from "../fixtures/workout-plan";
+import {
+  resetWorkouts,
+  seedPlan,
+  valueLessTargetFor,
+  type SeededPlan,
+} from "../fixtures/workout-plan";
 
 /**
  * Every refusal `startSession` can give, pinned by reason and message.
@@ -102,13 +107,17 @@ function withoutFrozenState(operation: Start) {
   for (const log of operation.payload.exerciseLogs) delete log.targetSnapshot;
 }
 
-function asAdHoc(operation: Start) {
+/** A start on no plan, with the empty targets the phone records for each exercise. */
+async function asAdHoc(operation: Start) {
   withoutFrozenState(operation);
   delete operation.payload.cycleId;
   delete operation.payload.workoutDayId;
   delete operation.payload.planRevision;
   delete operation.payload.plannedFor;
-  for (const log of operation.payload.exerciseLogs) delete log.plannedExerciseId;
+  for (const log of operation.payload.exerciseLogs) {
+    delete log.plannedExerciseId;
+    log.targetSnapshot = await valueLessTargetFor(log);
+  }
 }
 
 const conflicts = (message: string) => ({ ok: false, reason: "conflict", message });
@@ -303,13 +312,13 @@ describe("a cycle without a day, or a day without a cycle", () => {
 describe("an ad-hoc workout", () => {
   it("is admitted when its exercises are visible and active", async () => {
     const start = await baseStart();
-    asAdHoc(start);
+    await asAdHoc(start);
     expect((await attempt(start)).ok).toBe(true);
   });
 
   it("cannot claim planned provenance", async () => {
     const start = await baseStart();
-    asAdHoc(start);
+    await asAdHoc(start);
     start.payload.planRevision = 0;
     expect(await attempt(start)).toEqual(
       conflicts("An ad-hoc workout cannot claim planned provenance."),
@@ -318,23 +327,59 @@ describe("an ad-hoc workout", () => {
 
   it("cannot claim planned exercise rows", async () => {
     const start = await baseStart();
-    asAdHoc(start);
+    await asAdHoc(start);
     firstLog(start).plannedExerciseId = plan.planned[0]!.id;
+    firstTarget(start).plannedExerciseId = plan.planned[0]!.id;
     expect(await attempt(start)).toEqual(
       conflicts("An ad-hoc workout cannot claim planned exercise rows."),
     );
   });
 
+  it("needs empty targets, so it can never be graded against the plan", async () => {
+    const withoutTargets = await baseStart();
+    await asAdHoc(withoutTargets);
+    delete firstLog(withoutTargets).targetSnapshot;
+
+    const withValues = await baseStart();
+    await asAdHoc(withValues);
+    firstTarget(withValues).sets[0]!.values.reps = 8;
+    firstTarget(withValues).sets[0]!.sources.reps = "plan";
+
+    const withManualSets = await baseStart();
+    await asAdHoc(withManualSets);
+    firstTarget(withManualSets).manual = true;
+
+    const message =
+      "An ad-hoc workout must record each exercise with empty targets of its own kind.";
+    expect(await attempt(withoutTargets)).toEqual(conflicts(message));
+    expect(await attempt(withValues)).toEqual(conflicts(message));
+    expect(await attempt(withManualSets)).toEqual(conflicts(message));
+  });
+
+  it("needs targets of the exercise's own modality", async () => {
+    const start = await baseStart();
+    await asAdHoc(start);
+    firstTarget(start).modality =
+      firstTarget(start).modality === "strength" ? "timed" : "strength";
+    expect(await attempt(start)).toEqual(
+      conflicts(
+        "An ad-hoc workout must record each exercise with empty targets of its own kind.",
+      ),
+    );
+  });
+
   it("needs an exercise the user can see", async () => {
     const start = await baseStart();
-    asAdHoc(start);
-    firstLog(start).exerciseId = uuidv7();
+    await asAdHoc(start);
+    const unseen = uuidv7();
+    firstLog(start).exerciseId = unseen;
+    firstTarget(start).exerciseId = unseen;
     expect(await attempt(start)).toEqual(missing("That exercise does not exist."));
   });
 
   it("needs an exercise that is still active", async () => {
     const start = await baseStart();
-    asAdHoc(start);
+    await asAdHoc(start);
     await db
       .update(exercises)
       .set({ active: false })

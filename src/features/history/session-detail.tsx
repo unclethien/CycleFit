@@ -152,12 +152,19 @@ export function SessionDetailScreen({
 
 /** One exercise: its name over what it was asked for and what was done. */
 function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) {
-  const snapshot = exercise.targetSnapshot;
+  // A workout logged outside the plan captures every target empty and unknown.
+  // There is nothing to say about those, and a row of dashes would read as a
+  // target the workout failed to record.
+  const snapshot = isEmptyCapture(exercise.targetSnapshot)
+    ? null
+    : exercise.targetSnapshot;
   const provenance = snapshot
     ? snapshot.exerciseId !== exercise.exerciseId
       ? "These targets were set for the exercise you swapped out, so this one is not counted against them."
       : "Targets as set when the workout started. What you did is shown beside them."
-    : "Historical targets unknown. This workout did not record its targets.";
+    : exercise.targetSnapshot
+      ? null
+      : "Historical targets unknown. This workout did not record its targets.";
 
   return (
     <section data-testid={`detail-exercise-${exercise.id}`}>
@@ -187,12 +194,14 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
           ) : null}
         </div>
 
-        <p
-          className="nx-box-text"
-          data-testid={`detail-target-provenance-${exercise.id}`}
-        >
-          {provenance}
-        </p>
+        {provenance === null ? null : (
+          <p
+            className="nx-box-text"
+            data-testid={`detail-target-provenance-${exercise.id}`}
+          >
+            {provenance}
+          </p>
+        )}
 
         {snapshot?.sets.map((target) => (
           <Row
@@ -226,6 +235,20 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
       </div>
       {exercise.notes === null ? null : <p className="nx-box-foot">{exercise.notes}</p>}
     </section>
+  );
+}
+
+/**
+ * Whether a captured snapshot is nothing but empty rows: every set with no value
+ * and no source that knows one, as a workout logged outside the plan records.
+ */
+function isEmptyCapture(snapshot: Exercise["targetSnapshot"]): boolean {
+  if (!snapshot || snapshot.sets.length === 0) return false;
+  return snapshot.sets.every(
+    (target) =>
+      Object.values(target.values).every(
+        (value) => value === null || value === undefined,
+      ) && Object.values(target.sources).every((source) => source === "unknown"),
   );
 }
 

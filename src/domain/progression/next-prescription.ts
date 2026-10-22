@@ -70,8 +70,13 @@ export type SessionTarget = {
   seconds?: number | null | undefined;
 };
 
+/**
+ * The hold for a last workout that cannot be set against a target: one logged
+ * outside the plan, one with mixed or manual targets, or one whose targets were
+ * set for another exercise. One sentence that is true for each of those.
+ */
 export const NON_EVALUABLE_WHY =
-  "Captured targets cannot be graded together, so no progression or stall is inferred.";
+  "Last time cannot be compared with this target, so it stays the same.";
 
 /**
  * The hold for a double-progression session that reached its own rep goal short

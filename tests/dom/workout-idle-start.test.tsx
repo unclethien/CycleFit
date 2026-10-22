@@ -201,6 +201,33 @@ describe("the logger with no workout in progress", () => {
     expect(screen.queryByTestId("start-workout")).toBeNull();
   });
 
+  it("offers a workout of your own on a rest day, and on a day with no plan", async () => {
+    renderLogger(
+      snapshot({
+        todayPlan: { ...snapshot().todayPlan, isRest: true, plannedExercises: [] },
+      }),
+    );
+
+    expect(await screen.findByTestId("freestyle-start")).toBeDefined();
+  });
+
+  it("does not offer it beside a workout that is waiting to be started", async () => {
+    renderLogger(snapshot());
+
+    await screen.findByTestId("start-workout");
+
+    expect(screen.queryByTestId("freestyle-start")).toBeNull();
+  });
+
+  it("offers it beside Start when the day to start holds no exercises", async () => {
+    renderLogger(
+      snapshot({ todayPlan: { ...snapshot().todayPlan, plannedExercises: [] } }),
+    );
+
+    expect(await screen.findByTestId("freestyle-start")).toBeDefined();
+    expect(screen.getByTestId("start-workout")).toBeDefined();
+  });
+
   it("points at planning a cycle when there is no plan at all", async () => {
     renderLogger(snapshot({ todayPlan: null }));
 

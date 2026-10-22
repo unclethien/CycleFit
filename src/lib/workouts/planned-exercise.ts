@@ -33,13 +33,22 @@ export function plannedExerciseFor(
   );
 }
 
-/** Resumed sessions use their original day even after Today changes or disappears. */
+/**
+ * Resumed sessions use their original day even after Today changes or disappears.
+ *
+ * A workout begun outside the plan has no day and claims no planned exercise, so
+ * it has no plan: it returns null rather than today's, because
+ * `plannedExerciseFor` matches on the exercise and an unplanned bench press
+ * would otherwise borrow today's bench targets, "Last" line and rest. A session
+ * with no start context that has a day, or a log tied to a planned exercise, is
+ * a planned workout from before contexts were frozen, and still reads today's.
+ */
 export function sessionPlanFor(
   session: SnapshotActiveSessionPayload | null,
   today: SnapshotTodayPlanPayload | null,
 ): SnapshotTodayPlanPayload | null {
   const context = session?.startContext;
-  if (!context) return today;
+  if (!context) return session !== null && isUnplanned(session) ? null : today;
   return {
     cycleId: context.cycleId,
     workoutDayId: context.workoutDayId,
@@ -69,4 +78,12 @@ export function sessionPlanFor(
         };
       }),
   };
+}
+
+/** No day, no start context to read, and no log that names a planned exercise. */
+function isUnplanned(session: SnapshotActiveSessionPayload): boolean {
+  return (
+    session.workoutDayId === null &&
+    session.exerciseLogs.every((log) => log.plannedExerciseId == null)
+  );
 }

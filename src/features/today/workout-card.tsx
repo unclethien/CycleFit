@@ -17,6 +17,7 @@ import { WorkoutDurationControl } from "@/features/today/workout-duration-contro
 import { missesIfFinished } from "@/domain/progression/finish-misses";
 import { openSheet } from "@/features/ui/sheet-store";
 import { AbandonConfirm, FinishSheet } from "@/features/workouts/finish-workout";
+import { FreestyleStart } from "@/features/workouts/freestyle-picker";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { shiftDate } from "@/lib/cycles/start-date";
 import { dayDate, formatDateRange } from "@/lib/cycles/describe";
@@ -25,7 +26,11 @@ import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
 import type { TodayCompletion } from "@/lib/workouts/active-session";
 import { entryUnitFor, formatLoad, fromKilograms } from "@/lib/workouts/load-units";
 import { plannedExerciseFor, sessionPlanFor } from "@/lib/workouts/planned-exercise";
-import { todayCardFor, type TodayCard } from "@/lib/workouts/today-card";
+import {
+  offersFreestyle,
+  todayCardFor,
+  type TodayCard,
+} from "@/lib/workouts/today-card";
 import {
   clockLabel,
   completedSetCount,
@@ -248,7 +253,31 @@ export function PlannedToday({
   const zone = readProfileTimeZone(snapshot);
   const now = useProfileNow(zone);
   const card = todayCardFor({ snapshot, completion, now });
+  const body = <PlannedCard card={card} snapshot={snapshot} now={now} zone={zone} />;
 
+  // A day with nothing to start also offers a workout of the user's own, under
+  // the card that says so. Every other day draws exactly the card it did.
+  if (!offersFreestyle(card)) return body;
+  return (
+    <div className="grid gap-2">
+      {body}
+      <FreestyleStart />
+    </div>
+  );
+}
+
+/** The card for one answer of `todayCardFor`. */
+function PlannedCard({
+  card,
+  snapshot,
+  now,
+  zone,
+}: {
+  card: TodayCard;
+  snapshot: WorkoutSnapshotPayload | null;
+  now: Date;
+  zone: string | null;
+}) {
   switch (card.kind) {
     case "upcoming":
       return (

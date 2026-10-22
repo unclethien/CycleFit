@@ -94,3 +94,62 @@ describe("the history detail of a workout with frozen targets", () => {
     expect(text.toLowerCase()).not.toMatch(/inherited|grading|replacement/);
   });
 });
+
+describe("the history detail of a workout logged outside the plan", () => {
+  const empty: Record<string, number | null> = {
+    loadKg: null,
+    addedLoadKg: null,
+    assistedLoadKg: null,
+    reps: null,
+    durationSeconds: null,
+    distanceM: null,
+    speedKmh: null,
+    inclinePct: null,
+    rir: null,
+    rpe: null,
+  };
+  const unknown = Object.fromEntries(Object.keys(empty).map((key) => [key, "unknown"]));
+
+  const renderDetail = (values: Partial<typeof empty> = {}, source = "unknown") => {
+    const session = detail();
+    session.exercises[0]!.targetSnapshot = {
+      version: 1,
+      exerciseId: "01936b3c-0000-7000-8000-0000000000b1",
+      plannedExerciseId: null,
+      modality: "strength",
+      manual: false,
+      reason: null,
+      previousSessionId: null,
+      sets: [1, 2].map((setNumber) => ({
+        setNumber,
+        side: "both",
+        isWarmup: false,
+        values: { ...empty, ...values },
+        sources: {
+          ...unknown,
+          ...Object.fromEntries(Object.keys(values).map((key) => [key, source])),
+        },
+      })),
+    } as unknown as NonNullable<SessionDetail["exercises"][number]["targetSnapshot"]>;
+    render(<SessionDetailScreen session={session} unitSystem="metric" />);
+  };
+
+  const id = "01936b3c-0000-7000-8000-0000000000a1";
+
+  it("shows no target line and no target rows when every target is empty", () => {
+    renderDetail();
+
+    expect(screen.queryByTestId(`detail-target-provenance-${id}`)).toBeNull();
+    expect(screen.queryAllByTestId(new RegExp(`^detail-target-${id}-`))).toHaveLength(
+      0,
+    );
+    expect(screen.queryByText(/Unknown values/)).toBeNull();
+  });
+
+  it("still shows both once a target carries a value", () => {
+    renderDetail({ reps: 8 }, "plan");
+
+    expect(screen.getByTestId(`detail-target-provenance-${id}`)).toBeTruthy();
+    expect(screen.getAllByTestId(new RegExp(`^detail-target-${id}-`))).toHaveLength(2);
+  });
+});
