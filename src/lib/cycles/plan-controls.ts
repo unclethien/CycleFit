@@ -40,8 +40,8 @@ export const scheduleWishSchema = z
   .max(SCHEDULE_WISH_MAX_LENGTH);
 
 /**
- * The name of the training day a fresh plan should open on, as one of the
- * plan's own day names. Matched without regard to case once the server has it;
+ * The name of the training day a fresh plan, or the days a rewrite redraws,
+ * should open on, as one of the plan's own day names. Matched without regard to case once the server has it;
  * the name itself is structured data chosen from a list the server offered,
  * never a free-text instruction.
  */
@@ -59,7 +59,7 @@ export const startWithSchema = z.string().trim().min(1).max(MAX_DAY_NAME_LENGTH)
  * | `catchUpFrom`    | reschedule                         |
  * | `wish`           | reset, rewrite (requests only)     |
  * | `startsOn`       | reset                              |
- * | `startWith`      | reset                              |
+ * | `startWith`      | reset, rewrite                     |
  * | `weeks`          | extend (required)                  |
  *
  * `end` carries no field at all: what it does is the whole plan, and the
@@ -95,7 +95,10 @@ export const planControlPreviewSchema = z
     catchUpFrom: z.iso.date().optional(),
     /** The day a reset's replacement opens on; today when absent. */
     startsOn: z.iso.date().optional(),
-    /** The training day a reset's replacement opens on; the plan's own order when absent. */
+    /**
+     * The training day a reset's replacement opens on, or the session the first
+     * day a rewrite replaces carries; the plan's own order when absent.
+     */
     startWith: startWithSchema.optional(),
     /** The whole weeks an extension adds. */
     weeks: extendWeeksSchema.optional(),
@@ -107,10 +110,14 @@ export const planControlPreviewSchema = z
     if (input.kind !== "extend" && input.weeks !== undefined) {
       ctx.addIssue({ code: "custom", message: "Only an extension accepts weeks." });
     }
-    if (input.kind !== "reset" && input.startWith !== undefined) {
+    if (
+      input.kind !== "reset" &&
+      input.kind !== "rewrite" &&
+      input.startWith !== undefined
+    ) {
       ctx.addIssue({
         code: "custom",
-        message: "Only a reset accepts a starting day.",
+        message: "Only a reset or a rewrite accepts a starting day.",
       });
     }
     if (input.kind === "reset" && input.requestedDate !== undefined) {
@@ -244,9 +251,10 @@ export const planChangeRequestSchema = z
      */
     startsOn: z.iso.date().optional(),
     /**
-     * The training day a reset's replacement should open on, recorded with the
-     * intent so drafting, and drafting again, plans the order the user
-     * reviewed. Absent means the plan keeps its own order.
+     * The training day a reset's replacement should open on, or the session the
+     * first day a rewrite replaces should carry, recorded with the intent so
+     * drafting, and drafting again, plans the order the user reviewed. Absent
+     * means the plan keeps its own order.
      */
     startWith: startWithSchema.optional(),
     /**
@@ -269,10 +277,14 @@ export const planChangeRequestSchema = z
         message: "Only an extension accepts weeks.",
       });
     }
-    if (request.kind !== "reset" && request.startWith !== undefined) {
+    if (
+      request.kind !== "reset" &&
+      request.kind !== "rewrite" &&
+      request.startWith !== undefined
+    ) {
       ctx.addIssue({
         code: "custom",
-        message: "Only a reset accepts a starting day.",
+        message: "Only a reset or a rewrite accepts a starting day.",
       });
     }
     if (request.kind !== "reset" && request.startsOn !== undefined) {

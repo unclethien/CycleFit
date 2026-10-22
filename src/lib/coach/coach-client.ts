@@ -137,6 +137,8 @@ const knownCoachProposalSchema = z.object({
   reason: z.string().nullable(),
   /** What the user asked a reset's or a rewrite's new days to do. */
   wish: z.string().optional(),
+  /** The session a reset's or a rewrite's new days were asked to open with. */
+  startWith: z.string().optional(),
   /**
    * What the offer was computed from on the turn that recorded it. Null on a
    * replayed turn — approval re-derives everything under the cycle's lock, so

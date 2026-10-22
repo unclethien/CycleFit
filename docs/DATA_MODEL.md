@@ -392,7 +392,10 @@ adds `reschedule`; [migration 0029](../drizzle/0029_widen-plan-change-kinds-and-
 adds `end`, `delete` and `extend`; `end` and `extend` are applied by approval, while approving `delete` still
 refuses with `unsupported_kind` and leaves the request pending: deleting a plan is the plan page's own action and
 the coach never records one). It is recorded, drafted and approved like
-a reset, and the [service](../src/server/services/plan-rewrite.ts) owns the
+a reset, may carry the same optional `wish` and a `startWith` (a training-day
+name; the redrawn sessions are rotated so the first replaced workout carries it,
+and a miss is recorded as the proposal's optional `startWithUnmet`), and the
+[service](../src/server/services/plan-rewrite.ts) owns the
 rules: the replacement days are a `plan_drafts` envelope (no `cycle_review_id`;
 `ai_run_id` only when the model wrote them) bound to the request through
 `draft_id`, and approval replaces only the contents of the days the rewrite

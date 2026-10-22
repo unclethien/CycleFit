@@ -5,6 +5,8 @@ import { uuidv7 } from "uuidv7";
 import type { PlanDraftPayload, PlannerProfile } from "@/domain/planning/contract";
 import { liftingCandidates } from "@/domain/planning/cardio-block";
 import { finishDraft, withGateWarnings } from "@/domain/planning/finish-draft";
+import { poolLookup } from "@/domain/planning/fill-to-budget";
+import { classifyDay, type DayKind } from "@/domain/planning/muscle-coverage";
 import { startWithDay, firstTrainingDayName } from "@/domain/planning/start-with-day";
 import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
 import { UnsupportedScheduleError } from "@/domain/planning/workout-schedule";
@@ -383,6 +385,18 @@ type CycleRequest = {
   /** The training day the plan should open on; see `generateFirstCycle`. */
   startWith?: string;
   /**
+   * The offset the order of the sessions opens on, for a rewrite of a plan
+   * that is already under way: `startWith` then names the session of the first
+   * training day at or after it. The plan's first day when absent.
+   */
+  startFrom?: number;
+  /**
+   * The kind of the session `startWith` stands for, for a rewrite that names a
+   * session of the stored plan: when no session of the new week carries the
+   * name, the first of this kind opens it instead.
+   */
+  startWithKind?: DayKind;
+  /**
    * The instant the seeded weights are read as of; their history window ends
    * here. The current time when absent.
    */
@@ -395,6 +409,12 @@ type CycleRequest = {
    * emphasis as well as an order.
    */
   rewrite?: true;
+  /**
+   * The first plan offset a rewrite replaces, which the rewrite wording tells
+   * the model so that "which focus comes first" means the first day it
+   * replaces rather than the cycle's first day.
+   */
+  rewriteFromOffset?: number;
   /**
    * The day offsets a missing muscle group may refuse the plan on; a gap on any
    * other day is only a warning. For a rewrite, which redraws some days of a
@@ -472,6 +492,59 @@ export async function planCycleDraft(request: CycleRequest): Promise<Accepted> {
 }
 
 /**
+ * A model's plan for a rewrite, reordered so the first day the rewrite
+ * replaces that trains opens on `request.startWith`, from `request.startFrom`.
+ * The name is the stored plan's own, which the model was never shown, so a name
+ * that matches nothing is tried without its variant token and then by
+ * `request.startWithKind`.
+ *
+ * Unlike a reset, the reordered week is judged with muscle coverage refusing on
+ * the days the rewrite replaces: the rotation can bring a session with a gap
+ * from a day the rewrite does not replace onto one it does. A week the gates
+ * refuse is not worth losing the model's own, which passed them: the plan stays
+ * in the planner's order and says so in its payload, as does a name nothing
+ * matches. Not seeded: the rewrite seeds the days it takes.
+ */
+export function openRewriteOnSession(
+  accepted: Accepted,
+  request: CycleRequest & { startWith: string },
+): Accepted {
+  const profile = plannerProfileOf(request.planning);
+  const lookup = poolLookup(request.planning.pool.candidates);
+  const wanted = request.startWithKind;
+  const ordered = startWithDay(
+    accepted.payload.days,
+    request.startWith,
+    request.startFrom,
+    wanted === undefined
+      ? {}
+      : {
+          kind: {
+            wanted,
+            of: (day) => classifyDay(day.exercises, lookup, day.name),
+          },
+        },
+  );
+  if (!ordered.ok)
+    return withStartWithMiss(accepted, request.startWith, ordered.firstDayName);
+  if (ordered.days === accepted.payload.days) return accepted;
+
+  const payload: PlanDraftPayload = { ...accepted.payload, days: ordered.days };
+  const gated = validateFirstCycle(payload, cycleContextOf(request, profile, "error"));
+  if (gated.ok)
+    return { ...accepted, payload, plan: gated.plan, warnings: gated.warnings };
+  console.warn(
+    "reordered rewrite refused by the planning gates; keeping the planner's order",
+    gated.errors.map((error) => `${error.path}: ${error.message}`),
+  );
+  return withStartWithMiss(
+    accepted,
+    request.startWith,
+    firstTrainingDayName(accepted.payload.days, request.startFrom),
+  );
+}
+
+/**
  * The accepted draft reordered so its first training day is `startWith`, on
  * either path.
  *
@@ -488,7 +561,7 @@ function withStartingDay(
   request: CycleRequest,
   profile: PlannerProfile,
 ): Accepted {
-  const ordered = startWithDay(accepted.payload.days, startWith);
+  const ordered = startWithDay(accepted.payload.days, startWith, request.startFrom);
   if (ordered.ok) {
     if (ordered.days === accepted.payload.days) return accepted;
 
@@ -503,8 +576,17 @@ function withStartingDay(
   }
 
   const actual = ordered.ok
-    ? firstTrainingDayName(accepted.payload.days)
+    ? firstTrainingDayName(accepted.payload.days, request.startFrom)
     : ordered.firstDayName;
+  return withStartWithMiss(accepted, startWith, actual);
+}
+
+/** The draft with the session it could not open on, and the one it does, recorded. */
+function withStartWithMiss(
+  accepted: Accepted,
+  startWith: string,
+  actual: string | null,
+): Accepted {
   return {
     ...accepted,
     payload: {
@@ -578,6 +660,7 @@ export async function askThePlanner(
     request.scheduleWish,
     request.rewrite,
     request.requestId,
+    request.rewriteFromOffset,
   );
 }
 
@@ -633,6 +716,7 @@ async function askTheModel(
   scheduleWish?: string,
   rewrite?: true,
   requestId?: string,
+  rewriteFromOffset?: number,
 ): Promise<{ ok: true; draft: Accepted } | { ok: false; reason: PlannerMiss }> {
   const gateway = getAiGateway();
 
@@ -654,6 +738,7 @@ async function askTheModel(
       allowedActions: [],
       ...(scheduleWish === undefined ? {} : { scheduleWish }),
       ...(rewrite === undefined ? {} : { rewrite }),
+      ...(rewriteFromOffset === undefined ? {} : { rewriteFromOffset }),
       ...(requestId === undefined ? {} : { requestId }),
       semanticIssues: coverageIssuesOf(profile, pool, context),
     });

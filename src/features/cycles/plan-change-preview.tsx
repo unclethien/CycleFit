@@ -247,15 +247,18 @@ export function ResetPreviewDetails({
 export function StartWithUnmetNote({
   unmet,
   className = "nx-moves-note",
+  subject = "this plan starts",
 }: {
   unmet: { requested: string; actual: string | null };
   className?: string;
+  /** What starts with the other session, verb included: "this plan starts", "the new days start". */
+  subject?: string;
 }) {
   return (
     <p className={className} data-testid="start-with-unmet">
       {unmet.actual === null
         ? `Couldn't start with ${unmet.requested}.`
-        : `Couldn't start with ${unmet.requested}; this plan starts with ${unmet.actual}.`}
+        : `Couldn't start with ${unmet.requested}; ${subject} with ${unmet.actual}.`}
     </p>
   );
 }
@@ -325,10 +328,16 @@ export function ExtendPreviewDetails({
 export function RewritePreviewDetails({
   preview,
   wish,
+  startWith,
   testId,
 }: {
   preview: RewritePreview;
   wish?: string | undefined;
+  /**
+   * The session the new days were asked to open with. The caller leaves it out
+   * when it knows they do not, so the card never claims what the plan does not.
+   */
+  startWith?: string | undefined;
   testId?: string;
 }) {
   const date = (value: string) => formatMoveDate(value, preview.today);
@@ -345,6 +354,11 @@ export function RewritePreviewDetails({
         Days behind you and workouts you have trained stay as they are. Nothing changes
         until you approve the new days.
       </p>
+      {startWith ? (
+        <p className="nx-moves-note" data-testid="rewrite-starts-with">
+          Starts with {startWith}
+        </p>
+      ) : null}
       {wish ? (
         <p className="nx-moves-note" data-testid="rewrite-asked-for">
           Asked for: {wish}

@@ -394,7 +394,19 @@ for it, optionally carrying a short schedule wish ("more legs", "start with
 Pull"); the wish rides with the recorded request and the planner reads it as
 quoted user text that can only steer a choice among the exercises and days
 already offered, and the date it applies from is the server's own today, never
-one the model names. The scope is
+one the model names. When the user also names the session to start with ("start
+with Pull"), Kai picks one of the plan's training-day names and the review card
+reads "Starts with Pull"; the first workout the rewrite replaces (today, when
+today trains and nothing was opened for it) then carries that session and the
+others follow in the planner's order, whether or not the model followed the
+wish. Rest days and days the rewrite does not cover never move. If no redrawn
+session carries the name, the planner's order stands and the review says
+"Couldn't start with Pull; the new days start with Legs A." The same is said
+when the model's days could not be used and the plan's own days were shortened
+instead: those keep the sessions they have, so the first workout opens with the
+session it already is, and the review says so unless that is the one named. The
+name Kai copies from the plan ("Pull A") finds the session even when the planner
+wrote it its own way ("Pull", or "Back & Biceps" for a pull day). The scope is
 [`rewritable-days.ts`](../src/domain/planning/rewritable-days.ts), the
 generation [`plan-rewrite.ts`](../src/server/services/plan-rewrite.ts).
 

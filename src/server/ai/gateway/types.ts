@@ -294,7 +294,18 @@ export type CoachActionOffer =
       startWithDays?: string[];
     }
   | { kind: "end_plan"; available: boolean; reason: string | null }
-  | { kind: "rewrite_days"; available: boolean; reason: string | null }
+  | {
+      kind: "rewrite_days";
+      available: boolean;
+      reason: string | null;
+      /**
+       * The names of the plan's training days, in order of first appearance,
+       * when the client can show the session a rewrite opens with. A rewrite
+       * may name one as the session its first replaced training day carries.
+       * Absent for a client that cannot, which never names one.
+       */
+      startWithDays?: string[];
+    }
   | {
       kind: "extend_plan";
       available: boolean;
