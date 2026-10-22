@@ -675,10 +675,12 @@ describe("planning the next cycle from a review", () => {
     const late = await startDay(offsets[1]!);
     await tickEverySet(late);
 
+    // An hour ago, but never before today's UTC midnight: the window closed at
+    // the end of yesterday, and a review computed inside it is refused as open.
     const computed = await computeCycleReview(
       userId,
       previousCycleId,
-      new Date(Date.now() - 3_600_000),
+      new Date(Math.max(Date.now() - 3_600_000, Date.parse(`${TODAY}T00:00:00.000Z`))),
     );
     if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
 
