@@ -36,8 +36,14 @@ export const TIME_BUDGET_MAX_MINUTES = 240;
 
 /** Which partitioning rules produced a selection. */
 export const TIME_BUDGET_SELECTOR_VERSION = 1 as const;
-/** Which units are refused as deferrable. */
-export const PROTECTION_POLICY_VERSION = 1 as const;
+/**
+ * Which units are refused as deferrable. Version 2 also protects a cardio
+ * block, the way Plan again does, so the shorter version takes lifting and the
+ * core circuit instead; version 1 let the cardio go like any other tail unit.
+ */
+export const PROTECTION_POLICY_VERSION = 2 as const;
+/** The first protection policy, still honored for choices queued under it. */
+const PROTECTION_POLICY_VERSION_WITHOUT_CARDIO = 1 as const;
 /**
  * Which duration estimator scored them. Version 3 prices a day's setup, rest and
  * the warm-up sets the plan writes. Version 2 also charged two implicit warm-up
@@ -63,13 +69,18 @@ export type TimeBudgetVersions = {
 export const SUPPORTED_TIME_BUDGET_VERSIONS: readonly Readonly<TimeBudgetVersions>[] = [
   {
     selector: TIME_BUDGET_SELECTOR_VERSION,
-    protection: PROTECTION_POLICY_VERSION,
+    protection: PROTECTION_POLICY_VERSION_WITHOUT_CARDIO,
     estimator: 1,
   },
   {
     selector: TIME_BUDGET_SELECTOR_VERSION,
-    protection: PROTECTION_POLICY_VERSION,
+    protection: PROTECTION_POLICY_VERSION_WITHOUT_CARDIO,
     estimator: 2,
+  },
+  {
+    selector: TIME_BUDGET_SELECTOR_VERSION,
+    protection: PROTECTION_POLICY_VERSION_WITHOUT_CARDIO,
+    estimator: 3,
   },
   {
     selector: TIME_BUDGET_SELECTOR_VERSION,
@@ -104,6 +115,11 @@ export type TimeBudgetSlot = {
   plannedSets: PlannedSets | null;
   /** From the signed proof; null = unknown, which protects the unit. */
   patternBucket: TemplateBucket | null;
+  /**
+   * From the signed proof: the exercise's modality is cardio. Read only by
+   * protection policy 2 onward; a proof issued earlier never states it.
+   */
+  cardio?: boolean | undefined;
 };
 
 export type TimeBudgetGroup = {
@@ -126,7 +142,7 @@ export type TimeBudgetUnit = {
   id: string;
   slotIds: string[];
   protected: boolean;
-  protection: "first-unit" | "pattern" | "unknown-pattern" | null;
+  protection: "first-unit" | "cardio" | "pattern" | "unknown-pattern" | null;
 };
 
 export type TimeBudgetSelection =
@@ -194,7 +210,8 @@ export function selectTimeBudgetVariant(input: TimeBudgetInput): TimeBudgetSelec
   const estimate = (members: readonly TimeBudgetSlot[]) =>
     estimator({ exercises: members.map(timedExercise), groups: input.groups });
 
-  const units = buildUnits(slots, input.groups);
+  const protectsCardio = (input.versions?.protection ?? PROTECTION_POLICY_VERSION) >= 2;
+  const units = buildUnits(slots, input.groups, protectsCardio);
   const baseEstimatedMinutes = estimate(slots);
   if (baseEstimatedMinutes <= budget)
     return { status: "full-fits", estimatedMinutes: baseEstimatedMinutes, units };
@@ -269,6 +286,7 @@ export function timeBudgetInputFromContext(
   const bucketBySlotId = new Map(
     facts.slots.map((slot) => [slot.id, slot.patternBucket]),
   );
+  const cardioBySlotId = new Map(facts.slots.map((slot) => [slot.id, slot.cardio]));
   return {
     slots: context.baseSlots.map((slot) => ({
       id: slot.id,
@@ -285,6 +303,7 @@ export function timeBudgetInputFromContext(
       // A slot the proof does not describe reads as an unknown pattern, which
       // protects it — the safe direction when the two disagree.
       patternBucket: bucketBySlotId.get(slot.id) ?? null,
+      cardio: cardioBySlotId.get(slot.id) === true,
     })),
     groups: context.groups.map((group) => ({
       id: group.id,
@@ -348,6 +367,7 @@ function isUnmeasurable(slot: TimeBudgetSlot): boolean {
 function buildUnits(
   slots: readonly TimeBudgetSlot[],
   groups: readonly TimeBudgetGroup[],
+  protectsCardio: boolean,
 ): TimeBudgetUnit[] {
   const members = new Map<string, TimeBudgetSlot[]>();
   const order: string[] = [];
@@ -366,7 +386,7 @@ function buildUnits(
 
   return order.map((unitId, index) => {
     const unitSlots = members.get(unitId)!;
-    const protection = protectionFor(unitSlots, index);
+    const protection = protectionFor(unitSlots, index, protectsCardio);
     return {
       id: unitId,
       slotIds: unitSlots.map((slot) => slot.id),
@@ -379,7 +399,10 @@ function buildUnits(
 /**
  * Why a unit cannot be deferred, or null when it can.
  *
- * The day's first unit is the work the plan opened with. Compound push, pull,
+ * The day's first unit is the work the plan opened with. A cardio block (policy
+ * 2 onward) is the finisher the user turned on, so a cut takes lifting or the
+ * core circuit from the end instead — a group holding any cardio member is kept
+ * whole. Compound push, pull,
  * hinge and knee patterns are the training the cycle is built around, whatever
  * modality they are logged as. An unknown pattern is protected because the
  * alternative is dropping a squat the catalog simply never classified — and a
@@ -388,8 +411,10 @@ function buildUnits(
 function protectionFor(
   members: readonly TimeBudgetSlot[],
   index: number,
+  protectsCardio: boolean,
 ): TimeBudgetUnit["protection"] {
   if (index === 0) return "first-unit";
+  if (protectsCardio && members.some((slot) => slot.cardio === true)) return "cardio";
   if (
     members.some(
       (slot) =>

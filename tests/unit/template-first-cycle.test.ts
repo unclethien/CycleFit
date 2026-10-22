@@ -850,19 +850,16 @@ describe("templateFirstCycle with cardio after lifting", () => {
           ? cardioRow(inclineWalk, LOW_IMPACT_CARDIO_EXPLANATION)
           : cardioRow(treadmill),
       ]);
-      // After every lift and superset, ahead of nothing but a closing circuit.
-      const at = day.exercises.findIndex((exercise) => isCardio(exercise.exerciseId));
+      // Last, after every lift and the leg day's core circuit.
+      expect(day.exercises.at(-1)).toEqual(cardio[0]);
       const circuits = new Set(
         (day.groups ?? [])
           .filter((group) => group.kind === "circuit")
           .map((group) => group.id),
       );
-      for (const after of day.exercises.slice(at + 1)) {
-        expect(circuits.has(after.groupId ?? "")).toBe(true);
-      }
-      for (const before of day.exercises.slice(0, at)) {
-        expect(circuits.has(before.groupId ?? "")).toBe(false);
-      }
+      expect(
+        day.exercises.some((exercise) => circuits.has(exercise.groupId ?? "")),
+      ).toBe(day.name === "Legs");
 
       // The whole day, cardio included, sits in the session's band.
       expect(total).toBeLessThanOrEqual(budgetCeilingMinutes(90));

@@ -214,6 +214,10 @@ export function materializeSession(
     baseSlots,
   };
 
+  const proofFacts = options.timeBudget
+    ? readPreparationFacts(options.timeBudget.proof)
+    : null;
+
   return {
     sessionId,
     payload: {
@@ -231,13 +235,14 @@ export function materializeSession(
             timeBudget: {
               budgetMinutes: options.timeBudget.budgetMinutes,
               selectorVersion: TIME_BUDGET_SELECTOR_VERSION,
-              protectionPolicyVersion: PROTECTION_POLICY_VERSION,
-              // The estimator the proof was issued under, not today's: a snapshot
-              // cached before an estimator shipped still carries the old one, and
-              // the server judges the start by what the proof says.
+              // The protection policy and estimator the proof was issued under,
+              // not today's: a snapshot cached before either shipped still
+              // carries the old one, and the server judges the start by what the
+              // proof says.
+              protectionPolicyVersion:
+                proofFacts?.protectionPolicyVersion ?? PROTECTION_POLICY_VERSION,
               durationEstimatorVersion:
-                readPreparationFacts(options.timeBudget.proof)
-                  ?.durationEstimatorVersion ?? DURATION_ESTIMATOR_VERSION,
+                proofFacts?.durationEstimatorVersion ?? DURATION_ESTIMATOR_VERSION,
               proof: options.timeBudget.proof,
               baseEstimatedMinutes: options.timeBudget.selection.baseEstimatedMinutes,
               acceptedEstimatedMinutes:
