@@ -422,8 +422,8 @@ function PreviewResult({
         and what it leaves out is why it is a guide rather than a promise.
       */}
       <p className="text-nx-muted" data-testid="workout-duration-uncertainty">
-        Estimates count sets, rest, warm-up sets and a short setup for each exercise.
-        Getting to the gym and a busy floor are not counted.
+        Estimates count sets, rest, any warm-up sets in your plan and a short setup for
+        each exercise. Getting to the gym and a busy floor are not counted.
       </p>
     </div>
   );

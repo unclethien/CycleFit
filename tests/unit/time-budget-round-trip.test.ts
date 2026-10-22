@@ -226,7 +226,7 @@ const BUCKETS: Record<string, "knee" | "arms" | "core" | "other"> = {
   [SLOT_IDS[3]]: "core",
 };
 
-type Estimator = 1 | 2;
+type Estimator = 1 | 2 | 3;
 
 function goldenFacts(estimator: Estimator = 2): WorkoutPreparationFacts {
   const plan = goldenPlan();
@@ -362,6 +362,14 @@ const ESTIMATOR_CASES = [
     deferred: [GROUP_ID, SLOT_IDS[2]],
     slots: [SLOT_IDS[0]],
   },
+  {
+    estimator: 3 as const,
+    base: 31,
+    accepted: 12,
+    retained: [SLOT_IDS[0]],
+    deferred: [GROUP_ID, SLOT_IDS[2]],
+    slots: [SLOT_IDS[0]],
+  },
 ];
 
 describe("the two estimators disagree about this day", () => {
@@ -415,7 +423,7 @@ describe("the two estimators disagree about this day", () => {
   });
 
   it("stamps a new start with the estimator its proof names", () => {
-    for (const estimator of [1, 2] as const) {
+    for (const estimator of [1, 2, 3] as const) {
       const selection = previewSelection(20, estimator);
       if (selection.status !== "variant") throw new Error(selection.status);
       const session = materializeSession(goldenPlan(), {

@@ -511,10 +511,12 @@ names no exercise log, because deferred work is intent and never a performance
 nobody performed.
 
 The selection is scored by a duration estimator, and `timeBudget` records which
-one (`durationEstimatorVersion`). Versions 1 and 2 are both accepted
+one (`durationEstimatorVersion`). Versions 1, 2 and 3 are all accepted
 ([`SUPPORTED_TIME_BUDGET_VERSIONS`](../src/domain/workouts/time-budget-variant.ts)):
-version 2 prices setup, warm-up sets and a default rest, version 1 counted work
-and stated rest alone
+version 3 prices setup, the warm-up sets the plan writes and a default rest;
+version 2 also charged two implicit warm-up sets on the first lift of each main
+pattern, which a workout never shows, and is frozen as it was; version 1 counted
+work and stated rest alone
 ([`estimate-duration.ts`](../src/domain/planning/estimate-duration.ts)). A start
 is judged by the estimator its proof was issued under, on the device and on the
 server, however long after a newer one shipped, because re-scoring a workout the
@@ -522,8 +524,10 @@ user already performed with new constants would turn it into a conflict nobody
 can resolve. The device copies the version from the proof it holds rather than
 from its own build
 ([`materialize-session.ts`](../src/lib/workouts/materialize-session.ts)), so a
-snapshot cached before version 2 still queues a version 1 start that drains. Any
-other version is a conflict. The server's snapshot states today's `estimatedMinutes`
+snapshot cached before a newer estimator shipped still queues the version its
+proof names, and that start drains. A build that does not know a newer version
+reads its proof as absent and leaves the shorter-workout chooser off until the app
+updates; nothing already queued is affected. Any other version is a conflict. The server's snapshot states today's `estimatedMinutes`
 from the current estimator rather than the number stored when the plan was
 written, so Today and this chooser read one ruler
 ([`workout-snapshot.ts`](../src/server/services/workout-snapshot.ts)). A superset or circuit is one indivisible block, contiguous in

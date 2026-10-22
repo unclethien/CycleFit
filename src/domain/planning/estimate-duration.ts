@@ -25,9 +25,11 @@ export type TimedExercise = {
   targetDurationSeconds: number | null;
   restSeconds: number | null;
   /**
-   * The movement-pattern role of the exercise, which decides whether it earns
-   * warm-up sets. Required so a builder cannot forget it; null means the
-   * catalog never classified the exercise, which earns none.
+   * The movement-pattern role of the exercise. The current estimator ignores
+   * it; estimator version 2 read it to decide which lift earns implicit warm-up
+   * sets, and a start proved with that version is still judged by it. Required
+   * so a builder cannot forget it; null means the catalog never classified the
+   * exercise.
    */
   patternBucket: TemplateBucket | null;
 };
@@ -41,16 +43,20 @@ export type TimedExercise = {
  * ones.
  *
  * It models a gym session rather than the sets alone: a setup allowance for
- * every exercise (walking over, loading the bar, adjusting the seat), warm-up
- * sets on the first lift of each main pattern, and a default rest where none
- * was written. It is still approximate — a user who said "45 minutes" and got a
- * plan estimated at 44 may finish a little either side — but it no longer
- * counts only the lifting.
+ * every exercise (walking over, loading the bar, adjusting the seat), a general
+ * warm-up for the day, and a default rest where none was written. Warm-up SETS
+ * are priced only where the plan writes them: the workout shows a warm-up row
+ * for a planned set whose role is warm-up and for nothing else, so a pattern
+ * alone buys no extra minutes. It is still approximate — a user who said "45
+ * minutes" and got a plan estimated at 44 may finish a little either side — but
+ * it no longer counts only the lifting.
  *
- * Version 1, which counted work and stated rest alone, is kept as
- * `estimateDayMinutesV1`: a workout queued offline carries the estimator it was
- * proved with, and re-scoring it with newer constants would turn a session the
- * user already performed into a conflict.
+ * Earlier versions are kept, frozen: a workout queued offline carries the
+ * estimator it was proved with, and re-scoring it with newer constants would
+ * turn a session the user already performed into a conflict. Version 1 counted
+ * work and stated rest alone (`estimateDayMinutesV1`); version 2 also charged
+ * two implicit warm-up sets on the first lift of each main pattern
+ * (`estimateDayMinutesV2`).
  */
 
 /** A general warm-up, charged once per training day. */
@@ -59,7 +65,7 @@ export const WARM_UP_MINUTES = 3;
 /** Transition time per exercise: getting to the station, loading, adjusting. */
 export const SETUP_SECONDS = 90;
 
-/** Warm-up sets charged on the first lift of each warm-up-worthy pattern. */
+/** Warm-up sets version 2 charged on the first lift of each warm-up-worthy pattern. */
 export const WARM_UP_SET_COUNT = 2;
 
 /** Rest after each warm-up set. */
@@ -109,8 +115,10 @@ export function setWorkSeconds(exercise: TimedExercise): number {
  * allowance covers the rest of the transition. A row with no sets at all is
  * charged nothing, so a blank row in the manual editor does not invent time.
  *
- * `warmUp` adds the warm-up sets. Whether an exercise earns them depends on the
- * rest of the day, so `estimateDayMinutes` decides and passes it in.
+ * `warmUp` adds the implicit warm-up sets of estimator version 2. Whether an
+ * exercise earns them depends on the rest of the day, so
+ * `estimateDayMinutesV2` decides and passes it in; the current estimator never
+ * does.
  */
 export function estimateExerciseMinutes(
   exercise: TimedExercise,
@@ -193,6 +201,27 @@ function restAfterSets(
 
 /** Whole minutes for a day. A rest day is zero, warm-up included. */
 export function estimateDayMinutes(day: DayInput): number {
+  if (day.exercises.length === 0) return 0;
+
+  const working = day.exercises.reduce(
+    (total, exercise, index) =>
+      total +
+      estimateExerciseMinutes({
+        ...exercise,
+        restSeconds: restAfterSets(day, exercise, index),
+      }),
+    0,
+  );
+
+  return Math.round(WARM_UP_MINUTES + working);
+}
+
+/**
+ * Estimator version 2, frozen: version 3's arithmetic plus two implicit
+ * warm-up sets on the first lift of each push, pull, hinge and knee pattern.
+ * Reached only by version, from a start that was proved with it.
+ */
+export function estimateDayMinutesV2(day: DayInput): number {
   if (day.exercises.length === 0) return 0;
 
   // The first row of each pattern is the one that gets its warm-up sets,

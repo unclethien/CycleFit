@@ -188,7 +188,7 @@ and the app strips and re-places it after the model answers.
 
 Gate 9 still refuses a next-cycle day over the user's session, and a carried-over
 day can be over it with no change of the user's: rows planned before the
-estimator priced setup, warm-ups and default rest read longer than they do now.
+estimator priced setup, implicit warm-ups and default rest read longer than they do now.
 Neither planner may lengthen a day or edit a row's sets outside a review action,
 so both end such a day sooner instead: the engine's carry-over and the model's
 draft (before the gates read it) lose whole exercises or groups from the end of
@@ -245,9 +245,10 @@ The [shared duration estimator](../src/domain/planning/estimate-duration.ts)
 accounts for individual targets, numeric tempo phases, unilateral work and the
 logger's existing group-rest boundaries. `X` uses the existing three-second
 allowance for an unspecified phase. It prices a day the way a gym session runs
-rather than the lifting alone: a setup allowance for every exercise, warm-up
-sets on the first lift of each push, pull, hinge and knee pattern, and a default
-rest where a row states none. The planner prompt's rule 9 spells out the same
+rather than the lifting alone: a setup allowance for every exercise and a default
+rest where a row states none. A warm-up set costs time only where the plan
+writes one (a planned set whose role is warm-up), because that is the only
+warm-up the workout shows; a movement pattern alone adds none. The planner prompt's rule 9 spells out the same
 arithmetic from the same constants, so the model and the gate measure with one
 ruler. The estimate is approximate and is not a claim that a workout will take
 that long. A workout queued on a phone keeps the estimator version it was

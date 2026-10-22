@@ -1605,7 +1605,7 @@ describe("the preparation proof", () => {
       plannedFor: localDateIn("America/Chicago"),
       selectorVersion: 1,
       protectionPolicyVersion: 1,
-      durationEstimatorVersion: 2,
+      durationEstimatorVersion: 3,
     });
     expect(facts?.groups).toEqual([
       { id: groupId, kind: "superset", restSecondsAfter: 90, position: 0 },

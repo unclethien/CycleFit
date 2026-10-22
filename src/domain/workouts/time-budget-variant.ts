@@ -1,6 +1,7 @@
 import {
   estimateDayMinutes,
   estimateDayMinutesV1,
+  estimateDayMinutesV2,
   type TimedExercise,
 } from "@/domain/planning/estimate-duration";
 import type { TemplateBucket } from "@/domain/planning/pattern-slugs";
@@ -38,10 +39,12 @@ export const TIME_BUDGET_SELECTOR_VERSION = 1 as const;
 /** Which units are refused as deferrable. */
 export const PROTECTION_POLICY_VERSION = 1 as const;
 /**
- * Which duration estimator scored them. Version 2 adds setup time, warm-up sets
- * and a default rest; version 1 counted work and stated rest alone.
+ * Which duration estimator scored them. Version 3 prices a day's setup, rest and
+ * the warm-up sets the plan writes. Version 2 also charged two implicit warm-up
+ * sets per main pattern, which a workout never shows; version 1 counted work and
+ * stated rest alone.
  */
-export const DURATION_ESTIMATOR_VERSION = 2 as const;
+export const DURATION_ESTIMATOR_VERSION = 3 as const;
 
 export type TimeBudgetVersions = {
   selector: number;
@@ -62,6 +65,11 @@ export const SUPPORTED_TIME_BUDGET_VERSIONS: readonly Readonly<TimeBudgetVersion
     selector: TIME_BUDGET_SELECTOR_VERSION,
     protection: PROTECTION_POLICY_VERSION,
     estimator: 1,
+  },
+  {
+    selector: TIME_BUDGET_SELECTOR_VERSION,
+    protection: PROTECTION_POLICY_VERSION,
+    estimator: 2,
   },
   {
     selector: TIME_BUDGET_SELECTOR_VERSION,
@@ -176,10 +184,13 @@ export function selectTimeBudgetVariant(input: TimeBudgetInput): TimeBudgetSelec
 
   // Chosen by the versions the input carries: a start proved with the first
   // estimator is judged by it however long after a newer one shipped.
+  const estimatorVersion = input.versions?.estimator ?? DURATION_ESTIMATOR_VERSION;
   const estimator =
-    (input.versions?.estimator ?? DURATION_ESTIMATOR_VERSION) === 1
+    estimatorVersion === 1
       ? estimateDayMinutesV1
-      : estimateDayMinutes;
+      : estimatorVersion === 2
+        ? estimateDayMinutesV2
+        : estimateDayMinutes;
   const estimate = (members: readonly TimeBudgetSlot[]) =>
     estimator({ exercises: members.map(timedExercise), groups: input.groups });
 
