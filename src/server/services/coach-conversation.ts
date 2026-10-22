@@ -14,7 +14,11 @@ import { withCoachDefaults } from "@/lib/coach/preferences";
 import type { EnvelopeItem } from "@/lib/cycles/edit-proposal";
 import type { PlanChangeRequest } from "@/lib/cycles/plan-controls";
 import { EXTEND_WEEKS } from "@/domain/planning/extend-cycle";
-import { dayNameKey, withoutVariantToken } from "@/domain/planning/start-with-day";
+import {
+  dayNameKey,
+  isGenericDayName,
+  withoutVariantToken,
+} from "@/domain/planning/start-with-day";
 import { resetStartDates, shiftDate } from "@/lib/cycles/start-date";
 import { getAiGateway } from "@/server/ai/gateway";
 import type {
@@ -1192,13 +1196,16 @@ function resetVerdict(
  * The model copies names from the plan ("Pull A") but may drop or add the
  * variant token ("Pull"), so a name that is not listed is taken for the listed
  * names that differ from it only by that token. When those are one session
- * under several variants ("Pull A" and "Pull B" for "Pull"), the first in plan
- * order stands for it, and the planner's own names are matched from there
- * (`startWithDay`). A name that names nothing, or fits listed names that are
- * not variants of one another, is dropped: it grants nothing, only drives a
- * reorder and escaped text, and the preview checks the name again, so the
- * proposal and the reply stay without it, and the reply says so
- * (`UNMATCHED_START_NOTE`).
+ * under several variants ("Pull A" and "Pull B" for "Pull"), the one the
+ * rewrite meets first stands for it: the first of them among `upcoming`, the
+ * names of the days the rewrite replaces in order, or the first in plan order
+ * when none of them is there. The planner's own names are matched from there
+ * (`startWithDay`). A generic stem ("Day" for "Day 1" and "Day 2") is no
+ * variant group, since those are separate sessions. A name that names nothing,
+ * or fits listed names that are not variants of one another, is dropped: it
+ * grants nothing, only drives a reorder and escaped text, and the preview
+ * checks the name again, so the proposal and the reply stay without it, and the
+ * reply says so (`unmatchedStartNote`).
  *
  * A reset keeps its strictness (`resetVerdict`): an unlisted name there is a
  * forged one and fails the turn.
@@ -1206,6 +1213,7 @@ function resetVerdict(
 function resolveRewriteStartWith(
   wanted: string,
   names: readonly string[] | undefined,
+  upcoming: readonly string[],
 ): string | null {
   if (names === undefined) return null;
   const key = dayNameKey(wanted);
@@ -1217,7 +1225,12 @@ function resolveRewriteStartWith(
   );
   const [first] = near;
   if (first === undefined) return null;
-  return near.every((name) => stem(name) === stem(first)) ? first : null;
+  if (near.length === 1) return first;
+  if (isGenericDayName(stem(first))) return null;
+  if (!near.every((name) => stem(name) === stem(first))) return null;
+  const nearKeys = new Set(near.map(dayNameKey));
+  const next = upcoming.find((name) => nearKeys.has(dayNameKey(name)));
+  return near.find((name) => dayNameKey(name) === dayNameKey(next ?? first)) ?? first;
 }
 
 /**
@@ -1229,15 +1242,26 @@ function resolveRewriteStartWith(
  */
 function canonicalStartWith(
   proposal: Extract<CoachProposal, { kind: "reset_plan" | "rewrite_days" }>,
-  offer: CoachActionOffer,
+  offer: OfferWithPreview,
 ): string | null {
   const wanted = proposal.startWith;
   if (!wanted) return null;
-  if (offer.kind === "rewrite_days")
-    return resolveRewriteStartWith(wanted, offer.startWithDays);
-  if (offer.kind !== "reset_plan") return null;
+  if (offer.offer.kind === "rewrite_days")
+    return resolveRewriteStartWith(
+      wanted,
+      offer.offer.startWithDays,
+      // The days the rewrite replaces, in order: the offer's own preview.
+      offer.preview?.kind === "rewrite"
+        ? [...offer.preview.dates]
+            .sort((a, b) => a.dayOffset - b.dayOffset)
+            .flatMap((day) => (day.name === null ? [] : [day.name]))
+        : [],
+    );
+  if (offer.offer.kind !== "reset_plan") return null;
   return (
-    offer.startWithDays?.find((name) => dayNameKey(name) === dayNameKey(wanted)) ?? null
+    offer.offer.startWithDays?.find(
+      (name) => dayNameKey(name) === dayNameKey(wanted),
+    ) ?? null
   );
 }
 
@@ -1508,7 +1532,7 @@ async function recordProposal(
   // that exact day against the plan it reads now.
   const openingSession =
     proposal.kind === "reset_plan" || proposal.kind === "rewrite_days"
-      ? canonicalStartWith(proposal, accepted.offer)
+      ? canonicalStartWith(proposal, accepted)
       : null;
   const resetStartWith = proposal.kind === "reset_plan" ? openingSession : null;
   if (proposal.kind === "reset_plan" && (proposal.startsOn || resetStartWith)) {

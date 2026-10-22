@@ -5,6 +5,7 @@ import { layWeekOntoCycle } from "@/domain/planning/mirror-week";
 import {
   dayNameKey,
   firstTrainingDayName,
+  isGenericDayName,
   startWithDay,
   withoutVariantToken,
 } from "@/domain/planning/start-with-day";
@@ -402,6 +403,18 @@ describe("startWithDay from an offset", () => {
       ok: false,
       firstDayName: "Pull A",
     });
+  });
+});
+
+describe("isGenericDayName", () => {
+  it("is true for a name that says no session, in any case", () => {
+    for (const name of ["Day", "day", " WORKOUT ", "Session"])
+      expect(isGenericDayName(name), name).toBe(true);
+  });
+
+  it("is false for a name of a session", () => {
+    for (const name of ["Pull", "Day 1", "Leg Day", ""])
+      expect(isGenericDayName(name), name).toBe(false);
   });
 });
 

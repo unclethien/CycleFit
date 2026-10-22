@@ -534,8 +534,10 @@ named. Owner: [`plan-rewrite.ts`](../src/server/services/plan-rewrite.ts).
   coach prompt lists (only to clients claiming `rewrite_start_with`; coach v16),
   recorded on the `rewrite` request like a reset's. A name the list does not
   carry is never a forgery here: one that differs from listed names only by the
-  variant letter ("Pull" for "Pull A" and "Pull B") is taken for the first of
-  them in plan order, and any other (junk, fitting unrelated names, or from a
+  variant letter ("Pull" for "Pull A" and "Pull B") is taken for the one the
+  rewrite meets first (the first of them among the days it replaces, else the
+  first in plan order), a generic stem such as "Day" being no variant group, and
+  any other (junk, fitting unrelated names, or from a
   client shown no list) is dropped, the proposal and the reply staying, with a
   line added to the reply that the new days start wherever the planner puts
   them. A reset keeps its strict check.

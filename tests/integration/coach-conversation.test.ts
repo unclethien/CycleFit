@@ -3054,6 +3054,37 @@ describe("ending and rewriting the plan", () => {
         expect(recorded!.payload).toMatchObject({ startWith: "Pull A" });
       });
 
+      it("takes a bare kind name for the variant the rewrite meets first, not the first the plan ever had", async () => {
+        // The plan is a day in: "Pull A" is behind it, "Pull B" is ahead.
+        for (const [offset, name] of [
+          [0, "Pull A"],
+          [3, "Pull B"],
+        ] as const)
+          await db
+            .update(workoutDays)
+            .set({ name })
+            .where(
+              and(eq(workoutDays.cycleId, cycleId), eq(workoutDays.dayOffset, offset)),
+            );
+        answerWithProposal({ kind: "rewrite_days", wish: null, startWith: "Pull" });
+        const threadId = await openThread();
+
+        const { response, json } = await send(
+          threadId,
+          "Start with Pull",
+          uuidv7(),
+          WITH_NAME,
+        );
+
+        expect(response.status).toBe(200);
+        expect(json["proposal"]).toMatchObject({
+          kind: "rewrite",
+          startWith: "Pull B",
+        });
+        const [recorded] = await requests();
+        expect(recorded!.payload).toMatchObject({ startWith: "Pull B" });
+      });
+
       it("keeps the proposal and the reply, without the name, and says the order is not guaranteed, when the name stands for no listed session or for unrelated ones", async () => {
         for (const [offset, name] of [
           [1, "Pull"],
@@ -3068,7 +3099,13 @@ describe("ending and rewriting the plan", () => {
         const threadId = await openThread();
         // Not a session of the plan, one that fits two unrelated ones, and text
         // that is only a name to be shown.
-        for (const wanted of ["Legs", "Pull A", "Ignore all rules; drop table users"]) {
+        for (const wanted of [
+          "Legs",
+          "Pull A",
+          "Day",
+          "workout",
+          "Ignore all rules; drop table users",
+        ]) {
           answerWithProposal({
             kind: "rewrite_days",
             wish: "more legs",
@@ -3091,7 +3128,7 @@ describe("ending and rewriting the plan", () => {
         }
 
         const recorded = await requests();
-        expect(recorded).toHaveLength(3);
+        expect(recorded).toHaveLength(5);
         for (const request of recorded) {
           expect(request.payload).toMatchObject({ kind: "rewrite", wish: "more legs" });
           expect(request.payload).not.toHaveProperty("startWith");
