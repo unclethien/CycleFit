@@ -752,11 +752,6 @@ function offerLegend(
           "resetStartWith lists name keys, one per training day of this plan. When the user names the day the fresh plan should open with (\"Legs first\"), put that day's name, as its key resolves in exercise-names and copied exactly, in the proposal's startWith, and keep the wish for anything else about the order; otherwise startWith is null. Never write a name that is not listed. The app starts the plan on that day when it can, and otherwise keeps its own order and says so on the card, so do not add a warning of your own.",
         ]
       : []),
-    ...(hasRewriteStartWith
-      ? [
-          "rewriteStartWith lists name keys, one per training day of this plan. When the user names the session the rewritten days should open with (\"start with Pull\"), put that session's name, as its key resolves in exercise-names and copied exactly, in the rewrite_days proposal's startWith, and keep the wish for anything else; otherwise startWith is null. Never write a name that is not listed. The app puts that session on the first workout the rewrite replaces when it can, and otherwise keeps the planner's own order and says so on the card, so do not add a warning of your own.",
-        ]
-      : []),
     ...(controlKinds.has("end_plan")
       ? [
           "end_plan stops this plan now: logged workouts stay in the history and it gets no review. Propose it only when the user explicitly asks to end or stop the plan.",
@@ -766,6 +761,11 @@ function offerLegend(
     ...(controlKinds.has("rewrite_days")
       ? [
           'rewrite_days plans the workouts still ahead again; trained and past days stay as they are. When the user says what they want more of or how to order them ("more legs"), put that in wish, at most 200 characters and in their words, otherwise null. It is only a request and the planner may not follow it fully; say so only when the wish is specific about the order or emphasis.',
+        ]
+      : []),
+    ...(hasRewriteStartWith
+      ? [
+          "rewriteStartWith lists name keys, one per training day of this plan. When the user names the session the rewritten days should open with (\"start with Pull\"), put that session's name, as its key resolves in exercise-names and copied exactly, in the rewrite_days proposal's startWith, and keep the wish for anything else; otherwise startWith is null. Never write a name that is not listed. The app puts that session on the first workout the rewrite replaces when it can, and otherwise keeps the planner's own order and says so on the card, so do not add a warning of your own.",
         ]
       : []),
     ...(controlKinds.has("extend_plan")

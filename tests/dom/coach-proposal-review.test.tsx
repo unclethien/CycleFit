@@ -1650,6 +1650,51 @@ describe("CoachProposalReview for a rewrite", () => {
     });
   });
 
+  it("says which session the new days were asked to open with", () => {
+    renderReview({ ...rewriteProposal(), startWith: "Pull A" } as KnownCoachProposal);
+
+    expect(screen.getByTestId("rewrite-starts-with").textContent).toBe(
+      "Starts with Pull A",
+    );
+  });
+
+  it("does not claim the new days start with it once the draft says they do not", async () => {
+    stubNetwork({
+      "/rewrite": () =>
+        json({
+          rewrite: {
+            ...draft,
+            startWithUnmet: { requested: "Pull A", actual: "Legs" },
+          },
+        }),
+    });
+    const user = renderReview({
+      ...rewriteProposal(),
+      startWith: "Pull A",
+    } as KnownCoachProposal);
+
+    await user.click(screen.getByTestId("coach-proposal-draft"));
+
+    await screen.findByTestId("coach-proposal-rewrite-summary");
+    expect(screen.getByTestId("start-with-unmet").textContent).toBe(
+      "Couldn't start with Pull A; the new days start with Legs.",
+    );
+    expect(screen.queryByTestId("rewrite-starts-with")).toBeNull();
+  });
+
+  it("still says what the new days were asked to open with when the turn is replayed", () => {
+    renderReview({
+      ...rewriteProposal(),
+      startWith: "Pull A",
+      preview: null,
+    } as KnownCoachProposal);
+
+    expect(screen.getByTestId("coach-proposal-no-preview")).toBeTruthy();
+    expect(screen.getByTestId("rewrite-starts-with").textContent).toBe(
+      "Asked to start with Pull A",
+    );
+  });
+
   it("says when the new days could not open with the session asked for", async () => {
     stubNetwork({
       "/rewrite": () =>
