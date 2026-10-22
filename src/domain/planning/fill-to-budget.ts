@@ -13,11 +13,13 @@ import {
   isShrug,
 } from "./exercise-name-traits";
 import {
+  type CandidateLookup,
   classifyDay,
   type DayKind,
   groupsOf,
   type MuscleGroup,
   REQUIRED_GROUPS,
+  unitToDrop,
 } from "./muscle-coverage";
 import { bucketFor, bucketForSlug } from "./pattern-slugs";
 import { planExercise } from "./prescribe-exercise";
@@ -166,6 +168,12 @@ export function growthUnits(
   });
 
   return units;
+}
+
+/** A lookup of the pool's candidates by exercise id. */
+export function poolLookup(pool: readonly PlanCandidate[]): CandidateLookup {
+  const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
+  return (exerciseId) => byId.get(exerciseId);
 }
 
 /** The day without one unit, and without a group left empty by it. */
@@ -507,10 +515,11 @@ export function fillDaysToBudget(
 }
 
 /**
- * A day brought under the whole session by losing lifting from its end, a row or
- * a group at a time. Cardio stays: it is what the user asked to finish on, and a
- * day is never trimmed below one lifting unit, so a session too short for even
- * that is left for the gates to refuse.
+ * A day brought under the whole session by losing lifting, a row or a group at
+ * a time: an extra for a muscle group another unit covers first, then the last
+ * unit, as `unitToDrop` orders them. Cardio stays: it is what the user asked
+ * to finish on, and a day is never trimmed below one lifting unit, so a session
+ * too short for even that is left for the gates to refuse.
  */
 export function trimDayToBudget(
   day: PlanDraftDay,
@@ -525,14 +534,17 @@ export function trimDayToBudget(
       .map((candidate) => candidate.exerciseId),
   );
 
+  const lookup = poolLookup(pool);
+  const kind = classifyDay(day.exercises, lookup);
+
   let current = day;
   while (minutesOf(current, pool) > budget) {
     const lifting = growthUnits(current).filter(
       (unit) => !cardioIds.has(current.exercises[unit.index]?.exerciseId ?? ""),
     );
-    const last = lifting.at(-1);
-    if (lifting.length <= 1 || !last) break;
-    current = withoutUnit(current, last);
+    const next = unitToDrop(current, lifting, kind, lookup);
+    if (lifting.length <= 1 || !next) break;
+    current = withoutUnit(current, next);
   }
   return current;
 }

@@ -269,3 +269,72 @@ export function coreOnUpperSplit(
     (candidate) => bucketFor(candidate.patternSlug) === "core",
   );
 }
+
+/** One unit a day can lose: a row on its own, or a superset or circuit whole. */
+export type DayUnit = { groupId: string | null; index: number };
+
+/**
+ * The unit a short day should lose next: the last one whose required groups
+ * another unit still covers, and only when none is left, the last unit.
+ *
+ * A trim that always drops from the end takes the arm superset and the closing
+ * core circuit first, which are the only work some days have for triceps, biceps
+ * or abs. On a classified day this drops an extra lift for a covered group
+ * before it drops a group's last unit; a day that is none of the three kinds,
+ * or whose every unit is a group's only work, is trimmed from its end as ever.
+ *
+ * `kind` is what the day was before any trimming began, so a day does not
+ * change shape as it loses rows.
+ */
+export function unitToDrop(
+  day: { exercises: readonly (DayRow & { groupId?: string | null | undefined })[] },
+  units: readonly DayUnit[],
+  kind: DayKind | null,
+  lookup: CandidateLookup,
+): DayUnit | undefined {
+  const last = units.at(-1);
+  if (kind === null || last === undefined) return last;
+
+  const required = new Set<MuscleGroup>(REQUIRED_GROUPS[kind]);
+  const rowsOf = (unit: DayUnit): DayRow[] =>
+    unit.groupId === null
+      ? [day.exercises[unit.index] as DayRow]
+      : day.exercises.filter((row) => row.groupId === unit.groupId);
+  const coveredBy = units.map(
+    (unit) =>
+      new Set([...coveredGroups(rowsOf(unit), lookup)].filter((g) => required.has(g))),
+  );
+
+  for (let at = units.length - 1; at >= 0; at -= 1) {
+    const mine = coveredBy[at] as Set<MuscleGroup>;
+    const others = coveredBy.filter((_, other) => other !== at);
+    const redundant = [...mine].every((group) =>
+      others.some((covered) => covered.has(group)),
+    );
+    if (redundant) return units[at];
+  }
+  return last;
+}
+
+/**
+ * The rows a short day must keep to hold every required group it works: for
+ * each, the first row in day order that covers it. Empty for a day that is none
+ * of the three kinds.
+ */
+export function rowsKeepingGroups<Row extends DayRow>(
+  rows: readonly Row[],
+  lookup: CandidateLookup,
+): Set<Row> {
+  const kind = classifyDay(rows, lookup);
+  const kept = new Set<Row>();
+  if (kind === null) return kept;
+
+  for (const group of REQUIRED_GROUPS[kind]) {
+    const row = rows.find((candidate) => {
+      const found = lookup(candidate.exerciseId);
+      return found !== undefined && groupsOf(found).has(group);
+    });
+    if (row !== undefined) kept.add(row);
+  }
+  return kept;
+}

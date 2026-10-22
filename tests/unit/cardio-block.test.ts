@@ -506,11 +506,12 @@ describe("applyCardioBlock", () => {
   });
 
   it("trims a whole group at a time, never half a superset", () => {
+    // A mixed day, so no group is required and the trim is the plain one from
+    // the end: the superset goes whole, then the lift before it.
+    const lifts = [SQUAT, ROW, PRESS, FLY, INCLINE, HINGE];
     const heavy = day(
       [
-        ...[PRESS, INCLINE, FLY, ROW, SQUAT].map((exercise) =>
-          row(exercise, { sets: 5 }),
-        ),
+        ...lifts.map((exercise) => row(exercise, { sets: 5 })),
         row(TRICEPS, { groupId: "arms", sets: 5, restSeconds: 0 }),
         row(BICEPS, { groupId: "arms", sets: 5, restSeconds: 0 }),
       ],
@@ -525,20 +526,48 @@ describe("applyCardioBlock", () => {
     expect(placed.exercises.some((exercise) => exercise.groupId === "arms")).toBe(
       false,
     );
-    // What stays is the front of the day, in order, with the block after it:
-    // the squat is the one lift that no longer fits beside the cardio.
-    expect(placed.exercises.map((exercise) => exercise.exerciseId)).toEqual(
-      [PRESS, INCLINE, FLY, ROW, TREADMILL].map((exercise) => exercise.exerciseId),
+    // What stays is the front of the day, in order, with the block after it.
+    const kept = placed.exercises.slice(0, -1).map((exercise) => exercise.exerciseId);
+    expect(kept).toEqual(
+      lifts.slice(0, kept.length).map((exercise) => exercise.exerciseId),
     );
+    expect(placed.exercises.at(-1)).toEqual(cardioRow(TREADMILL));
     expect(minutes(placed)).toBeLessThanOrEqual(PROFILE.maxWorkoutMinutes);
     // One lift more would not have fit.
     const oneMore = day([
-      ...[PRESS, INCLINE, FLY, ROW, SQUAT].map((exercise) =>
-        row(exercise, { sets: 5 }),
-      ),
+      ...lifts.slice(0, kept.length + 1).map((exercise) => row(exercise, { sets: 5 })),
       cardioRow(TREADMILL),
     ]);
     expect(minutes(oneMore)).toBeGreaterThan(PROFILE.maxWorkoutMinutes);
+  });
+
+  it("drops an extra lift before a group's only work on a push day", () => {
+    // Press, incline, fly and a triceps superset; the cardio needs room. The
+    // fly and the incline press repeat a group the press covers, and the
+    // superset is the day's only triceps work, so the superset stays.
+    const heavy = day(
+      [
+        ...[PRESS, INCLINE, FLY, ROW].map((exercise) => row(exercise, { sets: 5 })),
+        row(TRICEPS, { groupId: "arms", sets: 5, restSeconds: 0 }),
+        row(BICEPS, { groupId: "arms", sets: 5, restSeconds: 0 }),
+      ],
+      { groups: [group("arms", "superset", 5)] },
+    );
+    expect(minutes(heavy) + 30).toBeGreaterThan(PROFILE.maxWorkoutMinutes);
+
+    const { days } = applyCardioBlock([heavy], PROFILE, POOL);
+    const placed = days[0] as PlanDraftDay;
+    const kept = placed.exercises.map((exercise) => exercise.exerciseId);
+
+    expect(kept).toContain(TRICEPS.exerciseId);
+    expect(kept).toContain(PRESS.exerciseId);
+    expect(kept).toContain(TREADMILL.exerciseId);
+    expect(kept.length).toBeLessThan(heavy.exercises.length + 1);
+    expect(minutes(placed)).toBeLessThanOrEqual(PROFILE.maxWorkoutMinutes);
+    // The old trim would have taken the superset first, as the last unit.
+    expect(kept).not.toEqual(
+      [PRESS, INCLINE, FLY, ROW, TREADMILL].map((exercise) => exercise.exerciseId),
+    );
   });
 
   it("keeps a day's lifting whole and goes without when its first lift fills the session", () => {
