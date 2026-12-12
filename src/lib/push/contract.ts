@@ -29,9 +29,11 @@ export type PushTopic = (typeof PUSH_TOPICS)[number];
 /**
  * What each switch says on the settings screen.
  *
- * The descriptions carry the two honest caveats rather than hiding them in
- * docs: there is no scheduler behind the reminder, and the rest notification
- * is a local timer an operating system may discard.
+ * The descriptions carry the honest caveats rather than hiding them in docs:
+ * the workout reminder is sent by a scheduler within minutes of its time and,
+ * if it could not go out within the hour, waits for the app to be opened; the
+ * cycle warning always waits for an open; and the rest notification is a local
+ * timer an operating system may discard.
  */
 export const PUSH_TOPIC_COPY: Record<PushTopic, { title: string; body: string }> = {
   rest_complete: {
@@ -40,7 +42,7 @@ export const PUSH_TOPIC_COPY: Record<PushTopic, { title: string; body: string }>
   },
   workout_reminder: {
     title: "Workout reminder",
-    body: "Sent when the app is next opened on a planned day after your reminder time and you have not started yet.",
+    body: "Sent at your reminder time on a planned day you have not started yet, even with the app closed.",
   },
   cycle_ending: {
     title: "Cycle ending",

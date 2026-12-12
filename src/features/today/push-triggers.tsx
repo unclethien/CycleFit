@@ -25,9 +25,11 @@ export type TodayPush = {
  * Today asking the server whether a notification is due (docs/PWA.md "Web Push"),
  * and the one place Today offers to turn notifications on.
  *
- * `cycle_ending` and `workout_reminder` are states rather than events, and this
- * deployment has no scheduler to notice a state. `/today` is the screen someone
- * opens, so it is the screen that asks — and `POST /api/push/today` re-reads
+ * `cycle_ending` and `workout_reminder` are states rather than events. A host
+ * scheduler notices a due workout reminder when one is installed; nothing
+ * watches for an ending cycle, and a deployment without the scheduler has
+ * nothing watching at all. `/today` is the screen someone opens, so it is the
+ * screen that asks — and `POST /api/push/today` re-reads
  * consent, the clock and the deduplication key, so this hook is a nudge
  * with no authority of its own.
  *

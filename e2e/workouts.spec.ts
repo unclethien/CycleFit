@@ -294,6 +294,35 @@ test.describe("carrying the weight to the next set", () => {
             { timeout: 20_000 },
           )
           .toBe("3");
+
+        // A load past 300 kg on an exercise this device has no earlier session
+        // of asks before it is saved, naming the ceiling; confirming saves it as
+        // typed.
+        const fourthRow = rows.nth(3);
+        await field(fourthRow, "load").fill("600");
+        await field(fourthRow, "reps").fill("6");
+        await fourthRow.getByTestId(/^complete-set-/).click();
+        const question = page.getByTestId(/^load-check-[0-9a-f-]{36}$/);
+        await expect(question).toBeVisible({ timeout: 20_000 });
+        await expect(question.getByRole("heading")).toHaveText("Is 600 kg right?");
+        await expect(question).toContainText("over 300 kg");
+        await page.getByTestId(/^load-check-[0-9a-f-]{36}-confirm$/).click();
+        await expect(question).toHaveCount(0);
+        await expect(fourthRow.getByTestId(/^complete-set-/)).toHaveText("Done", {
+          timeout: 20_000,
+        });
+        await expect
+          .poll(
+            async () => {
+              const result = await pool.query<{ heavy: string }>(
+                `select count(*) filter (where completed and load_kg = 600) as heavy
+                   from set_logs`,
+              );
+              return result.rows[0]?.heavy;
+            },
+            { timeout: 20_000 },
+          )
+          .toBe("1");
       } finally {
         await pool.end();
       }

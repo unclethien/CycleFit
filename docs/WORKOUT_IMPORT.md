@@ -8,6 +8,9 @@ Not to be confused with `EXERCISE_IMPORT.md`, which is the operator-run
 workbook that seeds the exercise catalog. That one writes `exercises`; this one
 writes `workout_sessions`, and the two only meet at `import_runs`.
 
+The other direction, downloading the history as a CSV file, is
+`WORKOUT_EXPORT.md`.
+
 ## The promise
 
 **No row disappears.** Every data row of the uploaded file ends up as exactly

@@ -2,6 +2,12 @@
 
 import type { Feel } from "@/domain/progression/effort";
 import type { TargetSet } from "@/domain/workouts/exercise-target-snapshot";
+import {
+  loadToConfirm,
+  NO_HISTORY_CEILING_KG,
+  todayBestKg,
+  type LoadQuestion,
+} from "@/domain/workouts/load-plausibility";
 
 import { memo, useEffect, useRef, useState } from "react";
 
@@ -37,6 +43,7 @@ import { accountStillCurrent } from "@/lib/query/account-fetch";
 import { unlockRestCue } from "@/lib/workouts/rest-cue";
 import {
   formatLoad,
+  fromKilograms,
   loadIncrement,
   toKilograms,
   type EntryUnit,
@@ -98,6 +105,30 @@ export function setUntickToastKey(setId: string): string {
   return `set-untick:${setId}`;
 }
 
+/**
+ * The question a load that looks like a slipped digit asks, in the unit it was
+ * typed in, naming what it was compared with in that unit too.
+ */
+function loadQuestionCopy(
+  question: LoadQuestion,
+  unit: EntryUnit,
+): { title: string; body: string; confirmLabel: string } {
+  const inUnit = (kg: number) => `${formatLoad(fromKilograms(kg, unit))} ${unit}`;
+  const amount = `${formatLoad(question.value)} ${unit}${
+    question.field === "addedLoad" ? " added" : ""
+  }`;
+  const compared =
+    question.comparison.kind === "history"
+      ? `That is more than twice ${inUnit(question.comparison.referenceKg)}, the heaviest you logged for this exercise last time or today.`
+      : `That is over ${inUnit(NO_HISTORY_CEILING_KG)}, and this device has no earlier workout of this exercise to compare it with.`;
+
+  return {
+    title: `Is ${amount} right?`,
+    body: `${compared} Check for a slipped digit before saving.`,
+    confirmLabel: `Save ${amount}`,
+  };
+}
+
 export const SetRow = memo(function SetRow({
   set,
   siblings,
@@ -111,6 +142,7 @@ export const SetRow = memo(function SetRow({
   unit,
   bodyweightKg,
   recordThresholdKg,
+  loadHistoryKg,
   timing,
   stoppedWork,
   onStartWork,
@@ -140,6 +172,12 @@ export const SetRow = memo(function SetRow({
   bodyweightKg: number | null;
   /** The load to beat for a PR, in kilograms; null when there is no record to break. */
   recordThresholdKg: number | null;
+  /**
+   * Last session's best load in this slot, in kilograms, when it was this
+   * exercise (`slotHistoryKg`); null when the device holds none, which holds a
+   * load to the fixed ceiling instead.
+   */
+  loadHistoryKg: number | null;
   /** Whether the work timer is running for THIS set. */
   timing: boolean;
   /** The last Stop, when it timed this set. Null otherwise. */
@@ -374,6 +412,11 @@ export const SetRow = memo(function SetRow({
    * first, since a set recorded with nothing measured is rarely what the tap was
    * for; on a recorded line it takes the tick back.
    *
+   * A load that looks like a slipped digit asks first too, on a first tick and
+   * on a correction alike (`load-plausibility.ts`). Confirming saves it as
+   * typed; changing it leaves the line as it was, with nothing saved. Nothing is
+   * remembered, so the same load typed again asks again.
+   *
    * A tap on a line within a second of its tick is the first tap bouncing, not a
    * change of mind: the check stays enabled once the set is recorded, so a
    * double tap would otherwise file the tick and then its untick, and an unticked
@@ -412,6 +455,23 @@ export const SetRow = memo(function SetRow({
       return;
     }
 
+    const question = loadToConfirm({
+      entry,
+      variant,
+      unit,
+      historyKg: loadHistoryKg,
+      todayBestKg: todayBestKg(siblings, set.id, variant),
+    });
+    if (question !== null) {
+      openConfirm({
+        ...loadQuestionCopy(question, unit),
+        cancelLabel: "Change it",
+        testId: `load-check-${set.id}`,
+        onConfirm: () => store(entry),
+      });
+      return;
+    }
+
     store(entry);
   }
 
@@ -419,6 +479,11 @@ export const SetRow = memo(function SetRow({
    * "Stop and complete set" on the work timer: the duration is already in the
    * cell by the adjustment above, so the same render that carries it records
    * the set. Once per stop, whatever re-renders follow.
+   *
+   * It skips the questions `record` asks, which is safe only while no timed
+   * variant has a load cell: a write carries only the cells its variant shows,
+   * so a stop can never save a load. A variant that times a loaded set would
+   * have to ask here as well.
    */
   const completedStop = useRef("");
   useEffect(() => {

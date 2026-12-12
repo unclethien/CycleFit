@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, exists, isNotNull, sql } from "drizzle-orm";
 
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -200,6 +200,39 @@ export async function readNotificationPreferences(
     reminderLocalTime:
       reminderLocalTime === null ? null : reminderLocalTime.slice(0, 5),
   };
+}
+
+/**
+ * The users the reminder scheduler looks at: the workout reminder on, a time
+ * set, and at least one stored subscription to send to. At most `limit`, in a
+ * stable order.
+ *
+ * Everyone else is left out here rather than read and dismissed one by one, so
+ * a run costs one query plus a few per person who could actually be reminded.
+ */
+export async function listReminderRecipients(
+  limit: number,
+  tx: TransactionRunner = db,
+): Promise<string[]> {
+  const rows = await tx
+    .select({ userId: notificationPreferences.userId })
+    .from(notificationPreferences)
+    .where(
+      and(
+        eq(notificationPreferences.workoutReminder, true),
+        isNotNull(notificationPreferences.reminderLocalTime),
+        exists(
+          tx
+            .select({ id: pushSubscriptions.id })
+            .from(pushSubscriptions)
+            .where(eq(pushSubscriptions.userId, notificationPreferences.userId)),
+        ),
+      ),
+    )
+    .orderBy(notificationPreferences.userId)
+    .limit(limit);
+
+  return rows.map((row) => row.userId);
 }
 
 export async function saveNotificationPreferences(
