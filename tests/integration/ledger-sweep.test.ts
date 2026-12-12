@@ -6,6 +6,7 @@ import { db, pool } from "@/server/db/client";
 import { clientOperations, users } from "@/server/db/schema";
 import {
   countOperationsWithoutResult,
+  countSweepableOperations,
   LEDGER_RETENTION_DAYS,
   retentionCutoff,
   sweepLedger,
@@ -125,6 +126,37 @@ describe("the sweep", () => {
     expect(
       await db.select({ id: users.id }).from(users).where(eq(users.id, userId)),
     ).toHaveLength(1);
+  });
+});
+
+describe("the dry-run count", () => {
+  it("counts exactly the rows a real sweep then deletes, and deletes none itself", async () => {
+    await seedOperation({ daysAgo: 400 });
+    await seedOperation({ daysAgo: 200, withResult: false });
+    await seedOperation({ daysAgo: LEDGER_RETENTION_DAYS + 1 });
+    await seedOperation({ daysAgo: LEDGER_RETENTION_DAYS - 1 });
+    await seedOperation({ daysAgo: 0 });
+    const cutoff = retentionCutoff(new Date());
+
+    const wouldDelete = await countSweepableOperations(db, cutoff);
+
+    expect(wouldDelete).toBe(3);
+    expect(
+      await db
+        .select({ operationId: clientOperations.operationId })
+        .from(clientOperations),
+    ).toHaveLength(5);
+
+    const { deleted } = await sweepLedger(db, cutoff);
+
+    expect(deleted).toBe(wouldDelete);
+    expect(await countSweepableOperations(db, cutoff)).toBe(0);
+  });
+
+  it("is zero when nothing is old enough", async () => {
+    await seedOperation({ daysAgo: 1 });
+
+    expect(await countSweepableOperations(db, retentionCutoff(new Date()))).toBe(0);
   });
 });
 
