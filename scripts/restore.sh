@@ -79,15 +79,25 @@ docker compose up -d postgres
 # `docker compose exec` reads stdin even with -T, so every call that needs no
 # input gets </dev/null. Without that, the first one drains this script's stdin
 # and the confirmation prompt below hits EOF.
+# Running out of attempts stops the restore here, before anything has changed,
+# rather than going on to fail at a confusing later step.
 echo -n "Waiting for postgres to accept connections"
+postgres_ready=0
 for _ in $(seq 1 30); do
   if docker compose exec -T postgres pg_isready -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" >/dev/null 2>&1 </dev/null; then
     echo " — ready."
+    postgres_ready=1
     break
   fi
   echo -n "."
   sleep 2
 done
+if [[ "${postgres_ready}" != "1" ]]; then
+  echo
+  echo "ERROR: postgres did not accept connections within 60 seconds. Nothing was changed." >&2
+  echo "Check it with: docker compose logs --tail=50 postgres" >&2
+  exit 1
+fi
 
 # A corrupt or wrong-format dump must fail before the schema reset below. Run
 # the check inside the pinned Postgres container so inspection uses the same

@@ -85,6 +85,14 @@ tar -C "${CYCLEFIT_MEDIA_PATH}" -czf \
   "${CYCLEFIT_BACKUP_PATH}/media-$(date +%Y%m%dT%H%M%S).tar.gz" .
 ```
 
+`scripts/backup.sh` archives the media one of two ways. With
+`CYCLEFIT_MEDIA_PATH` set to a directory it can read (a bind mount, as on the
+VM: `/srv/cyclefit/media`), it runs `tar` on the host. Otherwise the media is in
+compose's named volume, `cyclefit_media`, and it streams the archive out of a
+one-off `docker compose run --rm --no-deps` container that mounts that volume,
+the way `scripts/restore.sh` writes it back. That works whether `web` is running
+or stopped.
+
 `rsync` to a second dataset/host is an acceptable alternative to `tar` for
 large media sets (incremental, resumable):
 
@@ -158,7 +166,8 @@ This is intentionally destructive and is what makes an older backup exact:
 objects from newer or failed migrations to survive. Confirm the target database
 name at the prompt.
 
-Order of a restore: check the media archive, start Postgres, wait for it,
+Order of a restore: check the media archive, start Postgres, wait up to a minute
+for it (stopping, with nothing changed, if it never accepts connections),
 decode the whole dump, count the tables, confirm (non-empty target only), stop
 web, write the safety copy, replace the schemas, load the dump, migrate, repair,
 restore media, start the stack.
@@ -337,30 +346,101 @@ data blocks and fails on the missing end of file.
 
 ## Nightly schedule
 
-`scripts/backup-nightly.sh` is what cron runs. In order, stopping at the first
-failure, it:
+`scripts/backup-nightly.sh` is what cron runs. In order, it:
 
 1. Runs `scripts/backup.sh`, which writes a dump and a media archive and
    checks that the dump decodes in full. Files are written as `*.partial` and
-   renamed only when complete, and the script names the two it wrote.
-2. Sends exactly those two files to the off-host restic repository, then
-   forgets old nightly snapshots: 14 daily, 8 weekly, 12 monthly.
-3. Prunes the local copies, only once that night's copy is off the host. It
-   keeps every file from the last 14 days, then the newest of each month for
-   12 months. With no off-host env file, or when the copy fails, nothing local
-   is deleted.
-4. On Sunday (`CYCLEFIT_SWEEP_WEEKDAY`, ISO weekday, UTC), runs the ledger
-   sweep (`pnpm sweep:ledger` in `web`) and then `restic check`.
+   renamed only when complete, and the script names the two it wrote. If this
+   fails, nothing else runs.
+2. Sends exactly those two files to the first restic repository (MinIO on the
+   LAN), then forgets old nightly snapshots: 14 daily, 8 weekly, 12 monthly.
+3. Does the same for the second repository (Backblaze B2), when
+   `CYCLEFIT_OFFSITE2_ENV` names one. A failure of the first does not stop the
+   second from being tried.
+4. Prunes the local copies, only once that night's copy is in the first
+   repository and that repository holds the seed. It keeps every file from the
+   last 14 days, then the newest of each month for 12 months. With no first
+   env file, or when the first copy fails, nothing local is deleted. The second
+   repository never decides this.
+5. On Sunday (`CYCLEFIT_SWEEP_WEEKDAY`, ISO weekday, UTC), whatever the copies
+   did, runs the ledger sweep (`pnpm sweep:ledger` in `web`) and then
+   `restic check` against each repository that took that night's copy. A failed
+   sweep does not stop the checks.
 
-Every run, good or failed, rewrites `${CYCLEFIT_BACKUP_PATH}/.last-nightly`
-with `status=ok|failed` and the step it stopped at, and a failed step exits
-non-zero. Nothing alerts on a failure. To check that the schedule is alive,
-look for `status=ok` in a line newer than a day:
+A failure in steps 2 to 5 is recorded and the run carries on; at the end the run
+exits non-zero if any step failed. Every run, good or failed, rewrites
+`${CYCLEFIT_BACKUP_PATH}/.last-nightly` with one line:
+
+```text
+2026-12-13T08:31:04Z status=ok step=done dump=cyclefit-20261213T033000.dump offsite=ok prune=ok sweep=skipped offsite2=ok
+```
+
+`step` is `done` after a good run, otherwise the first step that failed (or the
+one running when the script stopped). Each repository field is `ok`, `failed`
+or `skipped`. `prune` is `ok`, `no-seed` or `skipped`; `sweep` is `ok`,
+`failed` or `skipped` (not the sweep day).
+
+To read the last run by hand:
 
 ```bash
 cat /srv/cyclefit/backups/.last-nightly
 find /srv/cyclefit/backups/.last-nightly -mmin +1500   # prints the path if stale
 ```
+
+### Settings
+
+The nightly script reads two optional lines from the repository `.env`. Compose
+never passes them to a container. Both are unset on a development machine,
+which then behaves as before: a missing first env file only means the backup
+stays on that machine.
+
+| Setting                  | What it does                                                                                                                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CYCLEFIT_HEARTBEAT_URL` | Ping address for the failure alert below. Setting it makes the first repository **expected**: a missing first env file is then a failure, not a skip.                                 |
+| `CYCLEFIT_OFFSITE2_ENV`  | Path of the second repository's env file, `~/.config/cyclefit/b2/offsite.env` on the VM. Setting it makes the second repository expected: a missing or incomplete file fails the run. |
+
+An env file that exists but lacks one of its four keys fails that repository's
+copy in every case. The run goes on to the other repository and the sweep.
+
+`backup.sh`, `backup-nightly.sh` and `restore.sh` all `source` the `.env` file
+as shell. A value with a space, `$`, a quote or a backtick must be quoted, in
+single quotes when it holds a `$`: `CYCLEFIT_HEARTBEAT_URL='https://...'`.
+
+### Failure alert (heartbeat)
+
+With `CYCLEFIT_HEARTBEAT_URL` set, every run that gets past the lock ends by
+requesting it:
+
+- After a good run, in which every expected repository took the night's copy,
+  the address itself.
+- After a failed run, the address with `/fail` appended, with the status line as
+  the request body, so the alert names the step that failed without waiting for
+  the grace period.
+
+The address is a secret: anyone who has it can report a good night. The script
+passes it to `curl` in a config read from standard input (never as an argument
+another account could see in `ps`), never writes it to the log or
+`.last-nightly`, and does not export it to restic or `curl`. (`backup.sh` reads
+`.env` for itself, so its own Docker commands carry it in their environment,
+which only this account and root can read.) The request has a
+10-second limit and three retries. Whether it succeeds or not, the run's exit
+code stays what it was; a failed ping only logs `WARNING: the heartbeat could
+not be sent.`
+
+A run that cannot take the nightly lock exits before any of this and sends
+nothing. That is deliberate: the run holding the lock reports for the night. A
+night with no run at all (cron stopped, VM down) sends nothing either; the check's
+grace period turns that silence into an alert.
+
+Owner setup, once:
+
+1. Create a healthchecks.io account and one check: period 1 day, grace 2
+   hours. Add an email or phone notification.
+2. Put the check's ping address in the repository `.env` on the VM as
+   `CYCLEFIT_HEARTBEAT_URL`.
+3. Run the nightly script once by hand and confirm the check shows a ping. Then
+   prove the alert: rename the second repository's env file, run once, confirm
+   the failure notification arrives, and rename the file back.
 
 `backup.sh` and `restore.sh` share a lock (`~/.local/state/cyclefit/backup.lock`),
 so a deploy's manual backup, the nightly run and a restore never touch the
@@ -376,7 +456,7 @@ database at once. A second one waits up to 15 minutes.
 Create the log directory once with `mkdir -p ~/.local/state/cyclefit`. To see
 how the last run went, read `.last-nightly` and the end of that log.
 
-### Off-host copy (restic to S3, MinIO here)
+### First repository: MinIO on the LAN (off the VM, not off-site)
 
 restic runs from its pinned Docker image (`CYCLEFIT_RESTIC_IMAGE`, default
 `restic/restic:0.19.1`), so nothing is installed on the host. It encrypts
@@ -442,24 +522,159 @@ everything with the repository password and stores repeated data only once.
 The secrets reach restic only through `--env-file`, never as command
 arguments. Keep `offsite.env` out of every backup and every repository.
 
-If MinIO runs on the same TrueNAS box as the VM, this copy survives losing the
-VM but not losing the box. A TrueNAS Cloud Sync task or MinIO replication to
-another site covers that.
+**This copy is not off-site.** The MinIO at `192.168.0.199` runs on the same
+physical TrueNAS server as the VM. It survives losing the VM, but not losing the
+server, its disks or the building. The second repository below is the off-site
+copy.
+
+### Second repository: Backblaze B2 (off-site)
+
+A second, independent restic repository at Backblaze B2, with its own password
+and its own key. The nightly script backs the same two files up to it after the
+first repository. It is a second backup, not a `restic copy` of the first: both
+repositories use restic's S3 backend, and restic reads one set of `AWS_*`
+credentials per run, so copying between two S3 providers with different keys
+would need rclone. Sending two local files twice is simpler.
+
+The env file lives in its own directory, `~/.config/cyclefit/b2/offsite.env`.
+The script uses a `ca.pem` found beside whichever env file it is given, so a
+private CA added for MinIO later can never be applied to Backblaze.
+
+**Delete protection.** restic's documentation recommends reaching Backblaze B2
+through its S3-compatible API rather than restic's native B2 backend, which is
+why the repository URL below starts with `s3:`. Through the S3 backend restic
+only hides the files it no longer needs (pruned data, its own lock files); B2
+keeps each hidden version until a lifecycle rule removes it. restic's own
+recommendation is the lifecycle "Keep only the last version of the file", which
+removes a hidden version after one day.
+
+This project keeps hidden versions for 30 days instead. The VM is the thing most
+likely to be compromised, and it holds the key; the aim is that nothing stored
+on the VM can permanently delete the Backblaze copy within 30 days. The cost is
+storage for up to 30 days of pruned data, which is small here. Two settings
+give that:
+
+- The bucket's lifecycle rule keeps prior (hidden) versions of a file for 30
+  days. Through the S3-compatible endpoint, a delete without a version ID does
+  not remove data; it hides the file, and the hidden version goes 30 days later.
+- The VM's application key cannot delete file versions (no `deleteFiles`
+  capability) and cannot change the bucket's settings or lifecycle. Whether
+  restic can prune with such a key is not yet known; the restricted-key check
+  below settles it.
+
+Owner steps, before any host work:
+
+1. Create a Backblaze account. Confirm the current storage price at sign-up.
+   Create a private bucket with a unique name, default encryption on, and a
+   lifecycle rule that keeps prior versions for 30 days.
+2. Create an application key limited to that bucket that can list, read and
+   write files but **cannot delete** them. Note the key ID, the key, and the
+   bucket's S3 endpoint (`s3.<region>.backblazeb2.com`).
+3. Choose a new restic password for this repository and store it in a password
+   manager. It must not be the MinIO repository's password. Without it this copy
+   cannot be restored. This step is not optional.
+4. Hand the values over through the secret prompt, or type them on the VM
+   yourself.
+
+Host steps, on the VM:
+
+1. Write `~/.config/cyclefit/b2/offsite.env`, mode 600, in the same format as
+   the MinIO file:
+
+   ```text
+   RESTIC_REPOSITORY=s3:https://s3.<region>.backblazeb2.com/<bucket>
+   RESTIC_PASSWORD=<the new password from owner step 3>
+   AWS_ACCESS_KEY_ID=<key ID>
+   AWS_SECRET_ACCESS_KEY=<key>
+   ```
+
+   If restic reports a region error, add `AWS_DEFAULT_REGION=<region>` (the
+   region in the endpoint name).
+
+2. Initialise and seed it. The one-off modes take the repository from
+   `CYCLEFIT_OFFSITE_ENV`, and a value on the command line wins over one in
+   `.env`. The seed sends every retained local file once, so run it by hand,
+   not inside the nightly window:
+
+   ```bash
+   CYCLEFIT_OFFSITE_ENV=~/.config/cyclefit/b2/offsite.env ./scripts/backup-nightly.sh --init-offsite
+   CYCLEFIT_OFFSITE_ENV=~/.config/cyclefit/b2/offsite.env ./scripts/backup-nightly.sh --check-offsite
+   ```
+
+3. Add `CYCLEFIT_OFFSITE2_ENV=/home/<user>/.config/cyclefit/b2/offsite.env` to
+   the repository `.env`, then run the nightly script once by hand as cron
+   would. `.last-nightly` should end in `offsite2=ok`.
+4. Run the restricted-key check below.
+
+**Restricted-key check (do this during setup).** restic's documentation says
+`forget` and `prune` need read, write and delete access to a repository in
+general. No documentation confirms whether Backblaze lets a key without
+`deleteFiles` hide a file through the S3 API, which is what each of restic's
+deletes becomes here, or that a bucket-limited key needs no further capability
+for restic's bucket calls. Prove it on the real bucket, with the pinned restic
+version, by one `forget --prune` run:
+
+```bash
+b2=~/.config/cyclefit/b2/offsite.env
+r() {
+  docker run --rm --user "$(id -u):$(id -g)" --env-file "$b2" \
+    -e RESTIC_CACHE_DIR=/cache -v ~/.cache/cyclefit-restic:/cache \
+    -v /srv/cyclefit/backups:/backups:ro restic/restic:0.19.1 "$@"
+}
+r backup --tag delete-test /backups/.last-nightly
+r snapshots --tag delete-test            # note the snapshot ID
+r forget <snapshot-id> --prune           # must exit 0
+r snapshots --tag delete-test            # must list nothing
+r --no-lock list locks                   # must print nothing: restic removed its lock
+r check                                  # must report no errors
+```
+
+Then, in the Backblaze web console:
+
+- The application key's capabilities must not include `deleteFiles`,
+  `writeBuckets` or any bucket-retention or lifecycle capability.
+- With hidden files shown, the objects the prune removed must appear as hidden
+  versions, not be gone.
+
+If `init`, `backup` or `check` fails with an access error on the bucket itself,
+the key may need `listBuckets`; add only that and try again.
+
+**If prune fails with the restricted key**, put a full key for the bucket on
+the VM (`deleteFiles` included, still without `writeBuckets` or any lifecycle
+capability), keep the 30-day hidden-version lifecycle, and record in "Prod
+record" below that this weaker setup is in use. What it still protects against:
+deletes made through restic, and any S3 delete call without a version ID, only
+hide files, so those files stay recoverable for 30 days. What it does not
+protect against: someone who uses the key to delete file versions explicitly.
+Those are gone at once, and the lifecycle rule does not stop it.
 
 ### Prod record
 
 - **Schedule installed:** 2026-10-21 on `cyclefit-vm`, crontab above.
-- **Off-host repository:** the owner's MinIO on the LAN, `s3:http://192.168.0.199:9000/cyclefit-backup`.
+- **First repository:** the owner's MinIO on the LAN, `s3:http://192.168.0.199:9000/cyclefit-backup`.
+  - It runs on the same physical TrueNAS server as the VM, so it is off the VM but not off-site. Where older notes call it the off-host copy, read that as off the VM only.
   - The S3 API has no TLS, so there is no `ca.pem`. restic encrypts the data before it leaves the VM, and S3 request signing never sends the secret key.
   - The console is on port 9002.
   - The bucket key is a MinIO service account described as "cyclefit nightly backups (restic)".
 - **Seed:** snapshot of the 76 files on the host, 2026-10-21.
 - **First full nightly run:** 2026-10-21 21:42Z, `status=ok offsite=ok prune=ok`. The local prune went from 78 files to 52, and `restic check` found no errors.
 - **Restore drill:** 2026-10-21. The latest nightly snapshot was restored from MinIO into a throwaway `pgvector/pgvector:0.8.6-pg17`. It held 60 tables and 39,522 rows, every table's count equal to prod.
+- **Second repository (Backblaze B2):** not set up yet. Record the bucket, the seed, the first run with `offsite2=ok`, the restricted-key check and the B2 restore drill here once done.
 
 Re-run the drill after any Postgres image change and at least every few months.
 
-### Restoring from the off-host copy
+#### Incident: the Sunday sweep failed for seven weeks unnoticed
+
+- **What failed:** the Sunday ledger sweep, on all seven Sundays from 2026-10-25 to 2026-12-06. Each time `pnpm sweep:ledger` stopped with `ERR_MODULE_NOT_FOUND` for `/app/src/server/workouts/ledger-sweep.ts`: the runtime image did not ship `src/server/workouts`.
+- **What still worked:** the dump and the copy to MinIO succeeded every night.
+- **What it cost:** the nightly script then stopped at the failed sweep, so the weekly `restic check` did not run after 2026-10-21.
+- **Why nobody knew:** nothing alerted on a failed run, and each night's `.last-nightly` overwrote the previous one.
+- **Found:** 2026-12-12, reading `~/.local/state/cyclefit/nightly.log` on the VM.
+- **Fixed:** the sweep in the change that added `src/server/workouts` to the image. The nightly script now sends a failure alert (see "Failure alert (heartbeat)"), and a failed sweep no longer stops the weekly checks.
+
+### Restoring from either repository
+
+From the first repository (MinIO):
 
 ```bash
 ./scripts/backup-nightly.sh --restore-offsite /tmp/cyclefit-offsite
@@ -470,6 +685,28 @@ Re-run the drill after any Postgres image change and at least every few months.
 This uses the same env file, certificate and cache as the nightly run. For an
 older snapshot, list them with `--check-offsite` and run restic's
 `restore <snapshot-id>` the same way.
+
+From the second repository (Backblaze B2), for example when the TrueNAS server
+itself is lost, point `CYCLEFIT_OFFSITE_ENV` at the B2 env file. A value on the
+command line wins over one in `.env`:
+
+```bash
+CYCLEFIT_OFFSITE_ENV=~/.config/cyclefit/b2/offsite.env ./scripts/backup-nightly.sh --check-offsite
+CYCLEFIT_OFFSITE_ENV=~/.config/cyclefit/b2/offsite.env ./scripts/backup-nightly.sh --restore-offsite /tmp/cyclefit-b2
+# The latest nightly dump and archive are under /tmp/cyclefit-b2/backups/.
+```
+
+On a new machine, recreate the B2 env file first from the password manager (the
+restic password) and the Backblaze console (a key that can read the bucket).
+Then restore the files with `scripts/restore.sh` as in "Restore" above, or into
+a throwaway Postgres as in the restore drill. The B2 restore drill uses the same
+override: `--restore-offsite` with `CYCLEFIT_OFFSITE_ENV` pointed at the B2
+file, then the drill's row-count comparison.
+
+If a file was pruned or removed in the last 30 days, it is still in the bucket as
+a hidden version. Bring it back with Backblaze's own tools before running restic
+against the repository; the exact way to unhide a file was not confirmed when
+this was written, so check Backblaze's current documentation.
 
 ### Retention outside the schedule
 
