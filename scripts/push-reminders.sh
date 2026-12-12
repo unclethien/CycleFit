@@ -12,8 +12,9 @@
 # this script, a command line or the log. Nothing here depends on how port 3000
 # is published on the host.
 #
-# Silent on success, so cron has nothing to mail. On anything but a 2xx answer
-# it appends one line to ~/.local/state/cyclefit/reminders.log, says the same on
+# Silent on success, so cron has nothing to mail. On anything but a 2xx answer,
+# or on an answer saying someone's reminder could not be evaluated, it appends
+# one line to ~/.local/state/cyclefit/reminders.log, says the same on
 # standard error, and exits non-zero. After a success, when
 # CYCLEFIT_REMINDER_HEARTBEAT_URL is set in .env, it requests that address so
 # an alert fires when the job stops; a heartbeat that cannot be sent is logged
@@ -48,9 +49,21 @@ log_failure() {
     && printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${message}" >> "${log_file}"
 }
 
+# One run at a time: a call that hangs must not collect a new process behind it
+# every five minutes. flock is util-linux; a Mac without it runs unlocked.
+if command -v flock > /dev/null && mkdir -p "${state_dir}"; then
+  exec 9> "${state_dir}/reminders.lock"
+  flock -n 9 || {
+    log_failure "skipped: the previous run has not finished"
+    exit 1
+  }
+fi
+
 # Runs inside the container. No body, no Origin and no Content-Type, so the
 # app's cross-site check lets it through; no CF-Connecting-IP, which the route
-# refuses. Exits 0 only on a 2xx. The secret is checked before it reaches a
+# refuses. Exits 0 only on a 2xx that reports nobody failed: the route answers
+# 200 even when someone's reminder could not be evaluated, and a run like that
+# must not send the heartbeat. The secret is checked before it reaches a
 # header, because fetch quotes an unusable header value in its error message.
 request='
 const secret = process.env.CRON_SECRET;
@@ -68,10 +81,20 @@ fetch("http://127.0.0.1:3000/api/internal/push/reminders", {
   signal: AbortSignal.timeout(60000),
 })
   .then(async (response) => {
-    if (response.ok) process.exit(0);
     const body = (await response.text()).slice(0, 200);
-    console.error("HTTP " + response.status + " " + body);
-    process.exit(1);
+    if (!response.ok) {
+      console.error("HTTP " + response.status + " " + body);
+      process.exit(1);
+    }
+    let failed = 0;
+    try {
+      failed = Number(JSON.parse(body).failed) || 0;
+    } catch {}
+    if (failed > 0) {
+      console.error("the reminder could not be evaluated for " + failed + " user(s)");
+      process.exit(1);
+    }
+    process.exit(0);
   })
   .catch((error) => {
     const cause = error && error.cause && error.cause.code;

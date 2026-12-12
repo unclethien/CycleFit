@@ -748,7 +748,9 @@ container takes it from the container's own environment, so it is on no command
 line and in no log. Nothing depends on how port 3000 is published.
 
 The script is silent on success. On anything else it exits non-zero and appends
-one line to `~/.local/state/cyclefit/reminders.log`. After each success it
+one line to `~/.local/state/cyclefit/reminders.log`: a refusal, an answer that
+says someone's reminder could not be evaluated, or an earlier run that still
+holds the lock (only one runs at a time). After each success it
 requests `CYCLEFIT_REMINDER_HEARTBEAT_URL` when that is set in `.env`, passing
 the address to `curl` on standard input; a heartbeat that cannot be sent is
 logged there too and does not fail the run.
@@ -758,10 +760,12 @@ To turn it on, on the host in the repository directory (the VM's is
 
 1. Generate the secret straight into `.env`, so it is never printed. The first
    line removes the blank `CRON_SECRET=` copied from `.env.example`, leaving
-   exactly one:
+   exactly one. The second ends the file with a newline when it has none, so
+   the new line cannot be joined onto the one before it:
 
    ```bash
    sed -i '/^CRON_SECRET=/d' .env
+   [ -z "$(tail -c1 .env)" ] || echo >> .env
    printf 'CRON_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
    ```
 
