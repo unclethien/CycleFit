@@ -207,6 +207,20 @@ describe("scripts/backup.sh", () => {
     expect(readFileSync(dockerLog, "utf8")).not.toContain(" web ");
   });
 
+  it("fails when the configured media directory is missing, and archives nothing in its place", () => {
+    const dockerLog = join(root, "docker.log");
+
+    const result = runBackup("022", {
+      CYCLEFIT_MEDIA_PATH: join(root, "not-mounted"),
+      STUB_DOCKER_LOG: dockerLog,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("CYCLEFIT_MEDIA_PATH");
+    expect(readdirSync(backups).filter((name) => name.endsWith(".tar.gz"))).toEqual([]);
+    expect(readFileSync(dockerLog, "utf8")).not.toContain(" web ");
+  });
+
   it("names the two files it wrote, for the nightly run to send", () => {
     const report = join(root, "result.txt");
 

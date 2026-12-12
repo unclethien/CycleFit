@@ -79,7 +79,14 @@ mv -- "${db_part}" "${db_out}"
 echo "  verified readable by pg_restore"
 
 media_path="${CYCLEFIT_MEDIA_PATH:-}"
-if [[ -n "${media_path}" && -d "${media_path}" ]]; then
+if [[ -n "${media_path}" && ! -d "${media_path}" ]]; then
+  # A configured bind mount that is not there (an unmounted dataset) must not
+  # fall through to the volume path: Compose would create the missing directory
+  # empty, and an empty archive would count as a good backup.
+  echo "ERROR: CYCLEFIT_MEDIA_PATH is set but is not a directory; media was not backed up." >&2
+  exit 1
+fi
+if [[ -n "${media_path}" ]]; then
   echo "Backing up media → ${media_out}"
   tar -C "${media_path}" -czf "${media_part}" .
 else
