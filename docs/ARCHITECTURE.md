@@ -359,7 +359,7 @@ Details: TRUENAS_DEPLOYMENT.md, BACKUP_RESTORE.md.
 
 `.github/workflows/ci.yml` runs on every push to `main`, every pull request to
 `main`, and on demand (`workflow_dispatch`). It uses a read-only token and no
-secrets. Two independent jobs:
+secrets. Three independent jobs:
 
 - **checks** — `pnpm verify` split into named steps so a failure names its
   stage: `format:check`, `lint`, `typecheck`, `test` (unit + dom), then the
@@ -372,6 +372,38 @@ secrets. Two independent jobs:
   use) with throwaway credentials. The job sets `DATABASE_URL` to that container,
   runs `pnpm db:migrate`, then `pnpm test:integration`. It can never reach a
   shared or development database, and the container is gone when the job ends.
+- **e2e-smoke** — one Playwright journey, `e2e/offline-workout.spec.ts`, in
+  Chromium: log a workout, resume it, finish it with the network off, then
+  replay the queue and read it back. It runs against the compiled standalone
+  server (the only artifact with a service worker), so the job compiles the app
+  the same two-step way as `checks`, migrates its own throwaway `cyclefit_e2e`
+  Postgres container, and runs the spec with retries off so a flaky run shows
+  red. The Playwright config supplies every server setting and points the AI
+  instance at its local model stub, so no secrets are involved. On failure the
+  traces and screenshots in `test-results/` are uploaded as an artifact. It
+  runs on pushes to `main`, on demand, and on pull requests opened by
+  Dependabot (decided by the pull request's author, under the read-only
+  `pull_request` event, never `pull_request_target`). It does not run on every
+  pull request: the compile plus a browser journey costs minutes, and the code
+  changes a person writes are already reviewed and covered by `checks`; the
+  updates nobody reads line by line are the ones that need it. It cannot cover
+  iOS Safari, where the installed app actually runs: service-worker start-up,
+  storage eviction and airplane mode there are checked by hand before a deploy
+  (`docs/TRUENAS_DEPLOYMENT.md` "Update workflow").
 
-Not in CI yet: the Playwright e2e suite (it needs the standalone production
-server) and gating the deploy on a green run.
+Dependency updates. `.github/dependabot.yml` opens weekly pull requests (Monday
+morning, Chicago time) for npm packages, GitHub Actions and the Dockerfile's
+base image, with a small open-pull-request limit per ecosystem. npm minor and
+patch updates arrive grouped as one pull request and each major on its own; the
+exact pins in `package.json` stay exact. Each ecosystem has an explicit
+cooldown of at least three days, longer than pnpm 11's one-day minimum release
+age, because a pull request proposing a younger version would fail
+`pnpm install` in CI. Auto-merge is off: updates are merged by hand after
+`checks`, `integration` and `e2e-smoke` pass.
+
+Advisories. `.github/workflows/audit.yml` runs weekly and on demand:
+`pnpm audit --prod --audit-level=high` against the lockfile, failing on a high
+or critical advisory in production dependencies so GitHub emails the owner.
+
+Not in CI yet: the rest of the Playwright suite and gating the deploy on a
+green run.
