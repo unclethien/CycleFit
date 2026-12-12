@@ -96,7 +96,9 @@ type Lifter = {
   timezone?: string;
   reminder?: string | null;
   wantsReminder?: boolean;
+  wantsEnding?: boolean;
   subscribed?: boolean;
+  endsOn?: string;
 };
 
 let endpointCount = 0;
@@ -116,6 +118,7 @@ async function seedLifter(name: string, lifter: Lifter = {}): Promise<string> {
     topics: {
       ...DEFAULT_NOTIFICATION_PREFERENCES.topics,
       workout_reminder: lifter.wantsReminder ?? true,
+      cycle_ending: lifter.wantsEnding ?? false,
     },
     reminderLocalTime: lifter.reminder === undefined ? "10:00" : lifter.reminder,
   });
@@ -138,7 +141,7 @@ async function seedLifter(name: string, lifter: Lifter = {}): Promise<string> {
     userId,
     status: "active",
     startsOn: localToday,
-    endsOn: "2026-12-27",
+    endsOn: lifter.endsOn ?? "2026-12-27",
     goal: "Fixture cycle",
     source: "manual",
   });
@@ -225,17 +228,21 @@ describe("who may call the scheduler route", () => {
     expect(await claims()).toEqual([]);
   });
 
-  it("does not exist for a request that came through Cloudflare, even with the right token", async () => {
-    await seedLifter("due-through-cloudflare");
+  it.each([
+    ["an address", "198.51.100.7"],
+    ["nothing", ""],
+  ])(
+    "does not exist for a request whose Cloudflare header holds %s, even with the right token",
+    async (_label, value) => {
+      await seedLifter("due-through-cloudflare");
 
-    const response = await runReminders(
-      authorized({ "cf-connecting-ip": "198.51.100.7" }),
-    );
+      const response = await runReminders(authorized({ "cf-connecting-ip": value }));
 
-    expect(response.status).toBe(404);
-    await drainDeferred();
-    expect(await claims()).toEqual([]);
-  });
+      expect(response.status).toBe(404);
+      await drainDeferred();
+      expect(await claims()).toEqual([]);
+    },
+  );
 
   it("does not exist while push is switched off", async () => {
     await seedLifter("due-push-off");
@@ -325,6 +332,24 @@ describe("who is reminded", () => {
     expect(await claimsFor(unsubscribed)).toEqual([]);
     expect(await claimsFor(noTime)).toEqual([]);
     expect(await claimsFor(due)).toEqual([`reminder:${due}:${TODAY}`]);
+  });
+
+  it("leaves the cycle-ending warning to Today, even for a user who is due one", async () => {
+    const ending = await seedLifter("cycle-ending-today", {
+      wantsEnding: true,
+      endsOn: TODAY,
+    });
+
+    await runReminders(authorized());
+    await drainDeferred();
+    expect(await claimsFor(ending)).toEqual([`reminder:${ending}:${TODAY}`]);
+
+    // The same user on opening Today: the warning was due all along.
+    await notifyTodayTriggers(ending, NOW);
+    await drainDeferred();
+    const afterToday = await claimsFor(ending);
+    expect(afterToday).toHaveLength(2);
+    expect(afterToday.some((key) => key.startsWith("cycle-ending:"))).toBe(true);
   });
 
   it("does not remind a user whose time has not come yet", async () => {
