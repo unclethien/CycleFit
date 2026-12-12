@@ -7,8 +7,9 @@ import { getPushSender } from "@/server/push/send";
 /**
  * Fire-and-forget notification from a request path.
  *
- * Every trigger in this app is in-process (there is no scheduler), which means
- * every send happens while somebody is waiting for a response. `after()` moves
+ * Every trigger in this app runs inside a request, the reminder scheduler's
+ * included (it calls a route for exactly that reason), which means every send
+ * happens while somebody is waiting for a response. `after()` moves
  * it behind that response, and the failure is swallowed: a plan that was
  * drafted and stored must not report an error because a push service was
  * unreachable.
