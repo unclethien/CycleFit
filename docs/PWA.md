@@ -434,19 +434,54 @@ grants permission and then the person chooses topics; one tap on the master
 switch subscribes the browser and turns on `rest_complete` alone, because five
 from one tap would be consent nobody gave.
 
-**Nothing is scheduled.** There is no cron, no queue and no background worker,
-so every send is a consequence of a request that was going to happen anyway:
+**One scheduler, for the workout reminder only.** There is no queue and no
+background worker. Every send but the timed reminder is a consequence of a
+request that was going to happen anyway, and the reminder's scheduler is a
+request too:
 
 - `ai_plan_ready` and `inspiration_analyzed` are sent from `after()` behind the
   response that finished the work.
 - `cycle_ending` and `workout_reminder` are evaluated when a signed-in browser
-  opens Today, which posts `/api/push/today`. A reminder therefore arrives when
-  the app is next opened on some device at or after the chosen local time, not
-  at that time — and the settings copy says so rather than implying a
-  scheduler.
+  opens Today, which posts `/api/push/today`, with no upper bound on lateness:
+  a reminder not yet sent goes out whenever Today is opened after its time.
+- `workout_reminder` is also evaluated by the scheduler. A crontab line on the
+  host runs `scripts/push-reminders.sh` every five minutes, which calls
+  `POST /api/internal/push/reminders` from inside the web container
+  (TRUENAS_DEPLOYMENT.md "Workout reminder scheduler"). The route selects, in
+  one bounded batch, the users who turned the reminder on, set a time and have
+  a subscription, and asks for each one whether the reminder is due on that
+  person's own clock and date (`notifyScheduledReminder` in
+  `src/server/push/today-triggers.ts`). It sends at most 60 minutes after the
+  set time; past that, that day's reminder is left to the next Today open. It
+  never looks at `cycle_ending`, which stays with Today. It is a route rather
+  than a script because the send is queued with `after()`, which drops it
+  silently outside a request. The route answers 404 unless `CRON_SECRET` is
+  set and push is on, 404 to anything carrying Cloudflare's
+  `CF-Connecting-IP`, then applies the usual rate limit and cross-site check,
+  then requires the secret as a bearer token; its 200 means "evaluated and
+  queued", not "delivered". The script requests a heartbeat address after each
+  success so the owner is told when the job stops. Without `CRON_SECRET` there
+  is no scheduler and reminders wait for Today, as before.
 - `rest_complete` never leaves the device: the workout screen posts a deadline
   to the service worker, which shows the notification unless a window is
   visible when it fires. Best effort, as above.
+
+The scheduler and Today claim the same key, `reminder:<user>:<local date>`, so
+whichever reaches a day's reminder first sends it and the other finds it taken.
+What the scheduler does not promise:
+
+- **At most once.** The day's dedupe row is claimed before the send. If the
+  send then fails, or the container restarts before it runs, that day's
+  reminder is lost and is not retried. This favours a missed reminder over a
+  repeated one.
+- **Last minutes of the day.** A reminder set in the last five minutes before
+  midnight can be missed, because the next scheduler run falls on the
+  following local day.
+- **Offline workouts.** A workout started offline is not on the server yet, so
+  the reminder can arrive after the person has already begun.
+- **Revoked sessions.** A device whose session was ended from another device
+  keeps its subscription and keeps receiving reminders (see "Revoking a
+  session elsewhere" below).
 
 **Sent once, provably.** `push_deliveries.dedupe_key` is unique, and the insert
 IS the check (`claimDelivery`): two devices opening the app in the same second
@@ -477,7 +512,8 @@ nothing: the person is still signed in and still subscribed.
 `push_subscriptions` has no link to a session, only to the account, so "Sign
 out other devices" ends those sessions but cannot pick out their endpoints. A
 device signed out that way keeps receiving the account's notifications, sent
-when any of the account's own devices triggers them, until its subscription
+when any of the account's own devices or the reminder scheduler triggers them,
+until its subscription
 expires at the push service or the account's notifications are turned off.
 Changing the password does not clear endpoints either.
 

@@ -257,7 +257,7 @@ export function NotificationsSection() {
   return (
     <Section
       title="Notifications"
-      footer="CycleFit has no background scheduler: the reminder and the cycle warning are sent when the app is next opened on some device, and the rest notification is a timer on this device that the system may stop before it fires."
+      footer="The workout reminder arrives within a few minutes of its time, even with the app closed; if it could not go out within the hour, it waits until the app is next opened. The cycle warning is sent when the app is next opened on some device, and the rest notification is a timer on this device that the system may stop before it fires."
       testId="notifications"
     >
       <Row
