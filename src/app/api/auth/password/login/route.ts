@@ -9,12 +9,12 @@ import { db } from "@/server/db/client";
 import { env } from "@/server/env";
 import {
   AUTH_RATE_LIMIT,
-  checkRateLimit,
+  checkQuota,
   clearFailures,
   clientKey,
   failureDelayMs,
   LOGIN_GLOBAL_RATE_LIMIT,
-  peekRateLimit,
+  peekQuota,
   recordFailure,
 } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
@@ -50,7 +50,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   // it. Counting every request would let a flood from enough addresses hold the
   // budget full and refuse the owner's correct password; a failure is what a
   // guessing run produces, and a correct sign-in never spends from it.
-  const global = peekRateLimit(GLOBAL_LOGIN_KEY, LOGIN_GLOBAL_RATE_LIMIT);
+  const global = peekQuota(GLOBAL_LOGIN_KEY, LOGIN_GLOBAL_RATE_LIMIT);
   if (!global.ok) return tooMany(global.retryAfterSeconds);
 
   const body = await parseJsonBody(request, bodySchema);
@@ -84,7 +84,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     // Only failures count against the name, so a person signing in from
     // several devices never delays themselves with their own successes.
     recordFailure(attemptKey);
-    checkRateLimit(GLOBAL_LOGIN_KEY, LOGIN_GLOBAL_RATE_LIMIT);
+    checkQuota(GLOBAL_LOGIN_KEY, LOGIN_GLOBAL_RATE_LIMIT);
     return apiError("unauthorized", SIGN_IN_FAILED);
   }
 

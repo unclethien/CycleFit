@@ -16,7 +16,8 @@ vi.mock("@/server/env", () => ({ env: stubs.env }));
 
 const { acquireAiSlot, enforceAiQuota, resetAiSlots } =
   await import("@/server/http/ai-quota");
-const { resetRateLimits } = await import("@/server/http/rate-limit");
+const { checkRateLimit, MUTATION_RATE_LIMIT, resetRateLimits } =
+  await import("@/server/http/rate-limit");
 
 const HOUR = 60 * 60 * 1000;
 
@@ -108,6 +109,22 @@ describe("enforceAiQuota", () => {
 
     expect(enforceAiQuota("user-a", "coach")).toBeNull();
     expect(enforceAiQuota("user-a", "coach")?.status).toBe(429);
+  });
+
+  it("keeps a spent budget however many client addresses the limiter sees", () => {
+    for (let index = 0; index < 3; index += 1) enforceAiQuota("user-a", "planner");
+    expect(enforceAiQuota("user-a", "planner")?.status).toBe(429);
+
+    // More distinct addresses than the per-address map holds: before the quota
+    // had a store of its own, this churn evicted it and the budget came back.
+    for (let index = 0; index <= 10_000; index += 1) {
+      checkRateLimit(
+        `mutation:10.${String(index >> 8)}.${String(index & 0xff)}.1`,
+        MUTATION_RATE_LIMIT,
+      );
+    }
+
+    expect(enforceAiQuota("user-a", "planner")?.status).toBe(429);
   });
 });
 

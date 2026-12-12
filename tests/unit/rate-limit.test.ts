@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   AUTH_RATE_LIMIT,
+  checkQuota,
   checkRateLimit,
   clientKey,
+  peekQuota,
   peekRateLimit,
   resetRateLimits,
 } from "@/server/http/rate-limit";
@@ -140,6 +142,61 @@ describe("the bound on tracked keys", () => {
 
     expect(sort).not.toHaveBeenCalled();
     sort.mockRestore();
+  });
+});
+
+describe("counters that are not keyed by a client address", () => {
+  const CAP = 10_000;
+  const rule = { limit: 1, windowMs: 60 * 60_000 };
+
+  /** As many distinct client addresses as the address map holds, and one more. */
+  function churnAddresses(): void {
+    const perAddress = { limit: 1, windowMs: 60_000 };
+    for (let index = 0; index <= CAP; index += 1) {
+      checkRateLimit(
+        `mutation:10.${String(index >> 8)}.${String(index & 0xff)}.1`,
+        perAddress,
+      );
+    }
+  }
+
+  it("keeps a spent quota however many client addresses arrive after it", () => {
+    expect(checkQuota("ai-quota:planner:user-a:hour", rule).ok).toBe(true);
+    expect(checkQuota("auth-login-global", rule).ok).toBe(true);
+
+    churnAddresses();
+
+    expect(peekQuota("ai-quota:planner:user-a:hour", rule).ok).toBe(false);
+    expect(peekQuota("auth-login-global", rule).ok).toBe(false);
+  });
+
+  it("is a store of its own, chosen by the function and not by the key", () => {
+    expect(checkQuota("shared-text", rule).ok).toBe(true);
+
+    // The same text in the address map is a different, untouched window.
+    expect(peekRateLimit("shared-text", rule).ok).toBe(true);
+    expect(checkRateLimit("shared-text", rule).ok).toBe(true);
+    expect(peekQuota("shared-text", rule).ok).toBe(false);
+  });
+
+  it("is cleared by resetRateLimits along with the address map", () => {
+    checkQuota("ai-quota:coach:user-a:day", rule);
+    checkRateLimit("mutation:203.0.113.7", rule);
+
+    resetRateLimits();
+
+    expect(peekQuota("ai-quota:coach:user-a:day", rule).ok).toBe(true);
+    expect(peekRateLimit("mutation:203.0.113.7", rule).ok).toBe(true);
+  });
+
+  it("is bounded too, shedding its oldest window when full", () => {
+    for (let index = 0; index < CAP; index += 1) {
+      checkQuota(`ai-quota:planner:user-${String(index)}:hour`, rule);
+    }
+    checkQuota("one-more", rule);
+
+    expect(peekQuota("ai-quota:planner:user-0:hour", rule).ok).toBe(true);
+    expect(peekQuota("one-more", rule).ok).toBe(false);
   });
 });
 
