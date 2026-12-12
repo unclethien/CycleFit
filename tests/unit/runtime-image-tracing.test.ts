@@ -7,10 +7,10 @@ import nextConfig from "../../next.config";
 /**
  * The runtime image must contain everything the one-off scripts import.
  *
- * `scripts/db-migrate.ts`, `scripts/import-exercises.ts` and
- * `scripts/set-password.ts` run inside the deployed container as plain
- * TypeScript on Node's type stripping, so every
- * module they reach ships as raw source — nothing bundles them. Dependency
+ * Every script a doc tells the operator to run inside the deployed container
+ * (`ENTRY_SCRIPTS` below) runs there as plain TypeScript on Node's type
+ * stripping, so every module it reaches ships as raw source — nothing bundles
+ * them. Dependency
  * tracing never sees them either, because no request path imports them, which
  * leaves `outputFileTracingIncludes["/api/health"]` in next.config.ts as the
  * only thing that copies their closure into the image.
@@ -21,7 +21,8 @@ import nextConfig from "../../next.config";
  * there with ERR_MODULE_NOT_FOUND for src/lib/settings/appearance.ts, reached
  * through src/server/db/schema/profile.ts, and the package zod was missing for
  * the same reason: the compiled routes bundle zod, so tracing never copied it
- * for raw-source use.
+ * for raw-source use. Later the nightly ledger sweep failed the same way, for
+ * src/server/workouts/ledger-sweep.ts, because its script was not on this list.
  *
  * This walks the closure the way Node will and asserts the config still covers
  * it. It reads the include list from next.config.ts directly, by importing the
@@ -29,13 +30,21 @@ import nextConfig from "../../next.config";
  */
 
 /**
- * Both scripts themselves are copied by the Dockerfile (`COPY … /app/scripts`),
+ * The scripts themselves are copied by the Dockerfile (`COPY … /app/scripts`),
  * not by tracing, so they are walked but not required to match an include.
+ *
+ * A new script that a doc runs with `docker compose exec` or `run` belongs
+ * here; one that cannot ship this way needs its doc to say where it runs.
  */
 const ENTRY_SCRIPTS = [
   "scripts/db-migrate.ts",
   "scripts/import-exercises.ts",
   "scripts/set-password.ts",
+  "scripts/sweep-ledger.ts",
+  "scripts/backfill-records.ts",
+  "scripts/backfill-embeddings.ts",
+  "scripts/publish-training-knowledge.ts",
+  "scripts/fetch-exercise-media.ts",
 ];
 
 const HEALTH_INCLUDES = nextConfig.outputFileTracingIncludes?.["/api/health"] ?? [];
@@ -160,7 +169,7 @@ function coversPath(include: string, path: string): boolean {
 describe("runtime image tracing", () => {
   const closure = walkClosure(ENTRY_SCRIPTS);
 
-  it("walks a closure that actually reaches past the two scripts", () => {
+  it("walks a closure that actually reaches past the scripts", () => {
     // Guards the rest of the file against passing because the walk found
     // nothing: appearance.ts is the module whose absence broke the deploy.
     expect(closure.unresolved).toEqual([]);
