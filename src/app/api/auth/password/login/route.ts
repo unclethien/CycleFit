@@ -47,18 +47,21 @@ export async function POST(request: Request): Promise<NextResponse> {
   // Every attempt costs a memory-hard hash, so the whole instance has a ceiling
   // too: a flood spread over many addresses, or over one IPv6 prefix, is
   // invisible to the per-address rule above. Only FAILED sign-ins count toward
-  // it. Counting every request would let a flood from enough addresses hold the
-  // budget full and refuse the owner's correct password; a failure is what a
-  // guessing run produces, and a correct sign-in never spends from it.
+  // it, so the owner's own correct sign-ins never use it up. It is checked here,
+  // before the body is read or the password verified, so once failures from
+  // anywhere have filled it, every sign-in is refused, the owner's correct
+  // password included, until its window ends.
   const global = peekQuota(GLOBAL_LOGIN_KEY, LOGIN_GLOBAL_RATE_LIMIT);
   if (!global.ok) return tooMany(global.retryAfterSeconds);
 
   const body = await parseJsonBody(request, bodySchema);
   if (!body.ok) return body.response;
 
-  // Keyed by the account AND the client, so guessing one name runs out of
-  // attempts for the guesser without ever locking the owner out from their own
-  // network.
+  // Keyed by the account AND the client bucket (an IPv4 address, an IPv6 /64,
+  // or the one bucket every unidentified caller shares), so guessing one name
+  // from one bucket delays that bucket only: the owner in another bucket is not
+  // delayed. A guesser who can present a new address per attempt meets a fresh
+  // delay each time; the ceiling above is what bounds them.
   const attemptKey = clientKey(
     request,
     `auth-login-user:${normalizeUsername(body.data.username)}`,
@@ -81,8 +84,9 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   if (!userId) {
-    // Only failures count against the name, so a person signing in from
-    // several devices never delays themselves with their own successes.
+    // Only failures count against the name from this client bucket, so a
+    // person signing in from several devices never delays themselves with
+    // their own successes.
     recordFailure(attemptKey);
     checkQuota(GLOBAL_LOGIN_KEY, LOGIN_GLOBAL_RATE_LIMIT);
     return apiError("unauthorized", SIGN_IN_FAILED);

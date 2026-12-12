@@ -440,9 +440,12 @@ Cloudflare Tunnel it is the real client. With the setting off (the default) and
 own, stop a caller who reaches `<vm-ip>:3000` directly: that caller can forge
 `X-Forwarded-For` or `X-Real-IP` instead and take a fresh bucket on every
 request. Binding the port so that only the tunnel or proxy can reach it is what
-stops them; see "Binding the app port". Until then, the limits that do not
-depend on an address (the per-account sign-in delay, the instance-wide sign-in
-ceiling, the password-hash gate) are what hold against such a caller.
+stops them; see "Binding the app port". Until then, the per-account sign-in
+delay does not hold against such a caller: it is keyed by account and client
+bucket, so each forged address starts with no delay. What holds is the
+instance-wide ceiling on failed sign-ins and the password-hash gate. The ceiling
+is checked before the password is verified, so while a flood keeps it full every
+sign-in is refused, the owner's correct password included.
 
 A caller with no usable address shares one bucket whose budget is five times the
 ordinary one, so a missing header never locks out the one real user.
