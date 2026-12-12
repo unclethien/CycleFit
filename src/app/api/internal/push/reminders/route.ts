@@ -25,7 +25,10 @@ import { notifyScheduledReminder } from "@/server/push/today-triggers";
  *      host job connects to the container directly and never carries it.
  *   3. `enforceRateLimit`, like every write handler: the cross-site check and
  *      the limiter. The host job's bodiless POST passes the first (no body, no
- *      browser headers) and shares one bucket with nobody else.
+ *      browser headers). It is counted together with every caller that shows
+ *      no proxy headers, so anything else on the host's network that reaches
+ *      the port lands in its bucket: the limiter slows guessing, and the
+ *      secret's length is what keeps the route closed.
  *   4. The bearer token, compared in constant time: 401 when wrong or absent.
  *
  * Then a bounded batch of users who turned the reminder on and have a
