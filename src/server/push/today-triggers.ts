@@ -5,7 +5,11 @@ import { db } from "@/server/db/client";
 import { workoutSessions } from "@/server/db/schema";
 import { notifyLater } from "@/server/push/notify";
 import { readNotificationPreferences } from "@/server/push/subscriptions";
-import { findActiveCycle, findWorkoutDay } from "@/server/repositories/cycles";
+import {
+  type ActiveCycle,
+  findActiveCycle,
+  findWorkoutDay,
+} from "@/server/repositories/cycles";
 import { findProfileSnapshotSettings } from "@/server/repositories/profile";
 import { localDate, resolveTimeZone } from "@/server/time/zone";
 
@@ -13,15 +17,31 @@ import { localDate, resolveTimeZone } from "@/server/time/zone";
  * The two triggers that have no event of their own (docs/PWA.md "Web Push").
  *
  * A cycle running out and a planned day going unstarted are states, not
- * things that happen, and this deployment has no scheduler to notice a state.
- * So Today asks on open, and the dedupe key — the cycle, or the user and the
- * date — is what keeps "asked on every open" from meaning "notified on every
- * open". The consequence is stated on the settings screen and in the docs:
- * nothing arrives unless some device opens the app.
+ * things that happen. Two callers ask about them, and the dedupe key — the
+ * cycle, or the user and the date — is what keeps "asked again" from meaning
+ * "notified again":
+ *
+ * - Today asks about both on open (`notifyTodayTriggers`).
+ * - The reminder scheduler, a host cron job calling an internal route every
+ *   few minutes, asks about the workout reminder alone
+ *   (`notifyScheduledReminder`), so a reminder arrives at its time with the
+ *   app closed. The cycle-ending warning stays with Today.
+ *
+ * Both claim the same `reminder:<user>:<day>` key, so whichever reaches a
+ * day's reminder first sends it and the other finds it taken.
  */
 
 /** Notify this many days before the last day of a cycle, inclusive. */
 const CYCLE_ENDING_WITHIN_DAYS = 2;
+
+/**
+ * How late the scheduler may still send a day's reminder, in minutes after its
+ * set time. Past this, a reminder that could not go out in time (the server
+ * was down, the job stopped) is skipped for the day rather than arriving hours
+ * after it was useful. Opening Today has no such bound: there the person is
+ * looking at the app, and the reminder is the answer to what they opened.
+ */
+const SCHEDULED_REMINDER_LATEST_MINUTES = 60;
 
 /** Whole days from one `YYYY-MM-DD` to another, both read as UTC midnight. */
 function daysBetween(from: string, to: string): number {
@@ -44,6 +64,12 @@ function localTime(instant: Date, timeZone: string): string {
     minute: "2-digit",
     hourCycle: "h23",
   }).format(instant);
+}
+
+/** Minutes since midnight of an `HH:MM` wall-clock time. */
+function minutesOfDay(time: string): number {
+  const [hours = 0, minutes = 0] = time.split(":").map(Number);
+  return hours * 60 + minutes;
 }
 
 /**
@@ -73,6 +99,64 @@ async function hasSessionForDay(
   return row !== undefined;
 }
 
+type TriggerContext = { cycle: ActiveCycle; timeZone: string; today: string };
+
+/** The active cycle and the person's own zone and date, or null without a cycle. */
+async function readTriggerContext(
+  userId: string,
+  now: Date,
+): Promise<TriggerContext | null> {
+  const cycle = await findActiveCycle(userId);
+  if (!cycle) return null;
+
+  const settings = await findProfileSnapshotSettings(userId);
+  const timeZone = resolveTimeZone(settings?.timezone);
+  return { cycle, timeZone, today: localDate(now, timeZone) };
+}
+
+/**
+ * Queues today's workout reminder when it is due: the person's local time is
+ * at or past `reminderLocalTime` (and, when `latestMinutes` is given, no more
+ * than that many minutes past it), today is a planned training day of the
+ * active cycle, and no workout for it has been started.
+ */
+async function queueWorkoutReminder(
+  userId: string,
+  context: TriggerContext,
+  reminderLocalTime: string,
+  now: Date,
+  latestMinutes: number | null,
+): Promise<void> {
+  const { cycle, timeZone, today } = context;
+
+  const lateBy =
+    minutesOfDay(localTime(now, timeZone)) - minutesOfDay(reminderLocalTime);
+  if (lateBy < 0) return;
+  if (latestMinutes !== null && lateBy > latestMinutes) return;
+
+  const dayOffset = daysBetween(cycle.startsOn, today);
+  if (dayOffset < 0) return;
+
+  const day = await findWorkoutDay(cycle.id, dayOffset);
+  if (!day || day.isRest) return;
+
+  if (await hasSessionForDay(userId, day.id)) return;
+
+  notifyLater(
+    userId,
+    "workout_reminder",
+    {
+      // A payload with a blank title fails the contract, and a plan may carry
+      // an unnamed day; the fallback is a title, not a placeholder.
+      title: day.name !== null && day.name.trim() !== "" ? day.name : "Time to train",
+      body: "Today's workout is still waiting.",
+      url: "/today",
+      tag: `reminder:${today}`,
+    },
+    `reminder:${userId}:${today}`,
+  );
+}
+
 /**
  * Evaluates both Today triggers and queues whatever is due.
  *
@@ -88,12 +172,9 @@ export async function notifyTodayTriggers(
   const wantsReminder = preferences.topics.workout_reminder;
   if (!wantsEnding && !wantsReminder) return;
 
-  const cycle = await findActiveCycle(userId);
-  if (!cycle) return;
-
-  const settings = await findProfileSnapshotSettings(userId);
-  const timeZone = resolveTimeZone(settings?.timezone);
-  const today = localDate(now, timeZone);
+  const context = await readTriggerContext(userId, now);
+  if (!context) return;
+  const { cycle, today } = context;
 
   if (wantsEnding) {
     const remaining = daysBetween(today, cycle.endsOn);
@@ -116,27 +197,33 @@ export async function notifyTodayTriggers(
   }
 
   if (!wantsReminder || preferences.reminderLocalTime === null) return;
-  if (localTime(now, timeZone) < preferences.reminderLocalTime) return;
+  await queueWorkoutReminder(userId, context, preferences.reminderLocalTime, now, null);
+}
 
-  const dayOffset = daysBetween(cycle.startsOn, today);
-  if (dayOffset < 0) return;
+/**
+ * The scheduler's question: is this person's workout reminder due now?
+ *
+ * The reminder alone, never the cycle-ending warning, and only within
+ * `SCHEDULED_REMINDER_LATEST_MINUTES` of its set time. Like the Today path,
+ * the send is queued with `after()`, so the caller must be a request.
+ */
+export async function notifyScheduledReminder(
+  userId: string,
+  now: Date = new Date(),
+): Promise<void> {
+  const preferences = await readNotificationPreferences(userId);
+  if (!preferences.topics.workout_reminder || preferences.reminderLocalTime === null) {
+    return;
+  }
 
-  const day = await findWorkoutDay(cycle.id, dayOffset);
-  if (!day || day.isRest) return;
+  const context = await readTriggerContext(userId, now);
+  if (!context) return;
 
-  if (await hasSessionForDay(userId, day.id)) return;
-
-  notifyLater(
+  await queueWorkoutReminder(
     userId,
-    "workout_reminder",
-    {
-      // A payload with a blank title fails the contract, and a plan may carry
-      // an unnamed day; the fallback is a title, not a placeholder.
-      title: day.name !== null && day.name.trim() !== "" ? day.name : "Time to train",
-      body: "Today's workout is still waiting.",
-      url: "/today",
-      tag: `reminder:${today}`,
-    },
-    `reminder:${userId}:${today}`,
+    context,
+    preferences.reminderLocalTime,
+    now,
+    SCHEDULED_REMINDER_LATEST_MINUTES,
   );
 }
