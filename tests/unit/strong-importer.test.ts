@@ -199,6 +199,16 @@ describe("sets", () => {
     ]);
   });
 
+  it("carries the unit each row was read in, stated or chosen", () => {
+    // Stated kilograms beat an upload in pounds; with no unit column the
+    // upload's own choice is the row's unit.
+    const stated = parseSemicolon("lb").sessions[0]?.exercises[0]?.sets ?? [];
+    const chosen = parseComma("lb").sessions[0]?.exercises[0]?.sets ?? [];
+
+    expect(stated.map((set) => set.unit)).toEqual(["kg", "kg", "kg"]);
+    expect(chosen.map((set) => set.unit)).toEqual(["lb", "lb", "lb"]);
+  });
+
   it("reads a decimal comma", () => {
     const [push] = parseSemicolon().sessions;
 

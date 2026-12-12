@@ -1,5 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -501,6 +509,80 @@ describe("security screen", () => {
     expect(warning.textContent).toContain("3 changes");
   });
 
+  it("keeps the clear unconfirmable until the unsynced count is known", async () => {
+    const user = userEvent.setup();
+    let answer: (count: number) => void = () => undefined;
+    deviceData.count.mockImplementation(
+      () =>
+        new Promise<number>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    renderScreen();
+
+    await user.click(await screen.findByTestId("sign-out-clear-device"));
+    const confirm = (await screen.findByTestId(
+      "confirm-clear-device",
+    )) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    await user.click(confirm);
+    expect(sent.some((request) => request.url === "/api/auth/logout")).toBe(false);
+
+    answer(0);
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    // A count of zero warns about nothing.
+    expect(screen.queryByTestId("clear-device-unsynced")).toBeNull();
+    expect(screen.queryByTestId("clear-device-unchecked")).toBeNull();
+  });
+
+  it("says it could not check when the count never arrives, and lets the person erase", async () => {
+    deviceData.count.mockImplementation(() => new Promise<number>(() => undefined));
+    renderScreen();
+    const row = await screen.findByTestId("sign-out-clear-device");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => {
+        fireEvent.click(row);
+      });
+      const confirm = screen.getByTestId("confirm-clear-device") as HTMLButtonElement;
+      expect(confirm.disabled).toBe(true);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+
+      expect(screen.getByTestId("clear-device-unchecked").textContent).toContain(
+        "could not check",
+      );
+      expect(confirm.disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says it could not check, rather than nothing to lose, when the count fails", async () => {
+    const user = userEvent.setup();
+    allowDocumentReplacement();
+    deviceData.count.mockRejectedValue(new Error("storage refused"));
+    renderScreen(false);
+
+    await user.click(await screen.findByTestId("sign-out-clear-device"));
+
+    const unchecked = await screen.findByTestId("clear-device-unchecked");
+    expect(unchecked.textContent).toContain("could not check");
+    expect(screen.queryByTestId("clear-device-unsynced")).toBeNull();
+
+    // Still the person's call: an unreadable count does not trap them signed in.
+    const confirm = screen.getByTestId("confirm-clear-device") as HTMLButtonElement;
+    expect(confirm.disabled).toBe(false);
+    answerSession({ kind: "session", user: null });
+    await user.click(confirm);
+
+    await waitFor(() => expect(documentReplacements()).toEqual(["/login"]));
+    expect(deviceData.remove).toHaveBeenCalledWith("user-sam");
+  });
+
   it("signs out and removes this account's device data once confirmed", async () => {
     const user = userEvent.setup();
     allowDocumentReplacement();
@@ -508,10 +590,35 @@ describe("security screen", () => {
 
     await user.click(await screen.findByTestId("sign-out-clear-device"));
     answerSession({ kind: "session", user: null });
-    await user.click(await screen.findByTestId("confirm-clear-device"));
+    const confirm = (await screen.findByTestId(
+      "confirm-clear-device",
+    )) as HTMLButtonElement;
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    await user.click(confirm);
 
     await waitFor(() => expect(documentReplacements()).toEqual(["/login"]));
     expect(sent.some((request) => request.url === "/api/auth/logout")).toBe(true);
     expect(deviceData.remove).toHaveBeenCalledWith("user-sam");
+  });
+
+  it("tells the login screen when the device data could not be removed", async () => {
+    const user = userEvent.setup();
+    allowDocumentReplacement();
+    deviceData.remove.mockRejectedValue(new Error("storage refused"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    renderScreen(false);
+
+    await user.click(await screen.findByTestId("sign-out-clear-device"));
+    answerSession({ kind: "session", user: null });
+    const confirm = (await screen.findByTestId(
+      "confirm-clear-device",
+    )) as HTMLButtonElement;
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    await user.click(confirm);
+
+    await waitFor(() =>
+      expect(documentReplacements()).toEqual(["/login?device-clear=failed"]),
+    );
+    warn.mockRestore();
   });
 });

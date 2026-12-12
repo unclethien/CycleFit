@@ -80,6 +80,23 @@ export async function pushRegistration(): Promise<ServiceWorkerRegistration> {
   return registration;
 }
 
+/**
+ * This browser's push subscription for the app, or null when it has none or
+ * the question cannot be answered: no Push API, no worker, or a refused read.
+ *
+ * Reading changes nothing, so a caller may ask before it knows whether it will
+ * act on the answer.
+ */
+export async function existingPushSubscription(): Promise<PushSubscription | null> {
+  if (!pushSupported()) return null;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    return (await registration?.pushManager.getSubscription()) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchVapidKey(): Promise<string> {
   const { publicKey } = await fetchJson<{ publicKey: string }>("/api/push/vapid-key");
   return publicKey;

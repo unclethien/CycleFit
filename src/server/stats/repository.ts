@@ -6,6 +6,7 @@ import type { HistorySetRow } from "@/domain/progression/from-cyclefit";
 import type { StoredFormula } from "@/domain/records/e1rm";
 import type { RecordCategory } from "@/domain/records/prs";
 import {
+  BEST_CATEGORY_ORDER,
   RECORD_UNITS,
   type RecordEntry,
   type RecordHistoryPoint,
@@ -380,47 +381,41 @@ function externalLoad(row: {
 /** How many records the timeline reads when the caller names no limit. */
 const DEFAULT_RECORD_LIMIT = 50;
 
-/**
- * This user's personal records, newest first, with the set that got there.
- *
- * `personal_records` holds the CURRENT best per exercise per category, so this
- * is a list of standing records ordered by when each was set — not an event
- * log. A record that was beaten is not here, because the row that held it was
- * replaced (DATA_MODEL.md "progression & records"); the timeline says "this is
- * where you are", which is the reading a lifter asks a records screen for.
- *
- * Nothing is recomputed. The value, its qualifier and the instant all come off
- * the stored row, and the achieving set is joined for its own numbers rather
- * than re-derived from the session around it.
- */
-export async function readRecordTimeline(
-  userId: string,
-  options: { limit?: number } = {},
-): Promise<RecordEntry[]> {
-  const rows = await db
-    .select({
-      id: personalRecords.id,
-      category: sql<RecordCategory>`${personalRecords.category}`,
-      value: personalRecords.value,
-      secondaryValue: personalRecords.secondaryValue,
-      achievedAt: personalRecords.achievedAt,
-      exerciseId: personalRecords.exerciseId,
-      exerciseName: exercises.name,
-      loadKg: setLogs.loadKg,
-      addedLoadKg: setLogs.addedLoadKg,
-      assistedLoadKg: setLogs.assistedLoadKg,
-      reps: setLogs.reps,
-      durationSeconds: setLogs.durationSeconds,
-      distanceM: setLogs.distanceM,
-    })
-    .from(personalRecords)
-    .innerJoin(exercises, eq(exercises.id, personalRecords.exerciseId))
-    .innerJoin(setLogs, eq(setLogs.id, personalRecords.setLogId))
-    .where(eq(personalRecords.userId, userId))
-    .orderBy(desc(personalRecords.achievedAt))
-    .limit(options.limit ?? DEFAULT_RECORD_LIMIT);
+/** A stored record and the set that got there, as both readers select them. */
+const recordColumns = {
+  id: personalRecords.id,
+  category: sql<RecordCategory>`${personalRecords.category}`,
+  value: personalRecords.value,
+  secondaryValue: personalRecords.secondaryValue,
+  achievedAt: personalRecords.achievedAt,
+  exerciseId: personalRecords.exerciseId,
+  exerciseName: exercises.name,
+  loadKg: setLogs.loadKg,
+  addedLoadKg: setLogs.addedLoadKg,
+  assistedLoadKg: setLogs.assistedLoadKg,
+  reps: setLogs.reps,
+  durationSeconds: setLogs.durationSeconds,
+  distanceM: setLogs.distanceM,
+};
 
-  return rows.map((row) => ({
+type RecordRow = {
+  id: string;
+  category: RecordCategory;
+  value: string;
+  secondaryValue: string | null;
+  achievedAt: Date;
+  exerciseId: string;
+  exerciseName: string;
+  loadKg: string | null;
+  addedLoadKg: string | null;
+  assistedLoadKg: string | null;
+  reps: number | null;
+  durationSeconds: number | null;
+  distanceM: string | null;
+};
+
+function toRecordEntry(row: RecordRow): RecordEntry {
+  return {
     id: row.id,
     category: row.category,
     value: parseNumeric(row.value) ?? 0,
@@ -435,7 +430,100 @@ export async function readRecordTimeline(
       durationSeconds: row.durationSeconds,
       distanceM: parseNumeric(row.distanceM),
     },
-  }));
+  };
+}
+
+/**
+ * This user's personal records, newest first, with the set that got there.
+ *
+ * `personal_records` holds the CURRENT best per exercise per category, so this
+ * is a list of standing records ordered by when each was set — not an event
+ * log. A record that was beaten is not here, because the row that held it was
+ * replaced (DATA_MODEL.md "progression & records"); the timeline says "this is
+ * where you are", which is the reading a lifter asks a records screen for.
+ *
+ * Nothing is recomputed. The value, its qualifier and the instant all come off
+ * the stored row, and the achieving set is joined for its own numbers rather
+ * than re-derived from the session around it.
+ *
+ * The list is capped, so nothing that needs every record may be derived from
+ * it: the count is `countRecordsSince` and each lift's best `readBestPerLift`.
+ */
+export async function readRecordTimeline(
+  userId: string,
+  options: { limit?: number } = {},
+): Promise<RecordEntry[]> {
+  const rows = await db
+    .select(recordColumns)
+    .from(personalRecords)
+    .innerJoin(exercises, eq(exercises.id, personalRecords.exerciseId))
+    .innerJoin(setLogs, eq(setLogs.id, personalRecords.setLogId))
+    .where(eq(personalRecords.userId, userId))
+    .orderBy(desc(personalRecords.achievedAt))
+    .limit(options.limit ?? DEFAULT_RECORD_LIMIT);
+
+  return rows.map(toRecordEntry);
+}
+
+/**
+ * How many standing records this user set on or after `sinceDay`.
+ *
+ * The day is compared as the record's UTC calendar date, which is what the
+ * timeline's ISO strings show (`achievedAt.slice(0, 10)`), so the count and
+ * the list beside it agree about every record. "UTC date on or after D" is
+ * written as the instant midnight UTC opening D: the same boundary, compared
+ * with the stored instant as it is. Only this user's rows are read, through the
+ * user prefix of the table's unique key. The window itself comes from the activity
+ * grid and is measured in whole local days, so a record set within hours of
+ * the boundary can fall on either side of it by a day — the honest cost of
+ * counting days in a table of instants, and invisible in a count of records.
+ */
+export async function countRecordsSince(
+  userId: string,
+  sinceDay: string,
+): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(personalRecords)
+    .where(
+      and(
+        eq(personalRecords.userId, userId),
+        sql`${personalRecords.achievedAt} >= (${sinceDay}::date::timestamp at time zone 'UTC')`,
+      ),
+    );
+
+  return row?.count ?? 0;
+}
+
+/** A category's place in `BEST_CATEGORY_ORDER`, one-based, for ranking in SQL. */
+const bestCategoryRank = sql`array_position(
+  array[${sql.join(
+    BEST_CATEGORY_ORDER.map((category) => sql`${category}`),
+    sql`, `,
+  )}]::text[],
+  ${personalRecords.category}::text
+)`;
+
+/**
+ * One standing best per lift this user holds a record for: the one ranked
+ * first by `BEST_CATEGORY_ORDER`, however long ago it was set.
+ *
+ * Read on its own rather than picked out of the timeline, because the timeline
+ * is capped at the newest records and a lift's best estimate can be older than
+ * all of them while a lighter single set last week still is not. A lift has at
+ * most one row per category, so the rank alone decides; the list is bounded by
+ * the lifts this user has records for.
+ */
+export async function readBestPerLift(userId: string): Promise<RecordEntry[]> {
+  const rows = await db
+    .selectDistinctOn([personalRecords.exerciseId], recordColumns)
+    .from(personalRecords)
+    .innerJoin(exercises, eq(exercises.id, personalRecords.exerciseId))
+    .innerJoin(setLogs, eq(setLogs.id, personalRecords.setLogId))
+    .where(eq(personalRecords.userId, userId))
+    .orderBy(personalRecords.exerciseId, bestCategoryRank);
+
+  return rows.map(toRecordEntry);
 }
 
 /**

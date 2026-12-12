@@ -39,6 +39,7 @@ import {
   supersede,
 } from "@/server/repositories/plan-drafts";
 import type { PlanningCandidatePool } from "@/server/repositories/planning-candidates";
+import { withDraftPainWarning } from "@/server/services/draft-pain-warning";
 import {
   loadPlanningContext,
   type PlanningContext,
@@ -96,6 +97,32 @@ export type FirstCycleGeneration =
   | { ok: false; reason: "invalid_start_date"; message: string };
 
 /**
+ * Spends one model call from the caller's budget: null when it was spent, or the
+ * caller's own refusal when the budget is gone.
+ *
+ * Called once, at the point a request is known to need the model: after the
+ * replay, waiting-draft and start-date checks and only when a model is bound,
+ * so a request the app answers by itself spends nothing. The refusal is the
+ * caller's to define and is handed back untouched; this service never reads it.
+ */
+export type ChargeModelCall<Refusal> = () => Refusal | null;
+
+/** The caller's budget refused the model call; nothing was asked or written. */
+export type ModelCallRefused<Refusal> = {
+  ok: false;
+  reason: "model_call_refused";
+  refusal: Refusal;
+};
+
+/** Raised where the model would have been asked, so nothing after it runs. */
+class ModelCallRefusedError extends Error {
+  constructor() {
+    super("The caller's budget refused the model call.");
+    this.name = "ModelCallRefusedError";
+  }
+}
+
+/**
  * The deterministic template produced something the gates refused.
  *
  * Not a user-facing failure and not something to fall back from — there is
@@ -132,59 +159,74 @@ export async function readFirstCycleDraft(
   return { planning, cycleId: waiting?.cycleId ?? null };
 }
 
-export async function generateFirstCycle(
+type FirstCycleOptions = {
+  regenerate?: boolean;
+  /**
+   * Plan again while a cycle is still live. Only the reset workflow sets
+   * this, after it has recorded the user's intent against that cycle; the
+   * public generate endpoint never does, so its `already_active` refusal
+   * stands. The live cycle is untouched here — approval, not generation,
+   * decides whether it is ever archived.
+   */
+  replacement?: boolean;
+  /**
+   * The day the cycle opens on, as the user picked it at onboarding.
+   * Today in the profile's zone when absent, which is every other caller.
+   */
+  startsOn?: string;
+  /**
+   * The instant "today" is read at, in the profile's zone, and the starting
+   * weights' history window ends at. The current time when absent; a caller
+   * that judged a start day at one instant passes it so the two agree.
+   */
+  now?: Date;
+  /**
+   * What the lifter asked a new plan to do about its order, from Kai's reset.
+   * Goes to the model's prompt as an untrusted request and nowhere else: the
+   * template fallback ignores it, and no gate reads it.
+   */
+  wish?: string;
+  /**
+   * The training day the plan should open on, from Kai's reset: the first
+   * training day on or after `startsOn` takes this name when a day carries
+   * it and the reordered plan still passes the gates, whichever planner wrote
+   * the plan. Otherwise the plan keeps its own order and its draft says so.
+   */
+  startWith?: string;
+  /**
+   * Hand back the waiting draft only when it is this one; `null` means none
+   * is, so a waiting draft is replaced. For a caller whose draft is bound to
+   * a request that carries its own wish: a draft planned for an earlier
+   * request would hand back a plan that never saw it. Absent for every other
+   * caller, which takes whichever draft is waiting.
+   */
+  reuseDraftId?: string | null;
+  /**
+   * The id the client minted for this request. A request that comes again
+   * with an id a planner run already used is a replay of a call the
+   * connection dropped, and hands back what that run wrote instead of
+   * planning a second time.
+   */
+  requestId?: string;
+};
+
+/**
+ * A first cycle, or the draft already waiting. With `chargeModelCall`, a
+ * request that needs the model spends from the caller's budget first and ends
+ * with `model_call_refused`, carrying the caller's refusal, when it is gone.
+ */
+export function generateFirstCycle<Refusal>(
   userId: string,
-  options: {
-    regenerate?: boolean;
-    /**
-     * Plan again while a cycle is still live. Only the reset workflow sets
-     * this, after it has recorded the user's intent against that cycle; the
-     * public generate endpoint never does, so its `already_active` refusal
-     * stands. The live cycle is untouched here — approval, not generation,
-     * decides whether it is ever archived.
-     */
-    replacement?: boolean;
-    /**
-     * The day the cycle opens on, as the user picked it at onboarding.
-     * Today in the profile's zone when absent, which is every other caller.
-     */
-    startsOn?: string;
-    /**
-     * The instant "today" is read at, in the profile's zone, and the starting
-     * weights' history window ends at. The current time when absent; a caller
-     * that judged a start day at one instant passes it so the two agree.
-     */
-    now?: Date;
-    /**
-     * What the lifter asked a new plan to do about its order, from Kai's reset.
-     * Goes to the model's prompt as an untrusted request and nowhere else: the
-     * template fallback ignores it, and no gate reads it.
-     */
-    wish?: string;
-    /**
-     * The training day the plan should open on, from Kai's reset: the first
-     * training day on or after `startsOn` takes this name when a day carries
-     * it and the reordered plan still passes the gates, whichever planner wrote
-     * the plan. Otherwise the plan keeps its own order and its draft says so.
-     */
-    startWith?: string;
-    /**
-     * Hand back the waiting draft only when it is this one; `null` means none
-     * is, so a waiting draft is replaced. For a caller whose draft is bound to
-     * a request that carries its own wish: a draft planned for an earlier
-     * request would hand back a plan that never saw it. Absent for every other
-     * caller, which takes whichever draft is waiting.
-     */
-    reuseDraftId?: string | null;
-    /**
-     * The id the client minted for this request. A request that comes again
-     * with an id a planner run already used is a replay of a call the
-     * connection dropped, and hands back what that run wrote instead of
-     * planning a second time.
-     */
-    requestId?: string;
-  } = {},
-): Promise<FirstCycleGeneration> {
+  options: FirstCycleOptions & { chargeModelCall: ChargeModelCall<Refusal> },
+): Promise<FirstCycleGeneration | ModelCallRefused<Refusal>>;
+export function generateFirstCycle(
+  userId: string,
+  options?: FirstCycleOptions,
+): Promise<FirstCycleGeneration>;
+export async function generateFirstCycle<Refusal>(
+  userId: string,
+  options: FirstCycleOptions & { chargeModelCall?: ChargeModelCall<Refusal> } = {},
+): Promise<FirstCycleGeneration | ModelCallRefused<Refusal>> {
   const planning = await loadPlanningContext(userId);
 
   if (planning === null) return { ok: false, reason: "not_onboarded" };
@@ -237,6 +279,11 @@ export async function generateFirstCycle(
     replacement || (await isFirstCycle(db, userId, { previousCycleId: null }));
   const dayCount = cycleDayCount(startsOn, { first });
 
+  // The caller's refusal is kept here and handed back as it came; the planner
+  // below only learns whether the call may go ahead.
+  const charge = options.chargeModelCall;
+  const refused: { refusal: Refusal | null } = { refusal: null };
+
   let chosen: Accepted;
   try {
     chosen = await planCycleDraft({
@@ -248,6 +295,14 @@ export async function generateFirstCycle(
       ...(options.startWith === undefined ? {} : { startWith: options.startWith }),
       ...(options.now === undefined ? {} : { now: options.now }),
       ...(options.requestId === undefined ? {} : { requestId: options.requestId }),
+      ...(charge === undefined
+        ? {}
+        : {
+            chargeModelCall: () => {
+              refused.refusal = charge();
+              return refused.refusal === null;
+            },
+          }),
     });
   } catch (error) {
     if (error instanceof UnsupportedScheduleError) {
@@ -256,8 +311,20 @@ export async function generateFirstCycle(
     if (error instanceof PlannerBusyError) {
       return { ok: false, reason: "planning_in_progress" };
     }
+    if (error instanceof ModelCallRefusedError && refused.refusal !== null) {
+      return { ok: false, reason: "model_call_refused", refusal: refused.refusal };
+    }
     throw error;
   }
+
+  // A plan written whole can bring back an exercise the user flagged pain on;
+  // it stays, and the draft says so first. A user with no history gets nothing.
+  chosen = await withDraftPainWarning(
+    userId,
+    chosen,
+    planning.pool.candidates,
+    options.now ?? new Date(),
+  );
 
   const stored = await db.transaction((tx) =>
     storeDraft(tx, userId, chosen, {
@@ -403,6 +470,13 @@ type CycleRequest = {
   now?: Date;
   /** The client's id for the request, recorded on the planner run. */
   requestId?: string;
+  /**
+   * Spends the caller's budget for the model call, just before the model is
+   * asked: false when the budget is gone, which stops the request with nothing
+   * asked or written rather than falling back to the template. Absent for a
+   * caller that charged its own budget already or has none.
+   */
+  chargeModelCall?: () => boolean;
   /**
    * The plan is a rewrite of days that already exist, so the model is asked in
    * the rewrite wording: the lifter does have a history, and may name an
@@ -661,6 +735,7 @@ export async function askThePlanner(
     request.rewrite,
     request.requestId,
     request.rewriteFromOffset,
+    request.chargeModelCall,
   );
 }
 
@@ -717,12 +792,18 @@ async function askTheModel(
   rewrite?: true,
   requestId?: string,
   rewriteFromOffset?: number,
+  chargeModelCall?: () => boolean,
 ): Promise<{ ok: true; draft: Accepted } | { ok: false; reason: PlannerMiss }> {
   const gateway = getAiGateway();
 
   // No model bound: this deployment runs on the template, and that is a
   // supported configuration rather than a failure to report.
   if (gateway === null) return { ok: false, reason: "ai_off" };
+
+  // The first point a model call is certain to be needed. A spent budget is a
+  // refusal for the caller to report, not a miss for the template to answer.
+  if (chargeModelCall !== undefined && !chargeModelCall())
+    throw new ModelCallRefusedError();
 
   let result: Awaited<ReturnType<typeof gateway.generateWorkoutPlan>>;
   try {

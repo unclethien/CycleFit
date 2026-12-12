@@ -799,7 +799,7 @@ describe("POST /api/imports/workouts before and around the parser", () => {
     const { request, state } = uploadRequest(
       multipartChunks([csvPart(filledChunks(64 * 1024 * 1024))]),
     );
-    const key = clientKey(request, "workout-import", 0);
+    const key = clientKey(request, "workout-import", 0, false);
     // A caller with no usable address shares a wider bucket; spend that one.
     const rule = ruleForKey(key, MUTATION_RATE_LIMIT);
     for (let spent = 0; spent < rule.limit; spent += 1) {

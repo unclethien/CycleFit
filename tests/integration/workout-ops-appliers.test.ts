@@ -1581,6 +1581,42 @@ describe("session lifecycle", () => {
     expect(sets.length).toBeGreaterThan(0);
   });
 
+  it("bounds an abandon time by the session's start and by now, as a finish does", async () => {
+    const early = await startToday();
+    await apply({
+      operationId: uuidv7(),
+      kind: "abandon_session",
+      entityId: early.entityId,
+      // Before the session began.
+      payload: { completedAt: "2026-08-25T16:00:00Z" },
+    });
+
+    const late = buildStartSession({ plan, dayOffset: 2 });
+    await apply(late);
+    const before = Date.now();
+    await apply({
+      operationId: uuidv7(),
+      kind: "abandon_session",
+      entityId: late.entityId,
+      // A phone clock an hour ahead of the server's.
+      payload: { completedAt: new Date(before + 60 * 60 * 1000).toISOString() },
+    });
+    const after = Date.now();
+
+    const endOf = async (sessionId: string) => {
+      const [row] = await db
+        .select({ completedAt: workoutSessions.completedAt })
+        .from(workoutSessions)
+        .where(eq(workoutSessions.id, sessionId));
+      return row?.completedAt?.getTime();
+    };
+
+    expect(await endOf(early.entityId)).toBe(Date.parse(early.payload.startedAt));
+    const pulledBack = await endOf(late.entityId);
+    expect(pulledBack).toBeGreaterThanOrEqual(before);
+    expect(pulledBack).toBeLessThanOrEqual(after);
+  });
+
   it.for(
     (["finish_session", "abandon_session"] as const).flatMap((terminalKind) =>
       SESSION_MUTATIONS.map((mutationKind) => ({ terminalKind, mutationKind })),

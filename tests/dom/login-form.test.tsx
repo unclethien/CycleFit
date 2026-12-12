@@ -3,6 +3,10 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
+import {
+  deviceClearFlag,
+  type DeviceClearFlag,
+} from "@/features/auth/device-clear-notice";
 import { LoginForm } from "@/features/auth/login-form";
 import { HttpError } from "@/lib/query/client";
 import { fetchJson } from "@/lib/query/fetch-json";
@@ -47,14 +51,14 @@ vi.mock("@/lib/query/fetch-json", () => ({ fetchJson: vi.fn() }));
 
 const request = fetchJson as unknown as Mock;
 
-function renderForm() {
+function renderForm(deviceClear: DeviceClearFlag | null = null) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
 
   render(
     <QueryClientProvider client={queryClient}>
-      <LoginForm />
+      <LoginForm deviceClear={deviceClear} />
     </QueryClientProvider>,
     { wrapper: TestAccountProvider },
   );
@@ -265,5 +269,46 @@ describe("login form", () => {
 
     await waitFor(() => expect(documentReplacements()).toEqual(["/today"]));
     expect(seen).toEqual(["checking"]);
+  });
+});
+
+describe("after a sign-out that could not clear this device", () => {
+  it("says the data may still be here and how to remove it", () => {
+    renderForm("failed");
+
+    const notice = screen.getByTestId("device-clear-notice");
+    expect(notice.textContent).toContain("may still be on this device");
+    expect(notice.textContent).toContain("Sign out and clear this device");
+  });
+
+  it("says the removal was still waiting when it timed out", () => {
+    renderForm("timed-out");
+
+    const notice = screen.getByTestId("device-clear-notice");
+    expect(notice.textContent).toContain("may still be on this device");
+    expect(notice.textContent).toContain("other CycleFit tabs");
+  });
+
+  it("shows nothing after a clean sign-out", () => {
+    renderForm();
+
+    expect(screen.queryByTestId("device-clear-notice")).toBeNull();
+  });
+
+  it("accepts only the two outcomes it knows from the address", () => {
+    expect(deviceClearFlag("failed")).toBe("failed");
+    expect(deviceClearFlag("timed-out")).toBe("timed-out");
+    // Anything else in the address is ignored, never shown.
+    for (const value of [
+      undefined,
+      "",
+      "cleared",
+      "FAILED",
+      "<b>failed</b>",
+      ["failed", "timed-out"],
+      ["failed"],
+    ]) {
+      expect(deviceClearFlag(value)).toBeNull();
+    }
   });
 });

@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/cycles/generate/route";
 import { WrongCycleLengthError } from "@/server/repositories/cycle-editor";
 
-const stubs = vi.hoisted(() => ({ generate: vi.fn() }));
+const stubs = vi.hoisted(() => ({ generate: vi.fn(), quota: vi.fn() }));
 vi.mock("@/server/services/first-cycle-generation", () => ({
   generateFirstCycle: stubs.generate,
 }));
+vi.mock("@/server/http/ai-quota", () => ({ enforceAiQuota: stubs.quota }));
 vi.mock("@/server/auth/middleware", () => ({
   requireApiUser: async () => ({ ok: true, user: { id: "user-id" } }),
 }));
@@ -34,7 +35,32 @@ describe("first-cycle generation route", () => {
     const response = await POST(request());
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: { code: "conflict", message } });
-    expect(stubs.generate).toHaveBeenCalledWith("user-id", { regenerate: true });
+    expect(stubs.generate).toHaveBeenCalledWith("user-id", {
+      regenerate: true,
+      chargeModelCall: expect.any(Function),
+    });
+  });
+
+  it("answers with the quota's own refusal when the plan would have needed the model", async () => {
+    const refusal = new Response(null, { status: 429 });
+    stubs.generate.mockResolvedValue({
+      ok: false,
+      reason: "model_call_refused",
+      refusal,
+    });
+
+    expect(await POST(request())).toBe(refusal);
+  });
+
+  it("charges the planning budget only through the service, never up front", async () => {
+    stubs.generate.mockResolvedValue({ ok: true, existing: true, cycleId: "cycle-1" });
+
+    const response = await POST(request());
+
+    // The service spends it when the request needs the model; a draft already
+    // waiting is handed back without asking for the callback at all.
+    expect(response.status).toBe(200);
+    expect(stubs.quota).not.toHaveBeenCalled();
   });
 
   it("answers a first cycle whose length went stale before the write as a bad request", async () => {

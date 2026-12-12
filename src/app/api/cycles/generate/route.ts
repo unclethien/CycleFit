@@ -69,17 +69,17 @@ export async function POST(request: Request): Promise<NextResponse> {
   const body = await parseJsonBody(request, requestSchema);
   if (!body.ok) return body.response;
 
-  // One planner run at a time is already enforced where the draft is claimed;
-  // this is the per-person ceiling on how many the model is asked for.
-  const overQuota = enforceAiQuota(auth.user.id, "planner");
-  if (overQuota) return overQuota;
-
   let outcome;
   try {
     outcome = await generateFirstCycle(auth.user.id, {
       regenerate: body.data.regenerate,
       ...(body.data.startsOn === undefined ? {} : { startsOn: body.data.startsOn }),
       ...(body.data.requestId === undefined ? {} : { requestId: body.data.requestId }),
+      // The per-person ceiling on how many plans the model is asked for, spent
+      // only when this request does ask it: a replay, the draft already waiting
+      // and a template plan cost nothing. One planner run at a time is enforced
+      // where the draft is claimed.
+      chargeModelCall: () => enforceAiQuota(auth.user.id, "planner"),
     });
   } catch (error) {
     // The length is chosen before the write and checked again at it, so this
@@ -92,6 +92,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   if (!outcome.ok) {
+    if (outcome.reason === "model_call_refused") return outcome.refusal;
     if (outcome.reason === "unsupported_schedule") {
       return apiError("conflict", outcome.message);
     }

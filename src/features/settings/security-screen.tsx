@@ -418,6 +418,17 @@ export function SecurityScreen({
   );
 }
 
+/** How many queued changes the clear would erase, as far as the device can say. */
+type UnsyncedCount =
+  { state: "unknown" } | { state: "known"; count: number } | { state: "unreadable" };
+
+/**
+ * The longest the sheet waits for the count. A store that never answers (its
+ * open blocked by another tab) is treated as one that could not be read, so the
+ * confirmation is not left disabled for good.
+ */
+const UNSYNCED_COUNT_WAIT_MS = 3000;
+
 /**
  * The confirmation for signing out AND removing what this device keeps offline.
  *
@@ -439,18 +450,36 @@ function ClearDeviceSheet({
   router: ReturnType<typeof useRouter>;
   close: () => void;
 }) {
-  const [unsynced, setUnsynced] = useState<number | null>(null);
+  const [unsynced, setUnsynced] = useState<UnsyncedCount>({ state: "unknown" });
 
   useEffect(() => {
     const owner = activeAccount()?.ownerId;
-    if (owner === undefined) return;
+    // No account to count for is a count that cannot be read, not a zero.
+    const counting =
+      owner === undefined
+        ? Promise.reject(new Error("No account is signed in on this device."))
+        : countUnsyncedOperations(owner);
 
     let cancelled = false;
-    void countUnsyncedOperations(owner).then((count) => {
-      if (!cancelled) setUnsynced(count);
-    });
+    const waited = setTimeout(() => {
+      if (cancelled) return;
+      // A count that arrives later still replaces this.
+      setUnsynced((current) =>
+        current.state === "unknown" ? { state: "unreadable" } : current,
+      );
+    }, UNSYNCED_COUNT_WAIT_MS);
+    counting.then(
+      (count) => {
+        if (!cancelled) setUnsynced({ state: "known", count });
+      },
+      (error: unknown) => {
+        console.warn("Could not count this device's unsynced changes.", error);
+        if (!cancelled) setUnsynced({ state: "unreadable" });
+      },
+    );
     return () => {
       cancelled = true;
+      clearTimeout(waited);
     };
   }, []);
 
@@ -463,11 +492,17 @@ function ClearDeviceSheet({
           it works offline. Your account and everything already synced stay safe on the
           server.
         </p>
-        {unsynced !== null && unsynced > 0 ? (
+        {unsynced.state === "known" && unsynced.count > 0 ? (
           <p className="nx-sheet-sub" role="alert" data-testid="clear-device-unsynced">
-            {unsynced === 1
+            {unsynced.count === 1
               ? "1 change has not synced yet and will be lost."
-              : `${String(unsynced)} changes have not synced yet and will be lost.`}
+              : `${String(unsynced.count)} changes have not synced yet and will be lost.`}
+          </p>
+        ) : null}
+        {unsynced.state === "unreadable" ? (
+          <p className="nx-sheet-sub" role="alert" data-testid="clear-device-unchecked">
+            CycleFit could not check for changes that have not synced yet. Any that have
+            not will be lost.
           </p>
         ) : null}
       </div>
@@ -475,7 +510,11 @@ function ClearDeviceSheet({
         <Button
           variant="danger"
           className="w-full"
+          // Not before the count is in: a tap now would erase without the
+          // warning the sheet exists to give.
+          disabled={unsynced.state === "unknown"}
           onClick={() => {
+            if (unsynced.state === "unknown") return;
             close();
             void signOut(router, { removeDeviceData: true });
           }}

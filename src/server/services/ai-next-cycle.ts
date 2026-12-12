@@ -13,6 +13,7 @@ import type {
   ReviewPromptData,
 } from "@/domain/planning/contract";
 import { movedTargets } from "@/domain/planning/edit-permissions";
+import { withLeadingWarning } from "@/domain/planning/pain-warning";
 import {
   finishDraft,
   trimDraftToBudget,
@@ -51,6 +52,7 @@ import {
 } from "@/server/repositories/ai-runs";
 import { insertDraft, readDraftDigest } from "@/server/repositories/plan-drafts";
 import { findPlanningCandidatesByIds } from "@/server/repositories/planning-candidates";
+import { readDraftPainWarning } from "@/server/services/draft-pain-warning";
 import {
   inspirationGateOffer,
   inspirationOfferOf,
@@ -164,7 +166,8 @@ export async function generateNextCycle(
     if (earlier?.wroteDraft === true) regenerate = false;
   }
 
-  const gated = await gateNextCycle(userId, cycleId, options.now ?? new Date(), {
+  const now = options.now ?? new Date();
+  const gated = await gateNextCycle(userId, cycleId, now, {
     replaceWaiting: regenerate,
   });
 
@@ -221,15 +224,16 @@ export async function generateNextCycle(
   }
 
   if (attempt.ok) {
+    const payload = await withPainWarning(userId, attempt.payload, offered, now);
     const stored = await storeNextCycle({
       userId,
       previousCycleId: cycleId,
       reviewId: context.review.id,
       aiRunId: attempt.aiRunId,
       source: "ai",
-      payload: attempt.payload,
+      payload,
       plan: attempt.plan,
-      diff: nextCycleDiff(offered, attempt.payload),
+      diff: nextCycleDiff(offered, payload),
       replacing,
     });
     if (!stored.ok) return { ok: false, reason: stored.reason };
@@ -253,8 +257,8 @@ export async function generateNextCycle(
       cycleId: stored.cycleId,
       existing: false,
       source: "ai",
-      summary: attempt.payload.summary,
-      warnings: attempt.payload.warnings,
+      summary: payload.summary,
+      warnings: payload.warnings,
       fallbackReason: null,
     };
   }
@@ -283,15 +287,16 @@ export async function generateNextCycle(
    */
   if (!planned.ok) return { ok: false, reason: "invalid" };
 
+  const payload = await withPainWarning(userId, planned.payload, context, now);
   const stored = await storeNextCycle({
     userId,
     previousCycleId: cycleId,
     reviewId: context.review.id,
     aiRunId: null,
     source: "deterministic",
-    payload: planned.payload,
+    payload,
     plan: planned.plan,
-    diff: nextCycleDiff(context, planned.payload),
+    diff: nextCycleDiff(context, payload),
     replacing,
     fallbackReason,
   });
@@ -303,9 +308,35 @@ export async function generateNextCycle(
     cycleId: stored.cycleId,
     existing: false,
     source: "deterministic",
-    summary: planned.payload.summary,
-    warnings: planned.payload.warnings,
+    summary: payload.summary,
+    warnings: payload.warnings,
     fallbackReason,
+  };
+}
+
+/**
+ * The plan with the pain warning first when it includes an exercise the user
+ * flagged pain on (`readDraftPainWarning`), general warnings trimmed from the end
+ * to stay within the stored draft's cap. The exercise stays; the user decides.
+ * Named as the pool the plan was drawn from names them.
+ */
+async function withPainWarning(
+  userId: string,
+  payload: PlanDraftPayload,
+  context: NextCyclePlanContext,
+  now: Date,
+): Promise<PlanDraftPayload> {
+  const { candidatesById } = context.planning.gates;
+  const warning = await readDraftPainWarning(
+    userId,
+    payload.days,
+    (exerciseId) => candidatesById.get(exerciseId)?.name,
+    now,
+  );
+  if (warning === null) return payload;
+  return {
+    ...payload,
+    warnings: withLeadingWarning(payload.warnings, warning, MAX_PLAN_DRAFT_WARNINGS),
   };
 }
 

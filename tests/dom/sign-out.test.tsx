@@ -43,16 +43,25 @@ function Screen() {
   return <p data-testid="private">Private screen</p>;
 }
 
+/** What happened, in order, across the logout request and the push stub. */
+let timeline: string[] = [];
+
 /** The logout route; `ended` also clears the companion cookie, as it does. */
 function stubLogout(outcome: "ended" | "refused" | "unreachable") {
-  const seen: { resetBeforeLogout: boolean; contentType: string | null }[] = [];
+  const seen: {
+    resetBeforeLogout: boolean;
+    contentType: string | null;
+    body?: unknown;
+  }[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       if (url !== "/api/auth/logout") throw new Error(`unexpected request: ${url}`);
+      timeline.push("logout");
       seen.push({
         resetBeforeLogout: reset.mock.calls.length > 0,
         contentType: new Headers(init?.headers).get("content-type"),
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
       });
       if (outcome === "unreachable") throw new TypeError("Failed to fetch");
       if (outcome === "refused") return new Response("{}", { status: 500 });
@@ -61,6 +70,47 @@ function stubLogout(outcome: "ended" | "refused" | "unreachable") {
     }),
   );
   return seen;
+}
+
+const ENDPOINT = "https://fcm.googleapis.com/fcm/send/this-browser";
+
+/**
+ * A browser that holds a push subscription for this origin.
+ *
+ * jsdom has no service worker or Push API, so the registration and the
+ * subscription are stood in for with the shape `pushRegistration()` and
+ * `getSubscription()` hand back; nothing else about the sign-out is doubled.
+ */
+function stubPushSubscription(unsubscribe: () => Promise<boolean> = async () => true) {
+  const subscription = {
+    endpoint: ENDPOINT,
+    unsubscribe: vi.fn(async () => {
+      timeline.push("unsubscribe");
+      return unsubscribe();
+    }),
+  };
+  vi.stubGlobal("PushManager", class {});
+  vi.stubGlobal("Notification", class {});
+  Object.defineProperty(navigator, "serviceWorker", {
+    configurable: true,
+    value: {
+      controller: null,
+      getRegistration: () =>
+        Promise.resolve({
+          pushManager: {
+            getSubscription: () => {
+              timeline.push(
+                testAccountCoordinator().isBlocked()
+                  ? "read endpoint while blocked"
+                  : "read endpoint",
+              );
+              return Promise.resolve(subscription);
+            },
+          },
+        }),
+    },
+  });
+  return subscription;
 }
 
 async function renderSignedIn(
@@ -86,6 +136,7 @@ async function queuedRows(): Promise<number> {
 }
 
 beforeEach(() => {
+  timeline = [];
   owner = newOperationId();
   document.cookie = `cyclefit_user=${owner}`;
   window.localStorage.setItem("cyclefit.unrelated", "kept");
@@ -97,6 +148,8 @@ afterEach(() => {
   resetUi();
   document.cookie = "cyclefit_user=; max-age=0";
   window.localStorage.clear();
+  delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -205,7 +258,7 @@ describe("signing out", () => {
         result = await signOut(undefined, { removeDeviceData: true });
       });
 
-      expect(result).toEqual({ signedOut: true });
+      expect(result).toEqual({ signedOut: true, deviceData: "cleared" });
       expect(documentReplacements()).toEqual(["/login"]);
       expect(await queuedRows()).toBe(0);
       expect(window.localStorage.getItem(`cyclefit.draft.${owner}`)).toBeNull();
@@ -243,7 +296,184 @@ describe("signing out", () => {
         result = await signOut(undefined, { removeDeviceData: true });
       });
 
+      expect(result).toEqual({ signedOut: true, deviceData: "failed" });
+      // The login screen says the data may still be here, and how to remove it.
+      expect(documentReplacements()).toEqual(["/login?device-clear=failed"]);
+    });
+
+    it("says so when removing the data outlasts the wait", async () => {
+      allowDocumentReplacement();
+      stubLogout("ended");
+      await renderSignedIn();
+      // Another tab holding the database leaves the delete waiting forever.
+      vi.spyOn(indexedDB, "deleteDatabase").mockImplementation(
+        () => ({}) as IDBOpenDBRequest,
+      );
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      let result: Awaited<ReturnType<typeof signOut>> | undefined;
+      await act(async () => {
+        const signingOut = signOut(undefined, { removeDeviceData: true });
+        await vi.advanceTimersByTimeAsync(4000);
+        result = await signingOut;
+      });
+
+      expect(result).toEqual({ signedOut: true, deviceData: "timed-out" });
+      expect(documentReplacements()).toEqual(["/login?device-clear=timed-out"]);
+    });
+
+    it("says the data may remain when another tab's recheck replaces the document mid-removal", async () => {
+      allowDocumentReplacement();
+      stubLogout("ended");
+      await renderSignedIn();
+      // Another tab holding the database leaves the delete waiting.
+      vi.spyOn(indexedDB, "deleteDatabase").mockImplementation(
+        () => ({}) as IDBOpenDBRequest,
+      );
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      let midRemoval: readonly string[] = [];
+      await act(async () => {
+        const signingOut = signOut(undefined, { removeDeviceData: true });
+        // The logout has answered and the delete is still waiting.
+        await vi.advanceTimersByTimeAsync(100);
+        // That other tab saw the session end and told this one to recheck.
+        await testAccountCoordinator().verify();
+        midRemoval = documentReplacements();
+        await vi.advanceTimersByTimeAsync(4000);
+        await signingOut;
+      });
+
+      // The document left before the data was known to be gone, and said so.
+      expect(midRemoval).toEqual(["/login?device-clear=timed-out"]);
+      expect(documentReplacements()).toEqual(["/login?device-clear=timed-out"]);
+    });
+  });
+
+  describe("and this browser's push subscription", () => {
+    it("reads the endpoint first, sends it with the logout, and unsubscribes after", async () => {
+      allowDocumentReplacement();
+      const seen = stubLogout("ended");
+      const subscription = stubPushSubscription();
+      await renderSignedIn();
+
+      let result: Awaited<ReturnType<typeof signOut>> | undefined;
+      await act(async () => {
+        result = await signOut();
+      });
+
       expect(result).toEqual({ signedOut: true });
+      expect(seen).toEqual([
+        {
+          resetBeforeLogout: true,
+          contentType: "application/json",
+          body: { pushEndpoint: ENDPOINT },
+        },
+      ]);
+      // Read while the account was still open; the browser lets go of it only
+      // once the server has ended the session and forgotten the endpoint.
+      expect(timeline).toEqual(["read endpoint", "logout", "unsubscribe"]);
+      expect(subscription.unsubscribe).toHaveBeenCalledTimes(1);
+      expect(documentReplacements()).toEqual(["/login"]);
+    });
+
+    it("does the same when the device is cleared too", async () => {
+      allowDocumentReplacement();
+      const seen = stubLogout("ended");
+      stubPushSubscription();
+      await renderSignedIn();
+
+      let result: Awaited<ReturnType<typeof signOut>> | undefined;
+      await act(async () => {
+        result = await signOut(undefined, { removeDeviceData: true });
+      });
+
+      expect(result).toEqual({ signedOut: true, deviceData: "cleared" });
+      expect(seen[0]?.body).toEqual({ pushEndpoint: ENDPOINT });
+      expect(timeline).toEqual(["read endpoint", "logout", "unsubscribe"]);
+      expect(documentReplacements()).toEqual(["/login"]);
+    });
+
+    it("still signs out when the browser refuses to unsubscribe", async () => {
+      allowDocumentReplacement();
+      stubLogout("ended");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      stubPushSubscription(() => Promise.reject(new Error("push service unreachable")));
+      await renderSignedIn();
+
+      let result: Awaited<ReturnType<typeof signOut>> | undefined;
+      await act(async () => {
+        result = await signOut();
+      });
+
+      expect(result).toEqual({ signedOut: true });
+      expect(timeline).toEqual(["read endpoint", "logout", "unsubscribe"]);
+      expect(documentReplacements()).toEqual(["/login"]);
+      expect(warn).toHaveBeenCalled();
+    });
+
+    it("keeps the subscription when the server refuses to sign out", async () => {
+      const seen = stubLogout("refused");
+      const subscription = stubPushSubscription();
+      await renderSignedIn();
+
+      let result: Awaited<ReturnType<typeof signOut>> | undefined;
+      await act(async () => {
+        result = await signOut();
+      });
+
+      expect(result).toMatchObject({ signedOut: false });
+      expect(seen[0]?.body).toEqual({ pushEndpoint: ENDPOINT });
+      expect(subscription.unsubscribe).not.toHaveBeenCalled();
+      expect(documentReplacements()).toEqual([]);
+    });
+
+    it("keeps the subscription, and refuses, when the device is offline", async () => {
+      stubLogout("unreachable");
+      answerSession({ kind: "unreachable" });
+      const subscription = stubPushSubscription();
+      await renderSignedIn("offline");
+
+      let result: Awaited<ReturnType<typeof signOut>> | undefined;
+      await act(async () => {
+        result = await signOut();
+      });
+
+      expect(result).toEqual({
+        signedOut: false,
+        message:
+          "You're offline, so CycleFit couldn't sign you out. You're still signed in on this device.",
+      });
+      expect(subscription.unsubscribe).not.toHaveBeenCalled();
+      expect(documentReplacements()).toEqual([]);
+      expect(screen.getByTestId("private")).toBeTruthy();
+    });
+
+    it("signs out, naming no endpoint, when the browser never says whether it is subscribed", async () => {
+      allowDocumentReplacement();
+      const seen = stubLogout("ended");
+      vi.stubGlobal("PushManager", class {});
+      vi.stubGlobal("Notification", class {});
+      Object.defineProperty(navigator, "serviceWorker", {
+        configurable: true,
+        value: {
+          controller: null,
+          getRegistration: () => new Promise<never>(() => undefined),
+        },
+      });
+      await renderSignedIn();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      let result: Awaited<ReturnType<typeof signOut>> | undefined;
+      await act(async () => {
+        const signingOut = signOut();
+        await vi.advanceTimersByTimeAsync(1000);
+        result = await signingOut;
+      });
+
+      expect(result).toEqual({ signedOut: true });
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.body).toBeUndefined();
       expect(documentReplacements()).toEqual(["/login"]);
     });
   });

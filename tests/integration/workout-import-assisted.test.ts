@@ -252,6 +252,26 @@ describe("an assisted exercise matched by name", () => {
     ]);
   });
 
+  it("asks with the weight in the unit the file stated, not the unit the upload chose", async () => {
+    const runId = await importText(
+      [
+        "Date,Workout Name,Exercise Name,Set Order,Weight,Weight Unit,Reps",
+        `2026-08-03 07:00:00,Pull Day,${ASSISTED_NAME},1,45,lb,8`,
+        "",
+      ].join("\n"),
+      "kg",
+    );
+
+    const run = await mustRead(runId);
+    expect(run.pendingAssisted[0]?.sampleWeight).toEqual({ kg: 20.41, unit: "lb" });
+
+    await answer(runId, ASSISTED_NAME, "help");
+
+    expect(await writtenSets(runId)).toEqual([
+      expect.objectContaining({ assistedLoadKg: "20.41", entryUnit: "lb" }),
+    ]);
+  });
+
   it("leaves the weight out, keeping the reps, when it is read as no weight", async () => {
     const runId = await importText(
       file(workout("2026-08-03", "Pull Day", assistedSets())),

@@ -77,11 +77,27 @@ approval):
    Kai's direct edits refuse to raise or re-add one ("Deterministic edit
    permissions"). The number is kept so the other gates keep theirs.
 
-   Residual risk: a plan the model writes whole (a reset, a rewrite, or the
-   next cycle) has history behind it, and its candidate pool is not filtered by
-   pain, so it can include an exercise the user flagged pain on. Nothing between
-   the model and the user stops that; the user's review of the draft before it
-   goes live is the only gate.
+   A plan written whole (a reset including "Plan again", a rewrite of the days
+   ahead, or the AI-written next cycle) has history behind it, and its
+   candidate pool is not filtered by pain, so it can include an exercise the
+   user flagged pain on. All three paths now warn instead: after the draft
+   passes the gates and before it is stored, the server reads the pain flags of
+   the draft's exercises from the logs and, when any is flagged, puts one
+   sentence naming each of them first in the draft's `warnings`
+   (`src/domain/planning/pain-warning.ts`,
+   `src/server/services/draft-pain-warning.ts`). It is the app's sentence,
+   never the model's. "Flagged" is the definition Kai's edits use: the newest
+   finished session of the exercise in the 42-day history window flagged pain,
+   so a later session without the flag clears it. General warnings are trimmed
+   from the end to keep the list within its cap (20 on a stored draft, 5 on a
+   rewrite), so the pain warning is never the one dropped and a warned draft
+   still passes the stored-draft check at approval. When the names would run
+   past a warning's length limit, the sentence names as many as fit and counts
+   the rest. Each
+   path warns whichever planner wrote its draft: the model or its fallback.
+
+   Excluding a flagged exercise remains a non-goal. The exercise stays in the
+   draft, and the user's review before it goes live is still the only gate.
 
 7. Modality-appropriate fields only (DATA_MODEL `planned_exercises` note —
    e.g. no `target_load_kg` requirement on a pure `timed` exercise; no
@@ -791,7 +807,10 @@ server itself will fetch. Both are checked before anything is stored.
   field of the context and not a column the assembler selects. The user's time
   zone, display name, email and every other account's data stay out of the
   prompt, and `ai_runs` stores hashes of the message and the conversation
-  rather than their text.
+  rather than their text. The coach screen says as much before the first
+  question: the conversation is private to the user's account on this server,
+  and its messages and training context are processed by this server's AI
+  provider. It never calls the conversation private without the second half.
 - **Planner input allowlist.** `generateWorkoutPlan` input is limited to the
   fields PRODUCT_SPEC §18 lists: goal, experience, schedule, equipment,
   session length, whether the app adds cardio (`includeCardio`, sent as
