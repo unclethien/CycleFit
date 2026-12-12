@@ -5,6 +5,10 @@ import { resetAiGateway, setAiGatewayForTests } from "@/server/ai/gateway";
 import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
 import type { PlanGenerationInput } from "@/domain/planning/contract";
 import { dayCountOf, firstCycleDayCount } from "@/lib/cycles/cycle-length";
+import {
+  MAX_PLAN_DRAFT_WARNINGS,
+  storedPlanDraftSchema,
+} from "@/server/ai/schemas/plan-draft";
 import { db, pool } from "@/server/db/client";
 import {
   cycleRevisions,
@@ -1084,5 +1088,163 @@ describe("routes", () => {
       httpContext(),
     );
     expect(unknown.status).toBe(404);
+  });
+});
+
+/** As many general warnings as a stored draft may hold. */
+const FULL_WARNINGS = Array.from(
+  { length: MAX_PLAN_DRAFT_WARNINGS },
+  (_unused, index) => `General planning note ${String(index + 1)}.`,
+);
+
+/** A planner whose plan arrives with a full list of general warnings. */
+class FullWarningsGateway extends FakeGateway {
+  constructor() {
+    super({ runs: aiRunWriter });
+  }
+
+  override async generateWorkoutPlan(input: PlanGenerationInput) {
+    const result = await super.generateWorkoutPlan(input);
+    if (result.data === null) return result;
+    return { ...result, data: { ...result.data, warnings: FULL_WARNINGS } };
+  }
+}
+
+describe("a replacement that includes an exercise pain was flagged on", () => {
+  /** One finished session, `daysAgo` days back, that logged the exercise with or without pain. */
+  async function loggedPain(exerciseId: string, daysAgo: number, painFlag: boolean) {
+    const startedAt = new Date(Date.now() - daysAgo * 86_400_000);
+    const [session] = await db
+      .insert(workoutSessions)
+      .values({
+        userId,
+        status: "completed",
+        startedAt,
+        completedAt: startedAt,
+        timezone: "UTC",
+      })
+      .returning({ id: workoutSessions.id });
+    await db.insert(exerciseLogs).values({
+      id: uuidv7(),
+      sessionId: session!.id,
+      exerciseId,
+      position: 0,
+      painFlag,
+      exerciseNameSnapshot: "Pain fixture lift",
+      exerciseSlugSnapshot: "pain-fixture-lift",
+      exerciseModalitySnapshot: "strength",
+      exerciseLateralitySnapshot: "bilateral",
+    });
+  }
+
+  async function storedPayload(id: string) {
+    const [row] = await db
+      .select({ payload: planDrafts.payload })
+      .from(trainingCycles)
+      .innerJoin(planDrafts, eq(planDrafts.id, trainingCycles.planDraftId))
+      .where(eq(trainingCycles.id, id));
+    return storedPlanDraftSchema.parse(row?.payload);
+  }
+
+  async function nameOf(exerciseId: string) {
+    const [row] = await db
+      .select({ name: exercises.name })
+      .from(exercises)
+      .where(eq(exercises.id, exerciseId));
+    return row!.name;
+  }
+
+  async function replaced(requestId: string, regenerate: boolean) {
+    const outcome = await generateReplacementCycle(userId, cycleId, {
+      requestId,
+      regenerate,
+    });
+    if (!outcome.ok || outcome.existing || outcome.warnings === undefined)
+      throw new Error("expected a new replacement with its warnings");
+    return { cycleId: outcome.cycleId, warnings: outcome.warnings };
+  }
+
+  it("says so first, names the exercise and keeps it, and says nothing when nothing was flagged", async () => {
+    const { requestId } = await recordedReset();
+    const clean = await replaced(requestId, false);
+    expect(
+      clean.warnings.some((warning) => warning.startsWith("Pain was flagged")),
+    ).toBe(false);
+    const cleanPayload = await storedPayload(clean.cycleId);
+    expect(
+      cleanPayload.warnings.some((warning) => warning.startsWith("Pain was flagged")),
+    ).toBe(false);
+
+    const exerciseId = cleanPayload.days.flatMap((day) => day.exercises)[0]!.exerciseId;
+    await loggedPain(exerciseId, 3, true);
+    const warned = await replaced(requestId, true);
+
+    const expected = `Pain was flagged on ${await nameOf(exerciseId)} last time you trained it, and this plan still includes it. Check it before you approve.`;
+    expect(warned.warnings[0]).toBe(expected);
+    const payload = await storedPayload(warned.cycleId);
+    expect(payload.warnings[0]).toBe(expected);
+    expect(
+      payload.warnings.filter((warning) => warning.startsWith("Pain was flagged")),
+    ).toHaveLength(1);
+    expect(
+      payload.days.flatMap((day) => day.exercises).map((row) => row.exerciseId),
+    ).toContain(exerciseId);
+
+    // The review screen reads it back from the stored draft.
+    const read = await routes.readReplacement(
+      new Request(
+        `http://localhost/api/cycles/${cycleId}/changes/replacement?requestId=${requestId}`,
+      ),
+      httpContext(),
+    );
+    expect(read.status).toBe(200);
+    expect(
+      ((await read.json()) as { replacement: { warnings: string[] } }).replacement
+        .warnings[0],
+    ).toBe(expected);
+  });
+
+  it("says nothing once a later session of the exercise went without the flag", async () => {
+    const { requestId } = await recordedReset();
+    const clean = await replaced(requestId, false);
+    const exerciseId = (await storedPayload(clean.cycleId)).days.flatMap(
+      (day) => day.exercises,
+    )[0]!.exerciseId;
+    await loggedPain(exerciseId, 9, true);
+    await loggedPain(exerciseId, 2, false);
+
+    const again = await replaced(requestId, true);
+
+    expect(
+      again.warnings.some((warning) => warning.startsWith("Pain was flagged")),
+    ).toBe(false);
+  });
+
+  it("keeps it first in a full list of warnings, within the cap, and the replacement still goes live", async () => {
+    setAiGatewayForTests(new FullWarningsGateway());
+    const { requestId, approval } = await recordedReset();
+    const clean = await replaced(requestId, false);
+    const cleanPayload = await storedPayload(clean.cycleId);
+    expect(cleanPayload.warnings).toHaveLength(MAX_PLAN_DRAFT_WARNINGS);
+
+    const exerciseId = cleanPayload.days.flatMap((day) => day.exercises)[0]!.exerciseId;
+    await loggedPain(exerciseId, 3, true);
+    const warned = await replaced(requestId, true);
+
+    const payload = await storedPayload(warned.cycleId);
+    expect(payload.warnings).toHaveLength(MAX_PLAN_DRAFT_WARNINGS);
+    expect(payload.warnings[0]).toBe(
+      `Pain was flagged on ${await nameOf(exerciseId)} last time you trained it, and this plan still includes it. Check it before you approve.`,
+    );
+    expect(payload.warnings.slice(1)).toEqual(
+      FULL_WARNINGS.slice(0, MAX_PLAN_DRAFT_WARNINGS - 1),
+    );
+
+    const applied = await applyPlanChange(userId, cycleId, {
+      ...approval,
+      replacementCycleId: warned.cycleId,
+    });
+    if (!applied.ok) throw new Error(`Expected an apply, got ${applied.reason}`);
+    expect((await cycleRow(warned.cycleId))?.status).toBe("active");
   });
 });

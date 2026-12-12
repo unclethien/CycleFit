@@ -12,7 +12,10 @@ import { CYCLE_DAY_COUNT, WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
 import { OmniRouterGateway } from "@/server/ai/gateway/omnirouter-gateway";
 import type { FetchLike } from "@/server/ai/gateway/structured-output";
-import { storedPlanDraftSchema } from "@/server/ai/schemas/plan-draft";
+import {
+  MAX_PLAN_DRAFT_WARNINGS,
+  storedPlanDraftSchema,
+} from "@/server/ai/schemas/plan-draft";
 import {
   resetAiGateway,
   setAiGatewayForTests,
@@ -25,6 +28,7 @@ import {
   aiRuns,
   allowedActions,
   equipment,
+  exerciseLogs,
   exercises,
   planDrafts,
   plannedExercises,
@@ -33,6 +37,7 @@ import {
   userProfiles,
   users,
   workoutDays,
+  workoutSessions,
 } from "@/server/db/schema";
 import { resetRateLimits } from "@/server/http/rate-limit";
 import {
@@ -1968,4 +1973,156 @@ describe("the model's fortnight after a first cycle of another length", () => {
       expect(diff.success && diff.data.days).toHaveLength(CYCLE_DAY_COUNT);
     },
   );
+});
+
+describe("a next cycle that includes an exercise pain was flagged on", () => {
+  /** As many general warnings as a stored draft may hold. */
+  const FULL_WARNINGS = Array.from(
+    { length: MAX_PLAN_DRAFT_WARNINGS },
+    (_unused, index) => `General planning note ${String(index + 1)}.`,
+  );
+
+  /** The same fake, its plan arriving with a full list of general warnings. */
+  class FullWarningsGateway extends FakeGateway {
+    override async generateWorkoutPlan(
+      input: PlanGenerationInput,
+    ): Promise<AiResult<PlanDraftPayload>> {
+      const result = await super.generateWorkoutPlan(input);
+      if (result.outcome !== "ok") return result;
+      return { ...result, data: { ...result.data, warnings: FULL_WARNINGS } };
+    }
+  }
+
+  /** The first exercise the user trained in the reviewed fortnight. */
+  async function firstTrainedExercise(): Promise<string> {
+    const [row] = await db
+      .select({ exerciseId: exerciseLogs.exerciseId })
+      .from(exerciseLogs)
+      .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
+      .where(eq(workoutSessions.userId, userId))
+      .orderBy(asc(workoutSessions.startedAt), asc(exerciseLogs.position))
+      .limit(1);
+    if (!row) throw new Error("nothing was trained");
+    return row.exerciseId;
+  }
+
+  /** Marks pain on every log of the exercise in this user's sessions. */
+  async function flagPainOn(exerciseId: string): Promise<void> {
+    await db
+      .update(exerciseLogs)
+      .set({ painFlag: true })
+      .where(
+        and(
+          eq(exerciseLogs.exerciseId, exerciseId),
+          inArray(
+            exerciseLogs.sessionId,
+            db
+              .select({ id: workoutSessions.id })
+              .from(workoutSessions)
+              .where(eq(workoutSessions.userId, userId)),
+          ),
+        ),
+      );
+  }
+
+  async function nameOf(exerciseId: string): Promise<string> {
+    const [row] = await db
+      .select({ name: exercises.name })
+      .from(exercises)
+      .where(eq(exercises.id, exerciseId));
+    return row!.name;
+  }
+
+  async function storedPayloadOf(cycleId: string) {
+    const [row] = await db
+      .select({ payload: planDrafts.payload })
+      .from(trainingCycles)
+      .innerJoin(planDrafts, eq(planDrafts.id, trainingCycles.planDraftId))
+      .where(eq(trainingCycles.id, cycleId));
+    return storedPlanDraftSchema.parse(row?.payload);
+  }
+
+  const isPainWarning = (warning: string) => warning.startsWith("Pain was flagged");
+
+  it("says so first in the model's plan, names the exercise and keeps it, and says nothing without a flag", async () => {
+    await trainAndReview();
+    bindGateway();
+
+    const clean = await generateNextCycle(userId, previousCycleId);
+    if (!clean.ok) throw new Error(`planning refused: ${clean.reason}`);
+    expect(clean.source).toBe("ai");
+    expect(clean.warnings.some(isPainWarning)).toBe(false);
+    expect((await storedPayloadOf(clean.cycleId)).warnings.some(isPainWarning)).toBe(
+      false,
+    );
+
+    const exerciseId = await firstTrainedExercise();
+    await flagPainOn(exerciseId);
+    const warned = await generateNextCycle(userId, previousCycleId, {
+      regenerate: true,
+    });
+    if (!warned.ok) throw new Error(`planning refused: ${warned.reason}`);
+
+    const expected = `Pain was flagged on ${await nameOf(exerciseId)} last time you trained it, and this plan still includes it. Check it before you approve.`;
+    expect(warned.source).toBe("ai");
+    expect(warned.warnings[0]).toBe(expected);
+    const payload = await storedPayloadOf(warned.cycleId);
+    expect(payload.warnings[0]).toBe(expected);
+    expect(payload.warnings.filter(isPainWarning)).toHaveLength(1);
+    expect((await planOf(warned.cycleId)).map((row) => row.exerciseId)).toContain(
+      exerciseId,
+    );
+
+    // A plan already waiting is described from the stored draft, warning first.
+    const waiting = await generateNextCycle(userId, previousCycleId);
+    expect(waiting).toMatchObject({ ok: true, existing: true });
+    expect(waiting.ok && waiting.warnings[0]).toBe(expected);
+  });
+
+  it("says so too when the engine's plan stands in for the model's", async () => {
+    await trainAndReview();
+    const exerciseId = await firstTrainedExercise();
+    await flagPainOn(exerciseId);
+    bindGateway("error");
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+
+    expect(outcome.source).toBe("deterministic");
+    expect(outcome.warnings[0]).toBe(
+      `Pain was flagged on ${await nameOf(exerciseId)} last time you trained it, and this plan still includes it. Check it before you approve.`,
+    );
+    expect((await storedPayloadOf(outcome.cycleId)).warnings[0]).toBe(
+      outcome.warnings[0],
+    );
+  });
+
+  it("keeps it first in a full list of warnings, within the cap, and the plan still goes live", async () => {
+    await trainAndReview();
+    const exerciseId = await firstTrainedExercise();
+    await flagPainOn(exerciseId);
+    setAiGatewayForTests(new FullWarningsGateway({ runs: aiRunWriter }));
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+    expect(outcome.source).toBe("ai");
+
+    const payload = await storedPayloadOf(outcome.cycleId);
+    expect(payload.warnings).toHaveLength(MAX_PLAN_DRAFT_WARNINGS);
+    expect(payload.warnings[0]).toBe(
+      `Pain was flagged on ${await nameOf(exerciseId)} last time you trained it, and this plan still includes it. Check it before you approve.`,
+    );
+    expect(payload.warnings.slice(1)).toEqual(
+      FULL_WARNINGS.slice(0, MAX_PLAN_DRAFT_WARNINGS - 1),
+    );
+
+    await db
+      .update(trainingCycles)
+      .set({ status: "active" })
+      .where(eq(trainingCycles.id, previousCycleId));
+    const activated = await activateCycle(userId, outcome.cycleId);
+    if (!activated.ok) throw new Error(`activation refused: ${activated.reason}`);
+    expect((await cycleRow(outcome.cycleId)).status).toBe("active");
+    expect((await draftsOf()).at(-1)?.status).toBe("approved");
+  });
 });
