@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { Pool } from "pg";
 
-import { register } from "./support/auth";
+import { register, signOut } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
 import { withPool } from "./support/cycle-journey";
 import {
@@ -280,6 +280,52 @@ test.describe("web push", () => {
         .toBe(0);
       expect(await storedTopics()).toEqual([
         { rest_complete: false, cycle_ending: false },
+      ]);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("signing out forgets this browser and keeps the account's topics", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await stubPushService(page);
+      await register(page, "Handover");
+      await onboard(page);
+
+      await page.goto("/today");
+      await page.evaluate(() => navigator.serviceWorker.ready);
+
+      await page.goto("/settings");
+      const master = page.getByTestId("push-enable");
+      await expect(master).toBeVisible({ timeout: 20_000 });
+      await master.click();
+      await expect(master).toHaveAttribute("aria-checked", "true", { timeout: 20_000 });
+      await expect(page.getByTestId("push-topic-rest_complete")).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+      expect((await storedSubscriptions()).map((row) => row.endpoint)).toEqual([
+        STUB_ENDPOINT,
+      ]);
+
+      // The phone changes hands: the sign-out takes this browser's endpoint
+      // with it, so whoever signs in next gets none of this account's
+      // notifications.
+      await signOut(page);
+
+      expect(await storedSubscriptions()).toEqual([]);
+      // The browser let go of it too, once the sign-out was confirmed.
+      expect(
+        await page.evaluate((flag) => sessionStorage.getItem(flag), SUBSCRIBED_FLAG),
+      ).toBeNull();
+      // The account's choices are its own and outlive this device: signing back
+      // in anywhere and turning notifications on picks them up again.
+      expect(await storedTopics()).toEqual([
+        { rest_complete: true, cycle_ending: false },
       ]);
     } finally {
       await authenticator.dispose();
