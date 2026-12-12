@@ -39,6 +39,9 @@ const DEVICE_CLEAR_WAIT_MS = 4000;
 /** The longest a sign-out waits for the browser to drop its push subscription. */
 const UNSUBSCRIBE_WAIT_MS = 2000;
 
+/** The longest a sign-out waits for the browser to say whether it is subscribed. */
+const SUBSCRIPTION_READ_WAIT_MS = 1000;
+
 const OFFLINE =
   "You're offline, so CycleFit couldn't sign you out. You're still signed in on this device.";
 const REFUSED = "Sign-out didn't go through. You're still signed in.";
@@ -47,9 +50,15 @@ const REFUSED = "Sign-out didn't go through. You're still signed in.";
  * Ends the session and leaves for the login screen, as one account transition.
  *
  * 0. Read this browser's push subscription, if it has one. Reading changes
- *    nothing, and once `begin` runs nothing may act for this account.
+ *    nothing, and once `begin` runs nothing may act for this account. A browser
+ *    that does not answer is not waited on: the sign-out goes ahead and names
+ *    no endpoint.
  * 1. `begin`, which blocks this account's screens at once and tells other tabs
- *    to recheck.
+ *    to recheck. When the device's data is to be removed, the destination
+ *    already says it may remain, and stays that way until the removal is
+ *    confirmed: another tab's recheck can replace this document at any moment
+ *    after the session ends, and a departure before the data is known to be
+ *    gone must not look like a clean one.
  * 2. Stop the sync engine and forget its queue handle, before the session
  *    changes, so no new delivery of this user's queued operations starts. One
  *    already in flight carries their queue-owner header, which any other
@@ -65,8 +74,8 @@ const REFUSED = "Sign-out didn't go through. You're still signed in.";
  *    `verify`, because a verification that finds nobody signed in replaces the
  *    document at once: work left until after it would race the navigation,
  *    and its outcome could no longer reach the login screen. When the data
- *    could not be confirmed gone, the transition's destination is re-aimed at
- *    a login address that says so.
+ *    is confirmed gone, the transition's destination is re-aimed at the plain
+ *    login address; when it failed, at the address that says so.
  * 5. `verify`: the server, not the logout response, says who is signed in now.
  * 6. Signed out → a fresh document on the login screen. Still signed in — the
  *    request failed, was refused or never left the device — → nothing was
@@ -85,9 +94,12 @@ export async function signOut(
   const coordinator = documentAccountCoordinator();
   // Read before the account is torn down: afterwards nothing says whose data it was.
   const leaving = activeAccount()?.ownerId ?? null;
-  const subscription = await existingPushSubscription();
+  const subscription = await readSubscription();
+  const clearing = options.removeDeviceData === true && leaving !== null;
 
-  coordinator?.begin({ destination: LOGIN_PATH });
+  coordinator?.begin({
+    destination: loginPathAfterSignOut(LOGIN_PATH, clearing ? "timed-out" : null),
+  });
   resetSyncEngine();
 
   let logout: "ended" | "refused" | "unreachable";
@@ -126,10 +138,11 @@ export async function signOut(
     return { signedOut: false, message: logout === "unreachable" ? OFFLINE : REFUSED };
   }
 
-  const flag = flagFor(left?.deviceData ?? null);
-  // Where the departure the verification finds will send the document. Re-aimed
-  // only when there is something to say, so a clean sign-out is untouched.
-  if (flag !== null) {
+  // Where the departure the verification finds will send the document. A clear
+  // began under the address for one still waiting, so it is re-aimed only once
+  // its outcome is known to be something else.
+  const flag = left !== null ? flagFor(left.deviceData) : clearing ? "timed-out" : null;
+  if (left !== null && clearing && flag !== "timed-out") {
     coordinator.begin({ destination: loginPathAfterSignOut(LOGIN_PATH, flag) });
   }
 
@@ -142,8 +155,8 @@ export async function signOut(
   if (signedOut) {
     // Signed out although the logout itself did not answer: the session went
     // some other way, and the device is left as the person asked all the same.
-    // The document is already on its way, so that outcome has no screen to
-    // reach.
+    // The document is already on its way; a removal started this late leaves
+    // under the address that says the data may remain.
     const deviceData =
       left !== null
         ? left.deviceData
@@ -157,6 +170,21 @@ export async function signOut(
   // is already replacing the document; there is nobody left to tell.
   if (!coordinator.isBlocked()) toast(message);
   return { signedOut: false, message };
+}
+
+/**
+ * This browser's push subscription, or null when it has none or does not say in
+ * time. A browser that never answers must not turn the Sign out tap into
+ * nothing: without an endpoint the session still ends, and the subscription is
+ * left for the server to drop when a send to it fails.
+ */
+async function readSubscription(): Promise<PushSubscription | null> {
+  let found: PushSubscription | null = null;
+  const reading = existingPushSubscription().then((subscription) => {
+    found = subscription;
+  });
+  const answered = await settleWithin(reading, SUBSCRIPTION_READ_WAIT_MS);
+  return answered ? found : null;
 }
 
 /**

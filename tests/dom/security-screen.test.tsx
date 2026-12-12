@@ -1,5 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -525,6 +533,32 @@ describe("security screen", () => {
     // A count of zero warns about nothing.
     expect(screen.queryByTestId("clear-device-unsynced")).toBeNull();
     expect(screen.queryByTestId("clear-device-unchecked")).toBeNull();
+  });
+
+  it("says it could not check when the count never arrives, and lets the person erase", async () => {
+    deviceData.count.mockImplementation(() => new Promise<number>(() => undefined));
+    renderScreen();
+    const row = await screen.findByTestId("sign-out-clear-device");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => {
+        fireEvent.click(row);
+      });
+      const confirm = screen.getByTestId("confirm-clear-device") as HTMLButtonElement;
+      expect(confirm.disabled).toBe(true);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+
+      expect(screen.getByTestId("clear-device-unchecked").textContent).toContain(
+        "could not check",
+      );
+      expect(confirm.disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says it could not check, rather than nothing to lose, when the count fails", async () => {
