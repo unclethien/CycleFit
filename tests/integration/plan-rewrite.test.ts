@@ -24,6 +24,7 @@ import {
   exerciseLogs,
   setLogs,
   exercises,
+  movementRestrictions,
   planChangeRequests,
   planDrafts,
   plannedExercises,
@@ -1437,6 +1438,114 @@ describe("generating with the planner", () => {
       { params: Promise.resolve({ cycleId: plan.cycleId }) },
     );
     expect(unknown.status).toBe(404);
+  });
+
+  describe("with an exercise pain was flagged on in the new days", () => {
+    /** One finished session, `age` days before the pinned clock, logging the exercise with or without pain. */
+    async function loggedPain(exerciseId: string, age: number, painFlag: boolean) {
+      const startedAt = new Date(NOW.getTime() - age * 86_400_000);
+      const [session] = await db
+        .insert(workoutSessions)
+        .values({
+          userId,
+          status: "completed",
+          startedAt,
+          completedAt: startedAt,
+          timezone: TIMEZONE,
+        })
+        .returning({ id: workoutSessions.id });
+      await db.insert(exerciseLogs).values({
+        id: uuidv7(),
+        sessionId: session!.id,
+        exerciseId,
+        position: 0,
+        painFlag,
+        exerciseNameSnapshot: "Pain fixture lift",
+        exerciseSlugSnapshot: "pain-fixture-lift",
+        exerciseModalitySnapshot: "strength",
+        exerciseLateralitySnapshot: "bilateral",
+      });
+    }
+
+    async function nameOf(exerciseId: string) {
+      const [row] = await db
+        .select({ name: exercises.name })
+        .from(exercises)
+        .where(eq(exercises.id, exerciseId));
+      return row!.name;
+    }
+
+    const painSentence = (name: string) =>
+      `Pain was flagged on ${name} last time you trained it, and this plan still includes it. Check it before you approve.`;
+    const isPainWarning = (warning: string) => warning.startsWith("Pain was flagged");
+
+    it("says so first when the trim keeps it, and says nothing when nothing was flagged", async () => {
+      const { requestId } = await recordRewrite();
+      const clean = await generated(requestId);
+      expect(clean.source).toBe("trim");
+      expect(clean.warnings.some(isPainWarning)).toBe(false);
+
+      const kept = plannedForDay(plan, REWRITABLE_WORKOUTS[0]!)[0]!.exerciseId;
+      await loggedPain(kept, 3, true);
+      const warned = await generated(requestId, true);
+
+      const expected = painSentence(await nameOf(kept));
+      expect(warned.warnings[0]).toBe(expected);
+      expect(warned.warnings.filter(isPainWarning)).toHaveLength(1);
+      expect(warned.warnings.length).toBeLessThanOrEqual(5);
+      // The general warnings follow it, as they were.
+      expect(warned.warnings.slice(1)).toEqual(clean.warnings.slice(0, 4));
+      const envelope = await draftEnvelope(warned.draftId);
+      expect(envelope.warnings[0]).toBe(expected);
+      expect(
+        envelope.days.flatMap((day) => day.exercises).map((row) => row.exerciseId),
+      ).toContain(kept);
+    });
+
+    it("says nothing once a later session of the exercise went without the flag", async () => {
+      const kept = plannedForDay(plan, REWRITABLE_WORKOUTS[0]!)[0]!.exerciseId;
+      await loggedPain(kept, 9, true);
+      await loggedPain(kept, 2, false);
+      const { requestId } = await recordRewrite();
+
+      const outcome = await generated(requestId);
+
+      expect(outcome.warnings.some(isPainWarning)).toBe(false);
+    });
+
+    it("keeps it first in a full list of warnings from the planner's days, within the cap", async () => {
+      await trainOnTheFixtureDays(90);
+      // Exercises on days already behind today that the user has since
+      // restricted: the rewrite cannot change those days, so each one is a
+      // general warning, more of them than a rewrite may list.
+      for (const offset of [0, 2]) {
+        for (const row of plannedForDay(plan, offset)) {
+          await db.insert(movementRestrictions).values({
+            userId,
+            description: "Fixture restriction",
+            exerciseId: row.exerciseId,
+          });
+        }
+      }
+      bindPlanner();
+      const { requestId } = await recordRewrite();
+      const clean = await generated(requestId);
+      expect(clean.source).toBe("model");
+      expect(clean.warnings).toHaveLength(5);
+      expect(clean.warnings.some(isPainWarning)).toBe(false);
+
+      const drawn = (await draftEnvelope(clean.draftId)).days.flatMap(
+        (day) => day.exercises,
+      )[0]!.exerciseId;
+      await loggedPain(drawn, 3, true);
+      const warned = await generated(requestId, true);
+
+      expect(warned.source).toBe("model");
+      expect(warned.warnings).toHaveLength(5);
+      expect(warned.warnings[0]).toBe(painSentence(await nameOf(drawn)));
+      expect(warned.warnings.slice(1)).toEqual(clean.warnings.slice(0, 4));
+      expect((await draftEnvelope(warned.draftId)).warnings).toEqual(warned.warnings);
+    });
   });
 });
 

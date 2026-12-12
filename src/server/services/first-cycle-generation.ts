@@ -39,6 +39,7 @@ import {
   supersede,
 } from "@/server/repositories/plan-drafts";
 import type { PlanningCandidatePool } from "@/server/repositories/planning-candidates";
+import { withDraftPainWarning } from "@/server/services/draft-pain-warning";
 import {
   loadPlanningContext,
   type PlanningContext,
@@ -315,6 +316,15 @@ export async function generateFirstCycle<Refusal>(
     }
     throw error;
   }
+
+  // A plan written whole can bring back an exercise the user flagged pain on;
+  // it stays, and the draft says so first. A user with no history gets nothing.
+  chosen = await withDraftPainWarning(
+    userId,
+    chosen,
+    planning.pool.candidates,
+    options.now ?? new Date(),
+  );
 
   const stored = await db.transaction((tx) =>
     storeDraft(tx, userId, chosen, {
