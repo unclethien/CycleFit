@@ -7,7 +7,7 @@ import type { RecordCategory } from "@/domain/records/prs";
  * Pure and browser-safe: the repository builds these rows out of stored
  * `personal_records` and `estimated_1rms`, and nothing here recomputes a
  * record. `@/domain/records/prs` owns what beats what; this module owns only
- * how a stored best is labelled, counted and marked on a curve.
+ * how a stored best is labelled, ranked and marked on a curve.
  *
  * Values stay in the unit their column stores — kilograms, reps, seconds,
  * metres, seconds per kilometre — because the reader's unit is a display
@@ -47,6 +47,23 @@ export const RECORD_LABELS: Record<RecordCategory, string> = {
 };
 
 /**
+ * Which standing best stands for a lift when only one is shown: the estimate
+ * first, since that is what the progress chart draws, then whatever the lift
+ * is measured by. The per-lift read ranks by this list in SQL; it lives here,
+ * beside the categories it orders, so the screen and the query cannot each keep
+ * an order of their own.
+ */
+export const BEST_CATEGORY_ORDER: readonly RecordCategory[] = [
+  "highest_e1rm",
+  "highest_load",
+  "most_reps_at_load",
+  "least_assistance",
+  "longest_duration",
+  "longest_distance",
+  "fastest_pace",
+];
+
+/**
  * The set that got there, as its columns hold it.
  *
  * A formatted string would have to pick a unit, and the one unit a server read
@@ -78,38 +95,6 @@ export type RecordEntry = {
   exerciseName: string;
   setSummary: RecordSetSummary;
 };
-
-export type RecordsSummary = {
-  /** Every current best this user holds, across every category. */
-  total: number;
-  /** How many of them were set inside the window the screen is reading. */
-  inWindow: number;
-  latest: RecordEntry | null;
-};
-
-/**
- * The two numbers the Overview tile needs, and the newest row.
- *
- * `inWindow` compares calendar days rather than instants: the window comes from
- * the activity grid, which is measured in whole local days, and the tile has to
- * count what the squares beside it show. A record set within hours of the
- * boundary can therefore fall on either side of it by a day — the honest cost
- * of counting days in a table of instants, and invisible in a count of records.
- */
-export function summarizeRecords(
-  entries: readonly RecordEntry[],
-  sinceDay: string,
-): RecordsSummary {
-  let inWindow = 0;
-  let latest: RecordEntry | null = null;
-
-  for (const entry of entries) {
-    if (entry.achievedAt.slice(0, 10) >= sinceDay) inWindow += 1;
-    if (latest === null || entry.achievedAt > latest.achievedAt) latest = entry;
-  }
-
-  return { total: entries.length, inWindow, latest };
-}
 
 /** One stored estimate, as `readExerciseRecordHistory` returns it. */
 export type RecordHistoryPoint = {

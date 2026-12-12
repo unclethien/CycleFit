@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  BEST_CATEGORY_ORDER,
   recordDaysOf,
-  summarizeRecords,
   RECORD_UNITS,
-  type RecordEntry,
 } from "@/domain/stats/records";
 import { RECORD_CATEGORIES } from "@/domain/records/prs";
 import {
@@ -21,8 +20,8 @@ import {
  *
  * Both helpers are pure so that the interesting cases can be arranged without a
  * database: an exercise claiming two muscles that fold onto one region, a
- * bodyweight week with sets and no tonnage, a record set on the window's first
- * day. The repository's own suite proves the SQL produces rows of this shape;
+ * bodyweight week with sets and no tonnage, a record beaten on a later day. The
+ * repository's own suite proves the SQL produces rows of this shape;
  * this one proves what happens to them afterwards.
  */
 
@@ -182,70 +181,18 @@ describe("the trend's calendar", () => {
   });
 });
 
-const record = (over: Partial<RecordEntry> = {}): RecordEntry => ({
-  id: "r1",
-  category: "highest_load",
-  value: 100,
-  secondaryValue: null,
-  unit: "kg",
-  achievedAt: "2026-09-01T17:00:00.000Z",
-  exerciseId: "e1",
-  exerciseName: "Barbell Back Squat",
-  setSummary: { loadKg: 100, reps: 5, durationSeconds: null, distanceM: null },
-  ...over,
-});
-
-describe("summarizeRecords", () => {
-  it("counts the records inside the window the grid is showing", () => {
-    const summary = summarizeRecords(
-      [
-        record({ id: "a", achievedAt: "2026-09-01T17:00:00.000Z" }),
-        record({ id: "b", achievedAt: "2026-04-01T17:00:00.000Z" }),
-      ],
-      "2026-06-01",
-    );
-
-    expect(summary.total).toBe(2);
-    expect(summary.inWindow).toBe(1);
-    expect(summary.latest?.id).toBe("a");
-  });
-
-  it("counts a record set on the window's first day", () => {
-    // The window is whole local days, the same boundary the activity grid opens
-    // on, so the day it names is inside it.
-    const summary = summarizeRecords(
-      [record({ achievedAt: "2026-06-01T02:00:00.000Z" })],
-      "2026-06-01",
-    );
-
-    expect(summary.inWindow).toBe(1);
-  });
-
-  it("names the newest record whatever order the rows arrive in", () => {
-    const summary = summarizeRecords(
-      [
-        record({ id: "old", achievedAt: "2026-01-01T00:00:00.000Z" }),
-        record({ id: "new", achievedAt: "2026-09-01T00:00:00.000Z" }),
-        record({ id: "middle", achievedAt: "2026-05-01T00:00:00.000Z" }),
-      ],
-      "2026-01-01",
-    );
-
-    expect(summary.latest?.id).toBe("new");
-  });
-
-  it("reports an empty history as empty rather than as zero records held", () => {
-    expect(summarizeRecords([], "2026-06-01")).toEqual({
-      total: 0,
-      inWindow: 0,
-      latest: null,
-    });
-  });
-
+describe("record categories", () => {
   it("names a unit for every category the database can store", () => {
     // A category with no unit would render a bare number, and a bare number in
     // a records list reads as kilograms whatever it actually is.
     expect(RECORD_CATEGORIES.every((category) => RECORD_UNITS[category])).toBe(true);
+  });
+
+  it("ranks every category the database can store exactly once", () => {
+    // The per-lift best is ranked by this list in SQL, where a missing category
+    // would sort last without a word and a lift measured only by it would show
+    // a lesser record as its best.
+    expect([...BEST_CATEGORY_ORDER].sort()).toEqual([...RECORD_CATEGORIES].sort());
   });
 });
 
