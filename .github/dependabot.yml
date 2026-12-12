@@ -1,0 +1,79 @@
+# Weekly version-update pull requests (docs/ARCHITECTURE.md "Continuous
+# integration"). Each one runs the CI workflow, including the e2e-smoke job,
+# which runs on pull requests only when Dependabot opened them. Auto-merge is
+# off: every update is merged by hand after a green run.
+#
+# Cooldown and pnpm's release-age gate. pnpm 11 refuses to install any version
+# published less than its minimum release age ago; pnpm-workspace.yaml sets no
+# value, so pnpm's default of one day (1440 minutes) applies. A pull request
+# proposing a younger version would fail `pnpm install --frozen-lockfile` in CI,
+# so the cooldown must never be shorter than that gate. Three days (Dependabot's
+# own default, set explicitly here so it cannot drift below the gate) leaves two
+# days of margin; npm majors wait a week. The cooldown covers the versions
+# Dependabot proposes, not the transitive versions it resolves into the
+# lockfile: if one of those is younger than a day, the install fails with a
+# minimum-release-age error and passes when the job is re-run a day later.
+# Security updates ignore the cooldown by design.
+version: 2
+
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Chicago"
+    cooldown:
+      default-days: 3
+      semver-major-days: 7
+    open-pull-requests-limit: 3
+    # package.json pins every version exactly. `increase` raises the pin to the
+    # new version and keeps its style, so "1.2.3" becomes "1.2.4", never a
+    # caret range.
+    versioning-strategy: increase
+    # Minor and patch updates arrive as one pull request; each major arrives on
+    # its own.
+    groups:
+      npm-minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Chicago"
+    # Only default-days is supported for this ecosystem.
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 2
+    groups:
+      github-actions:
+        applies-to: version-updates
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+
+  # The Dockerfile's Node base image.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Chicago"
+    # Only default-days is supported for this ecosystem.
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 1
+    commit-message:
+      prefix: "chore"
+      include: "scope"

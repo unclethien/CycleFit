@@ -1,0 +1,50 @@
+# Weekly advisory report for production dependencies (docs/ARCHITECTURE.md
+# "Continuous integration").
+#
+# Fails on a high or critical advisory in production dependencies (`--prod`:
+# `dependencies` and `optionalDependencies`; dev tooling is not shipped in the
+# image and is left to Dependabot), so a red scheduled run makes GitHub email
+# the owner. No install: `pnpm audit` reads pnpm-lock.yaml and asks
+# the registry's advisory endpoint, so node_modules is never needed. No secrets.
+name: Audit
+
+on:
+  schedule:
+    # Mondays 12:00 UTC (06:00 or 07:00 in Chicago, depending on daylight
+    # saving), alongside the weekly Dependabot run.
+    - cron: "0 12 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "24"
+
+jobs:
+  audit:
+    name: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # pnpm first so its version comes from `packageManager` in package.json,
+      # the same one that wrote the lockfile.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Audit production dependencies
+        run: pnpm audit --prod --audit-level=high
