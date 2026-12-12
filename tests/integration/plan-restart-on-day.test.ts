@@ -262,7 +262,7 @@ beforeEach(async () => {
   const generated = await generateFirstCycle(userId, { now: PLAN_OPENED });
   if (!generated.ok) throw new Error(`fixture generation refused: ${generated.reason}`);
   cycleId = generated.cycleId;
-  const activated = await activateCycle(userId, cycleId);
+  const activated = await activateCycle(userId, cycleId, PLAN_OPENED);
   if (!activated.ok) throw new Error(`fixture activation refused: ${activated.reason}`);
   baseRevision = (await cycleRow())!.revision;
 });
