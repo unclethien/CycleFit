@@ -972,6 +972,10 @@ timezone when a request happens to look. Nothing schedules it — see PWA.md
 - Previous performance: latest completed set_logs for (user, exercise) —
   `set_logs JOIN exercise_logs JOIN workout_sessions` with index
   workout_sessions(user_id, started_at desc) + exercise_logs(exercise_id).
+- History export: every completed set_logs row of the user's completed and
+  abandoned sessions, in one read joining workout_sessions, exercise_logs and
+  set_logs, ordered by session start, position, set number and side
+  (`docs/WORKOUT_EXPORT.md`).
 - One active cycle / one active session per user: partial unique indexes above.
 - Semantic search: exact cosine scan over exercise_embeddings, WHERE
   embedding_model = $1. The configured 4,096-dimension vectors exceed
