@@ -1109,14 +1109,16 @@ installed to the Home Screen, and Safari itself is never allowed to receive
 them. A browser that cannot subscribe at all is told that instead of being
 offered the switch.
 
-There is no scheduler, and the settings copy states the two consequences
-rather than implying one exists. The workout reminder and the cycle-ending
-warning are sent when the app is next opened on some device at or after the
-time they became due — a reminder set for 18:30 arrives when something opens
-Today, not at 18:30. The rest notification is a timer inside the service
-worker on the device that started the rest, which the system may stop before
-it fires; it is suppressed when the app is already visible, since the screen
-is showing the countdown. AI plan ready and inspiration analyzed are sent
+The workout reminder is timed: a scheduler on the server sends it within about
+five minutes of the set local time on a planned day not yet started, with the
+app closed. It never sends one more than an hour late; a reminder it could not
+send in that hour is sent instead when Today is next opened that day. Either
+way it arrives at most once a day. The cycle-ending warning has no scheduler
+and is sent when the app is next opened on some device at or after the time it
+became due. The settings copy states both. The rest notification is a timer
+inside the service worker on the device that started the rest, which the
+system may stop before it fires; it is suppressed when the app is already
+visible, since the screen is showing the countdown. AI plan ready and inspiration analyzed are sent
 behind the response that finished the work, and each event is sent once
 however many times it is noticed.
 
@@ -1170,6 +1172,8 @@ A history logged in another app becomes this one's, at `/history/import`. Strong
 ships; Hevy, FitNotes and a CycleFit export are the same shape behind one
 contract, `WorkoutImporter { id, detect, parse }`, and the wger importer stays
 lower priority than the exercise workbook. Details: `docs/WORKOUT_IMPORT.md`.
+The way out is a CSV download of every performed set, from Settings:
+`docs/WORKOUT_EXPORT.md`. The importer does not read that file back yet.
 
 The rule the feature is judged on is that **no row disappears**. Every data row
 of the file ends up as exactly one of four things, and the run's counts are

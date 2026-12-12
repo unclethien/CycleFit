@@ -148,6 +148,28 @@ describe("env validation", () => {
     await expect(import("@/server/env")).rejects.toThrow(/SETUP_TOKEN/);
   });
 
+  it("leaves the scheduler secret unset unless an operator sets one", async () => {
+    setEnv({ ...VALID_ENV, CRON_SECRET: "" });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.CRON_SECRET).toBeUndefined();
+  });
+
+  it("accepts a scheduler secret of 32 characters or more", async () => {
+    setEnv({ ...VALID_ENV, CRON_SECRET: "c".repeat(32) });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.CRON_SECRET).toBe("c".repeat(32));
+  });
+
+  it("rejects a scheduler secret shorter than 32 characters", async () => {
+    setEnv({ ...VALID_ENV, CRON_SECRET: "c".repeat(31) });
+
+    await expect(import("@/server/env")).rejects.toThrow(/CRON_SECRET/);
+  });
+
   it("requires the AI settings when ENABLE_AI is true", async () => {
     setEnv({ ...VALID_ENV, ENABLE_AI: "true" });
 

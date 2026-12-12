@@ -3,6 +3,7 @@
 import { memo, useCallback, useMemo, useState } from "react";
 
 import type { ItemMenuAction } from "@/components/ui/item-menu";
+import { slotHistoryKg } from "@/domain/workouts/load-plausibility";
 import { useSyncHandles } from "@/features/offline/sync-engine-provider";
 import type {
   ExerciseLog,
@@ -308,6 +309,7 @@ export const ExerciseCard = memo(function ExerciseCard({
   const whyLine = why ?? targetReason;
 
   const threshold = recordThresholdKg(log, planned);
+  const loadHistoryKg = slotHistoryKg({ planned, exerciseId: log.exerciseId, variant });
   const writes = useExerciseCardWrites({ sessionId, log, sets, sides, lastSetRowIds });
   const { busy } = writes;
 
@@ -452,6 +454,7 @@ export const ExerciseCard = memo(function ExerciseCard({
                 unit={unit}
                 bodyweightKg={bodyweightKg}
                 recordThresholdKg={threshold}
+                loadHistoryKg={loadHistoryKg}
                 timing={timingSetId === set.id}
                 // Only to the set it names, so a line cannot take a sibling's duration.
                 stoppedWork={stoppedWork?.setId === set.id ? stoppedWork : null}

@@ -193,6 +193,7 @@ All values are placeholders. Never commit a real `.env`.
 | `ENABLE_PUSH`                                                                  | `false` (the default) hides the notification settings and makes every push route answer 404; the app is whole without it. `true` requires the three VAPID variables below or boot fails.                                                                                                         | `true` / `false`                                       |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`                                       | The signing pair every push message is sent with. Generate once with `node scripts/generate-vapid-keys.ts` and keep the private key secret; rotating it invalidates every existing subscription, so browsers must re-enable notifications.                                                       | 87/43-char base64url                                   |
 | `VAPID_SUBJECT`                                                                | `mailto:` address or https URL a push service can reach a human at when it has a problem with your sends.                                                                                                                                                                                        | `mailto:admin@example.com`                             |
+| `CRON_SECRET`                                                                  | Optional. Bearer token of the workout-reminder scheduler route; unset, the route answers 404 and reminders wait for Today to be opened. At least 32 characters. See "Workout reminder scheduler".                                                                                                | unset                                                  |
 | `DEFAULT_TIMEZONE`                                                             | Default user timezone (spec §7).                                                                                                                                                                                                                                                                 | `America/Chicago`                                      |
 | `TRUSTED_PROXY_HOPS`                                                           | How many reverse proxies in front of the app append to `X-Forwarded-For`. Decides which hop the rate limiter trusts, counted from the right. `0` ignores the header entirely. See "Reverse proxy" below.                                                                                         | `1`                                                    |
 | `TRUST_CF_CONNECTING_IP`                                                       | Whether the rate limiter believes `CF-Connecting-IP` as the client address; turn on only when every request comes through Cloudflare. It picks which header to believe and does not stop a direct caller forging another; binding the port does. See "`X-Forwarded-For` and the rate limiter".   | `false`                                                |
@@ -729,6 +730,91 @@ The backfill rejects a provider model mismatch or a vector width incompatible
 with the schema before writing that batch. Keep `web` stopped and leave
 `ENABLE_EMBEDDINGS=false` if either command fails; the batch commits are
 resumable after the provider or configuration is repaired.
+
+## Workout reminder scheduler
+
+Without it, a workout reminder is sent only when someone opens Today. With it, a
+crontab line on the host runs `scripts/push-reminders.sh` every five minutes.
+The script asks the web container to call `POST /api/internal/push/reminders` on
+itself (`docker compose exec -T web node -e ...` against `127.0.0.1:3000`), and a
+reminder arrives within about five minutes of its set time with the app closed.
+What it does not promise is listed in docs/PWA.md "Web Push".
+
+The route answers 404 unless `CRON_SECRET` is set and `ENABLE_PUSH=true`, and
+404 to any request that came through Cloudflare (it carries `CF-Connecting-IP`)
+whatever token that request presents. Otherwise it needs the secret as a bearer
+token. The host script never reads the secret: the one-liner it runs inside the
+container takes it from the container's own environment, so it is on no command
+line and in no log. Nothing depends on how port 3000 is published.
+
+The script is silent on success. On anything else it exits non-zero and appends
+one line to `~/.local/state/cyclefit/reminders.log`: a refusal, an answer that
+says someone's reminder could not be evaluated, or an earlier run that still
+holds the lock (only one runs at a time). After each success it
+requests `CYCLEFIT_REMINDER_HEARTBEAT_URL` when that is set in `.env`, passing
+the address to `curl` on standard input; a heartbeat that cannot be sent is
+logged there too and does not fail the run.
+
+To turn it on, on the host in the repository directory (the VM's is
+`/home/thien/cyclefit`):
+
+1. Generate the secret straight into `.env`, so it is never printed. The first
+   line removes the blank `CRON_SECRET=` copied from `.env.example`, leaving
+   exactly one. The second ends the file with a newline when it has none, so
+   the new line cannot be joined onto the one before it:
+
+   ```bash
+   sed -i '/^CRON_SECRET=/d' .env
+   [ -z "$(tail -c1 .env)" ] || echo >> .env
+   printf 'CRON_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
+   ```
+
+2. Recreate the web container so it sees the new variable. A plain
+   `docker compose restart` keeps the old environment; `up -d` replaces the
+   container when its configuration changed:
+
+   ```bash
+   docker compose up -d web
+   ```
+
+3. Create a second healthchecks.io check for the scheduler: period 5 minutes,
+   grace 30 minutes, with the same notification as the nightly check. Put its
+   ping address in `.env` as `CYCLEFIT_REMINDER_HEARTBEAT_URL`, with an editor
+   rather than on a command line.
+
+4. Run the script once by hand. It should print nothing, exit 0 and show as a
+   ping on the new check:
+
+   ```bash
+   ./scripts/push-reminders.sh; echo "exit $?"
+   ```
+
+5. Install the crontab line (`crontab -e`). Failures are already in
+   `reminders.log`, so the output is discarded rather than mailed:
+
+   ```cron
+   */5 * * * * cd /home/thien/cyclefit && ./scripts/push-reminders.sh > /dev/null 2>&1
+   ```
+
+6. Watch one cycle. After the next five-minute mark the check shows another
+   ping, `~/.local/state/cyclefit/reminders.log` has no new line, and
+   `docker compose logs --tail=50 web` has no reminder errors. Then set a
+   reminder a few minutes ahead on the phone, close the app and wait for it;
+   opening Today afterwards must not send a second one. Finally confirm the
+   public address refuses the route, without and with the token (the second
+   command hands the token from `.env` to curl on standard input, so it is on
+   no command line):
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://cyclefit.example.com/api/internal/push/reminders
+   sed -n 's/^CRON_SECRET=/Authorization: Bearer /p' .env \
+     | curl -s -o /dev/null -w '%{http_code}\n' -X POST -H @- https://cyclefit.example.com/api/internal/push/reminders
+   ```
+
+   Both must print `404`.
+
+To turn it off, remove the crontab line and pause the check; blanking
+`CRON_SECRET` and running `docker compose up -d web` closes the route again.
 
 ## Health checks and logs
 
