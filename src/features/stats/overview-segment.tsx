@@ -3,9 +3,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
-import { summarizeRecords, type RecordEntry } from "@/domain/stats/records";
 import { Heatmap } from "@/features/stats/heatmap";
 import { RecordsTimeline } from "@/features/stats/records-timeline";
+import { recordsQueryOptions } from "@/features/stats/records-query";
 import { SummaryTiles } from "@/features/stats/summary-tiles";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { statsKeys } from "@/lib/query/keys";
@@ -14,13 +14,6 @@ import type { EntryUnit } from "@/lib/workouts/load-units";
 import type { HeatmapDay } from "@/server/stats/repository";
 
 type HeatmapResponse = { weeks: number; since: string; days: HeatmapDay[] };
-type RecordsResponse = { limit: number; records: RecordEntry[] };
-
-/**
- * How many records the table reads: a standing best per category per lift, so
- * fifty covers a long history. The Records figure counts this same list.
- */
-const RECORD_LIMIT = 50;
 
 /**
  * Overview: how much training there has been, when, and the bests it left.
@@ -42,14 +35,9 @@ export function OverviewSegment({ weeks, unit }: { weeks: number; unit: EntryUni
    * A second read, kept apart from the heatmap: that one aggregates days and
    * this one lists rows, and folding them together would make the cheap
    * question wait on the long one. Failing here costs the Records figure and
-   * the table, not the graph.
+   * the table, not the graph. The Exercises tab makes the same read.
    */
-  const records = useQuery({
-    queryKey: statsKeys.records(RECORD_LIMIT),
-    queryFn: () =>
-      fetchJson<RecordsResponse>(`/api/stats/records?limit=${String(RECORD_LIMIT)}`),
-    retry: false,
-  });
+  const records = useQuery(recordsQueryOptions(weeks));
 
   const days = heatmap.data?.days;
 
@@ -80,12 +68,15 @@ export function OverviewSegment({ weeks, unit }: { weeks: number; unit: EntryUni
     );
   }
 
-  // Counted over the window the graph draws, from the payload it was built
-  // from, so the figure and the squares agree about the period.
+  // Counted by the server over every record, not over the capped timeline,
+  // and over the window the graph draws. Both reads resolve that window the
+  // same way; if they ever answer for different days (a request on each side
+  // of midnight), the figure says it does not know rather than counting a
+  // period the squares beside it do not show.
   const timeline = records.data?.records ?? [];
   const inWindow =
-    records.isSuccess && heatmap.data
-      ? summarizeRecords(timeline, heatmap.data.since).inWindow
+    records.isSuccess && records.data.since === heatmap.data?.since
+      ? records.data.inWindow
       : null;
 
   return (

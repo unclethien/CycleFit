@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { RecordEntry } from "@/domain/stats/records";
 import { ExercisesSegment } from "@/features/stats/exercises-segment";
+import type { RecordsResponse } from "@/features/stats/records-query";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import type { SeriesPoint } from "@/lib/stats/e1rm-series";
@@ -217,6 +219,63 @@ describe("<ExercisesSegment />", () => {
 
     await screen.findByTestId("e1rm-chart");
     expect(screen.getAllByTestId("chart-record")).toHaveLength(2);
+  });
+
+  it("shows each lift's best from the per-lift bests, not the capped timeline", async () => {
+    const best = (over: Partial<RecordEntry>): RecordEntry => ({
+      id: "44444444-4444-4444-8444-444444444444",
+      category: "highest_e1rm",
+      value: 120,
+      secondaryValue: null,
+      unit: "kg",
+      achievedAt: "2025-01-05T17:00:00.000Z",
+      exerciseId: logged().id,
+      exerciseName: "Barbell Back Squat",
+      setSummary: { loadKg: 100, reps: 5, durationSeconds: null, distanceM: null },
+      ...over,
+    });
+    const records: RecordsResponse = {
+      limit: 50,
+      weeks: 26,
+      since: "2026-03-02",
+      inWindow: 1,
+      // The squat's best estimate is older than the newest fifty records, so
+      // the timeline holds only a lesser category for it.
+      bests: [best({})],
+      records: [
+        best({
+          id: "55555555-5555-4555-8555-555555555555",
+          category: "highest_load",
+          value: 110,
+          achievedAt: "2026-09-01T17:00:00.000Z",
+        }),
+      ],
+    };
+    const asked = stubEndpoints({
+      "/api/stats/exercises": {
+        exercises: [logged(), logged({ id: OTHER, name: "Bench Press" })],
+      },
+      "/api/stats/records?limit=50&weeks=26": records,
+      [`/api/stats/exercise/${logged().id}/e1rm`]: {
+        exerciseId: logged().id,
+        metric: "e1rm",
+        points: [point()],
+        best: point(),
+      },
+    });
+
+    renderExercises();
+
+    const squat = await screen.findByTestId(`pick-stats-exercise-${logged().id}`);
+    await waitFor(() => {
+      expect(squat.textContent).toContain("120 kg");
+    });
+    // A lift with no standing record says so rather than borrowing another's.
+    expect(
+      screen.getByTestId(`pick-stats-exercise-${OTHER}`).textContent?.endsWith("—"),
+    ).toBe(true);
+    // The Overview's own request, so one answer serves both tabs.
+    expect(asked).toContain("/api/stats/records?limit=50&weeks=26");
   });
 
   it("says when the list holds only the most recently trained lifts", async () => {

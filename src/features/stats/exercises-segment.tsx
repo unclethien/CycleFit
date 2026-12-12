@@ -3,13 +3,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
-import type { RecordCategory } from "@/domain/records/prs";
-import {
-  recordDaysOf,
-  type RecordEntry,
-  type RecordHistoryPoint,
-} from "@/domain/stats/records";
+import { recordDaysOf, type RecordHistoryPoint } from "@/domain/stats/records";
 import { LineChart, type ChartPoint } from "@/features/stats/line-chart";
+import { OVERVIEW_WEEKS, recordsQueryOptions } from "@/features/stats/records-query";
 import { formatRecordValue } from "@/features/stats/records-timeline";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { statsKeys } from "@/lib/query/keys";
@@ -18,15 +14,11 @@ import { fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
 import type { LoggedExercises } from "@/server/stats/repository";
 
 type ExercisesResponse = LoggedExercises;
-type RecordsResponse = { limit: number; records: RecordEntry[] };
 type SeriesResponse = ExerciseSeries & {
   exerciseId: string;
   /** Every stored estimate for this lift, which is where the markers come from. */
   records: RecordHistoryPoint[];
 };
-
-/** The Overview's records read, under its key, so one request serves both. */
-const RECORD_LIMIT = 50;
 
 /** What each curve is measuring, said in the reader's own units. */
 const METRIC_TITLES = {
@@ -34,20 +26,6 @@ const METRIC_TITLES = {
   duration: "Longest hold per workout",
   reps: "Best set per workout",
 } as const;
-
-/**
- * Which standing best a lift's Best column shows: the estimate first, since
- * that is what the chart draws, then whatever the lift is measured by.
- */
-const BEST_ORDER: readonly RecordCategory[] = [
-  "highest_e1rm",
-  "highest_load",
-  "most_reps_at_load",
-  "least_assistance",
-  "longest_duration",
-  "longest_distance",
-  "fastest_pace",
-];
 
 /**
  * Exercises: one lift's progress over the table of lifts it was picked from.
@@ -66,13 +44,10 @@ export function ExercisesSegment({ unit }: { unit: EntryUnit }) {
   });
 
   // Only for the Best column; when it fails the column says "—" and nothing
-  // else waits on it.
-  const records = useQuery({
-    queryKey: statsKeys.records(RECORD_LIMIT),
-    queryFn: () =>
-      fetchJson<RecordsResponse>(`/api/stats/records?limit=${String(RECORD_LIMIT)}`),
-    retry: false,
-  });
+  // else waits on it. The Overview's read, so one request serves both tabs.
+  // Its `bests` are each lift's standing best in the preferred category order,
+  // read over every record rather than picked out of the capped timeline.
+  const records = useQuery(recordsQueryOptions(OVERVIEW_WEEKS));
 
   const logged = exercises.data?.exercises ?? [];
   // Falls back to the most recently trained: what the reader most likely came
@@ -114,7 +89,9 @@ export function ExercisesSegment({ unit }: { unit: EntryUnit }) {
   }
 
   const name = logged.find((row) => row.id === current)?.name ?? "";
-  const bests = bestByLift(records.data?.records ?? []);
+  const bests = new Map(
+    (records.data?.bests ?? []).map((best) => [best.exerciseId, best]),
+  );
 
   return (
     <div className="grid gap-4" data-testid="exercises-segment">
@@ -240,19 +217,4 @@ function SeriesView({ series, unit }: { series: SeriesResponse; unit: EntryUnit 
       ) : null}
     </>
   );
-}
-
-/** Each lift's headline best, by the order the Best column prefers. */
-function bestByLift(records: readonly RecordEntry[]): Map<string, RecordEntry> {
-  const best = new Map<string, RecordEntry>();
-  for (const record of records) {
-    const held = best.get(record.exerciseId);
-    if (
-      held === undefined ||
-      BEST_ORDER.indexOf(record.category) < BEST_ORDER.indexOf(held.category)
-    ) {
-      best.set(record.exerciseId, record);
-    }
-  }
-  return best;
 }

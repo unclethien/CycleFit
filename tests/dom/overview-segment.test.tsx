@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { RecordEntry } from "@/domain/stats/records";
 import { OverviewSegment } from "@/features/stats/overview-segment";
+import type { RecordsResponse } from "@/features/stats/records-query";
 import { isoDay } from "@/lib/stats/heatmap-grid";
 import type { HeatmapDay } from "@/server/stats/repository";
 
@@ -38,6 +39,19 @@ function stubHeatmap(body: unknown) {
 
 function heatmapBody(days: HeatmapDay[]) {
   return { weeks: 26, since: "2026-03-01", days };
+}
+
+/** The records read, answering for the same window the heatmap answers for. */
+function recordsBody(over: Partial<RecordsResponse> = {}): RecordsResponse {
+  return {
+    limit: 50,
+    weeks: 26,
+    since: "2026-03-01",
+    inWindow: 0,
+    bests: [],
+    records: [],
+    ...over,
+  };
 }
 
 /**
@@ -98,8 +112,10 @@ describe("<OverviewSegment />", () => {
 
     renderOverview(12);
 
+    // Both reads: the records figure is counted over the grid's window too.
     await waitFor(() => {
       expect(asked).toContain("/api/stats/heatmap?weeks=12");
+      expect(asked).toContain("/api/stats/records?limit=50&weeks=12");
     });
   });
 
@@ -130,30 +146,44 @@ describe("<OverviewSegment />", () => {
     expect(screen.queryByTestId("heatmap")).toBeNull();
   });
 
-  it("counts the records set inside the window the grid draws", async () => {
+  it("shows the server's count for the window, not the length of the list", async () => {
     stubStats({
       heatmap: heatmapBody([]),
-      records: {
-        limit: 50,
+      records: recordsBody({
+        // Counted over every record the lifter holds. The timeline beside it
+        // is capped at the newest fifty, so its length is not the count.
+        inWindow: 57,
         records: [
           record({ id: "inside", achievedAt: "2026-04-01T17:00:00.000Z" }),
-          record({ id: "also-inside", achievedAt: "2026-03-01T02:00:00.000Z" }),
           record({ id: "before", achievedAt: "2026-01-05T17:00:00.000Z" }),
         ],
-      },
+      }),
     });
 
     renderOverview();
 
-    // The window is the grid's own, taken from the payload the squares were
-    // built from — a tile counting a different period would contradict them.
-    expect((await screen.findByTestId("tile-records")).textContent).toBe("2");
+    expect((await screen.findByTestId("tile-records")).textContent).toBe("57");
     // The list itself is not windowed: a standing best from last year is still
     // the record you hold.
     expect(screen.getByTestId("record-before")).toBeDefined();
     expect(screen.getByTestId("records-timeline").textContent).toContain(
       "Barbell Back Squat",
     );
+  });
+
+  it("does not show a count taken over a different window from the grid's", async () => {
+    // The two reads resolve the window apart, so a pair made either side of
+    // midnight can answer for different days. A figure for a period the
+    // squares do not show would contradict them.
+    stubStats({
+      heatmap: heatmapBody([]),
+      records: recordsBody({ since: "2026-03-02", inWindow: 4 }),
+    });
+
+    renderOverview();
+
+    expect(await screen.findByTestId("records-empty")).toBeDefined();
+    expect(screen.getByTestId("tile-records").textContent).toBe("—");
   });
 
   it("keeps the grid when the records read is the one that failed", async () => {
@@ -169,7 +199,7 @@ describe("<OverviewSegment />", () => {
   });
 
   it("says there are no records yet rather than leaving the card empty", async () => {
-    stubStats({ heatmap: heatmapBody([]), records: { limit: 50, records: [] } });
+    stubStats({ heatmap: heatmapBody([]), records: recordsBody() });
 
     renderOverview();
 

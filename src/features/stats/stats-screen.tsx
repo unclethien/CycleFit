@@ -8,6 +8,7 @@ import { BodySegment } from "@/features/stats/body-segment";
 import { ExercisesSegment } from "@/features/stats/exercises-segment";
 import { HistorySegment } from "@/features/stats/history-segment";
 import { OverviewSegment } from "@/features/stats/overview-segment";
+import { OVERVIEW_WEEKS } from "@/features/stats/records-query";
 import { type StatsTab } from "@/features/stats/stats-tabs";
 import { entryUnitFor, type UnitSystem } from "@/lib/workouts/load-units";
 import type { SessionSummary } from "@/server/repositories/session-history";
@@ -26,9 +27,6 @@ const TABS = [
   { value: "exercises" as const, label: "Exercises" },
   { value: "history" as const, label: "History" },
 ];
-
-/** The window the Overview reads, in weeks: half a year of squares. */
-const OVERVIEW_WEEKS = 26;
 
 export function StatsScreen({
   initialTab,
