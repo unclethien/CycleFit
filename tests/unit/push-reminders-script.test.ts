@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -22,6 +22,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
  * itself, that it fails loudly and leaves a line in its log on anything but
  * success, and that the heartbeat follows only a success, reaches curl on
  * standard input, and never changes the exit code.
+ *
+ * The request the script hands to the container is also run for real, under
+ * Node with `fetch` replaced, because that is where a 200 answer that reports
+ * a failed evaluation is told apart from a clean one.
  */
 
 // Records its arguments (one line per call, the multi-line script folded) and
@@ -31,8 +35,19 @@ const STUB_DOCKER = `#!/usr/bin/env bash
 args="$*"
 printf '%s\\n' "\${args//$'\\n'/ }" >> "\${STUB_DOCKER_LOG}"
 printf 'CRON_SECRET=%s\\n' "\${CRON_SECRET:-}" >> "\${STUB_DOCKER_ENV}"
+if [[ -n "\${STUB_ROUTE_STATUS:-}" ]]; then
+  # compose exec -T web node -e <request>: run the request as the container would.
+  CRON_SECRET=the-containers-own-secret exec node --require "\${STUB_FETCH_MODULE}" -e "$7"
+fi
 [[ -z "\${STUB_DOCKER_OUTPUT:-}" ]] || printf '%s\\n' "\${STUB_DOCKER_OUTPUT}" >&2
 exit "\${STUB_DOCKER_EXIT:-0}"
+`;
+
+// Answers the request with the status and body the case asks for.
+const STUB_FETCH = `globalThis.fetch = async () =>
+  new Response(process.env.STUB_ROUTE_BODY ?? "", {
+    status: Number(process.env.STUB_ROUTE_STATUS),
+  });
 `;
 
 const STUB_CURL = `#!/usr/bin/env bash
@@ -61,6 +76,7 @@ beforeEach(() => {
   );
   writeFileSync(path("bin", "docker"), STUB_DOCKER);
   chmodSync(path("bin", "docker"), 0o755);
+  writeFileSync(path("bin", "stub-fetch.cjs"), STUB_FETCH);
   writeFileSync(path("bin", "curl"), STUB_CURL);
   chmodSync(path("bin", "curl"), 0o755);
   writeFileSync(path(".env"), `CRON_SECRET=${CRON_SECRET}\n`);
@@ -92,6 +108,7 @@ function runScheduler(env: Record<string, string> = {}) {
       STUB_DOCKER_ENV: path("docker.env"),
       STUB_CURL_LOG: path("curl.log"),
       STUB_CURL_STDIN: path("curl.stdin"),
+      STUB_FETCH_MODULE: path("bin", "stub-fetch.cjs"),
       ...env,
     } as Record<string, string> as NodeJS.ProcessEnv,
   });
@@ -101,7 +118,14 @@ function read(name: string): string {
   return readFileSync(path(name), "utf8");
 }
 
-const LOG = [".local", "state", "cyclefit", "reminders.log"];
+/** Runs the script with its request executed against a route that answers this. */
+function runAgainstRoute(status: number, body: string) {
+  return runScheduler({ STUB_ROUTE_STATUS: String(status), STUB_ROUTE_BODY: body });
+}
+
+const STATE = [".local", "state", "cyclefit"];
+const LOG = [...STATE, "reminders.log"];
+const hasFlock = spawnSync("bash", ["-c", "command -v flock"]).status === 0;
 
 function logLines(): string[] {
   return existsSync(path(...LOG))
@@ -191,4 +215,70 @@ describe("push-reminders.sh", () => {
     expect(lines[0]).toContain("heartbeat: could not be sent");
     expect(lines.join("\n")).not.toContain(HEARTBEAT_TOKEN);
   });
+
+  it("succeeds and sends the heartbeat when the route says nobody's reminder failed", () => {
+    enableHeartbeat();
+
+    const result = runAgainstRoute(200, '{"evaluated":3,"failed":0}');
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(logLines()).toEqual([]);
+    expect(read("curl.stdin")).toBe(`url = "${HEARTBEAT_URL}"\n`);
+  });
+
+  it("fails, logs one line and sends no heartbeat when the route says a reminder could not be evaluated", () => {
+    enableHeartbeat();
+
+    const result = runAgainstRoute(200, '{"evaluated":2,"failed":1}');
+
+    expect(result.status).not.toBe(0);
+    const lines = logLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("could not be evaluated for 1 user");
+    expect(read("curl.log")).toBe("");
+  });
+
+  it("reports the status and the start of the body when the route refuses", () => {
+    const result = runAgainstRoute(401, '{"error":{"code":"unauthorized"}}');
+
+    expect(result.status).not.toBe(0);
+    expect(logLines()).toHaveLength(1);
+    expect(logLines()[0]).toContain(
+      'failed: HTTP 401 {"error":{"code":"unauthorized"}}',
+    );
+    expect(everythingWritten(result)).not.toContain("the-containers-own-secret");
+  });
+
+  // flock is util-linux: the production host and CI have it, a Mac does not.
+  it.skipIf(!hasFlock)(
+    "does not call the container while an earlier run still holds the lock",
+    async () => {
+      mkdirSync(path(...STATE), { recursive: true });
+      const lock = path(...STATE, "reminders.lock");
+      // Holds the lock until its standard input closes.
+      const holder = spawn(
+        "bash",
+        ["-c", 'exec 9> "$1" && flock 9 && echo held && read -r _', "bash", lock],
+        { stdio: ["pipe", "pipe", "ignore"] },
+      );
+      try {
+        await new Promise<void>((resolve, reject) => {
+          holder.stdout.once("data", () => {
+            resolve();
+          });
+          holder.once("error", reject);
+        });
+
+        const result = runScheduler();
+
+        expect(result.status).not.toBe(0);
+        expect(read("docker.log")).toBe("");
+        expect(logLines()).toHaveLength(1);
+        expect(logLines()[0]).toContain("previous run has not finished");
+      } finally {
+        holder.stdin.end();
+      }
+    },
+  );
 });
