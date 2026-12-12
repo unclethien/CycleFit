@@ -135,6 +135,19 @@ const envSchema = z
       .optional(),
 
     /**
+     * Optional bearer token for the reminder scheduler route
+     * (`POST /api/internal/push/reminders`), which the host's cron job calls
+     * from inside the container every few minutes. Unset (the default), the
+     * route answers 404 and workout reminders are sent only when Today is
+     * opened. Read per request, never at module load.
+     */
+    CRON_SECRET: z
+      .string()
+      .trim()
+      .min(32, "CRON_SECRET must be at least 32 characters")
+      .optional(),
+
+    /**
      * Extra origins allowed to send state-changing requests, comma separated.
      *
      * A write must come from `APP_URL`'s own origin; anything else, including a
