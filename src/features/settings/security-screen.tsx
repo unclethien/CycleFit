@@ -418,6 +418,17 @@ export function SecurityScreen({
   );
 }
 
+/** How many queued changes the clear would erase, as far as the device can say. */
+type UnsyncedCount =
+  { state: "unknown" } | { state: "known"; count: number } | { state: "unreadable" };
+
+/**
+ * The longest the sheet waits for the count. A store that never answers (its
+ * open blocked by another tab) is treated as one that could not be read, so the
+ * confirmation is not left disabled for good.
+ */
+const UNSYNCED_COUNT_WAIT_MS = 3000;
+
 /**
  * The confirmation for signing out AND removing what this device keeps offline.
  *
@@ -426,10 +437,6 @@ export function SecurityScreen({
  * them is the right call on a phone about to change hands and a costly one
  * otherwise, so the count of what would be lost is looked up and shown first.
  */
-/** How many queued changes the clear would erase, as far as the device can say. */
-type UnsyncedCount =
-  { state: "unknown" } | { state: "known"; count: number } | { state: "unreadable" };
-
 function openClearDeviceSheet(router: ReturnType<typeof useRouter>) {
   openSheet((close) => <ClearDeviceSheet router={router} close={close} />, {
     kind: "center",
@@ -454,6 +461,13 @@ function ClearDeviceSheet({
         : countUnsyncedOperations(owner);
 
     let cancelled = false;
+    const waited = setTimeout(() => {
+      if (cancelled) return;
+      // A count that arrives later still replaces this.
+      setUnsynced((current) =>
+        current.state === "unknown" ? { state: "unreadable" } : current,
+      );
+    }, UNSYNCED_COUNT_WAIT_MS);
     counting.then(
       (count) => {
         if (!cancelled) setUnsynced({ state: "known", count });
@@ -465,6 +479,7 @@ function ClearDeviceSheet({
     );
     return () => {
       cancelled = true;
+      clearTimeout(waited);
     };
   }, []);
 

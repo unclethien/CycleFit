@@ -321,6 +321,33 @@ describe("signing out", () => {
       expect(result).toEqual({ signedOut: true, deviceData: "timed-out" });
       expect(documentReplacements()).toEqual(["/login?device-clear=timed-out"]);
     });
+
+    it("says the data may remain when another tab's recheck replaces the document mid-removal", async () => {
+      allowDocumentReplacement();
+      stubLogout("ended");
+      await renderSignedIn();
+      // Another tab holding the database leaves the delete waiting.
+      vi.spyOn(indexedDB, "deleteDatabase").mockImplementation(
+        () => ({}) as IDBOpenDBRequest,
+      );
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      let midRemoval: readonly string[] = [];
+      await act(async () => {
+        const signingOut = signOut(undefined, { removeDeviceData: true });
+        // The logout has answered and the delete is still waiting.
+        await vi.advanceTimersByTimeAsync(100);
+        // That other tab saw the session end and told this one to recheck.
+        await testAccountCoordinator().verify();
+        midRemoval = documentReplacements();
+        await vi.advanceTimersByTimeAsync(4000);
+        await signingOut;
+      });
+
+      // The document left before the data was known to be gone, and said so.
+      expect(midRemoval).toEqual(["/login?device-clear=timed-out"]);
+      expect(documentReplacements()).toEqual(["/login?device-clear=timed-out"]);
+    });
   });
 
   describe("and this browser's push subscription", () => {
@@ -420,6 +447,34 @@ describe("signing out", () => {
       expect(subscription.unsubscribe).not.toHaveBeenCalled();
       expect(documentReplacements()).toEqual([]);
       expect(screen.getByTestId("private")).toBeTruthy();
+    });
+
+    it("signs out, naming no endpoint, when the browser never says whether it is subscribed", async () => {
+      allowDocumentReplacement();
+      const seen = stubLogout("ended");
+      vi.stubGlobal("PushManager", class {});
+      vi.stubGlobal("Notification", class {});
+      Object.defineProperty(navigator, "serviceWorker", {
+        configurable: true,
+        value: {
+          controller: null,
+          getRegistration: () => new Promise<never>(() => undefined),
+        },
+      });
+      await renderSignedIn();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      let result: Awaited<ReturnType<typeof signOut>> | undefined;
+      await act(async () => {
+        const signingOut = signOut();
+        await vi.advanceTimersByTimeAsync(1000);
+        result = await signingOut;
+      });
+
+      expect(result).toEqual({ signedOut: true });
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.body).toBeUndefined();
+      expect(documentReplacements()).toEqual(["/login"]);
     });
   });
 });
