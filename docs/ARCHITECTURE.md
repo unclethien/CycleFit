@@ -372,12 +372,14 @@ secrets. Three independent jobs:
   use) with throwaway credentials. The job sets `DATABASE_URL` to that container,
   runs `pnpm db:migrate`, then `pnpm test:integration`. It can never reach a
   shared or development database, and the container is gone when the job ends.
-- **e2e-smoke** — one Playwright journey, `e2e/offline-workout.spec.ts`, in
-  Chromium: log a workout, resume it, finish it with the network off, then
-  replay the queue and read it back. It runs against the compiled standalone
+- **e2e-smoke** — three Playwright specs in Chromium.
+  `e2e/offline-workout.spec.ts` logs a workout, resumes it, finishes it with
+  the network off, then replays the queue and reads it back; `e2e/auth.spec.ts`
+  covers registration, sign-in by password and passkey, and sign-out; `e2e/pwa.spec.ts` covers the installed-app shell
+  and its service worker. It runs against the compiled standalone
   server (the only artifact with a service worker), so the job compiles the app
   the same two-step way as `checks`, migrates its own throwaway `cyclefit_e2e`
-  Postgres container, and runs the spec with retries off so a flaky run shows
+  Postgres container, and runs the specs with retries off so a flaky run shows
   red. The Playwright config supplies every server setting and points the AI
   instance at its local model stub, so no secrets are involved. On failure the
   traces and screenshots in `test-results/` are uploaded as an artifact. It
