@@ -1,10 +1,14 @@
 # Continuous integration (docs/ARCHITECTURE.md "Continuous integration").
 #
-# Two independent jobs:
+# Three independent jobs:
 #   checks       the hermetic gate: `pnpm verify` split into named steps.
 #   integration  the Vitest integration project against a throwaway Postgres.
+#   e2e-smoke    one Playwright journey (offline workout) in Chromium against the
+#                compiled standalone app and a throwaway Postgres. Runs on pushes
+#                to main, on demand, and on Dependabot pull requests only.
 #
-# No secrets are used or needed. End-to-end (Playwright) is not run here.
+# No secrets are used or needed. The rest of the Playwright suite is not run
+# here, and nothing here can stand in for iOS Safari.
 name: CI
 
 on:
@@ -151,3 +155,128 @@ jobs:
       # for this project because the files share one database.
       - name: Integration tests
         run: pnpm test:integration
+
+  # The offline workout journey (log, resume, finish with no network, replay) in
+  # Chromium against the real standalone server, which is the only artifact that
+  # carries a service worker. It needs no secrets: playwright.config.ts supplies
+  # every server setting itself (a fixed throwaway AUTH_SECRET, passkey origin,
+  # a VAPID pair minted per run) and points the AI instance at its local model
+  # stub on port 3199, never at a provider. It starts all three servers (app on
+  # 3100, AI app on 3101, stub on 3199) even for one spec.
+  e2e-smoke:
+    name: e2e-smoke
+    # Not on every pull request: the compile plus a browser journey costs
+    # minutes a code change already pays for in `checks`. It gates what nobody
+    # reviews line by line, dependency-update pull requests, and every merge to
+    # main. The pull request's author decides, not `github.actor` (whoever last
+    # pushed or re-ran it); the event is `pull_request`, never
+    # `pull_request_target`, so the token stays read-only.
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.user.login == 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      # Same image and probe as the integration job. The database is named
+      # `cyclefit_e2e` because the e2e reset refuses any other name before its
+      # first delete. Throwaway, public credentials, as above.
+      postgres:
+        image: pgvector/pgvector:0.8.6-pg17
+        env:
+          POSTGRES_USER: cyclefit
+          POSTGRES_PASSWORD: cyclefit-ci-throwaway
+          POSTGRES_DB: cyclefit_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U cyclefit -d cyclefit_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 5s
+    env:
+      # Read by playwright.config.ts (the servers' DATABASE_URL), the migration
+      # preflight ahead of each server, the global reset and the spec's own pool.
+      # Without it they default to a local development port that does not exist
+      # here. DATABASE_URL is set only on the migrate step: the config hands each
+      # server its own copy of this value.
+      E2E_DATABASE_URL: postgres://cyclefit:cyclefit-ci-throwaway@localhost:5432/cyclefit_e2e
+      # The standalone server binds to HOSTNAME when it is set. Pinned to all
+      # interfaces, as the Dockerfile does, so a runner that exports its machine
+      # name cannot move the server off localhost where Playwright waits for it.
+      HOSTNAME: "0.0.0.0"
+      # CI=true is set by the runner itself. Under it the config refuses
+      # `test.only`, starts its own servers instead of reusing any, and reports
+      # in the `github` format (annotations; failure traces and screenshots
+      # still land in test-results/).
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The version comes from the lockfile's @playwright/test; --with-deps adds
+      # the system libraries the runner image lacks.
+      - name: Install Chromium for Playwright
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Cache Next compile output
+        uses: actions/cache@v6
+        with:
+          path: .next/cache
+          key: next-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('src/**', 'next.config.ts', 'postcss.config.mjs') }}
+          restore-keys: |
+            next-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            next-${{ runner.os }}-
+
+      # Playwright serves the compiled standalone output and never compiles it,
+      # so this is the same two-step compile as the checks job. The start script
+      # copies public/ (with the generated sw.js) and the static chunks into the
+      # standalone directory at server start.
+      - name: Production compile (next)
+        run: pnpm build:next
+        env:
+          NODE_ENV: production
+          GIT_SHA: ${{ github.sha }}
+
+      - name: Production compile (service worker)
+        run: pnpm exec serwist build
+        env:
+          NODE_ENV: production
+          GIT_SHA: ${{ github.sha }}
+
+      # Each server's preflight refuses to start against a database that lags
+      # the migration journal; the global setup then clears identity and seeds
+      # the exercise catalog fixture itself.
+      - name: Apply migrations
+        run: pnpm db:migrate
+        env:
+          DATABASE_URL: ${{ env.E2E_DATABASE_URL }}
+
+      # Retries off, so a flaky journey shows red instead of passing quietly on
+      # its second attempt.
+      - name: Offline workout journey
+        run: pnpm test:e2e e2e/offline-workout.spec.ts --retries=0
+
+      - name: Upload failure traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-smoke-test-results
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: ignore
