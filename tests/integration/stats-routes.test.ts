@@ -10,6 +10,7 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import { apiError } from "@/server/http/request";
+import { refreshSessionRecords } from "@/server/services/records";
 import { readBodyweightSeries } from "@/server/stats/repository";
 import {
   resetCatalog,
@@ -46,6 +47,7 @@ const { GET: getSeries } =
   await import("@/app/api/stats/exercise/[exerciseId]/e1rm/route");
 const { GET: getBodyweight, MAX_BODYWEIGHT_POINTS } =
   await import("@/app/api/stats/bodyweight/route");
+const { GET: getRecords } = await import("@/app/api/stats/records/route");
 
 let catalog: SeededCatalog;
 let plan: SeededPlan;
@@ -56,14 +58,15 @@ const request = (path: string): Request => new Request(`http://localhost${path}`
 async function logSession(
   exerciseId: string,
   sets: { loadKg: string; reps: number }[],
-) {
+  userId: string = signedInUser.id,
+): Promise<string> {
   const sessionId = uuidv7();
   const logId = uuidv7();
   const startedAt = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
   await db.insert(workoutSessions).values({
     id: sessionId,
-    userId: signedInUser.id,
+    userId,
     cycleId: plan.cycleId,
     status: "completed",
     startedAt,
@@ -92,6 +95,23 @@ async function logSession(
       completedAt: startedAt,
     })),
   );
+
+  return sessionId;
+}
+
+/**
+ * A finished session whose records were settled by the service the finish path
+ * calls, so the route is read against what the write path decided.
+ */
+async function holdRecords(owner: string, exerciseIndex: number): Promise<void> {
+  const sessionId = await logSession(
+    catalog.idByIndex[exerciseIndex] as string,
+    [{ loadKg: "60.00", reps: 5 }],
+    owner,
+  );
+  await db.transaction(async (tx) => {
+    await refreshSessionRecords(tx, owner, sessionId);
+  });
 }
 
 beforeEach(async () => {
@@ -271,6 +291,94 @@ describe("GET /api/stats/exercise/:exerciseId/e1rm", () => {
     );
 
     expect(response.status).toBe(401);
+  });
+});
+
+describe("GET /api/stats/records", () => {
+  type RecordsBody = {
+    limit: number;
+    weeks: number;
+    since: string;
+    inWindow: number;
+    bests: { exerciseId: string; category: string }[];
+    records: { exerciseId: string; category: string }[];
+  };
+
+  it("returns the timeline, the count for the grid's window and one best per lift", async () => {
+    await holdRecords(signedInUser.id, 0);
+    await holdRecords(signedInUser.id, 1);
+
+    const response = await getRecords(request("/api/stats/records"));
+    const body = (await response.json()) as RecordsBody;
+
+    expect(response.status).toBe(200);
+    expect(Object.keys(body).sort()).toEqual([
+      "bests",
+      "inWindow",
+      "limit",
+      "records",
+      "since",
+      "weeks",
+    ]);
+    expect(body.limit).toBe(50);
+    expect(body.weeks).toBe(26);
+
+    // Yesterday's records all fall inside the default window and under the
+    // timeline's limit, so the count and the list name the same rows.
+    expect(body.records.length).toBeGreaterThan(2);
+    expect(body.inWindow).toBe(body.records.length);
+    expect(body.bests.map((best) => best.exerciseId).sort()).toEqual(
+      [catalog.idByIndex[0] as string, catalog.idByIndex[1] as string].sort(),
+    );
+  });
+
+  it("opens its window on the day the activity grid opens on", async () => {
+    for (const weeks of [4, 26, 104]) {
+      const records = (await (
+        await getRecords(request(`/api/stats/records?weeks=${String(weeks)}`))
+      ).json()) as RecordsBody;
+      const heatmap = (await (
+        await getHeatmap(request(`/api/stats/heatmap?weeks=${String(weeks)}`))
+      ).json()) as { since: string };
+
+      expect(records.weeks, String(weeks)).toBe(weeks);
+      expect(records.since, String(weeks)).toBe(heatmap.since);
+    }
+  });
+
+  it("refuses a limit or a window outside what the screens draw", async () => {
+    for (const query of [
+      "weeks=0",
+      "weeks=105",
+      "weeks=nonsense",
+      "limit=0",
+      "limit=201",
+    ]) {
+      const response = await getRecords(request(`/api/stats/records?${query}`));
+      expect(response.status, query).toBe(400);
+    }
+  });
+
+  it("leaves another lifter's records out of the list, the count and the bests", async () => {
+    const stranger = uuidv7();
+    await db
+      .insert(users)
+      .values({ id: stranger, username: "stats-routes-2", displayName: "Other" });
+    await holdRecords(stranger, 0);
+
+    const body = (await (
+      await getRecords(request("/api/stats/records"))
+    ).json()) as RecordsBody;
+
+    expect(body.records).toEqual([]);
+    expect(body.inWindow).toBe(0);
+    expect(body.bests).toEqual([]);
+  });
+
+  it("refuses to read anything when nobody is signed in", async () => {
+    authenticated = false;
+
+    expect((await getRecords(request("/api/stats/records"))).status).toBe(401);
   });
 });
 
