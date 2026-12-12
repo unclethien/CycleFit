@@ -566,7 +566,9 @@ export function CoachConversation({
             !(conversation.isPending && conversation.fetchStatus === "paused") ? (
               <p className="nx-thread-event" data-testid="coach-empty">
                 <i />
-                Nothing asked yet. Only you can see this conversation.
+                Nothing asked yet. This conversation is private to your account on this
+                server; your messages and training context are processed by this
+                server&rsquo;s AI provider.
               </p>
             ) : null}
 

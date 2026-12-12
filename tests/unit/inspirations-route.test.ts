@@ -575,7 +575,7 @@ describe("the upload endpoint before and around the parser", () => {
 
   it("refuses a caller over the rate limit before asking who they are", async () => {
     const { request, state } = uploadRequest(multipartChunks([imagePart(64 * MIB)]));
-    const key = clientKey(request, "inspiration-upload", 0);
+    const key = clientKey(request, "inspiration-upload", 0, false);
     // A caller with no usable address shares a wider bucket; spend that one.
     const rule = ruleForKey(key, MUTATION_RATE_LIMIT);
     for (let spent = 0; spent < rule.limit; spent += 1) {

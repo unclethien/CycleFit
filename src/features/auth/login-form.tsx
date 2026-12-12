@@ -10,6 +10,7 @@ import { fetchJson } from "@/lib/query/fetch-json";
 
 import { useAccountCoordinator } from "./account-provider";
 import { signInThenReplace } from "./account-transition";
+import { DeviceClearNotice, type DeviceClearFlag } from "./device-clear-notice";
 import { PasswordField } from "./password-field";
 import { usePasskeyCeremony } from "./use-passkey-ceremony";
 
@@ -32,8 +33,15 @@ const SIGNED_IN_DESTINATION = "/today";
  * reaching for a button is most awkward. The passkey button is deliberately
  * OUTSIDE it — it is a second door, not a second submit — and the reveal
  * toggle inside `PasswordField` is `type="button"` for the same reason.
+ *
+ * `deviceClear` is set only when the sign-out that led here could not confirm
+ * that this device's data was removed; the notice says so above the form.
  */
-export function LoginForm() {
+export function LoginForm({
+  deviceClear = null,
+}: {
+  deviceClear?: DeviceClearFlag | null;
+} = {}) {
   const coordinator = useAccountCoordinator();
   const ceremony = usePasskeyCeremony();
 
@@ -96,6 +104,8 @@ export function LoginForm() {
         <h1>CycleFit</h1>
         <p className="nx-entry-lead">Sign in to keep training.</p>
       </header>
+
+      {deviceClear === null ? null : <DeviceClearNotice flag={deviceClear} />}
 
       <section className="nx-box">
         <form className="nx-box-body" onSubmit={handleSubmit} data-testid="signin-form">

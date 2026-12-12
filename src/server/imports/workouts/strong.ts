@@ -493,6 +493,7 @@ function parse(text: string, options: WorkoutParseOptions): ParsedWorkoutFile {
           : Math.round(seconds.value),
       rpe: rpe.value,
       notes: setNotes === "" ? null : setNotes,
+      unit: weightUnit,
       isWarmup,
       isDropSet,
       row: rowNumber,

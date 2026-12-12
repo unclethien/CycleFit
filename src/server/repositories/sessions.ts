@@ -348,6 +348,20 @@ export function boundedEndTime(
     : bounded;
 }
 
+/** The time a session closing now may record, bounded by `boundedEndTime`. */
+async function sessionEndTime(
+  tx: TransactionRunner,
+  sessionId: string,
+  requested: string,
+): Promise<Date> {
+  const [started] = await tx
+    .select({ startedAt: workoutSessions.startedAt })
+    .from(workoutSessions)
+    .where(eq(workoutSessions.id, sessionId))
+    .limit(1);
+  return boundedEndTime(new Date(requested), started?.startedAt ?? null, new Date());
+}
+
 /** Closes a session, releasing the one-active-session constraint. */
 export async function finishSession(
   tx: TransactionRunner,
@@ -359,16 +373,7 @@ export async function finishSession(
   const locked = await lockOwnedActiveSession(tx, userId, operation.entityId);
   if (!locked.ok) return locked;
 
-  const [started] = await tx
-    .select({ startedAt: workoutSessions.startedAt })
-    .from(workoutSessions)
-    .where(eq(workoutSessions.id, operation.entityId))
-    .limit(1);
-  const completedAt = boundedEndTime(
-    new Date(payload.completedAt),
-    started?.startedAt ?? null,
-    new Date(),
-  );
+  const completedAt = await sessionEndTime(tx, operation.entityId, payload.completedAt);
 
   const updated = await tx
     .update(workoutSessions)
@@ -446,12 +451,16 @@ export async function abandonSession(
   const locked = await lockOwnedActiveSession(tx, userId, operation.entityId);
   if (!locked.ok) return locked;
 
+  // Bounded like a finish: an abandoned session's end is still its duration.
+  const completedAt = await sessionEndTime(
+    tx,
+    operation.entityId,
+    operation.payload.completedAt,
+  );
+
   const updated = await tx
     .update(workoutSessions)
-    .set({
-      status: "abandoned",
-      completedAt: new Date(operation.payload.completedAt),
-    })
+    .set({ status: "abandoned", completedAt })
     .where(
       and(
         eq(workoutSessions.id, operation.entityId),

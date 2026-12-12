@@ -462,6 +462,25 @@ re-subscribe of the same browser updates the row it already has — the unique
 key is on the endpoint, so a browser signing in as someone else moves the row
 rather than leaving one that would deliver the previous user's notifications.
 
+**Signing out takes this browser's endpoint with it.** Both sign-out buttons
+read the browser's subscription before the account transition begins and send
+its endpoint with `POST /api/auth/logout`, which deletes that endpoint for the
+session's own account and then ends the session, in one request. Only after the
+sign-out is confirmed does the browser call `unsubscribe()`, best effort: a
+failure there leaves a browser subscription the server no longer knows, which
+receives nothing. The account's other devices and its topic choices are
+untouched, so turning notifications on again after signing back in picks the
+topics up where they were. A sign-out that is refused or made offline changes
+nothing: the person is still signed in and still subscribed.
+
+**Revoking a session elsewhere does not silence that device.**
+`push_subscriptions` has no link to a session, only to the account, so "Sign
+out other devices" ends those sessions but cannot pick out their endpoints. A
+device signed out that way keeps receiving the account's notifications, sent
+when any of the account's own devices triggers them, until its subscription
+expires at the push service or the account's notifications are turned off.
+Changing the password does not clear endpoints either.
+
 **Endpoints are held to the browser push services.** The server POSTs to
 whatever endpoint is stored, so the subscribe route stores only HTTPS on the
 default port, without userinfo, on `fcm.googleapis.com` (Chrome, Android), a

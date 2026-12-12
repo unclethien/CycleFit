@@ -31,6 +31,10 @@ import type {
  * name, the exercise names the offers point at — is fenced as data
  * (docs/AI_SAFETY.md, "Prompt injection").
  *
+ * Version seventeen strips the fence markers from the exercise names in the
+ * history block, as the plan block already did for the same names. No rule
+ * changed.
+ *
  * Version sixteen lets a rewrite name the session its first replaced workout
  * opens with ("start with Pull"), chosen from the plan's own day names the
  * rewrite offer lists, as a reset already could. The legend line is written only
@@ -103,7 +107,7 @@ import type {
  * days are in the history block, as what was logged.
  */
 
-export const COACH_PROMPT_VERSION = "coach-v16";
+export const COACH_PROMPT_VERSION = "coach-v17";
 
 const PERSONALITY: Record<CoachPreferences["coachPersonality"], string> = {
   supportive:
@@ -231,7 +235,9 @@ function userMessage(input: CoachReplyInput): string {
     `${BLOCK.open} label="history">`,
     context.history.length === 0
       ? "No completed workouts are recorded for the exercises in this plan."
-      : compact(context.history),
+      : compact(
+          context.history.map((entry) => ({ ...entry, name: sanitize(entry.name) })),
+        ),
     BLOCK.close,
     "",
     ...offerSection(input),

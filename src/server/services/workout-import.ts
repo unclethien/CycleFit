@@ -275,7 +275,7 @@ function withinBounds(row: StagedRow): boolean {
 }
 
 /** The parsed file staged for writing, with out-of-range rows split off. */
-function stageParsed(file: ParsedWorkoutFile, unit: WorkoutImportUnit): Staged {
+function stageParsed(file: ParsedWorkoutFile): Staged {
   const sessions: StagedSession[] = [];
   const failed: FailedRow[] = [];
 
@@ -310,7 +310,7 @@ function stageParsed(file: ParsedWorkoutFile, unit: WorkoutImportUnit): Staged {
             notes: set.notes,
             warmup: set.isWarmup,
             dropSet: set.isDropSet,
-            unit,
+            unit: set.unit,
           },
         };
 
@@ -777,7 +777,7 @@ export async function startWorkoutImport(
   if (parsed.rows === 0) return { ok: false, reason: "empty" };
   if (parsed.rows > MAX_IMPORT_ROWS) return { ok: false, reason: "too_many_rows" };
 
-  const staged = stageParsed(parsed, input.unit);
+  const staged = stageParsed(parsed);
 
   // Outside the transaction: the catalog and this user's answers are reads, and
   // holding a transaction open across them would keep it open for the length of

@@ -11,15 +11,15 @@ import { getOfflineDb, offlineDatabaseName } from "@/lib/offline/db";
  * can offer to take it away. Client-only.
  */
 
-/** Operations queued on this device that the server has not acknowledged. */
+/**
+ * Operations queued on this device that the server has not acknowledged.
+ *
+ * Rejects when the store cannot be read. An unreadable count is not zero: the
+ * caller is deciding what to warn about before data is erased, and "nothing to
+ * lose" must only be said when the queue was actually counted.
+ */
 export async function countUnsyncedOperations(userId: string): Promise<number> {
-  try {
-    return await getOfflineDb(userId).pendingOps.count();
-  } catch {
-    // An unreadable store has nothing countable, and the caller is only
-    // deciding what to warn about.
-    return 0;
-  }
+  return getOfflineDb(userId).pendingOps.count();
 }
 
 /** Storage keys that belong to one user, by the id they carry. */

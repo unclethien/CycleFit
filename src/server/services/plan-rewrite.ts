@@ -12,6 +12,7 @@ import { diffPlans } from "@/domain/planning/diff-plan";
 import { rewritableOffsets } from "@/domain/planning/rewritable-days";
 import { poolLookup } from "@/domain/planning/fill-to-budget";
 import { classifyDay, type DayKind } from "@/domain/planning/muscle-coverage";
+import { withLeadingWarning } from "@/domain/planning/pain-warning";
 import { dayNameKey } from "@/domain/planning/start-with-day";
 import { rowsKeepingGroups } from "@/domain/planning/muscle-coverage";
 import { trimDayToSession } from "@/domain/planning/trim-day-to-session";
@@ -50,6 +51,7 @@ import {
 } from "@/server/repositories/cycle-revisions";
 import { markDecided, supersede } from "@/server/repositories/plan-drafts";
 import { withPlannedInspirationCandidates } from "@/server/services/cycle-activation";
+import { readDraftPainWarning } from "@/server/services/draft-pain-warning";
 import {
   markApplied,
   markStale,
@@ -522,6 +524,8 @@ type RewriteInputs = {
   context: PlanControlContext;
   scope: RewriteScope;
   editable: EditableCycle;
+  /** The instant the inputs were read at; the pain flags are read as of it too. */
+  now: Date;
 };
 
 async function readRewriteInputs(
@@ -553,7 +557,7 @@ async function readRewriteInputs(
   // stale rather than half old and half new.
   if (!editable || editable.revision !== context.cycle.revision)
     return { ok: false, reason: "stale_revision" };
-  return { ok: true, context, scope: scope.scope, editable };
+  return { ok: true, context, scope: scope.scope, editable, now };
 }
 
 /** What `composeProposal` needs to know about the days it was handed. */
@@ -632,7 +636,7 @@ async function composeProposal(
       message: `${label(index)} would still break a check: ${blocking.message}`,
     };
   }
-  const warnings = [
+  const general = [
     ...new Set(
       issues.flatMap((issue) => {
         const index = dayIndexOf(issue.path);
@@ -641,7 +645,7 @@ async function composeProposal(
           : [`${label(index)} is outside this rewrite and unchanged: ${issue.message}`];
       }),
     ),
-  ].slice(0, MAX_REWRITE_WARNINGS);
+  ];
 
   const names = new Map(
     [...gates.candidatesById.values()].map(
@@ -653,6 +657,15 @@ async function composeProposal(
       names.set(exercise.exerciseId, exercise.exerciseName);
   const pick = (days: CyclePlan["days"]) =>
     days.filter((day) => replaced.has(day.dayOffset));
+  // The new days can keep or bring back an exercise the user flagged pain on.
+  // It stays; the warning saying so goes first and is never the one the cap drops.
+  const painWarning = await readDraftPainWarning(
+    userId,
+    pick(next.data.days),
+    (exerciseId) => names.get(exerciseId),
+    read.now,
+  );
+  const warnings = withLeadingWarning(general, painWarning, MAX_REWRITE_WARNINGS);
   const diff = diffPlans(
     draftPayloadOf(pick(current.data.days)),
     draftPayloadOf(pick(next.data.days)),

@@ -259,6 +259,20 @@ describe("CoachScreen", () => {
     expect(disclosure).toContain("cannot change your plan");
   });
 
+  it("says who else reads the conversation before the first question", async () => {
+    stubOneTurn("Squats first.");
+    renderScreen();
+
+    const empty = (await screen.findByTestId("coach-empty")).textContent ?? "";
+    // Private to the account, but not to the app: every turn goes to the AI
+    // provider with the training context the coach is shown.
+    expect(empty).toContain("private to your account on this server");
+    expect(empty).toContain(
+      "messages and training context are processed by this server’s AI provider",
+    );
+    expect(empty).not.toContain("Only you can see");
+  });
+
   it("asks a question, shows the reply and only then clears the box", async () => {
     stubOneTurn("Squats first, then rows.");
     const user = renderScreen();

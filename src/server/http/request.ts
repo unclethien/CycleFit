@@ -198,7 +198,12 @@ export function enforceRateLimit(
   const unsafe = rejectUnsafeMutation(request);
   if (unsafe) return unsafe;
 
-  const key = clientKey(request, scope, env.TRUSTED_PROXY_HOPS);
+  const key = clientKey(
+    request,
+    scope,
+    env.TRUSTED_PROXY_HOPS,
+    env.TRUST_CF_CONNECTING_IP,
+  );
   const result = checkRateLimit(key, ruleForKey(key, rule));
 
   return result.ok ? null : rateLimited(result.retryAfterSeconds);

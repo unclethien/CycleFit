@@ -19,6 +19,7 @@ import { PlannerBusyError } from "@/server/repositories/ai-runs";
 import { PlannerContractError } from "@/server/ai/gateway/types";
 import type { PlanningContext } from "@/server/services/planning-context";
 import type * as SeedModule from "@/server/services/seed-starting-loads";
+import type * as SessionReadsModule from "@/server/repositories/session-reads";
 import { catalogPool } from "../fixtures/catalog-pool";
 
 const stubs = vi.hoisted(() => ({
@@ -60,6 +61,11 @@ vi.mock("@/server/repositories/cycle-editor", () => ({
 vi.mock("@/server/services/seed-starting-loads", async (importOriginal) => ({
   ...(await importOriginal<typeof SeedModule>()),
   seedStartingLoads: stubs.seed,
+}));
+// No finished session flagged pain, so no draft here carries the pain warning.
+vi.mock("@/server/repositories/session-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof SessionReadsModule>()),
+  findPainFlagRows: () => Promise.resolve([]),
 }));
 vi.mock("@/server/db/client", () => ({
   db: {

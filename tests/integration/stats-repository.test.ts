@@ -14,6 +14,8 @@ import {
 import { buildExerciseSeries } from "@/lib/stats/e1rm-series";
 import { refreshSessionRecords } from "@/server/services/records";
 import {
+  countRecordsSince,
+  readBestPerLift,
   readExerciseRecordHistory,
   readExerciseSets,
   readHeatmap,
@@ -608,6 +610,146 @@ describe("readRecordTimeline", () => {
     await writeRecords(otherUserId, sessionId);
 
     expect(await readRecordTimeline(userId)).toEqual([]);
+  });
+});
+
+describe("record counts and per-lift bests past the timeline's limit", () => {
+  /**
+   * One lift whose best estimate is old, and whose newer, lighter single set
+   * lower-ranked records after it; then enough other lifts' records, newer
+   * than the old estimate, to push it out of the timeline's newest fifty.
+   */
+  async function seedPastTheLimit(): Promise<{ liftId: string; total: number }> {
+    const liftId = catalog.idByIndex[0] as string;
+    const heavy = await logSession({
+      userId,
+      exerciseId: liftId,
+      startedAt: daysAgo(100),
+      sets: [{ loadKg: "100.00", reps: 5 }],
+    });
+    await writeRecords(userId, heavy);
+
+    // Seventeen strength lifts, three records each: fifty-one rows newer than
+    // the estimate and older than the single below.
+    const others = Array.from({ length: 17 }, (_, index) => ({ id: uuidv7(), index }));
+    await db.insert(exercises).values(
+      others.map(({ id, index }) => ({
+        id,
+        slug: `record-cap-${String(index)}`,
+        name: `Record Cap ${String(index)}`,
+        modality: "strength" as const,
+        difficulty: "beginner" as const,
+        createdBy: userId,
+      })),
+    );
+    for (const { id, index } of others) {
+      const sessionId = await logSession({
+        userId,
+        exerciseId: id,
+        startedAt: daysAgo(50 - index),
+        sets: [{ loadKg: "60.00", reps: 5 }],
+      });
+      await writeRecords(userId, sessionId);
+    }
+
+    // A heavier single: a new heaviest set and most reps at a new load, but an
+    // estimate below the old one, which therefore still stands.
+    const single = await logSession({
+      userId,
+      exerciseId: liftId,
+      startedAt: daysAgo(1),
+      sets: [{ loadKg: "110.00", reps: 1 }],
+    });
+    await writeRecords(userId, single);
+
+    // The lift's three standing bests plus the others' fifty-one.
+    return { liftId, total: 3 + others.length * 3 };
+  }
+
+  it("counts every record in the window, not only the newest fifty", async () => {
+    const { total } = await seedPastTheLimit();
+
+    expect(total).toBeGreaterThan(50);
+    expect(await countRecordsSince(userId, dayAgo(365))).toBe(total);
+    // The window still bounds it: the old estimate is the only record before
+    // the last sixty days.
+    expect(await countRecordsSince(userId, dayAgo(60))).toBe(total - 1);
+    // The timeline itself stays capped.
+    expect(await readRecordTimeline(userId)).toHaveLength(50);
+  }, 60_000);
+
+  it("names each lift's best in the preferred category however old it is", async () => {
+    const { liftId } = await seedPastTheLimit();
+
+    const timeline = await readRecordTimeline(userId);
+    const bests = await readBestPerLift(userId);
+    const best = bests.find((row) => row.exerciseId === liftId);
+
+    // The premise: the estimate has fallen out of the capped timeline while
+    // the lift's newer, lower-ranked records are still in it.
+    expect(
+      timeline.some(
+        (row) => row.exerciseId === liftId && row.category === "highest_e1rm",
+      ),
+    ).toBe(false);
+    expect(
+      timeline.some(
+        (row) => row.exerciseId === liftId && row.category === "highest_load",
+      ),
+    ).toBe(true);
+
+    expect(best?.category).toBe("highest_e1rm");
+    expect(best?.value).toBeCloseTo(116.67, 1);
+    expect(best?.setSummary.loadKg).toBe(100);
+    // One standing best per lift, for every lift that holds a record.
+    expect(bests).toHaveLength(18);
+    expect(new Set(bests.map((row) => row.exerciseId)).size).toBe(18);
+  }, 60_000);
+
+  it("draws the window on the record's UTC date, as the timeline does", async () => {
+    // A few minutes either side of midnight UTC, recorded in Chicago where both
+    // instants are the previous evening. The boundary is the UTC calendar date
+    // of the record, the same reading the timeline's ISO strings give, so the
+    // count and the list it sits beside cannot disagree about a record.
+    const before = await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: new Date("2026-02-28T23:55:00.000Z"),
+      timezone: "America/Chicago",
+      sets: [{ loadKg: "60.00", reps: 5 }],
+    });
+    const after = await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[6] as string,
+      startedAt: new Date("2026-03-01T00:05:00.000Z"),
+      timezone: "America/Chicago",
+      sets: [{ loadKg: "40.00", reps: 8 }],
+    });
+    await writeRecords(userId, before);
+    await writeRecords(userId, after);
+
+    const timeline = await readRecordTimeline(userId);
+    const inTimeline = timeline.filter(
+      (row) => row.achievedAt.slice(0, 10) >= "2026-03-01",
+    ).length;
+
+    expect(timeline).toHaveLength(6);
+    expect(await countRecordsSince(userId, "2026-03-01")).toBe(3);
+    expect(inTimeline).toBe(3);
+    expect(await countRecordsSince(userId, "2026-02-28")).toBe(6);
+  });
+
+  it("reads nothing of another lifter's", async () => {
+    const sessionId = await logSession({
+      userId: otherUserId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(1),
+      sets: [{ loadKg: "60.00", reps: 5 }],
+    });
+    await writeRecords(otherUserId, sessionId);
+
+    expect(await countRecordsSince(userId, dayAgo(365))).toBe(0);
+    expect(await readBestPerLift(userId)).toEqual([]);
   });
 });
 

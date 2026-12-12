@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   AUTH_RATE_LIMIT,
+  checkQuota,
   checkRateLimit,
   clientKey,
+  peekQuota,
   peekRateLimit,
   resetRateLimits,
 } from "@/server/http/rate-limit";
@@ -143,6 +145,61 @@ describe("the bound on tracked keys", () => {
   });
 });
 
+describe("counters that are not keyed by a client address", () => {
+  const CAP = 10_000;
+  const rule = { limit: 1, windowMs: 60 * 60_000 };
+
+  /** As many distinct client addresses as the address map holds, and one more. */
+  function churnAddresses(): void {
+    const perAddress = { limit: 1, windowMs: 60_000 };
+    for (let index = 0; index <= CAP; index += 1) {
+      checkRateLimit(
+        `mutation:10.${String(index >> 8)}.${String(index & 0xff)}.1`,
+        perAddress,
+      );
+    }
+  }
+
+  it("keeps a spent quota however many client addresses arrive after it", () => {
+    expect(checkQuota("ai-quota:planner:user-a:hour", rule).ok).toBe(true);
+    expect(checkQuota("auth-login-global", rule).ok).toBe(true);
+
+    churnAddresses();
+
+    expect(peekQuota("ai-quota:planner:user-a:hour", rule).ok).toBe(false);
+    expect(peekQuota("auth-login-global", rule).ok).toBe(false);
+  });
+
+  it("is a store of its own, chosen by the function and not by the key", () => {
+    expect(checkQuota("shared-text", rule).ok).toBe(true);
+
+    // The same text in the address map is a different, untouched window.
+    expect(peekRateLimit("shared-text", rule).ok).toBe(true);
+    expect(checkRateLimit("shared-text", rule).ok).toBe(true);
+    expect(peekQuota("shared-text", rule).ok).toBe(false);
+  });
+
+  it("is cleared by resetRateLimits along with the address map", () => {
+    checkQuota("ai-quota:coach:user-a:day", rule);
+    checkRateLimit("mutation:203.0.113.7", rule);
+
+    resetRateLimits();
+
+    expect(peekQuota("ai-quota:coach:user-a:day", rule).ok).toBe(true);
+    expect(peekRateLimit("mutation:203.0.113.7", rule).ok).toBe(true);
+  });
+
+  it("is bounded too, shedding its oldest window when full", () => {
+    for (let index = 0; index < CAP; index += 1) {
+      checkQuota(`ai-quota:planner:user-${String(index)}:hour`, rule);
+    }
+    checkQuota("one-more", rule);
+
+    expect(peekQuota("ai-quota:planner:user-0:hour", rule).ok).toBe(true);
+    expect(peekQuota("one-more", rule).ok).toBe(false);
+  });
+});
+
 describe("clientKey", () => {
   /**
    * The header is the whole attack surface. An appending proxy puts the address
@@ -155,7 +212,7 @@ describe("clientKey", () => {
       headers: { "x-forwarded-for": "203.0.113.7, 198.51.100.4" },
     });
 
-    expect(clientKey(spoofed, "auth", 1)).toBe("auth:198.51.100.4");
+    expect(clientKey(spoofed, "auth", 1, false)).toBe("auth:198.51.100.4");
   });
 
   it("gives a spoofing caller no way to mint a fresh bucket", () => {
@@ -167,6 +224,7 @@ describe("clientKey", () => {
           }),
           "auth",
           1,
+          false,
         ),
       ),
     );
@@ -182,7 +240,7 @@ describe("clientKey", () => {
       headers: { "x-forwarded-for": "203.0.113.7, 198.51.100.4, 10.0.0.1" },
     });
 
-    expect(clientKey(request, "auth", 2)).toBe("auth:198.51.100.4");
+    expect(clientKey(request, "auth", 2, false)).toBe("auth:198.51.100.4");
   });
 
   it("trusts nothing when no proxy is configured in front", () => {
@@ -190,7 +248,7 @@ describe("clientKey", () => {
       headers: { "x-forwarded-for": "203.0.113.7", "x-real-ip": "198.51.100.4" },
     });
 
-    expect(clientKey(request, "auth", 0)).toBe("auth:unknown");
+    expect(clientKey(request, "auth", 0, false)).toBe("auth:unknown");
   });
 
   it("refuses a chain shorter than the configured hop count", () => {
@@ -200,7 +258,7 @@ describe("clientKey", () => {
       headers: { "x-forwarded-for": "203.0.113.7" },
     });
 
-    expect(clientKey(request, "auth", 2)).toBe("auth:unknown");
+    expect(clientKey(request, "auth", 2, false)).toBe("auth:unknown");
   });
 
   it("rejects a hop that is not an IP address", () => {
@@ -208,7 +266,7 @@ describe("clientKey", () => {
       headers: { "x-forwarded-for": "not-an-ip" },
     });
 
-    expect(clientKey(request, "auth", 1)).toBe("auth:unknown");
+    expect(clientKey(request, "auth", 1, false)).toBe("auth:unknown");
   });
 
   it("accepts IPv6, which the validation must not quietly exclude", () => {
@@ -216,17 +274,17 @@ describe("clientKey", () => {
       headers: { "x-forwarded-for": "2001:db8::1" },
     });
 
-    expect(clientKey(request, "auth", 1)).toBe("auth:2001:db8:0:0::/64");
+    expect(clientKey(request, "auth", 1, false)).toBe("auth:2001:db8:0:0::/64");
   });
 
   it("falls back to x-real-ip, then to a constant", () => {
     const realIp = new Request("https://example.com", {
       headers: { "x-real-ip": "198.51.100.4" },
     });
-    expect(clientKey(realIp, "auth", 1)).toBe("auth:198.51.100.4");
+    expect(clientKey(realIp, "auth", 1, false)).toBe("auth:198.51.100.4");
 
     const none = new Request("https://example.com");
-    expect(clientKey(none, "auth", 1)).toBe("auth:unknown");
+    expect(clientKey(none, "auth", 1, false)).toBe("auth:unknown");
   });
 
   it("scopes keys so one endpoint's budget is not another's", () => {
@@ -234,6 +292,8 @@ describe("clientKey", () => {
       headers: { "x-real-ip": "198.51.100.4" },
     });
 
-    expect(clientKey(request, "auth", 1)).not.toBe(clientKey(request, "mutation", 1));
+    expect(clientKey(request, "auth", 1, false)).not.toBe(
+      clientKey(request, "mutation", 1, false),
+    );
   });
 });

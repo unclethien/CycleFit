@@ -71,6 +71,11 @@ export type ParsedSet = {
   seconds: number | null;
   rpe: number | null;
   notes: string | null;
+  /**
+   * The unit this row's weight was read in: the file's own when the row states
+   * one, the upload's choice otherwise. It is the set's entry unit.
+   */
+  unit: WorkoutImportUnit;
   /** A warm-up marker in the set-order column; kept out of records. */
   isWarmup: boolean;
   /** A drop-set marker: a working set, flagged so the row stays readable. */
