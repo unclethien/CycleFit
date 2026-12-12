@@ -9,7 +9,7 @@
 # ---------------------------------------------------------------------------
 # Base — Node 24 (Active LTS) with pnpm 11 via corepack.
 # ---------------------------------------------------------------------------
-FROM node:24-slim AS base
+FROM node:26-slim AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH="$PNPM_HOME:$PATH"
 
