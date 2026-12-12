@@ -25,6 +25,7 @@ import { HeightFields } from "@/features/onboarding/height-fields";
 import { TrainingScheduleFields } from "@/features/onboarding/training-schedule-fields";
 import { openAccountNameSheet } from "@/features/settings/account-name-sheet";
 import { AppearanceSection } from "@/features/settings/appearance-section";
+import { ExportHistorySection } from "@/features/settings/export-history-section";
 import { openLicenceSheet } from "@/features/settings/licence-sheet";
 import { openInstallHelpSheet } from "@/features/pwa/install-help-sheet";
 import { NotificationsSection } from "@/features/settings/notifications-section";
@@ -211,6 +212,13 @@ export function PreferencesScreen({
         not be waiting on a Save button they never pressed.
       */}
         {pushEnabled ? <NotificationsSection /> : null}
+
+        {/*
+          Outside the form, like the sections above: a download changes nothing
+          the Save button covers, and it must work while the preferences read
+          is failing, because the history it reads is not the preferences.
+        */}
+        <ExportHistorySection />
 
         <Section title="About">
           {/*
