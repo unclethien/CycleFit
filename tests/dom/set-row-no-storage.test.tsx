@@ -56,6 +56,7 @@ describe("a set row on a browser with no storage", () => {
         unit="kg"
         bodyweightKg={null}
         recordThresholdKg={null}
+        loadHistoryKg={null}
         timing={false}
         stoppedWork={null}
         onStartWork={() => {}}
