@@ -408,8 +408,10 @@ single quotes when it holds a `$`: `CYCLEFIT_HEARTBEAT_URL='https://...'`.
 
 ### Failure alert (heartbeat)
 
-With `CYCLEFIT_HEARTBEAT_URL` set, every run that gets past the lock ends by
-requesting it:
+With `CYCLEFIT_HEARTBEAT_URL` set, a run that gets past the lock and can create
+its state directory and log ends by requesting it. A run that cannot even do
+that (a full disk, a read-only path) sends nothing, and the missing heartbeat
+raises the alert once the grace period runs out. The request is:
 
 - After a good run, in which every expected repository took the night's copy,
   the address itself.
