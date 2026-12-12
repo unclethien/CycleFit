@@ -791,7 +791,10 @@ server itself will fetch. Both are checked before anything is stored.
   field of the context and not a column the assembler selects. The user's time
   zone, display name, email and every other account's data stay out of the
   prompt, and `ai_runs` stores hashes of the message and the conversation
-  rather than their text.
+  rather than their text. The coach screen says as much before the first
+  question: the conversation is private to the user's account on this server,
+  and its messages and training context are processed by this server's AI
+  provider. It never calls the conversation private without the second half.
 - **Planner input allowlist.** `generateWorkoutPlan` input is limited to the
   fields PRODUCT_SPEC §18 lists: goal, experience, schedule, equipment,
   session length, whether the app adds cardio (`includeCardio`, sent as
