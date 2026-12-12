@@ -106,6 +106,20 @@ const envSchema = z
       .default(1),
 
     /**
+     * Whether the rate limiter believes `CF-Connecting-IP` as the client
+     * address. Cloudflare overwrites that header, so behind a Cloudflare Tunnel
+     * it is the real client; but anyone who reaches the app without going
+     * through Cloudflare can send it too. Off (the default), the limiter uses
+     * the `X-Forwarded-For` hop chosen by `TRUSTED_PROXY_HOPS`, which behind
+     * the tunnel is the same address Cloudflare appended.
+     *
+     * This chooses which header to believe; it does not stop a direct caller,
+     * who can forge `X-Forwarded-For` or `X-Real-IP` instead. Binding the port
+     * to the address only the tunnel uses is what does that.
+     */
+    TRUST_CF_CONNECTING_IP: booleanish.default(false),
+
+    /**
      * Optional shared secret for the empty-instance window. Unset (the default)
      * leaves first-user registration open, as it always was. Set, whoever
      * registers while the instance has no users must present it, typed into the

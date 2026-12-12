@@ -195,6 +195,7 @@ All values are placeholders. Never commit a real `.env`.
 | `VAPID_SUBJECT`                                                                | `mailto:` address or https URL a push service can reach a human at when it has a problem with your sends.                                                                                                                                                                                        | `mailto:admin@example.com`                             |
 | `DEFAULT_TIMEZONE`                                                             | Default user timezone (spec §7).                                                                                                                                                                                                                                                                 | `America/Chicago`                                      |
 | `TRUSTED_PROXY_HOPS`                                                           | How many reverse proxies in front of the app append to `X-Forwarded-For`. Decides which hop the rate limiter trusts, counted from the right. `0` ignores the header entirely. See "Reverse proxy" below.                                                                                         | `1`                                                    |
+| `TRUST_CF_CONNECTING_IP`                                                       | Whether the rate limiter believes `CF-Connecting-IP` as the client address; turn on only when every request comes through Cloudflare. It picks which header to believe and does not stop a direct caller forging another; binding the port does. See "`X-Forwarded-For` and the rate limiter".   | `false`                                                |
 | `ALLOWED_ORIGINS`                                                              | Optional, comma-separated bare origins (`http://192.168.1.20:3000`) that may send writes in addition to `APP_URL`. Leave empty on a public domain. See "Browser checks and headers" below.                                                                                                       | empty                                                  |
 | `AI_USER_HOURLY_LIMIT`                                                         | Most model calls one user may start per hour, counted separately for planning, the coach and inspiration analysis. A ceiling for the bill, not for rationing.                                                                                                                                    | `120`                                                  |
 | `AI_USER_DAILY_LIMIT`                                                          | The same, per 24 hours.                                                                                                                                                                                                                                                                          | `600`                                                  |
@@ -253,9 +254,13 @@ proxy running on another machine reaches the app at `http://<vm-ip>:3000`. That
 default is deliberate: narrowing it silently would cut off an existing tunnel.
 
 The cost is that anything else on the network can also reach the app directly,
-skipping the tunnel. Such a caller supplies its own `X-Forwarded-For`, and
-with `TRUSTED_PROXY_HOPS=1` the rate limiter then keys on whatever address it
-claims. If you can, narrow the bind in `.env`:
+skipping the tunnel. Such a caller writes its own `CF-Connecting-IP`,
+`X-Forwarded-For` and `X-Real-IP`, and the rate limiter keys on whatever address
+the believed header claims, so the caller can take a fresh bucket on every
+request. No header setting closes that: `TRUSTED_PROXY_HOPS` and
+`TRUST_CF_CONNECTING_IP` choose which header to believe, and a direct caller
+forges whichever one that is. What closes it is keeping direct callers off the
+port. Narrow the bind in `.env`:
 
 | Where `cloudflared` / the proxy runs | `CYCLEFIT_BIND_ADDRESS`                      |
 | ------------------------------------ | -------------------------------------------- |
@@ -264,9 +269,48 @@ claims. If you can, narrow the bind in `.env`:
 | Not decided / several consumers      | leave unset (every interface)                |
 
 Changing it recreates `web` on the next `docker compose up -d`; point the tunnel
-or proxy at the matching origin first or at the same moment. A firewall that
-only admits the tunnel host to port 3000 gives the same protection without
-touching compose.
+or proxy at the matching origin first. A firewall that only admits the tunnel
+host to port 3000 gives the same protection without touching compose. On the
+LAN-address row, any machine that can reach that address can still forge the
+headers, so pair it with such a firewall rule.
+
+#### Closing the port behind a Cloudflare Tunnel on the same host
+
+The operator's procedure when `cloudflared` runs on the same host as `web`. Keep
+a shell open on that host throughout: a wrong bind address takes the site down
+until it is corrected. Steps 2 and 3 are in that order so the tunnel keeps
+working at every point.
+
+1. **Look first, change nothing.** Find out how the connector runs: as a host
+   service (`systemctl status cloudflared`) or as a container (`docker ps`, and
+   `docker inspect` for the network it joins). Find the origin the tunnel's
+   public hostname points at: the public hostname settings in the Cloudflare
+   dashboard for a remotely managed tunnel, or the `ingress` rules in the
+   connector's `config.yml` for a locally managed one.
+2. **Move the tunnel origin to the loopback address.** If the origin is the
+   host's LAN address (`http://<vm-ip>:3000`), change it to
+   `http://127.0.0.1:3000`. The app still answers on every interface at this
+   point, so nothing breaks. Load the public address to confirm.
+3. **Bind the port.** Set `CYCLEFIT_BIND_ADDRESS=127.0.0.1` in `.env` and run
+   `docker compose up -d` to recreate `web`. Confirm the public address loads and
+   sign-in works. Then, from another machine on the network,
+   `curl -m 5 http://<vm-ip>:3000/api/health` must be refused or time out.
+   - If the connector runs in a container, `127.0.0.1` inside it is the
+     container itself, not the host. With host networking the steps above work
+     unchanged. Otherwise bind `web` to an address that container can reach and
+     no other machine can (the host's address on that container's Docker
+     network, for example, never the LAN address), use that address in the
+     origin in step 2, and record the address and the reason in this document.
+   - To undo, remove `CYCLEFIT_BIND_ADDRESS` from `.env`, run
+     `docker compose up -d` again, and point the origin back.
+4. **Believe Cloudflare's header.** Set `TRUST_CF_CONNECTING_IP=true` in `.env`
+   and run `docker compose up -d`. There is no ordering constraint for this
+   step: with it off and `TRUSTED_PROXY_HOPS=1`, the limiter uses the address
+   Cloudflare appends to `X-Forwarded-For`, which is the same client address.
+5. **Close any firewall rule** that opens port 3000 to the network, if one
+   exists.
+6. **Record the result** in this document: how the connector runs, the origin,
+   the bind address, and the date.
 
 ### Container hardening
 
@@ -347,15 +391,20 @@ require when you do not want a port forward.
 - `TRUSTED_PROXY_HOPS=1`. Cloudflare is the single hop appending to
   `X-Forwarded-For`; use `2` only if you also run your own proxy behind the
   tunnel.
+- When `cloudflared` runs on the app host, use the origin
+  `http://127.0.0.1:3000` and bind the port to loopback, then set
+  `TRUST_CF_CONNECTING_IP=true`. "Closing the port behind a Cloudflare Tunnel on
+  the same host" above is the procedure. Until the port is closed, any machine
+  that reaches `<vm-ip>:3000` can forge the address the rate limiter sees.
 - The 61 MB body-limit note above applies to any proxy you add behind the
   tunnel; the tunnel itself does not need that setting.
 
 ### `X-Forwarded-For` and the rate limiter
 
-The auth rate limiter (20 requests per 60s on the WebAuthn endpoints) keys on
-the client address. Behind a proxy the socket address is the proxy's, so the
-address has to come from `X-Forwarded-For` — and that header is partly written
-by the caller.
+The auth rate limiter (20 requests per 60s on the sign-in, registration, passkey
+and re-authentication endpoints) keys on the client address. Behind a proxy the
+socket address is the proxy's, so the address has to come from
+`X-Forwarded-For` — and that header is partly written by the caller.
 
 An appending proxy — nginx's `proxy_add_x_forwarded_for`, which is the default
 in Nginx Proxy Manager, Traefik and Caddy — sets the header to
@@ -379,17 +428,24 @@ Two failure modes worth knowing, because neither is loud:
 - **Too low**: the limiter reads a proxy's own address, so every visitor shares
   one bucket and a single busy client can lock everyone out.
 
-When `TRUSTED_PROXY_HOPS` is above `0` and the request carries `CF-Connecting-IP`
-(Cloudflare sets it, overwriting anything the caller sent), that address is used
-first, then the `X-Forwarded-For` hop above, then `X-Real-IP`. This suits a tunnel
-whose connector runs on another LAN host: every request reaches the app from that
-host, and the real client is only in the headers. The headers are only as
-trustworthy as the path, so a caller who reaches `<vm-ip>:3000` directly can send
-any of them and mint a bucket per request; the limits that do not depend on an
-address (the per-account sign-in delay, the instance-wide sign-in ceiling, the
-password-hash gate) are what hold in that case. A caller with no usable address
-shares one bucket whose budget is five times the ordinary one, so a missing
-header never locks out the one real user.
+When `TRUSTED_PROXY_HOPS` is above `0`, the limiter reads the client address
+from, in order: `CF-Connecting-IP`, only when `TRUST_CF_CONNECTING_IP=true`; then
+the `X-Forwarded-For` hop above; then `X-Real-IP`. Cloudflare sets
+`CF-Connecting-IP` itself, overwriting anything the caller sent, so behind a
+Cloudflare Tunnel it is the real client. With the setting off (the default) and
+`TRUSTED_PROXY_HOPS=1`, the limiter uses the address Cloudflare appended to
+`X-Forwarded-For` instead, which behind the tunnel is the same client.
+
+`TRUST_CF_CONNECTING_IP` chooses which header to believe. It does not, on its
+own, stop a caller who reaches `<vm-ip>:3000` directly: that caller can forge
+`X-Forwarded-For` or `X-Real-IP` instead and take a fresh bucket on every
+request. Binding the port so that only the tunnel or proxy can reach it is what
+stops them; see "Binding the app port". Until then, the limits that do not
+depend on an address (the per-account sign-in delay, the instance-wide sign-in
+ceiling, the password-hash gate) are what hold against such a caller.
+
+A caller with no usable address shares one bucket whose budget is five times the
+ordinary one, so a missing header never locks out the one real user.
 
 An IPv6 client is keyed by its /64 prefix rather than the full address (a subscriber
 holds at least that many), and an IPv4-mapped IPv6 address is keyed as the IPv4 one.

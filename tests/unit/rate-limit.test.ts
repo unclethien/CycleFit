@@ -155,7 +155,7 @@ describe("clientKey", () => {
       headers: { "x-forwarded-for": "203.0.113.7, 198.51.100.4" },
     });
 
-    expect(clientKey(spoofed, "auth", 1)).toBe("auth:198.51.100.4");
+    expect(clientKey(spoofed, "auth", 1, false)).toBe("auth:198.51.100.4");
   });
 
   it("gives a spoofing caller no way to mint a fresh bucket", () => {
@@ -167,6 +167,7 @@ describe("clientKey", () => {
           }),
           "auth",
           1,
+          false,
         ),
       ),
     );
@@ -182,7 +183,7 @@ describe("clientKey", () => {
       headers: { "x-forwarded-for": "203.0.113.7, 198.51.100.4, 10.0.0.1" },
     });
 
-    expect(clientKey(request, "auth", 2)).toBe("auth:198.51.100.4");
+    expect(clientKey(request, "auth", 2, false)).toBe("auth:198.51.100.4");
   });
 
   it("trusts nothing when no proxy is configured in front", () => {
@@ -190,7 +191,7 @@ describe("clientKey", () => {
       headers: { "x-forwarded-for": "203.0.113.7", "x-real-ip": "198.51.100.4" },
     });
 
-    expect(clientKey(request, "auth", 0)).toBe("auth:unknown");
+    expect(clientKey(request, "auth", 0, false)).toBe("auth:unknown");
   });
 
   it("refuses a chain shorter than the configured hop count", () => {
@@ -200,7 +201,7 @@ describe("clientKey", () => {
       headers: { "x-forwarded-for": "203.0.113.7" },
     });
 
-    expect(clientKey(request, "auth", 2)).toBe("auth:unknown");
+    expect(clientKey(request, "auth", 2, false)).toBe("auth:unknown");
   });
 
   it("rejects a hop that is not an IP address", () => {
@@ -208,7 +209,7 @@ describe("clientKey", () => {
       headers: { "x-forwarded-for": "not-an-ip" },
     });
 
-    expect(clientKey(request, "auth", 1)).toBe("auth:unknown");
+    expect(clientKey(request, "auth", 1, false)).toBe("auth:unknown");
   });
 
   it("accepts IPv6, which the validation must not quietly exclude", () => {
@@ -216,17 +217,17 @@ describe("clientKey", () => {
       headers: { "x-forwarded-for": "2001:db8::1" },
     });
 
-    expect(clientKey(request, "auth", 1)).toBe("auth:2001:db8:0:0::/64");
+    expect(clientKey(request, "auth", 1, false)).toBe("auth:2001:db8:0:0::/64");
   });
 
   it("falls back to x-real-ip, then to a constant", () => {
     const realIp = new Request("https://example.com", {
       headers: { "x-real-ip": "198.51.100.4" },
     });
-    expect(clientKey(realIp, "auth", 1)).toBe("auth:198.51.100.4");
+    expect(clientKey(realIp, "auth", 1, false)).toBe("auth:198.51.100.4");
 
     const none = new Request("https://example.com");
-    expect(clientKey(none, "auth", 1)).toBe("auth:unknown");
+    expect(clientKey(none, "auth", 1, false)).toBe("auth:unknown");
   });
 
   it("scopes keys so one endpoint's budget is not another's", () => {
@@ -234,6 +235,8 @@ describe("clientKey", () => {
       headers: { "x-real-ip": "198.51.100.4" },
     });
 
-    expect(clientKey(request, "auth", 1)).not.toBe(clientKey(request, "mutation", 1));
+    expect(clientKey(request, "auth", 1, false)).not.toBe(
+      clientKey(request, "mutation", 1, false),
+    );
   });
 });

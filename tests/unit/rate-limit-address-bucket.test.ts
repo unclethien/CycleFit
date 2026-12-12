@@ -49,14 +49,14 @@ describe("clientKey with IPv6 clients", () => {
     });
 
   it("gives every address in one /64 the same key", () => {
-    expect(clientKey(request("2001:db8:9:9::1"), "scope", 1)).toBe(
-      clientKey(request("2001:db8:9:9:ffff::2"), "scope", 1),
+    expect(clientKey(request("2001:db8:9:9::1"), "scope", 1, false)).toBe(
+      clientKey(request("2001:db8:9:9:ffff::2"), "scope", 1, false),
     );
   });
 
   it("keeps IPv4 clients separate", () => {
-    expect(clientKey(request("203.0.113.7"), "scope", 1)).not.toBe(
-      clientKey(request("203.0.113.8"), "scope", 1),
+    expect(clientKey(request("203.0.113.7"), "scope", 1, false)).not.toBe(
+      clientKey(request("203.0.113.8"), "scope", 1, false),
     );
   });
 });
@@ -64,6 +64,10 @@ describe("clientKey with IPv6 clients", () => {
 describe("clientKey behind Cloudflare", () => {
   const request = (headers: Record<string, string>) =>
     new Request("http://localhost/api/x", { headers });
+
+  /** `TRUST_CF_CONNECTING_IP`, as the callers pass it in. */
+  const TRUSTED = true;
+  const NOT_TRUSTED = false;
 
   it("prefers the address Cloudflare reports over the forwarded chain", () => {
     expect(
@@ -74,19 +78,25 @@ describe("clientKey behind Cloudflare", () => {
         }),
         "scope",
         1,
+        TRUSTED,
       ),
     ).toBe("scope:198.51.100.9");
   });
 
   it("uses it even when the forwarded chain is absent", () => {
-    expect(clientKey(request({ "cf-connecting-ip": "198.51.100.9" }), "scope", 1)).toBe(
-      "scope:198.51.100.9",
-    );
+    expect(
+      clientKey(request({ "cf-connecting-ip": "198.51.100.9" }), "scope", 1, TRUSTED),
+    ).toBe("scope:198.51.100.9");
   });
 
   it("buckets an IPv6 client by its /64", () => {
     expect(
-      clientKey(request({ "cf-connecting-ip": "2001:db8:1:2:3:4:5:6" }), "scope", 1),
+      clientKey(
+        request({ "cf-connecting-ip": "2001:db8:1:2:3:4:5:6" }),
+        "scope",
+        1,
+        TRUSTED,
+      ),
     ).toBe("scope:2001:db8:1:2::/64");
   });
 
@@ -96,6 +106,7 @@ describe("clientKey behind Cloudflare", () => {
         request({ "cf-connecting-ip": "not-an-ip", "x-forwarded-for": "203.0.113.50" }),
         "scope",
         1,
+        TRUSTED,
       ),
     ).toBe("scope:203.0.113.50");
   });
@@ -109,6 +120,71 @@ describe("clientKey behind Cloudflare", () => {
         }),
         "scope",
         0,
+        TRUSTED,
+      ),
+    ).toBe("scope:unknown");
+  });
+
+  it("ignores the header unless trusting it is configured", () => {
+    expect(
+      clientKey(
+        request({
+          "cf-connecting-ip": "198.51.100.9",
+          "x-forwarded-for": "203.0.113.50, 192.168.1.10",
+        }),
+        "scope",
+        1,
+        NOT_TRUSTED,
+      ),
+    ).toBe("scope:192.168.1.10");
+  });
+
+  it("gives a forged header no fresh bucket when it is not trusted", () => {
+    const keys = new Set(
+      ["1.1.1.1", "2.2.2.2", "2001:db8:dead::1"].map((forged) =>
+        clientKey(
+          request({ "cf-connecting-ip": forged, "x-forwarded-for": "198.51.100.4" }),
+          "scope",
+          1,
+          NOT_TRUSTED,
+        ),
+      ),
+    );
+
+    expect([...keys]).toEqual(["scope:198.51.100.4"]);
+  });
+
+  it("does change the bucket per header value when it is trusted", () => {
+    const keys = new Set(
+      ["1.1.1.1", "2.2.2.2", "2001:db8:dead::1"].map((reported) =>
+        clientKey(
+          request({ "cf-connecting-ip": reported, "x-forwarded-for": "198.51.100.4" }),
+          "scope",
+          1,
+          TRUSTED,
+        ),
+      ),
+    );
+
+    expect(keys.size).toBe(3);
+  });
+
+  it("falls back to X-Real-IP, then to the shared bucket, when not trusted", () => {
+    expect(
+      clientKey(
+        request({ "cf-connecting-ip": "198.51.100.9", "x-real-ip": "203.0.113.60" }),
+        "scope",
+        1,
+        NOT_TRUSTED,
+      ),
+    ).toBe("scope:203.0.113.60");
+
+    expect(
+      clientKey(
+        request({ "cf-connecting-ip": "198.51.100.9" }),
+        "scope",
+        1,
+        NOT_TRUSTED,
       ),
     ).toBe("scope:unknown");
   });
