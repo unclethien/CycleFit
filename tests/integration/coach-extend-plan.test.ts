@@ -165,7 +165,7 @@ beforeEach(async () => {
   const generated = await generateFirstCycle(userId, { now: FRIDAY });
   if (!generated.ok) throw new Error(`fixture generation refused: ${generated.reason}`);
   cycleId = generated.cycleId;
-  const activated = await activateCycle(userId, cycleId);
+  const activated = await activateCycle(userId, cycleId, FRIDAY);
   if (!activated.ok) throw new Error(`fixture activation refused: ${activated.reason}`);
 
   // Only the date is held: timers and the connection pool keep running.

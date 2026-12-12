@@ -1,5 +1,10 @@
 import { Pool } from "pg";
 
+import {
+  assertDisposableDatabase,
+  databaseNameFromUrl,
+  DisposableDatabaseError,
+} from "../../tests/support/disposable-database";
 import { seedCatalog } from "./seed-catalog";
 
 /**
@@ -90,8 +95,14 @@ export const E2E_DATABASE_URL =
  * each test a fresh browser context, so the session `auth.spec.ts` establishes
  * is deliberately invisible elsewhere — and the passkey behind it lived in a
  * virtual authenticator that was disposed along with that test.
+ *
+ * Refuses, before the first delete, a pool connected to anything other than
+ * `cyclefit_e2e` or `cyclefit_e2e_<name>` — every spec that calls this directly
+ * is covered, not only the global setup.
  */
 export async function resetIdentity(pool: Pool): Promise<void> {
+  await assertDisposableDatabase(pool, "e2e");
+
   // Child tables first: explicit ordering rather than relying on cascade, so
   // a future foreign-key change surfaces here instead of silently leaving rows.
   for (const table of [
@@ -135,6 +146,10 @@ export default async function resetDatabase(): Promise<void> {
     // intact and merely unowned — which is what the seed then replaces anyway.
     await seedCatalog(pool);
   } catch (error) {
+    // A refusal already says what to change; the setup advice below would
+    // only bury it.
+    if (error instanceof DisposableDatabaseError) throw error;
+
     const reason = error instanceof Error ? error.message : String(error);
 
     // One clear message beats a wall of identical journey failures.
@@ -142,12 +157,13 @@ export default async function resetDatabase(): Promise<void> {
       [
         "",
         "e2e setup could not reset the database.",
-        `  DATABASE_URL: ${E2E_DATABASE_URL}`,
+        `  Database: ${databaseNameFromUrl(E2E_DATABASE_URL)} (from E2E_DATABASE_URL)`,
         `  Reason: ${reason}`,
         "",
         "Start and migrate the database first:",
         "  docker compose -f docker-compose.dev.yml up -d",
-        "  DATABASE_URL=postgres://cyclefit:cyclefit@localhost:5433/cyclefit_e2e pnpm db:migrate",
+        "  pnpm db:migrate, with DATABASE_URL pointed at cyclefit_e2e",
+        '  (README.md "Running the test suites" has the full command)',
         "",
       ].join("\n"),
     );
