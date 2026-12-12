@@ -59,8 +59,10 @@ export const AUTH_RATE_LIMIT: RateLimitRule = { limit: 20, windowMs: 60_000 };
  * a /64 an attacker owns), and each attempt costs a memory-hard hash. This is
  * the ceiling on guessing for the whole instance: far above the mistakes of the
  * one person who signs in here, below what the hash gate could serve anyway.
- * Only failures count, so a flood cannot use it to keep the owner's correct
- * password out; a correct sign-in never spends from it.
+ * Only failures count, so a correct sign-in never spends from it. The login
+ * route checks it before the password is verified, so while it is full every
+ * sign-in is refused, the owner's correct password included, until the window
+ * ends.
  */
 export const LOGIN_GLOBAL_RATE_LIMIT: RateLimitRule = { limit: 300, windowMs: 60_000 };
 
@@ -400,9 +402,10 @@ const UNIDENTIFIED_BUDGET_FACTOR = 5;
  * Callers with no usable address all share one bucket, and the only real user
  * must not be locked out because a header went missing somewhere on the path
  * (a LAN address, a proxy that stopped forwarding). So that shared bucket gets
- * a larger budget; the guards that do not depend on an address (the per-account
- * sign-in delay, the instance-wide sign-in ceiling, the hash gate) are the ones
- * that hold the line for it.
+ * a larger budget. What holds the line for it are the instance-wide sign-in
+ * ceiling and the hash gate, which do not depend on an address, and the
+ * per-account sign-in delay, which is keyed by account and client bucket and so
+ * is one delay per account shared by every unidentified caller.
  */
 export function ruleForKey(key: string, rule: RateLimitRule): RateLimitRule {
   return key.endsWith(`:${UNIDENTIFIED_CLIENT}`)
