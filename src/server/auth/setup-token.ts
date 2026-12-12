@@ -1,6 +1,5 @@
 import "server-only";
-import { createHash, timingSafeEqual } from "node:crypto";
-
+import { matchesSecret } from "@/server/auth/shared-secret";
 import { env } from "@/server/env";
 
 /**
@@ -19,18 +18,12 @@ export function setupTokenRequired(): boolean {
 }
 
 /**
- * Whether `presented` is the configured token.
+ * Whether `presented` is the configured token, compared in constant time.
  *
- * Both sides are hashed first so the comparison is over equal-length digests,
- * which `timingSafeEqual` requires and which keeps the token's length out of
- * the timing. An instance with no token configured matches nothing: the caller
- * asks `setupTokenRequired` first, and a gate that opens for anyone would be
- * worse than none.
+ * An instance with no token configured matches nothing: the caller asks
+ * `setupTokenRequired` first, and a gate that opens for anyone would be worse
+ * than none.
  */
 export function matchesSetupToken(presented: string | undefined): boolean {
-  const expected = env.SETUP_TOKEN;
-  if (expected === undefined || presented === undefined) return false;
-
-  const digest = (value: string) => createHash("sha256").update(value).digest();
-  return timingSafeEqual(digest(expected), digest(presented));
+  return matchesSecret(env.SETUP_TOKEN, presented);
 }
