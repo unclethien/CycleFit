@@ -8,32 +8,50 @@
 #   ./scripts/backup-nightly.sh --check-offsite     # list snapshots, verify the repository
 #   ./scripts/backup-nightly.sh --restore-offsite DIR   # latest nightly snapshot into DIR
 #
-# In order, stopping at the first failure:
-#   1. scripts/backup.sh: a verified dump and a media archive.
-#   2. The off-host copy: restic sends exactly those two files to the S3
-#      repository in the off-host env file, then forgets old nightly snapshots.
-#   3. Local pruning, only once that night's copy is off the host: every file
-#      from the last 14 days stays, then the newest of each month for 12 months.
-#      With no off-host env file, or when the copy fails, nothing local is
-#      deleted.
-#   4. On the sweep weekday (default Sunday): the ledger sweep, after the dump
-#      it would be restored from, then a restic check.
+# In order:
+#   1. scripts/backup.sh: a verified dump and a media archive. If it fails,
+#      nothing else runs.
+#   2. The off-host copies: restic sends exactly those two files to the S3
+#      repository in the off-host env file, then forgets old nightly snapshots;
+#      then the same for the second repository when CYCLEFIT_OFFSITE2_ENV names
+#      one. Each repository's result is recorded and the run carries on, so one
+#      failing never stops the other from being tried.
+#   3. Local pruning, only once that night's copy is in the first repository
+#      and its seed is there: every file from the last 14 days stays, then the
+#      newest of each month for 12 months. With no off-host env file, or when
+#      the first copy fails, nothing local is deleted.
+#   4. On the sweep weekday (default Sunday), whatever the copies did: the
+#      ledger sweep, after the dump it would be restored from, then a restic
+#      check of each repository that took that night's copy.
+# The run exits non-zero if any of these failed.
 #
 # Every run, good or failed, rewrites ${CYCLEFIT_BACKUP_PATH}/.last-nightly
-# with its status and the step it stopped at.
+# with its status and the step it stopped at (the first that failed), and, when
+# CYCLEFIT_HEARTBEAT_URL is set, pings that address, or the address with /fail
+# appended when the run failed.
+#
+# Expected stages: with CYCLEFIT_HEARTBEAT_URL set, the first repository is
+# expected, and with CYCLEFIT_OFFSITE2_ENV set, the second is. An expected
+# repository with no env file is a failure, not a skip. With neither set, a
+# missing first env file only means the backup stays on this host.
 #
 # The off-host env file is Docker env-file format (KEY=value, no quotes):
 #   RESTIC_REPOSITORY=s3:https://host:port/bucket
 #   RESTIC_PASSWORD=...
 #   AWS_ACCESS_KEY_ID=...
 #   AWS_SECRET_ACCESS_KEY=...
-# A ca.pem beside it is used to verify a self-signed endpoint. The secrets reach
-# restic through --env-file only, never as command arguments.
+# A ca.pem beside it is used to verify a self-signed endpoint, so keep each
+# repository's file in its own directory. The secrets reach restic through
+# --env-file only, never as command arguments.
 set -euo pipefail
 umask 077
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
+
+# A repository named on the command line (a one-off run against the second
+# repository) wins over one named in .env.
+offsite_env_override="${CYCLEFIT_OFFSITE_ENV:-}"
 
 if [[ -f .env ]]; then
   # shellcheck disable=SC1091
@@ -41,9 +59,16 @@ if [[ -f .env ]]; then
 fi
 
 backup_dir="${CYCLEFIT_BACKUP_PATH:-${repo_root}/backups}"
-offsite_env="${CYCLEFIT_OFFSITE_ENV:-${HOME}/.config/cyclefit/offsite.env}"
+offsite_env="${offsite_env_override:-${CYCLEFIT_OFFSITE_ENV:-${HOME}/.config/cyclefit/offsite.env}}"
+offsite2_env="${CYCLEFIT_OFFSITE2_ENV:-}"
 restic_image="${CYCLEFIT_RESTIC_IMAGE:-restic/restic:0.19.1}"
 sweep_weekday="${CYCLEFIT_SWEEP_WEEKDAY:-7}"
+
+# The heartbeat address is a secret: anyone holding it can report a good night.
+# It is kept out of every argument list and log line, and is not exported to
+# what this script runs (backup.sh reads .env again for itself).
+heartbeat_url="${CYCLEFIT_HEARTBEAT_URL:-}"
+export -n CYCLEFIT_HEARTBEAT_URL 2> /dev/null || true
 
 # Local copies: every file from the last 14 days, then the newest of each month
 # for 12 months. Off-host: restic keeps its own, longer history. Grouped by host
@@ -64,22 +89,26 @@ format_epoch() {
   date -d "@$1" "+$2" 2>/dev/null || date -r "$1" "+$2"
 }
 
-offsite_configured() {
+# Returns 0 when ${offsite_env} exists with every key, 1 when there is no file,
+# and 2 (after saying which key) when the file is incomplete.
+offsite_file_state() {
   [[ -f "${offsite_env}" ]] || return 1
   local key
   for key in RESTIC_REPOSITORY RESTIC_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
     if ! grep -q "^${key}=." "${offsite_env}"; then
       log "ERROR: ${offsite_env} has no ${key}."
-      exit 1
+      return 2
     fi
   done
 }
 
 require_offsite() {
-  offsite_configured || {
+  local state=0
+  offsite_file_state || state=$?
+  if [[ "${state}" -eq 1 ]]; then
     log "ERROR: no off-host env file at ${offsite_env}."
-    exit 1
-  }
+  fi
+  [[ "${state}" -eq 0 ]] || exit 1
 }
 
 # Extra `docker run` arguments for one call, such as a restore target mount.
@@ -191,22 +220,89 @@ dump=""
 offsite="skipped"
 prune="skipped"
 sweep="skipped"
+offsite2="skipped"
+# The first stage that failed. A failure is recorded and the run carries on;
+# the run exits non-zero at the end if this is set.
+failed_step=""
 mkdir -p "${backup_dir}"
 result="$(mktemp "${TMPDIR:-/tmp}/cyclefit-nightly.XXXXXX")"
 
+fail_at() {
+  [[ -n "${failed_step}" ]] || failed_step="$1"
+}
+
+# The address goes to curl in a config read from standard input, never as an
+# argument. No log line names it, and nothing here can fail the run: curl's
+# result is only reported.
+send_heartbeat() {
+  local status="$1" line="$2"
+  [[ -n "${heartbeat_url}" ]] || return 0
+  # Quotes, backslashes and whitespace cannot be written safely into curl's
+  # config, and no real ping address has them.
+  if [[ ! "${heartbeat_url}" =~ ^https?://[^[:space:]\"\\]+$ ]]; then
+    log "WARNING: CYCLEFIT_HEARTBEAT_URL is not an http(s) address; no heartbeat sent."
+    return 0
+  fi
+  local url="${heartbeat_url%/}"
+  [[ "${status}" == "ok" ]] || url+="/fail"
+  if printf 'url = "%s"\n' "${url}" \
+    | curl --config - --silent --show-error --fail --max-time 10 --retry 3 \
+      --data-binary "${line}" > /dev/null; then
+    log "heartbeat: sent (${status})"
+  else
+    log "WARNING: the heartbeat could not be sent."
+  fi
+}
+
 # Written on every exit, so a failed night never leaves the previous night's
-# "ok" line looking current.
+# "ok" line looking current. Nothing in here may fail: under set -e a failing
+# command would change the exit code and cut the rest short.
 finish() {
   local code=$?
-  rm -f -- "${result}"
+  rm -f -- "${result}" || true
   local status="ok"
   [[ "${code}" -eq 0 ]] || status="failed"
-  printf '%s status=%s step=%s dump=%s offsite=%s prune=%s sweep=%s\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${status}" "${step}" "${dump:-none}" \
-    "${offsite}" "${prune}" "${sweep}" > "${backup_dir}/.last-nightly" || true
-  log "nightly: ${status} (step=${step}, offsite=${offsite}, prune=${prune}, sweep=${sweep})"
+  local line
+  line="$(date -u +%Y-%m-%dT%H:%M:%SZ) status=${status} step=${step} dump=${dump:-none}"
+  line+=" offsite=${offsite} prune=${prune} sweep=${sweep} offsite2=${offsite2}"
+  printf '%s\n' "${line}" > "${backup_dir}/.last-nightly" || true
+  log "nightly: ${status} (step=${step}, offsite=${offsite}, prune=${prune}, sweep=${sweep}, offsite2=${offsite2})" || true
+  send_heartbeat "${status}" "${line}" || true
 }
 trap finish EXIT
+
+# Sends the night's two files to the repository in ${offsite_env}, then forgets
+# old nightly snapshots there. Sets repo_result to ok, failed or skipped. A
+# missing file is a skip only when the repository is not expected; an
+# incomplete file is always a failure.
+repo_result=""
+send_offsite() {
+  local name="$1" expected="$2" state=0
+  offsite_file_state || state=$?
+  if [[ "${state}" -eq 1 && "${expected}" != "1" ]]; then
+    repo_result="skipped"
+    return 0
+  fi
+  if [[ "${state}" -eq 1 ]]; then
+    log "ERROR: ${name}: no off-host env file at ${offsite_env}."
+  fi
+  if [[ "${state}" -ne 0 ]]; then
+    repo_result="failed"
+    return 0
+  fi
+  if ! restic_run backup --tag nightly "/backups/${dump}" "/backups/${media}"; then
+    log "ERROR: ${name}: off-host copy failed; local files are kept as they are."
+    repo_result="failed"
+    return 0
+  fi
+  if ! restic_run forget --tag nightly "${restic_keep[@]}" --prune; then
+    log "ERROR: ${name}: off-host retention failed; local files are kept as they are."
+    repo_result="failed"
+    return 0
+  fi
+  repo_result="ok"
+  log "${name}: ok"
+}
 
 log "backup: start"
 CYCLEFIT_BACKUP_RESULT="${result}" ./scripts/backup.sh < /dev/null
@@ -220,23 +316,30 @@ dump="$(basename "${dump_path}")"
 media="$(basename "${media_path}")"
 log "backup: ok ${dump} ${media}"
 
-step="offsite"
-if offsite_configured; then
-  if ! restic_run backup --tag nightly "/backups/${dump}" "/backups/${media}"; then
-    offsite="failed"
-    log "ERROR: off-host copy failed; local files are kept as they are."
-    exit 1
-  fi
-  if ! restic_run forget --tag nightly "${restic_keep[@]}" --prune; then
-    offsite="failed"
-    log "ERROR: off-host retention failed; local files are kept as they are."
-    exit 1
-  fi
-  offsite="ok"
-  log "offsite: ok"
+# Both repositories go through the same code: offsite_env names the one in use,
+# so restic_run reads its env file and the ca.pem beside it.
+offsite1_env="${offsite_env}"
+first_expected=0
+[[ -z "${heartbeat_url}" ]] || first_expected=1
 
+step="offsite"
+send_offsite offsite "${first_expected}"
+offsite="${repo_result}"
+[[ "${offsite}" != "failed" ]] || fail_at offsite
+
+if [[ -n "${offsite2_env}" ]]; then
+  step="offsite2"
+  offsite_env="${offsite2_env}"
+  send_offsite offsite2 1
+  offsite2="${repo_result}"
+  [[ "${offsite2}" != "failed" ]] || fail_at offsite2
+  offsite_env="${offsite1_env}"
+fi
+
+if [[ "${offsite}" == "ok" ]]; then
   # Files from before the schedule exist only here until --init-offsite has
   # sent them up as the seed; until a seed snapshot is there, nothing goes.
+  # Only the first repository decides.
   step="prune"
   if [[ "$(restic_run snapshots --tag seed --json)" == *'"id"'* ]]; then
     prune_local "cyclefit-" ".dump"
@@ -246,20 +349,50 @@ if offsite_configured; then
     prune="no-seed"
     log "WARNING: no seed snapshot off the host; run --init-offsite. Nothing local is pruned."
   fi
-else
-  log "WARNING: no off-host env file at ${offsite_env}; the backup stays on this host and nothing local is pruned."
-fi
-
-if [[ "$(date -u +%u)" == "${sweep_weekday}" ]]; then
-  step="sweep"
-  docker compose exec -T web pnpm sweep:ledger < /dev/null
-  sweep="ok"
-  log "ledger sweep: ok"
-  if [[ "${offsite}" == "ok" ]]; then
-    step="check"
-    restic_run check
-    log "offsite check: ok"
+elif [[ "${offsite}" == "skipped" ]]; then
+  if [[ "${offsite2}" == "ok" ]]; then
+    log "WARNING: no off-host env file at ${offsite_env}; nothing local is pruned."
+  else
+    log "WARNING: no off-host env file at ${offsite_env}; the backup stays on this host and nothing local is pruned."
   fi
 fi
 
+# The sweep and the checks run whatever the copies did; a failure in one is
+# recorded and the next still runs.
+if [[ "$(date -u +%u)" == "${sweep_weekday}" ]]; then
+  step="sweep"
+  if docker compose exec -T web pnpm sweep:ledger < /dev/null; then
+    sweep="ok"
+    log "ledger sweep: ok"
+  else
+    sweep="failed"
+    fail_at sweep
+    log "ERROR: ledger sweep failed."
+  fi
+
+  step="check"
+  if [[ "${offsite}" == "ok" ]]; then
+    if restic_run check; then
+      log "offsite check: ok"
+    else
+      fail_at check
+      log "ERROR: offsite check failed."
+    fi
+  fi
+  if [[ "${offsite2}" == "ok" ]]; then
+    offsite_env="${offsite2_env}"
+    if restic_run check; then
+      log "offsite2 check: ok"
+    else
+      fail_at check
+      log "ERROR: offsite2 check failed."
+    fi
+    offsite_env="${offsite1_env}"
+  fi
+fi
+
+if [[ -n "${failed_step}" ]]; then
+  step="${failed_step}"
+  exit 1
+fi
 step="done"
