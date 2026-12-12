@@ -353,6 +353,29 @@ function gatewayWithSpentClock(responses: (Response | (() => never))[]) {
   return { gateway, ...recorded, requests: () => calls };
 }
 
+/**
+ * A gateway whose exchange throws instead of returning an outcome.
+ *
+ * The transport turns every failure it expects into an outcome, so the only way
+ * to make the call itself throw is a fault outside that contract; a clock that
+ * throws is one, and it stands for any bug between opening the run and closing
+ * it.
+ */
+function gatewayWithBrokenClock(fault: Error) {
+  const recorded = recorder();
+  const gateway = new OmniRouterGateway({
+    config: CONFIG,
+    runs: recorded.runs,
+    fetch: stubFetch([]),
+    now: () => {
+      throw fault;
+    },
+    sleep: () => Promise.resolve(),
+  });
+
+  return { gateway, ...recorded };
+}
+
 describe("OmniRouterGateway.generateWorkoutPlan", () => {
   it("opens the run with what it asked for and closes it with what answered", async () => {
     const { gateway, started, finished } = gatewayWith([completion(validDraft())]);
@@ -713,6 +736,18 @@ describe("OmniRouterGateway.generateWorkoutPlan", () => {
     expect(started).toEqual([]);
   });
 
+  it("closes the run as failed when the exchange throws, and rethrows the same error", async () => {
+    const fault = new Error("clock broke");
+    const { gateway, started, finished } = gatewayWithBrokenClock(fault);
+
+    await expect(gateway.generateWorkoutPlan(INPUT)).rejects.toBe(fault);
+
+    // The run is the one-planner-call-at-a-time marker; left open, it would
+    // refuse the user's next plan until its lease ran out.
+    expect(started).toHaveLength(1);
+    expect(finished).toEqual([{ runId: "run-1", input: { status: "failed_error" } }]);
+  });
+
   it("tells a defect from a gateway or database fault", () => {
     for (const defect of [
       new TypeError("x"),
@@ -969,6 +1004,37 @@ describe("OmniRouterGateway.coachReply", () => {
 
     expect(result.outcome === "ok" && "schemaVersion" in result.data).toBe(false);
   });
+
+  it("closes the run as failed when the exchange throws, and rethrows the same error", async () => {
+    const fault = new Error("clock broke");
+    const { gateway, started, finished } = gatewayWithBrokenClock(fault);
+
+    await expect(gateway.coachReply(coachReplyInput())).rejects.toBe(fault);
+
+    // Left open, the row would read as a turn still in flight for good.
+    expect(started).toHaveLength(1);
+    expect(finished).toEqual([{ runId: "run-1", input: { status: "failed_error" } }]);
+  });
+
+  it("closes the run as failed when the prompt cannot be built", async () => {
+    const { gateway, started, finished } = gatewayWith([]);
+    const input = coachReplyInput();
+    const profile = input.context.profile;
+    if (profile === null) throw new Error("the fixture has no profile");
+    // A caller that assembled half a profile: the prompt maps its restrictions.
+    const broken = {
+      ...input,
+      context: {
+        ...input.context,
+        profile: { ...profile, restrictions: undefined as unknown as [] },
+      },
+    };
+
+    await expect(gateway.coachReply(broken)).rejects.toThrow(TypeError);
+
+    expect(started).toHaveLength(1);
+    expect(finished).toEqual([{ runId: "run-1", input: { status: "failed_error" } }]);
+  });
 });
 
 const MEDIA_INPUT: MediaAnalysisInput = {
@@ -1157,6 +1223,27 @@ describe("OmniRouterGateway.analyzeExerciseMedia", () => {
     expect(result.outcome).toBe("failed_validation");
     expect(result.repaired).toBe(false);
     expect(requests).toBe(1);
+  });
+  it("closes the run as failed when the exchange throws, and rethrows the same error", async () => {
+    const fault = new Error("clock broke");
+    const { gateway, started, finished } = gatewayWithBrokenClock(fault);
+
+    await expect(gateway.analyzeExerciseMedia(MEDIA_INPUT)).rejects.toBe(fault);
+
+    // Left open, the row would read as an analysis still running for good.
+    expect(started).toHaveLength(1);
+    expect(finished).toEqual([{ runId: "run-1", input: { status: "failed_error" } }]);
+  });
+
+  it("closes the run as failed when the prompt cannot be built", async () => {
+    const { gateway, started, finished } = gatewayWith([]);
+    // A caption that is not text: the prompt trims it before fencing it.
+    const broken = { ...MEDIA_INPUT, title: 42 as unknown as string };
+
+    await expect(gateway.analyzeExerciseMedia(broken)).rejects.toThrow(TypeError);
+
+    expect(started).toHaveLength(1);
+    expect(finished).toEqual([{ runId: "run-1", input: { status: "failed_error" } }]);
   });
 });
 

@@ -242,38 +242,37 @@ export class OmniRouterGateway implements AiGateway {
 
     // The run was opened as the in-flight marker; a call that throws must close
     // it, or the user could not plan again until the lease ran out.
-    const result = await callForJson(
-      {
-        baseUrl: config.baseUrl,
-        apiKey: config.apiKey,
-        model: config.plannerModel,
-        messages,
-        schemaName: PLAN_WEEK_SCHEMA_NAME,
-        jsonSchema: planWeekJsonSchema,
-        temperature: PLANNER_TEMPERATURE,
-        ...(config.plannerReasoningEffort === undefined
-          ? {}
-          : { reasoningEffort: config.plannerReasoningEffort }),
-      },
-      planWeekSchema,
-      {
-        fetch: this.deps.fetch ?? ((url, init) => fetch(url, init)),
-        ...(this.deps.now ? { now: this.deps.now } : {}),
-        ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
-        policy: PLANNER_TRANSPORT_POLICY,
-      },
-      // The caller's own question about the finished plan, asked of the week
-      // laid across the cycle exactly as the caller will read it.
-      input.semanticIssues === undefined
-        ? undefined
-        : {
-            semanticIssues: (week) =>
-              input.semanticIssues?.(mirrorWeek(week, input.dayCount)) ?? [],
-          },
-    ).catch(async (error: unknown) => {
-      await runs.finishRun(runId, { status: "failed_error" }).catch(() => undefined);
-      throw error;
-    });
+    const result = await closeRunOnThrow(runs, runId, () =>
+      callForJson(
+        {
+          baseUrl: config.baseUrl,
+          apiKey: config.apiKey,
+          model: config.plannerModel,
+          messages,
+          schemaName: PLAN_WEEK_SCHEMA_NAME,
+          jsonSchema: planWeekJsonSchema,
+          temperature: PLANNER_TEMPERATURE,
+          ...(config.plannerReasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: config.plannerReasoningEffort }),
+        },
+        planWeekSchema,
+        {
+          fetch: this.deps.fetch ?? ((url, init) => fetch(url, init)),
+          ...(this.deps.now ? { now: this.deps.now } : {}),
+          ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
+          policy: PLANNER_TRANSPORT_POLICY,
+        },
+        // The caller's own question about the finished plan, asked of the week
+        // laid across the cycle exactly as the caller will read it.
+        input.semanticIssues === undefined
+          ? undefined
+          : {
+              semanticIssues: (week) =>
+                input.semanticIssues?.(mirrorWeek(week, input.dayCount)) ?? [],
+            },
+      ),
+    );
 
     await runs.finishRun(runId, finishInput(result));
 
@@ -308,24 +307,28 @@ export class OmniRouterGateway implements AiGateway {
       inputHash: hashCoachInput(input),
     });
 
-    const result = await callForJson(
-      {
-        baseUrl: config.baseUrl,
-        apiKey: config.apiKey,
-        model: config.fastModel,
-        messages: buildCoachMessages(input),
-        schemaName: COACH_RESPONSE_SCHEMA_NAME,
-        jsonSchema: coachResponseJsonSchema,
-        temperature: COACH_TEMPERATURE,
-        maxOutputTokens: COACH_OUTPUT_TOKEN_CAP,
-      },
-      coachResponseSchema,
-      {
-        fetch: this.deps.fetch ?? ((url, init) => fetch(url, init)),
-        ...(this.deps.now ? { now: this.deps.now } : {}),
-        ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
-        policy: { ...COACH_TRANSPORT_POLICY, signal: options.signal },
-      },
+    // The prompt is built inside, so a turn whose prompt cannot be built still
+    // closes the run it opened.
+    const result = await closeRunOnThrow(runs, runId, () =>
+      callForJson(
+        {
+          baseUrl: config.baseUrl,
+          apiKey: config.apiKey,
+          model: config.fastModel,
+          messages: buildCoachMessages(input),
+          schemaName: COACH_RESPONSE_SCHEMA_NAME,
+          jsonSchema: coachResponseJsonSchema,
+          temperature: COACH_TEMPERATURE,
+          maxOutputTokens: COACH_OUTPUT_TOKEN_CAP,
+        },
+        coachResponseSchema,
+        {
+          fetch: this.deps.fetch ?? ((url, init) => fetch(url, init)),
+          ...(this.deps.now ? { now: this.deps.now } : {}),
+          ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
+          policy: { ...COACH_TRANSPORT_POLICY, signal: options.signal },
+        },
+      ),
     );
 
     await runs.finishRun(runId, finishInput(result, coachInputBytes(input)));
@@ -360,24 +363,26 @@ export class OmniRouterGateway implements AiGateway {
       inputHash: hashMediaInput(input),
     });
 
-    const result = await callForJson(
-      {
-        baseUrl: config.baseUrl,
-        apiKey: config.apiKey,
-        model: config.videoModel,
-        messages: buildMediaMessages(input),
-        schemaName: MEDIA_ANALYSIS_SCHEMA_NAME,
-        jsonSchema: exerciseMediaAnalysisJsonSchema,
-        temperature: MEDIA_TEMPERATURE,
-        maxOutputTokens: MEDIA_OUTPUT_TOKEN_CAP,
-      },
-      exerciseMediaAnalysisSchema,
-      {
-        fetch: this.deps.fetch ?? ((url, init) => fetch(url, init)),
-        ...(this.deps.now ? { now: this.deps.now } : {}),
-        ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
-        policy: MEDIA_TRANSPORT_POLICY,
-      },
+    const result = await closeRunOnThrow(runs, runId, () =>
+      callForJson(
+        {
+          baseUrl: config.baseUrl,
+          apiKey: config.apiKey,
+          model: config.videoModel,
+          messages: buildMediaMessages(input),
+          schemaName: MEDIA_ANALYSIS_SCHEMA_NAME,
+          jsonSchema: exerciseMediaAnalysisJsonSchema,
+          temperature: MEDIA_TEMPERATURE,
+          maxOutputTokens: MEDIA_OUTPUT_TOKEN_CAP,
+        },
+        exerciseMediaAnalysisSchema,
+        {
+          fetch: this.deps.fetch ?? ((url, init) => fetch(url, init)),
+          ...(this.deps.now ? { now: this.deps.now } : {}),
+          ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
+          policy: MEDIA_TRANSPORT_POLICY,
+        },
+      ),
     );
 
     await runs.finishRun(runId, finishInput(result));
@@ -387,6 +392,32 @@ export class OmniRouterGateway implements AiGateway {
 
   createEmbeddings(_input: EmbeddingInput): Promise<AiResult<EmbeddingResult>> {
     throw new NotImplementedError("createEmbeddings");
+  }
+}
+
+/**
+ * Runs one exchange against an opened run and closes the run if it throws.
+ *
+ * The transport reports every failure it expects as an outcome, so a throw is a
+ * fault: a prompt that could not be built, a check that broke, a clock that
+ * failed. The row is closed as `failed_error` and the same error goes on to the
+ * caller. A run left `running` reads as a call still in flight, which for the
+ * planner blocks the next one until the lease runs out. A failure to close the
+ * row is swallowed so it cannot replace the error that explains the fault.
+ *
+ * `call` is a function rather than a promise so that a synchronous throw while
+ * its arguments are built lands here too.
+ */
+async function closeRunOnThrow<T>(
+  runs: AiRunWriter,
+  runId: string,
+  call: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    await runs.finishRun(runId, { status: "failed_error" }).catch(() => undefined);
+    throw error;
   }
 }
 
