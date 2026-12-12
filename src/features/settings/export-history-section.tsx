@@ -143,7 +143,7 @@ export function ExportHistorySection() {
       <FieldError message={state.message} testId="export-history-error" />
     ) : state.kind === "saved" ? (
       <span role="status" data-testid="export-history-saved">
-        Your history is saved as {state.filename}.
+        Your history file, {state.filename}, was handed to your browser to save.
       </span>
     ) : (
       DESCRIPTION
