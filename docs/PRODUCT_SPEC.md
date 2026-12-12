@@ -1172,6 +1172,8 @@ A history logged in another app becomes this one's, at `/history/import`. Strong
 ships; Hevy, FitNotes and a CycleFit export are the same shape behind one
 contract, `WorkoutImporter { id, detect, parse }`, and the wger importer stays
 lower priority than the exercise workbook. Details: `docs/WORKOUT_IMPORT.md`.
+The way out is a CSV download of every performed set, from Settings:
+`docs/WORKOUT_EXPORT.md`. The importer does not read that file back yet.
 
 The rule the feature is judged on is that **no row disappears**. Every data row
 of the file ends up as exactly one of four things, and the run's counts are
