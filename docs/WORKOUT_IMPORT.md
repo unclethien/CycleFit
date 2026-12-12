@@ -98,8 +98,9 @@ changeable on the screen before submitting.
 Weight is converted to kilograms with `toKilograms` from
 `src/lib/workouts/load-units.ts`, the same crossing the logger uses, and stored
 in `set_logs.load_kg`; `entry_unit` records which unit the row was read in: the
-unit that row states, or the upload's choice when the file states none. A file
-can mix units row by row, and each set keeps its own.
+unit that row states, or the upload's choice when the row states none or one the
+importer does not recognise. A file can mix units row by row, and each set keeps
+its own.
 Distance follows its own stated unit (`m`, `km`, `mi`, `ft`, `yd`), and with no
 column it follows the upload's unit — a metric export writes kilometres, an
 imperial one miles, which is how the app that wrote it works.

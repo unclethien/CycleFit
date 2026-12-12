@@ -471,8 +471,9 @@ export async function readRecordTimeline(
  * The day is compared as the record's UTC calendar date, which is what the
  * timeline's ISO strings show (`achievedAt.slice(0, 10)`), so the count and
  * the list beside it agree about every record. "UTC date on or after D" is
- * written as the instant midnight UTC opening D, the same boundary in a form
- * an index on the instant can serve. The window itself comes from the activity
+ * written as the instant midnight UTC opening D: the same boundary, compared
+ * with the stored instant as it is. Only this user's rows are read, through the
+ * user prefix of the table's unique key. The window itself comes from the activity
  * grid and is measured in whole local days, so a record set within hours of
  * the boundary can fall on either side of it by a day — the honest cost of
  * counting days in a table of instants, and invisible in a count of records.
