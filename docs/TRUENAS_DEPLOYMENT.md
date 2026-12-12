@@ -509,6 +509,8 @@ without AI (spec §1).
 
 ## Update workflow
 
+Before a deploy, cold-launch the installed app on the iPhone in airplane mode and finish one set: the CI smoke test runs in Chromium and cannot cover iOS Safari's service worker or storage.
+
 ```bash
 git pull
 ./scripts/build-image.sh

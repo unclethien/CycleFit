@@ -199,5 +199,7 @@ describe("knowledge publication inputs", () => {
     expect(blocked.stderr).not.toContain("DATABASE_URL");
     const noDatabase = run(["--file", await file(JSON.stringify(publicationPacket()))]);
     expect(noDatabase.stderr).toContain("DATABASE_URL is required");
-  });
+    // Five Node processes, each allowed ten seconds: the default five for the
+    // whole test is less than one slow start on a busy CI runner.
+  }, 60_000);
 });
