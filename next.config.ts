@@ -128,6 +128,28 @@ const nextConfig: NextConfig = {
       "./src/server/auth/**/*",
       "./src/server/db/schema/**/*",
       "./src/server/imports/**/*",
+      // The nightly job runs the ledger sweep (`pnpm sweep:ledger`) inside the
+      // container, and scripts/sweep-ledger.ts imports the sweep module from
+      // here as raw source. Without it the sweep fails to start.
+      "./src/server/workouts/**/*",
+      // The records backfill (`pnpm db:backfill-records`) runs the app's own
+      // record refresh. Single files, not their directories: the rest of
+      // src/server/services and src/server/db is almost all request code behind
+      // `server-only`, which a plain-node script could not load anyway, and
+      // the tracing test names any new file the refresh starts to import.
+      "./src/server/services/records.ts",
+      "./src/server/db/bind-batches.ts",
+      // The embeddings backfill (`pnpm backfill:embeddings`) calls the
+      // embedding client directly; the rest of src/server/ai is the coach and
+      // planner, which no script runs.
+      "./src/server/ai/embeddings.ts",
+      // Publishing reviewed training knowledge
+      // (`pnpm knowledge:publish`) uses every module in this directory.
+      "./src/server/knowledge/**/*",
+      // The exercise media fetch (`pnpm media:fetch`) names each stored file's
+      // content type with the same table the media route serves it by. Only
+      // that module: the rest of src/server/media is request handling.
+      "./src/server/media/serve.ts",
       // Whole directories, not the handful of files those trees reach
       // today. The schema's transitive imports change with every feature — a
       // column type borrowed from src/lib, a shared contract from src/domain —
