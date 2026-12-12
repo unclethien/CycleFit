@@ -265,10 +265,10 @@ export function addressBucket(address: string): string {
 /**
  * The client address, or null when no hop can be trusted.
  *
- * `hops` is passed in rather than read from `env` here: this module is part of
- * the hermetic unit project, which has no setup file, so a module-scope `env`
- * read would make the limiter unloadable in the gate that runs on every commit.
- * The caller resolves the configuration.
+ * `hops` and `trustCfConnectingIp` are passed in rather than read from `env`
+ * here: this module is part of the hermetic unit project, which has no setup
+ * file, so a module-scope `env` read would make the limiter unloadable in the
+ * gate that runs on every commit. The caller resolves the configuration.
  *
  * Counting from the RIGHT is the whole point. An appending proxy adds the
  * address it saw to the end of `X-Forwarded-For`, so with `TRUSTED_PROXY_HOPS`
@@ -281,7 +281,11 @@ export function addressBucket(address: string): string {
  * A caller can prepend as many hops as they like but cannot append any, which
  * is why the right-hand end is the trustworthy one.
  */
-function trustedClientIp(request: Request, hops: number): string | null {
+function trustedClientIp(
+  request: Request,
+  hops: number,
+  trustCfConnectingIp: boolean,
+): string | null {
   // Nothing trusted in front: every forwarding header is attacker-controlled,
   // and the socket address is not reachable from a Request. Refusing to guess
   // is the honest answer.
@@ -289,12 +293,16 @@ function trustedClientIp(request: Request, hops: number): string | null {
 
   // Cloudflare writes this itself, overwriting anything the caller sent, and a
   // proxy chain behind it passes it on untouched, so it is the one client
-  // address that needs no hop arithmetic. It is only as trustworthy as the
-  // path: a caller who reaches the origin without going through Cloudflare (a
-  // LAN host, say) can send any value, as they can for the headers below.
-  const cloudflare = request.headers.get("cf-connecting-ip")?.trim();
-  if (cloudflare !== undefined && cloudflare.length > 0 && isIP(cloudflare) !== 0) {
-    return addressBucket(cloudflare);
+  // address that needs no hop arithmetic. Believing it is opt-in because it is
+  // only as trustworthy as the path: a caller who reaches the origin without
+  // going through Cloudflare (a LAN host, say) can send any value. Leaving it
+  // out does not close that path on its own, since such a caller can forge the
+  // headers below just as well; only keeping them off the port does.
+  if (trustCfConnectingIp) {
+    const cloudflare = request.headers.get("cf-connecting-ip")?.trim();
+    if (cloudflare !== undefined && cloudflare.length > 0 && isIP(cloudflare) !== 0) {
+      return addressBucket(cloudflare);
+    }
   }
 
   const parts = (request.headers.get("x-forwarded-for") ?? "")
@@ -331,8 +339,14 @@ function trustedClientIp(request: Request, hops: number): string | null {
  * one such caller can exhaust the window for all of them — but it fails
  * closed, and the alternative is a per-request bucket that limits nothing.
  */
-export function clientKey(request: Request, scope: string, hops: number): string {
-  return `${scope}:${trustedClientIp(request, hops) ?? UNIDENTIFIED_CLIENT}`;
+export function clientKey(
+  request: Request,
+  scope: string,
+  hops: number,
+  trustCfConnectingIp: boolean,
+): string {
+  const address = trustedClientIp(request, hops, trustCfConnectingIp);
+  return `${scope}:${address ?? UNIDENTIFIED_CLIENT}`;
 }
 
 const UNIDENTIFIED_CLIENT = "unknown";

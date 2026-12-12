@@ -363,6 +363,32 @@ describe("env validation", () => {
 
     await expect(import("@/server/env")).rejects.toThrow();
   });
+
+  /**
+   * Any caller that reaches the app without going through Cloudflare can send
+   * `CF-Connecting-IP`, so believing it has to be a deliberate choice.
+   */
+  it("does not trust the Cloudflare client header unless told to", async () => {
+    setEnv({ ...VALID_ENV, TRUST_CF_CONNECTING_IP: "" });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.TRUST_CF_CONNECTING_IP).toBe(false);
+  });
+
+  it("trusts the Cloudflare client header when it is switched on", async () => {
+    setEnv({ ...VALID_ENV, TRUST_CF_CONNECTING_IP: "true" });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.TRUST_CF_CONNECTING_IP).toBe(true);
+  });
+
+  it("refuses a Cloudflare trust value it cannot read as on or off", async () => {
+    setEnv({ ...VALID_ENV, TRUST_CF_CONNECTING_IP: "sometimes" });
+
+    await expect(import("@/server/env")).rejects.toThrow();
+  });
 });
 
 describe("ALLOWED_ORIGINS", () => {

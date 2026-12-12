@@ -63,6 +63,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     request,
     `auth-login-user:${normalizeUsername(body.data.username)}`,
     env.TRUSTED_PROXY_HOPS,
+    env.TRUST_CF_CONNECTING_IP,
   );
 
   // Checked before the hash: a delayed name costs no scrypt, which is what keeps
