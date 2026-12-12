@@ -7,7 +7,7 @@ import {
   type SessionStartContext,
 } from "@/domain/workouts/session-start-context";
 import "server-only";
-import { and, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
 import { db } from "@/server/db/client";
@@ -435,4 +435,125 @@ export async function findSessionDetail(
       sets: setsByLog.get(log.id) ?? [],
     })),
   };
+}
+
+/**
+ * One performed set of a finished or abandoned workout, with the exercise and
+ * workout it belongs to: a row of the history download.
+ *
+ * Numeric columns stay as Postgres' text, as everywhere else in this file;
+ * the export turns them into numbers.
+ */
+export type ExportedSet = {
+  sessionId: string;
+  sessionStatus: "completed" | "abandoned";
+  startedAt: Date;
+  /** The zone the workout happened in, not the current setting. */
+  timezone: string | null;
+  /** The planned day's name, absent for an ad-hoc workout. */
+  dayName: string | null;
+  sessionNotes: string | null;
+  exerciseName: string;
+  exercisePosition: number;
+  exerciseNotes: string | null;
+  setNumber: number;
+  side: "both" | "left" | "right";
+  isWarmup: boolean;
+  loadKg: string | null;
+  addedLoadKg: string | null;
+  assistedLoadKg: string | null;
+  bodyweightKg: string | null;
+  entryUnit: "lb" | "kg" | null;
+  reps: number | null;
+  durationSeconds: number | null;
+  distanceM: string | null;
+  speedKmh: string | null;
+  inclinePct: string | null;
+  rir: number | null;
+  rpe: string | null;
+};
+
+/**
+ * Every set the user performed in a finished or abandoned workout, oldest
+ * workout first: what the history download writes out.
+ *
+ * One query over the whole history rather than the list's pages and the
+ * detail's three reads per workout. A household's entire set history is tens
+ * of thousands of rows at most, which one query and one string hold easily,
+ * and a single statement reads one consistent snapshot, so the file cannot mix
+ * a workout from before an edit with one from after it.
+ *
+ * Ownership is the session's `user_id`, and the logs and sets are reached only
+ * by joining from it, the same rule `findSessionDetail` follows.
+ *
+ * A workout still under way is left out: it is not finished, and its sets may
+ * still change. So is a set with `completed = false`, which is a row the plan
+ * materialized at the start and nobody performed. An abandoned workout's
+ * performed sets are kept; they were trained.
+ *
+ * The order is stable from one download to the next: workout start, then the
+ * session id for two workouts that share an instant, exercise position, set
+ * number, and side, so a unilateral pair reads left then right as the detail
+ * screen shows it. The ids at the end only break ties the data should not have.
+ */
+export async function listExportedSets(userId: string): Promise<ExportedSet[]> {
+  const rows = await db
+    .select({
+      sessionId: workoutSessions.id,
+      sessionStatus: workoutSessions.status,
+      startedAt: workoutSessions.startedAt,
+      timezone: workoutSessions.timezone,
+      dayName: sql<string | null>`case
+        when ${workoutSessions.dayNameSnapshotCaptured}
+          then ${workoutSessions.dayNameSnapshot}
+        else ${workoutDays.name}
+      end`,
+      sessionNotes: workoutSessions.notes,
+      exerciseName: exerciseLogs.exerciseNameSnapshot,
+      exercisePosition: exerciseLogs.position,
+      exerciseNotes: exerciseLogs.notes,
+      setNumber: setLogs.setNumber,
+      side: setLogs.side,
+      isWarmup: setLogs.isWarmup,
+      loadKg: setLogs.loadKg,
+      addedLoadKg: setLogs.addedLoadKg,
+      assistedLoadKg: setLogs.assistedLoadKg,
+      bodyweightKg: setLogs.bodyweightKg,
+      entryUnit: setLogs.entryUnit,
+      reps: setLogs.reps,
+      durationSeconds: setLogs.durationSeconds,
+      distanceM: setLogs.distanceM,
+      speedKmh: setLogs.speedKmh,
+      inclinePct: setLogs.inclinePct,
+      rir: setLogs.rir,
+      rpe: setLogs.rpe,
+    })
+    .from(workoutSessions)
+    .innerJoin(exerciseLogs, eq(exerciseLogs.sessionId, workoutSessions.id))
+    .innerJoin(setLogs, eq(setLogs.exerciseLogId, exerciseLogs.id))
+    .leftJoin(workoutDays, eq(workoutDays.id, workoutSessions.workoutDayId))
+    .where(
+      and(
+        eq(workoutSessions.userId, userId),
+        inArray(workoutSessions.status, ["completed", "abandoned"]),
+        eq(setLogs.completed, true),
+      ),
+    )
+    .orderBy(
+      workoutSessions.startedAt,
+      workoutSessions.id,
+      exerciseLogs.position,
+      exerciseLogs.id,
+      setLogs.setNumber,
+      setLogs.side,
+      setLogs.id,
+    );
+
+  return rows.map((row) => {
+    // The WHERE clause already says so; narrowed here so the type says it too.
+    if (row.sessionStatus === "active") {
+      throw new Error("The export read returned a workout still under way.");
+    }
+    return { ...row, sessionStatus: row.sessionStatus };
+  });
 }
