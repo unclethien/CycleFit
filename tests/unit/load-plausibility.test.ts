@@ -127,6 +127,21 @@ describe("with history for this exercise in this slot", () => {
     expect(ask(200)).toBeNull();
   });
 
+  it("lets exactly twice a pound load through, though both round on the way to kilograms", () => {
+    // 135 lb is kept as 61.23 kg and 270 lb as 122.47 kg: a step past double.
+    const doubled = (load: number) =>
+      loadToConfirm({
+        entry: entry(load),
+        variant: strength,
+        unit: "lb",
+        historyKg: 61.23,
+        todayBestKg: null,
+      });
+
+    expect(doubled(270)).toBeNull();
+    expect(doubled(271)).not.toBeNull();
+  });
+
   it("asks just over twice the reference, naming it", () => {
     expect(ask(200.5)).toEqual({
       field: "load",
@@ -211,6 +226,8 @@ describe("with no usable history", () => {
         todayBestKg: null,
       });
     expect(lb(661)).toBeNull();
+    // 661.4 lb is how the ceiling itself reads in pounds; it is kept as 300.01 kg.
+    expect(lb(661.4)).toBeNull();
     expect(lb(662)?.comparison).toEqual({ kind: "ceiling" });
   });
 });

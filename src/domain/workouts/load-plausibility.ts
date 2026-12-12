@@ -42,6 +42,15 @@ export const LOAD_JUMP_FACTOR = 2;
  */
 export const NO_HISTORY_CEILING_KG = 300;
 
+/**
+ * How far past a limit a load must be before it is asked about. Loads are kept
+ * to 0.01 kg, so a pound entry and the pound reference it is held to each round
+ * on the way to kilograms: 270 lb lands one step over twice 135 lb. Without
+ * this, exactly double (or the ceiling itself, typed in pounds) would be asked
+ * about under a sentence that is not true.
+ */
+const ROUNDING_SLACK_KG = 0.015;
+
 type SetLog = SnapshotActiveSessionPayload["exerciseLogs"][number]["setLogs"][number];
 type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
 type PreviousSet = NonNullable<PlannedExercise["previousPerformance"]>["sets"][number];
@@ -181,13 +190,13 @@ export function loadToConfirm(input: {
   const enteredKg = toKilograms(value, input.unit);
 
   if (input.historyKg === null) {
-    return enteredKg > NO_HISTORY_CEILING_KG
+    return enteredKg - NO_HISTORY_CEILING_KG > ROUNDING_SLACK_KG
       ? { field, value, comparison: { kind: "ceiling" } }
       : null;
   }
 
   const referenceKg = Math.max(input.historyKg, input.todayBestKg ?? 0);
-  return enteredKg > referenceKg * LOAD_JUMP_FACTOR
+  return enteredKg - referenceKg * LOAD_JUMP_FACTOR > ROUNDING_SLACK_KG
     ? { field, value, comparison: { kind: "history", referenceKg } }
     : null;
 }

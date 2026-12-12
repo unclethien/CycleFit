@@ -373,7 +373,7 @@ describe("a load with nothing on this device to compare with", () => {
     await tick();
     const sheet = await screen.findByTestId(`load-check-${setId}`);
     expect(sheet.textContent).toContain("over 300 kg");
-    expect(sheet.textContent).toContain("no earlier sets of this exercise");
+    expect(sheet.textContent).toContain("no earlier workout of this exercise");
   });
 
   it("asks past 300 kg with no previous session", async () => {
