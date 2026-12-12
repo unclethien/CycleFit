@@ -83,10 +83,13 @@ if [[ -n "${media_path}" && -d "${media_path}" ]]; then
   echo "Backing up media → ${media_out}"
   tar -C "${media_path}" -czf "${media_part}" .
 else
-  # Media lives in a Docker-managed volume rather than a bind mount; read it
-  # out through the container, which can see the volume.
-  echo "Backing up media from the web container → ${media_out}"
-  docker compose exec -T web tar -C /app/data/media -czf - . > "${media_part}"
+  # Media lives in a Docker-managed volume rather than a bind mount. A one-off
+  # container mounts the same volume, so this works whether web is running or
+  # stopped, and starts nothing else (--no-deps). -T keeps a pseudo-tty from
+  # corrupting the archive on stdout.
+  echo "Backing up media from the media volume → ${media_out}"
+  docker compose run --rm --no-deps -T web \
+    tar -C /app/data/media -czf - . < /dev/null > "${media_part}"
 fi
 mv -- "${media_part}" "${media_out}"
 

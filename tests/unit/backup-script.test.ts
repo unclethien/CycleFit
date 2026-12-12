@@ -28,11 +28,20 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
  * permissions of the files it leaves behind.
  */
 
+// `exec` needs the web container running, as the real one does; a one-off
+// `run` container mounts the media volume whether web is running or not.
 const STUB_DOCKER = `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "\${STUB_DOCKER_LOG:-/dev/null}"
 case "$*" in
   *pg_dump*) printf 'PGDMP-stub-dump' ;;
   *pg_restore*) cat > /dev/null; [[ -z "\${STUB_RESTORE_FAILS:-}" ]] ;;
-  *"exec -T web tar"*) printf 'stub-media-archive' ;;
+  *"exec -T web "*)
+    if [[ -n "\${STUB_WEB_STOPPED:-}" ]]; then
+      echo 'service "web" is not running' >&2
+      exit 1
+    fi
+    printf 'stub-media-archive' ;;
+  "compose run --rm --no-deps -T web tar -C /app/data/media -czf - .") printf 'stub-media-archive' ;;
   *) echo "unexpected docker call: $*" >&2; exit 99 ;;
 esac
 `;
@@ -152,6 +161,50 @@ describe("scripts/backup.sh", () => {
 
     expect(result.status).not.toBe(0);
     expect(readdirSync(backups)).toEqual([]);
+  });
+
+  it("archives media from the named volume while the web container is stopped", () => {
+    const dockerLog = join(root, "docker.log");
+
+    const result = runBackup("022", {
+      STUB_WEB_STOPPED: "1",
+      STUB_DOCKER_LOG: dockerLog,
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    const media = readdirSync(backups).find((name) => name.endsWith(".tar.gz"));
+    expect(media).toBeDefined();
+    expect(readFileSync(join(backups, media as string), "utf8")).toBe(
+      "stub-media-archive",
+    );
+    expect(mode(join(backups, media as string))).toBe(0o600);
+    // A one-off container reads the volume; nothing is started alongside it.
+    expect(readFileSync(dockerLog, "utf8")).toContain(
+      "compose run --rm --no-deps -T web tar",
+    );
+  });
+
+  it("archives a bind-mounted media directory on the host, without Docker", () => {
+    const mediaDir = join(root, "media");
+    mkdirSync(join(mediaDir, "u1"), { recursive: true });
+    writeFileSync(join(mediaDir, "u1", "clip.mp4"), "clip");
+    const dockerLog = join(root, "docker.log");
+
+    const result = runBackup("022", {
+      CYCLEFIT_MEDIA_PATH: mediaDir,
+      STUB_WEB_STOPPED: "1",
+      STUB_DOCKER_LOG: dockerLog,
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    const media = readdirSync(backups).find((name) => name.endsWith(".tar.gz"));
+    expect(media).toBeDefined();
+    const listing = spawnSync("tar", ["-tzf", join(backups, media as string)], {
+      encoding: "utf8",
+    });
+    expect(listing.status, listing.stderr).toBe(0);
+    expect(listing.stdout).toContain("./u1/clip.mp4");
+    expect(readFileSync(dockerLog, "utf8")).not.toContain(" web ");
   });
 
   it("names the two files it wrote, for the nightly run to send", () => {
