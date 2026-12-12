@@ -120,7 +120,7 @@ function loadQuestionCopy(
   const compared =
     question.comparison.kind === "history"
       ? `That is more than twice ${inUnit(question.comparison.referenceKg)}, the heaviest you logged for this exercise last time or today.`
-      : `That is over ${inUnit(NO_HISTORY_CEILING_KG)}, and this device has no earlier sets of this exercise to compare it with.`;
+      : `That is over ${inUnit(NO_HISTORY_CEILING_KG)}, and this device has no earlier workout of this exercise to compare it with.`;
 
   return {
     title: `Is ${amount} right?`,
