@@ -97,7 +97,9 @@ changeable on the screen before submitting.
 
 Weight is converted to kilograms with `toKilograms` from
 `src/lib/workouts/load-units.ts`, the same crossing the logger uses, and stored
-in `set_logs.load_kg`; `entry_unit` records which unit the row was read in.
+in `set_logs.load_kg`; `entry_unit` records which unit the row was read in: the
+unit that row states, or the upload's choice when the file states none. A file
+can mix units row by row, and each set keeps its own.
 Distance follows its own stated unit (`m`, `km`, `mi`, `ft`, `yd`), and with no
 column it follows the upload's unit — a metric export writes kilometres, an
 imperial one miles, which is how the app that wrote it works.
@@ -487,8 +489,9 @@ cannot disagree about which run an address names.
   A 400 on a cursored page starts that list again from page one.
 - **A weight to read** has its own section, "How is the weight read?", under
   the names to match and listed from the run's `pendingAssisted`. Each question
-  is a group named by its exercise's title, with two buttons: "The number is the
-  assistance" and "Leave the weight out". It sends the answer through the same
+  is a group named by its exercise's title, shows one of its weights as an
+  example in the unit that row was read in, and has two buttons: "The number is
+  the assistance" and "Leave the weight out". It sends the answer through the same
   mutation key as a name answer, so the discard confirmation waits on it, and a
   saved answer replaces the cached run without a second read. A `409
 answered_differently` or a `400 unknown_name` means another tab got there

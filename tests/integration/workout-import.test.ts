@@ -698,6 +698,38 @@ describe("uploading the same history twice", () => {
     expect(skipped.every((record) => (record.error ?? "") !== "")).toBe(true);
   });
 
+  it("keeps the unit each row states as its entry unit, whatever the upload chose", async () => {
+    // Each row states its own unit; the upload said kilograms.
+    const text = [
+      "Date,Workout Name,Exercise Name,Set Order,Weight,Weight Unit,Reps",
+      "2026-08-03 07:12:00,Push Day,Bench Variation 00,1,135,lb,8",
+      "2026-08-03 07:12:00,Push Day,Bench Variation 00,2,60,kg,8",
+      "",
+    ].join("\n");
+    const outcome = await startWorkoutImport(userId, {
+      fileName: "strong-mixed.csv",
+      text,
+      unit: "kg",
+      timeZone: CHICAGO,
+    });
+    if (!outcome.ok) throw new Error(outcome.reason);
+
+    const sets = await db
+      .select({ loadKg: setLogs.loadKg, entryUnit: setLogs.entryUnit })
+      .from(setLogs)
+      .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
+      .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
+      .where(eq(workoutSessions.importRunId, outcome.runId))
+      .orderBy(asc(setLogs.setNumber));
+
+    // The kilograms are what the file's own unit made of the number; the entry
+    // unit says which unit that was, so the logger shows 135 lb back.
+    expect(sets).toEqual([
+      { loadKg: "61.23", entryUnit: "lb" },
+      { loadKg: "60.00", entryUnit: "kg" },
+    ]);
+  });
+
   it("lets another user import the same file", async () => {
     await importComma();
 
