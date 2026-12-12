@@ -35,7 +35,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/features/offline/sync-engine-provider", () => ({
   resetSyncEngine: vi.fn(),
   useSyncEngine: () => ({
-    state: { initialized: true, pendingCount: 1, failedCount: 0 },
+    state: { initialized: true, pendingCount: 1, failedCount: 0, reachable: true },
   }),
 }));
 
@@ -157,6 +157,20 @@ function renderScreen(
                 200,
               )
             : json({ error: { code: "internal", message: "offline" } }, 503),
+        );
+      }
+
+      if (url === "/api/settings/export/workouts") {
+        sent.push({ url, method: init?.method, body: undefined });
+        return Promise.resolve(
+          new Response("Date,Exercise\r\n", {
+            status: 200,
+            headers: {
+              "content-type": "text/csv; charset=utf-8",
+              "content-disposition":
+                'attachment; filename="cyclefit-workouts-2026-12-12.csv"',
+            },
+          }),
         );
       }
 
@@ -790,6 +804,61 @@ describe("preferences screen", () => {
       screen.getByTestId("preferences-wake-lock").getAttribute("aria-checked"),
     ).toBe(before);
     expect(sent).toEqual([]);
+  });
+
+  it("downloads the workout history outside the form, without saving or asking about an unsaved edit", async () => {
+    const user = userEvent.setup();
+    URL.createObjectURL = vi.fn(() => "blob:http://localhost/history");
+    URL.revokeObjectURL = vi.fn();
+    renderScreen({ availableDays: [1, 3, 5], workoutsPerWeek: 3 });
+
+    // The file link's click, as the page sees it once the unsaved-changes guard
+    // has had its turn: whether the guard held it, and the name it saves under.
+    // Registered after the screen mounted, so it runs after the guard; it then
+    // stops jsdom from trying to follow the link.
+    const downloads: { download: string; held: boolean }[] = [];
+    const observe = (event: MouseEvent) => {
+      if (!(event.target instanceof HTMLAnchorElement)) return;
+      if (!event.target.hasAttribute("download")) return;
+      downloads.push({ download: event.target.download, held: event.defaultPrevented });
+      event.preventDefault();
+    };
+    document.addEventListener("click", observe, true);
+
+    await screen.findByTestId("preferences-wake-lock");
+    await user.click(screen.getByTestId("preferences-wake-lock"));
+    const before = screen
+      .getByTestId("preferences-wake-lock")
+      .getAttribute("aria-checked");
+
+    try {
+      await user.click(screen.getByTestId("export-history"));
+
+      await waitFor(() => {
+        expect(downloads).toEqual([
+          { download: "cyclefit-workouts-2026-12-12.csv", held: false },
+        ]);
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(sent).toEqual([
+        { url: "/api/settings/export/workouts", method: undefined, body: undefined },
+      ]);
+      expect(
+        screen.getByTestId("preferences-wake-lock").getAttribute("aria-checked"),
+      ).toBe(before);
+    } finally {
+      document.removeEventListener("click", observe, true);
+    }
+  });
+
+  it("keeps the history download when the preferences read fails", async () => {
+    getStatus = 503;
+    renderScreen();
+
+    await screen.findByTestId("preferences-load-error");
+    const row = screen.getByTestId("export-history") as HTMLButtonElement;
+    expect(row.disabled).toBe(false);
+    expect(row.textContent).toContain("Download workout history");
   });
 });
 
