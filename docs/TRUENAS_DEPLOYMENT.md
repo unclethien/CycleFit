@@ -482,8 +482,9 @@ moves, repairs sets that recorded the assistance as a load, and adds the
 migrator runs every pending migration in one transaction and PostgreSQL refuses
 to use an enum value in the transaction that added it. So the release ships a
 one-off SQL script that runs after the migration, with psql, because the
-production image does not ship `src/` and `scripts/backfill-records.ts` cannot
-run there.
+production image of that release did not carry the modules
+`scripts/backfill-records.ts` needs. Later images do, but the SQL repair stays
+the documented path for this migration and for restores.
 
 ```bash
 git pull
@@ -639,6 +640,14 @@ Regeneration is a maintenance window because mixed old/new vectors must not be
 served as one semantic corpus. The executable owner is
 `scripts/backfill-embeddings.ts`; use its full-refresh and dry-run modes rather
 than deleting rows manually.
+
+The commands below run inside the `web` image. It ships the backfill script and
+the modules it imports as raw source; `tests/unit/runtime-image-tracing.test.ts`
+fails if that script, or any of the other one-off scripts an operator may run
+in the container (migrate, exercise import, media fetch, password reset,
+records backfill, knowledge publish, ledger sweep), reaches a module the image
+leaves out. Images built before that guard covered the backfill could not start
+it.
 
 ```bash
 ./scripts/backup.sh

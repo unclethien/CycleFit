@@ -1,4 +1,4 @@
-import { isNull, lt, or } from "drizzle-orm";
+import { count, isNull, lt, or } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 import { clientOperations } from "../db/schema/operations.ts";
@@ -26,23 +26,48 @@ export function retentionCutoff(now: Date, days = LEDGER_RETENTION_DAYS): Date {
 }
 
 /**
- * Deletes ledger rows created before `cutoff`, returning how many went.
+ * Which ledger rows are old enough to sweep. The delete and the dry-run count
+ * both use this, so a dry run reports exactly what the real sweep would take.
  *
  * Ages rows by `created_at`, which the server stamps. The operation id encodes
  * the device's own clock — wrong by days on a phone that has been in airplane
  * mode — and `applied_at` is nullable in shape, so neither is safe to measure
  * ninety days against.
  */
+function sweepable(cutoff: Date) {
+  return lt(clientOperations.createdAt, cutoff);
+}
+
+/** Deletes ledger rows created before `cutoff`, returning how many went. */
 export async function sweepLedger(
   db: LedgerDatabase,
   cutoff: Date,
 ): Promise<{ deleted: number }> {
   const deleted = await db
     .delete(clientOperations)
-    .where(lt(clientOperations.createdAt, cutoff))
+    .where(sweepable(cutoff))
     .returning({ operationId: clientOperations.operationId });
 
   return { deleted: deleted.length };
+}
+
+/**
+ * How many rows a sweep at `cutoff` would delete, without deleting any.
+ *
+ * The first sweep on a ledger that has never been swept removes everything
+ * past the window at once, so the operator reads this number before letting
+ * it run.
+ */
+export async function countSweepableOperations(
+  db: LedgerDatabase,
+  cutoff: Date,
+): Promise<number> {
+  const [row] = await db
+    .select({ value: count() })
+    .from(clientOperations)
+    .where(sweepable(cutoff));
+
+  return row?.value ?? 0;
 }
 
 /**

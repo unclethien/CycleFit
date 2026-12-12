@@ -115,6 +115,16 @@ DATABASE_URL=postgres://cyclefit:cyclefit@localhost:5433/cyclefit_e2e pnpm db:mi
 pnpm build && pnpm test:e2e
 ```
 
+Both suites delete data, so before anything writes they ask the connection
+which database it reached and refuse any other: integration runs only on
+`cyclefit_test` or `cyclefit_test_<name>` (from `DATABASE_URL`, defaulting to
+`cyclefit_test` on port 5433), e2e only on `cyclefit_e2e` or
+`cyclefit_e2e_<name>` (from `E2E_DATABASE_URL`, defaulting to `cyclefit_e2e`).
+A per-worktree run points the setting at its own `_<name>` database. A
+`DATABASE_URL` exported for development is refused rather than used: unset it,
+or point it at a test database, before running the suite. The allowlist lives in
+`tests/support/disposable-database.ts`; a new naming convention widens it there.
+
 The `CREATE DATABASE` line is one-time; `pnpm db:migrate` against each of them
 is not. Nothing migrates these databases automatically, so re-run it after new
 migrations land or a run fails on a column that does not exist yet — the symptom
