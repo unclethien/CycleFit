@@ -16,6 +16,7 @@ const stubs = vi.hoisted(() => ({
   sweep: vi.fn(),
   env: {
     TRUSTED_PROXY_HOPS: 1,
+    TRUST_CF_CONNECTING_IP: false,
     APP_URL: "https://cyclefit.example.com",
     ALLOWED_ORIGINS: [] as string[],
   },
@@ -33,8 +34,13 @@ vi.mock("@/server/auth/session", () => ({
 
 const { POST } = await import("@/app/api/auth/password/login/route");
 const { ScryptBusyError } = await import("@/server/auth/scrypt-gate");
-const { LOGIN_FAILURE_POLICY, LOGIN_GLOBAL_RATE_LIMIT, resetRateLimits } =
-  await import("@/server/http/rate-limit");
+const {
+  checkRateLimit,
+  LOGIN_FAILURE_POLICY,
+  LOGIN_GLOBAL_RATE_LIMIT,
+  MUTATION_RATE_LIMIT,
+  resetRateLimits,
+} = await import("@/server/http/rate-limit");
 
 function signIn(
   username: string,
@@ -155,6 +161,26 @@ describe("POST /api/auth/password/login", () => {
     expect(reached).toBe(LOGIN_GLOBAL_RATE_LIMIT.limit);
     expect(refused).toBe(50);
     expect(stubs.authenticate).toHaveBeenCalledTimes(LOGIN_GLOBAL_RATE_LIMIT.limit);
+  });
+
+  it("keeps the global ceiling full however many client addresses arrive after it", async () => {
+    for (let index = 0; index < LOGIN_GLOBAL_RATE_LIMIT.limit; index += 1) {
+      await signIn(`name-${String(index)}`, `2001:db8:${index.toString(16)}::1`);
+    }
+    expect((await signIn("late-name", "2001:dba::1")).status).toBe(429);
+
+    // More distinct addresses than the per-address map holds: before the
+    // ceiling had a store of its own, this churn evicted it and reopened it.
+    for (let index = 0; index <= 10_000; index += 1) {
+      checkRateLimit(
+        `mutation:10.${String(index >> 8)}.${String(index & 0xff)}.1`,
+        MUTATION_RATE_LIMIT,
+      );
+    }
+    stubs.authenticate.mockClear();
+
+    expect((await signIn("later-name", "2001:dbb::1")).status).toBe(429);
+    expect(stubs.authenticate).not.toHaveBeenCalled();
   });
 
   it("lets a correct sign-in through while failures from many addresses are still under the ceiling", async () => {

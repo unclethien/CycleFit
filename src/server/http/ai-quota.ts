@@ -3,7 +3,7 @@ import type { NextResponse } from "next/server";
 
 import { env } from "@/server/env";
 import { apiError } from "@/server/http/request";
-import { checkRateLimit, peekRateLimit } from "@/server/http/rate-limit";
+import { checkQuota, peekQuota } from "@/server/http/rate-limit";
 
 /**
  * What one signed-in user may ask of a model.
@@ -18,7 +18,8 @@ import { checkRateLimit, peekRateLimit } from "@/server/http/rate-limit";
  * The limits come from `AI_USER_HOURLY_LIMIT` and `AI_USER_DAILY_LIMIT` and are
  * generous by default; they exist for the bill, not for rationing. Like the
  * rate limiter they are held in memory, which suits one container for one
- * household and means a restart resets them.
+ * household and means a restart resets them. They are kept apart from the
+ * per-address windows, so a flood of new client addresses cannot shed them.
  */
 
 export type AiQuotaKind = "planner" | "coach" | "analysis";
@@ -51,8 +52,8 @@ export function enforceAiQuota(userId: string, kind: AiQuotaKind): NextResponse 
   const hourRule = { limit: env.AI_USER_HOURLY_LIMIT, windowMs: HOUR_MS };
   const dayRule = { limit: env.AI_USER_DAILY_LIMIT, windowMs: DAY_MS };
 
-  const hour = peekRateLimit(hourKey, hourRule);
-  const day = peekRateLimit(dayKey, dayRule);
+  const hour = peekQuota(hourKey, hourRule);
+  const day = peekQuota(dayKey, dayRule);
 
   const blocked = !hour.ok ? hour : !day.ok ? day : null;
   if (blocked) {
@@ -64,8 +65,8 @@ export function enforceAiQuota(userId: string, kind: AiQuotaKind): NextResponse 
     );
   }
 
-  checkRateLimit(hourKey, hourRule);
-  checkRateLimit(dayKey, dayRule);
+  checkQuota(hourKey, hourRule);
+  checkQuota(dayKey, dayRule);
   return null;
 }
 

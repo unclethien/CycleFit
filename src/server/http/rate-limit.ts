@@ -11,15 +11,23 @@ import { isIP } from "node:net";
  * The purpose is to blunt credential-stuffing and accidental request storms
  * against a publicly-reachable origin, not to be a precise quota system.
  *
- * The map is bounded when a key is added, so a flood of distinct keys cannot
- * grow it without limit.
+ * Windows live in two maps, each bounded when a key is added so a flood of
+ * distinct keys cannot grow it without limit. Client-address buckets go in one
+ * (`checkRateLimit`); counters that belong to a user or to the whole instance
+ * go in the other (`checkQuota`). Anyone can make up a new address, so address
+ * churn is expected to fill its map and shed the oldest windows; kept apart, it
+ * can never shed a user's AI budget or the instance-wide sign-in ceiling.
  */
 
 type Window = { count: number; resetAt: number };
 
+/** Windows keyed by client address (`clientKey`). */
 const windows = new Map<string, Window>();
 
-/** Cap on tracked keys; beyond this the oldest-inserted windows are dropped. */
+/** Windows keyed by a user or by the instance, never by a client address. */
+const quotaWindows = new Map<string, Window>();
+
+/** Cap on tracked keys per map; beyond this the oldest-inserted windows are dropped. */
 const MAX_TRACKED_KEYS = 10_000;
 
 export type RateLimitResult = {
@@ -118,35 +126,38 @@ const EVICTION_BATCH = 500;
  * the map is still full the oldest-inserted ones are shed, a batch at a time, in
  * Map order: no sort, so a flood of distinct keys costs a pass over the map once
  * per batch rather than a sort per request. A key's window is re-inserted at the
- * end when it restarts (`checkRateLimit`), so insertion order follows window
- * start.
+ * end when it restarts (`spend`), so insertion order follows window start.
  */
-function makeRoom(now: number): void {
-  if (windows.size < MAX_TRACKED_KEYS) return;
+function makeRoom(store: Map<string, Window>, now: number): void {
+  if (store.size < MAX_TRACKED_KEYS) return;
 
-  for (const [key, window] of windows) {
-    if (window.resetAt <= now) windows.delete(key);
+  for (const [key, window] of store) {
+    if (window.resetAt <= now) store.delete(key);
   }
 
-  if (windows.size < MAX_TRACKED_KEYS) return;
+  if (store.size < MAX_TRACKED_KEYS) return;
 
   const target = MAX_TRACKED_KEYS - EVICTION_BATCH;
-  for (const key of windows.keys()) {
-    if (windows.size <= target) break;
-    windows.delete(key);
+  for (const key of store.keys()) {
+    if (store.size <= target) break;
+    store.delete(key);
   }
 }
 
-export function checkRateLimit(key: string, rule: RateLimitRule): RateLimitResult {
+function spend(
+  store: Map<string, Window>,
+  key: string,
+  rule: RateLimitRule,
+): RateLimitResult {
   const now = Date.now();
-  const existing = windows.get(key);
+  const existing = store.get(key);
 
   if (!existing || existing.resetAt <= now) {
-    makeRoom(now);
+    makeRoom(store, now);
     // Deleted first so a restarted window moves to the end of the insertion
     // order instead of keeping the place its expired one had.
-    windows.delete(key);
-    windows.set(key, { count: 1, resetAt: now + rule.windowMs });
+    store.delete(key);
+    store.set(key, { count: 1, resetAt: now + rule.windowMs });
     return { ok: true, retryAfterSeconds: 0, remaining: rule.limit - 1 };
   }
 
@@ -164,17 +175,13 @@ export function checkRateLimit(key: string, rule: RateLimitRule): RateLimitResul
   };
 }
 
-/**
- * Reports a key's window WITHOUT counting against it.
- *
- * For limits that count failures rather than attempts: the caller peeks before
- * doing the expensive, possibly-successful work, and calls `checkRateLimit`
- * only when that work failed. Counting the attempt up front would make ten
- * successful sign-ins lock the account they succeeded on.
- */
-export function peekRateLimit(key: string, rule: RateLimitRule): RateLimitResult {
+function peek(
+  store: Map<string, Window>,
+  key: string,
+  rule: RateLimitRule,
+): RateLimitResult {
   const now = Date.now();
-  const existing = windows.get(key);
+  const existing = store.get(key);
 
   if (!existing || existing.resetAt <= now) {
     return { ok: true, retryAfterSeconds: 0, remaining: rule.limit };
@@ -191,6 +198,39 @@ export function peekRateLimit(key: string, rule: RateLimitRule): RateLimitResult
     retryAfterSeconds,
     remaining: rule.limit - existing.count,
   };
+}
+
+/** Counts one request against a client-address key (`clientKey`). */
+export function checkRateLimit(key: string, rule: RateLimitRule): RateLimitResult {
+  return spend(windows, key, rule);
+}
+
+/**
+ * Reports a client-address key's window WITHOUT counting against it.
+ *
+ * For limits that count failures rather than attempts: the caller peeks before
+ * doing the expensive, possibly-successful work, and counts only when that work
+ * failed. Counting the attempt up front would make ten successful sign-ins lock
+ * the account they succeeded on.
+ */
+export function peekRateLimit(key: string, rule: RateLimitRule): RateLimitResult {
+  return peek(windows, key, rule);
+}
+
+/**
+ * Counts one request against a key that names a user or the instance, never a
+ * client address: an AI budget, the instance-wide sign-in ceiling.
+ *
+ * A separate function rather than a guess from the key's text, so which map a
+ * counter lives in is decided where it is spent and cannot drift with a rename.
+ */
+export function checkQuota(key: string, rule: RateLimitRule): RateLimitResult {
+  return spend(quotaWindows, key, rule);
+}
+
+/** `peekRateLimit` for the keys `checkQuota` counts. */
+export function peekQuota(key: string, rule: RateLimitRule): RateLimitResult {
+  return peek(quotaWindows, key, rule);
 }
 
 /**
@@ -428,5 +468,6 @@ export function clearFailures(key: string): void {
 /** Test-only: drops all windows so cases cannot leak into each other. */
 export function resetRateLimits(): void {
   windows.clear();
+  quotaWindows.clear();
   failures.clear();
 }
