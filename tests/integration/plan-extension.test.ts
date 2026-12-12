@@ -129,7 +129,7 @@ async function liveGenerated(now: Date): Promise<void> {
   const generated = await generateFirstCycle(userId, { now });
   if (!generated.ok) throw new Error(`fixture generation refused: ${generated.reason}`);
   cycleId = generated.cycleId;
-  const activated = await activateCycle(userId, cycleId);
+  const activated = await activateCycle(userId, cycleId, now);
   if (!activated.ok) throw new Error(`fixture activation refused: ${activated.reason}`);
 }
 
@@ -205,7 +205,7 @@ async function liveEleven(options: { superset?: boolean } = {}): Promise<void> {
   const replaced = await replaceCyclePlan(userId, generated.cycleId, plan);
   if (!replaced) throw new Error("the eleven-day plan was not stored");
   cycleId = generated.cycleId;
-  const activated = await activateCycle(userId, cycleId);
+  const activated = await activateCycle(userId, cycleId, THURSDAY);
   if (!activated.ok) throw new Error(`fixture activation refused: ${activated.reason}`);
 }
 

@@ -1,3 +1,7 @@
+import { Client } from "pg";
+
+import { assertDisposableDatabase } from "../support/disposable-database";
+
 /**
  * Integration-test environment.
  *
@@ -18,3 +22,16 @@ process.env.ENABLE_AI ??= "false";
 process.env.DEFAULT_TIMEZONE ??= "America/Chicago";
 process.env.DATABASE_URL ??=
   "postgres://cyclefit:cyclefit@localhost:5433/cyclefit_test";
+
+// Checked here, before every test file, on the exact value the app's client and
+// any child process a test starts will read. The global setup connects from
+// another process and cannot vouch for what this one ends up with. Top-level
+// await holds the test file's import until the check settles, so nothing writes
+// first.
+const guard = new Client({ connectionString: process.env.DATABASE_URL });
+try {
+  await guard.connect();
+  await assertDisposableDatabase(guard, "integration");
+} finally {
+  await guard.end();
+}

@@ -345,6 +345,15 @@ Details: TRUENAS_DEPLOYMENT.md, BACKUP_RESTORE.md.
   the DOM setup's `cleanup()` unmounts before a file's own `afterEach` resets the
   sync engine; under the default stack order it ran last and a still-mounted
   provider could rebuild the engine in the gap.
+- Destructive test setup refuses a database that is not disposable
+  (`tests/support/disposable-database.ts`). It reads `select current_database()`
+  on the connection the tests write through, not the text of the URL: the
+  integration global setup and every test file's setup check `DATABASE_URL`
+  against `cyclefit_test` / `cyclefit_test_<name>`, and the e2e `resetIdentity`
+  checks its pool against `cyclefit_e2e` / `cyclefit_e2e_<name>` before its
+  first delete, so every spec that calls it is covered. A development
+  `DATABASE_URL` left exported is refused, never used. Refusals name the
+  database and the setting, never the connection string.
 
 ## Continuous integration
 

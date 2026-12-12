@@ -20,6 +20,7 @@ import { Pool } from "pg";
 
 import {
   countOperationsWithoutResult,
+  countSweepableOperations,
   LEDGER_RETENTION_DAYS,
   retentionCutoff,
   sweepLedger,
@@ -93,8 +94,10 @@ try {
   }
 
   if (options.dryRun) {
+    const wouldDelete = await countSweepableOperations(db, cutoff);
     console.log(
-      `Dry run: would delete ledger rows created before ${cutoff.toISOString()}.`,
+      `Dry run: would delete ${wouldDelete} ledger row(s) created before ` +
+        `${cutoff.toISOString()}.`,
     );
   } else {
     const { deleted } = await sweepLedger(db, cutoff);

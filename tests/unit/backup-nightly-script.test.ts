@@ -29,6 +29,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
  * The off-host secrets must reach restic through an env file, never on a
  * command line another process can read. The stubs record every docker call;
  * nothing real is backed up.
+ *
+ * A second repository and a heartbeat are optional. Each repository's result is
+ * recorded and the run carries on, so one failing never stops the other or the
+ * sweep, and the heartbeat reports the night: its address is a secret, so it
+ * reaches curl on standard input only, and a failed ping never changes the
+ * run's exit code.
  */
 
 const STUB_BACKUP = `#!/usr/bin/env bash
@@ -42,29 +48,48 @@ if [[ -n "\${CYCLEFIT_BACKUP_RESULT:-}" ]]; then
 fi
 `;
 
+// STUB_FAIL_ENV fails the restic backup for one repository only: the call whose
+// --env-file is that path.
 const STUB_DOCKER = `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "\${STUB_DOCKER_LOG}"
+fails_here() { [[ -n "\${STUB_FAIL_ENV:-}" && "$*" == *"--env-file \${STUB_FAIL_ENV} "* ]]; }
 case "$*" in
-  *" backup "*) [[ -z "\${STUB_RESTIC_FAILS:-}" ]] ;;
+  *" backup "*) [[ -z "\${STUB_RESTIC_FAILS:-}" ]] && ! fails_here "$*" ;;
   *" forget "*) [[ -z "\${STUB_FORGET_FAILS:-}" ]] ;;
   *" cat config"*) [[ -n "\${STUB_REPO_EXISTS:-}" ]] ;;
   *"snapshots --tag seed --json"*) [[ -n "\${STUB_NO_SEED:-}" ]] && echo '[]' || echo '[{"id":"seed1"}]' ;;
+  *"pnpm sweep:ledger"*) [[ -z "\${STUB_SWEEP_FAILS:-}" ]] ;;
   *) exit 0 ;;
 esac
 `;
 
+// One line of arguments per call, and everything it read on standard input.
+const STUB_CURL = `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "\${STUB_CURL_LOG}"
+cat >> "\${STUB_CURL_STDIN}"
+exit "\${STUB_CURL_EXIT:-0}"
+`;
+
 const SECRET = "s3cr3t-value-that-must-not-appear";
+const HEARTBEAT_TOKEN = "0f3c9d2e-heartbeat-token-that-must-not-appear";
+const HEARTBEAT_URL = `https://hc.test/ping/${HEARTBEAT_TOKEN}`;
 
 let root = "";
 let backups = "";
 let offsite = "";
+let offsite2 = "";
 let dockerLog = "";
+let curlLog = "";
+let curlStdin = "";
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "cyclefit-nightly-"));
   backups = join(root, "backups");
   offsite = join(root, "config", "offsite.env");
+  offsite2 = join(root, "config", "b2", "offsite.env");
   dockerLog = join(root, "docker.log");
+  curlLog = join(root, "curl.log");
+  curlStdin = join(root, "curl.stdin");
   mkdirSync(backups);
   mkdirSync(join(root, "config"));
   mkdirSync(join(root, "scripts"));
@@ -77,25 +102,66 @@ beforeEach(() => {
   chmodSync(join(root, "scripts", "backup.sh"), 0o755);
   writeFileSync(join(root, "bin", "docker"), STUB_DOCKER);
   chmodSync(join(root, "bin", "docker"), 0o755);
+  writeFileSync(join(root, "bin", "curl"), STUB_CURL);
+  chmodSync(join(root, "bin", "curl"), 0o755);
   writeFileSync(join(root, ".env"), `CYCLEFIT_BACKUP_PATH=${backups}\n`);
   writeFileSync(dockerLog, "");
+  writeFileSync(curlLog, "");
+  writeFileSync(curlStdin, "");
 });
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function configureOffsite(): void {
+function writeRepositoryFile(path: string, bucket: string): void {
   writeFileSync(
-    offsite,
+    path,
     [
-      "RESTIC_REPOSITORY=s3:https://minio.test:9000/cyclefit-backups",
+      `RESTIC_REPOSITORY=s3:https://storage.test:9000/${bucket}`,
       `RESTIC_PASSWORD=${SECRET}`,
       "AWS_ACCESS_KEY_ID=key-id",
       `AWS_SECRET_ACCESS_KEY=${SECRET}`,
       "",
     ].join("\n"),
   );
+}
+
+function configureOffsite(): void {
+  writeRepositoryFile(offsite, "cyclefit-backups");
+}
+
+/** The second repository, in its own directory as the Backblaze file is. */
+function configureOffsite2(): void {
+  mkdirSync(join(root, "config", "b2"), { recursive: true });
+  writeRepositoryFile(offsite2, "cyclefit-offsite");
+}
+
+/** Adds lines to the repository `.env` the script sources. */
+function addSetting(line: string): void {
+  writeFileSync(
+    join(root, ".env"),
+    `${readFileSync(join(root, ".env"), "utf8")}${line}\n`,
+  );
+}
+
+function enableHeartbeat(): void {
+  addSetting(`CYCLEFIT_HEARTBEAT_URL=${HEARTBEAT_URL}`);
+}
+
+function curlCalls(): string[] {
+  return readFileSync(curlLog, "utf8").split("\n").filter(Boolean);
+}
+
+/** The addresses curl was given in its configuration on standard input. */
+function pingedUrls(): string[] {
+  return [...readFileSync(curlStdin, "utf8").matchAll(/^url = "([^"]*)"$/gm)].map(
+    (match) => match[1] ?? "",
+  );
+}
+
+function callsFor(envFile: string): string[] {
+  return dockerCalls().filter((call) => call.includes(`--env-file ${envFile} `));
 }
 
 /** Today's ISO weekday (1 Monday … 7 Sunday), as `date +%u` reads it. */
@@ -118,6 +184,8 @@ function runNightly(env: Record<string, string> = {}, args: string[] = []) {
       CYCLEFIT_OFFSITE_ENV: offsite,
       CYCLEFIT_SWEEP_WEEKDAY: otherWeekday(),
       STUB_DOCKER_LOG: dockerLog,
+      STUB_CURL_LOG: curlLog,
+      STUB_CURL_STDIN: curlStdin,
       ...env,
     } as Record<string, string> as NodeJS.ProcessEnv,
   });
@@ -235,14 +303,18 @@ describe("scripts/backup-nightly.sh", () => {
     expect(lastNightly()).toContain("offsite=skipped");
   });
 
-  it("refuses an off-host env file that is missing a credential", () => {
+  it("records an off-host env file that is missing a credential as a failed copy, and sends nothing", () => {
     writeFileSync(offsite, "RESTIC_REPOSITORY=s3:https://minio.test:9000/b\n");
+    const old = seed(400);
 
     const result = runNightly();
 
     expect(result.status).not.toBe(0);
     expect(result.stdout).toContain("has no RESTIC_PASSWORD");
     expect(dockerCalls()).toEqual([]);
+    expect(existsSync(join(backups, `cyclefit-${old}.dump`))).toBe(true);
+    expect(lastNightly()).toContain("status=failed step=offsite");
+    expect(lastNightly()).toContain("offsite=failed prune=skipped");
   });
 
   it("keeps two weeks of files and the newest of each older month, and never a restore's safety copy", () => {
@@ -341,5 +413,239 @@ describe("scripts/backup-nightly.sh", () => {
     expect(calls.some((call) => /backup --tag seed .* \/backups$/.test(call))).toBe(
       true,
     );
+  });
+
+  it("lets the command line pick the repository for a one-off run over the .env setting", () => {
+    configureOffsite();
+    configureOffsite2();
+    addSetting(`CYCLEFIT_OFFSITE_ENV=${offsite}`);
+
+    const result = runNightly({ CYCLEFIT_OFFSITE_ENV: offsite2 }, ["--check-offsite"]);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(callsFor(offsite2).some((call) => call.endsWith(" check"))).toBe(true);
+    expect(callsFor(offsite)).toEqual([]);
+  });
+
+  it("runs the off-host check even when the ledger sweep fails, and reports the run failed", () => {
+    configureOffsite();
+
+    const result = runNightly({
+      CYCLEFIT_SWEEP_WEEKDAY: todayWeekday(),
+      STUB_SWEEP_FAILS: "1",
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(dockerCalls().some((call) => / check$/.test(call))).toBe(true);
+    expect(lastNightly()).toContain("status=failed step=sweep");
+    expect(lastNightly()).toContain("sweep=failed");
+  });
+});
+
+describe("scripts/backup-nightly.sh heartbeat", () => {
+  it("pings the address once after a full success", () => {
+    configureOffsite();
+    enableHeartbeat();
+
+    const result = runNightly();
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(curlCalls()).toHaveLength(1);
+    expect(curlCalls()[0]).toContain("--config -");
+    expect(pingedUrls()).toEqual([HEARTBEAT_URL]);
+  });
+
+  it("pings the failure address, with the status line as the body, when a step fails", () => {
+    configureOffsite();
+    enableHeartbeat();
+
+    const result = runNightly({ STUB_RESTIC_FAILS: "1" });
+
+    expect(result.status).not.toBe(0);
+    expect(pingedUrls()).toEqual([`${HEARTBEAT_URL}/fail`]);
+    expect(curlCalls()[0]).toContain("status=failed step=offsite");
+  });
+
+  it("pings the failure address after a failed backup", () => {
+    configureOffsite();
+    enableHeartbeat();
+
+    const result = runNightly({ STUB_BACKUP_FAILS: "1" });
+
+    expect(result.status).not.toBe(0);
+    expect(pingedUrls()).toEqual([`${HEARTBEAT_URL}/fail`]);
+  });
+
+  it("treats a missing first repository file as a failure once a heartbeat is set", () => {
+    enableHeartbeat();
+    const old = seed(400);
+
+    const result = runNightly();
+
+    expect(result.status).not.toBe(0);
+    expect(pingedUrls()).toEqual([`${HEARTBEAT_URL}/fail`]);
+    expect(lastNightly()).toContain("status=failed step=offsite");
+    expect(lastNightly()).toContain("offsite=failed");
+    expect(existsSync(join(backups, `cyclefit-${old}.dump`))).toBe(true);
+  });
+
+  it("treats a missing second repository file as a failure once it is set", () => {
+    configureOffsite();
+    enableHeartbeat();
+    addSetting(`CYCLEFIT_OFFSITE2_ENV=${offsite2}`);
+
+    const result = runNightly();
+
+    expect(result.status).not.toBe(0);
+    expect(pingedUrls()).toEqual([`${HEARTBEAT_URL}/fail`]);
+    expect(lastNightly()).toContain("offsite=ok");
+    expect(lastNightly()).toMatch(/ offsite2=failed\n$/);
+  });
+
+  it("sends nothing when no heartbeat address is set", () => {
+    configureOffsite();
+
+    const failed = runNightly({ STUB_RESTIC_FAILS: "1" });
+    const succeeded = runNightly();
+
+    expect(failed.status).not.toBe(0);
+    expect(succeeded.status, succeeded.stderr).toBe(0);
+    expect(curlCalls()).toEqual([]);
+  });
+
+  it("keeps a successful run's exit code when the ping itself fails", () => {
+    configureOffsite();
+    enableHeartbeat();
+
+    const result = runNightly({ STUB_CURL_EXIT: "7" });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(curlCalls()).toHaveLength(1);
+    expect(lastNightly()).toContain("status=ok step=done");
+  });
+
+  it("keeps the address out of every argument list and every log line", () => {
+    configureOffsite();
+    configureOffsite2();
+    enableHeartbeat();
+    addSetting(`CYCLEFIT_OFFSITE2_ENV=${offsite2}`);
+
+    const succeeded = runNightly({ CYCLEFIT_SWEEP_WEEKDAY: todayWeekday() });
+    const failed = runNightly({ STUB_RESTIC_FAILS: "1", STUB_CURL_EXIT: "22" });
+
+    expect(succeeded.status, succeeded.stderr).toBe(0);
+    expect(failed.status).not.toBe(0);
+    expect(pingedUrls()).toEqual([HEARTBEAT_URL, `${HEARTBEAT_URL}/fail`]);
+    for (const text of [
+      readFileSync(curlLog, "utf8"),
+      readFileSync(dockerLog, "utf8"),
+      succeeded.stdout,
+      succeeded.stderr,
+      failed.stdout,
+      failed.stderr,
+      lastNightly(),
+    ]) {
+      expect(text).not.toContain(HEARTBEAT_TOKEN);
+    }
+  });
+});
+
+describe("scripts/backup-nightly.sh second repository", () => {
+  it("still tries the second repository and runs the sweep when the first fails", () => {
+    configureOffsite();
+    configureOffsite2();
+    addSetting(`CYCLEFIT_OFFSITE2_ENV=${offsite2}`);
+    const old = seed(400);
+
+    const result = runNightly({
+      CYCLEFIT_SWEEP_WEEKDAY: todayWeekday(),
+      STUB_FAIL_ENV: offsite,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(
+      callsFor(offsite2).some((call) => call.includes(" backup --tag nightly ")),
+    ).toBe(true);
+    const calls = dockerCalls();
+    const sweep = calls.findIndex((call) => call.includes("pnpm sweep:ledger"));
+    expect(sweep).toBeGreaterThan(-1);
+    // The check runs only where that night's backup succeeded.
+    expect(callsFor(offsite2).some((call) => call.endsWith(" check"))).toBe(true);
+    expect(callsFor(offsite).some((call) => call.endsWith(" check"))).toBe(false);
+    // Local pruning still waits on the first repository.
+    expect(existsSync(join(backups, `cyclefit-${old}.dump`))).toBe(true);
+    expect(lastNightly()).toContain("status=failed step=offsite");
+    expect(lastNightly()).toContain(
+      "offsite=failed prune=skipped sweep=ok offsite2=ok",
+    );
+  });
+
+  it("leaves the first repository ok and fails the run when the second fails", () => {
+    configureOffsite();
+    configureOffsite2();
+    addSetting(`CYCLEFIT_OFFSITE2_ENV=${offsite2}`);
+    const old = seed(400);
+
+    const result = runNightly({ STUB_FAIL_ENV: offsite2 });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toContain("off-host copy failed");
+    // The first repository has that night's copy and its seed: pruning goes ahead.
+    expect(existsSync(join(backups, `cyclefit-${old}.dump`))).toBe(false);
+    expect(lastNightly()).toContain("status=failed step=offsite2");
+    expect(lastNightly()).toContain("offsite=ok prune=ok");
+    expect(lastNightly()).toMatch(/ offsite2=failed\n$/);
+  });
+
+  it("sends both repositories the night's files when both are set", () => {
+    configureOffsite();
+    configureOffsite2();
+    addSetting(`CYCLEFIT_OFFSITE2_ENV=${offsite2}`);
+
+    const result = runNightly({ CYCLEFIT_SWEEP_WEEKDAY: todayWeekday() });
+
+    expect(result.status, result.stderr).toBe(0);
+    for (const envFile of [offsite, offsite2]) {
+      const calls = callsFor(envFile);
+      expect(
+        calls.some((call) => /backup --tag nightly \/backups\/cyclefit-2/.test(call)),
+      ).toBe(true);
+      expect(calls.some((call) => call.includes(" forget --tag nightly "))).toBe(true);
+      expect(calls.some((call) => call.endsWith(" check"))).toBe(true);
+    }
+    expect(dockerCalls().join("\n")).not.toContain(SECRET);
+    expect(lastNightly()).toContain("status=ok step=done");
+    expect(lastNightly()).toMatch(/ offsite2=ok\n$/);
+  });
+
+  it("behaves as before when no second repository is set", () => {
+    configureOffsite();
+    configureOffsite2();
+
+    const result = runNightly();
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(callsFor(offsite2)).toEqual([]);
+    expect(dockerCalls()).toHaveLength(3);
+    expect(lastNightly()).toContain("status=ok step=done");
+    expect(lastNightly()).toContain("offsite=ok prune=ok sweep=skipped");
+    expect(lastNightly()).toMatch(/ offsite2=skipped\n$/);
+  });
+
+  it("never hands the first repository's CA to the second", () => {
+    configureOffsite();
+    configureOffsite2();
+    addSetting(`CYCLEFIT_OFFSITE2_ENV=${offsite2}`);
+    writeFileSync(join(root, "config", "ca.pem"), "ca");
+
+    const result = runNightly();
+
+    expect(result.status, result.stderr).toBe(0);
+    const first = callsFor(offsite).find((call) => call.includes(" backup "));
+    const second = callsFor(offsite2).find((call) => call.includes(" backup "));
+    expect(first).toContain("-e RESTIC_CACERT=/ca.pem");
+    expect(second).toBeDefined();
+    expect(second).not.toContain("RESTIC_CACERT");
+    expect(second).not.toContain("ca.pem");
   });
 });

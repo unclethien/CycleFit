@@ -481,7 +481,7 @@ beforeEach(async () => {
   const generated = await generateFirstCycle(userId, { now: FRIDAY });
   if (!generated.ok) throw new Error(`fixture generation refused: ${generated.reason}`);
   cycleId = generated.cycleId;
-  const activated = await activateCycle(userId, cycleId);
+  const activated = await activateCycle(userId, cycleId, FRIDAY);
   if (!activated.ok) throw new Error(`fixture activation refused: ${activated.reason}`);
   // Room for an extra exercise on any day and any muscle: the fixture catalog has
   // three muscle groups, so the generated week already sits near the weekly limit
