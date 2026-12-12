@@ -1,5 +1,5 @@
 /**
- * An RFC 4180 CSV reader, hand-written.
+ * An RFC 4180 CSV reader and writer, hand-written.
  *
  * No dependency, for the reason `matchCandidate`'s Dice coefficient has none:
  * the whole grammar is quotes, doubled quotes, a delimiter and a record
@@ -11,8 +11,12 @@
  * separates columns with a semicolon instead. Asking the user which one their
  * file uses would be asking them to open it in a text editor first.
  *
+ * The writer sits beside the reader so the reader can check its quoting: every
+ * row the history export writes reads back through `parseCsv` to the values it
+ * was given.
+ *
  * Pure: no database, no environment, no `server-only`. Everything above it —
- * the importer registry, the service — is what knows about workouts.
+ * the importer registry, the services — is what knows about workouts.
  */
 
 export type CsvDelimiter = "," | ";";
@@ -157,4 +161,72 @@ export function parseCsv(
   if (field !== "" || row.length > 0) endRow();
 
   return { delimiter, rows };
+}
+
+/**
+ * One cell for `formatCsvRow`, carrying the kind of column it is in.
+ *
+ * The kind decides the formula guard, so it is stated by the caller rather than
+ * guessed from the value. A number column takes a `number`: a numeric value
+ * read back from Postgres arrives as text, and it has to be converted on
+ * purpose before it can be written as a number, so a negative load can never be
+ * mistaken for text and prefixed by accident.
+ */
+export type CsvCell =
+  | { readonly kind: "text"; readonly value: string | null }
+  | { readonly kind: "number"; readonly value: number | null };
+
+/** A text cell. Null or undefined writes an empty cell. */
+export function textCell(value: string | null | undefined): CsvCell {
+  return { kind: "text", value: value ?? null };
+}
+
+/** A number cell. Null or undefined writes an empty cell. */
+export function numberCell(value: number | null | undefined): CsvCell {
+  return { kind: "number", value: value ?? null };
+}
+
+/**
+ * The characters a spreadsheet reads as the start of a formula when they open
+ * a cell: `=`, `+`, `-` and `@` begin one, and a leading tab or carriage return
+ * is stripped by some importers, exposing whatever follows.
+ */
+const FORMULA_LEAD = /^[=+\-@\t\r]/;
+
+/** What a text cell needs quoting for: the delimiters, a quote, a line break. */
+const NEEDS_QUOTES = /[",;\r\n]/;
+
+function textField(value: string): string {
+  // Exercise names and notes come from people, imported files and analysed
+  // clips, so any of them can start like a formula. The apostrophe is what a
+  // spreadsheet itself uses to say "this is text"; it is shown, not evaluated.
+  const guarded = FORMULA_LEAD.test(value) ? `'${value}` : value;
+  return NEEDS_QUOTES.test(guarded) ? `"${guarded.replaceAll('"', '""')}"` : guarded;
+}
+
+function numberField(value: number): string {
+  // A non-finite number would be written as a word ("NaN", "Infinity") in a
+  // column that promises numbers. It cannot come from a numeric column, so it
+  // is a caller's bug, and a whole export failing is better than one that
+  // carries a wrong cell.
+  if (!Number.isFinite(value)) {
+    throw new RangeError(`A CSV number cell cannot hold ${String(value)}.`);
+  }
+  return String(value);
+}
+
+/**
+ * One record, comma-separated, without its line ending.
+ *
+ * Text cells are quoted only when they need it, with a quote doubled inside,
+ * and prefixed with an apostrophe when they start like a formula. Number cells
+ * are written as numbers and never prefixed: a negative number is a number.
+ */
+export function formatCsvRow(cells: readonly CsvCell[]): string {
+  return cells
+    .map((cell) => {
+      if (cell.value === null) return "";
+      return cell.kind === "text" ? textField(cell.value) : numberField(cell.value);
+    })
+    .join(",");
 }
