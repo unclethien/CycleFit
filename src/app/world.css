@@ -442,8 +442,8 @@
     --nx-dock-clearance: 0px;
     --nx-bubble-clearance: 0px;
     scroll-padding-bottom: calc(
-      var(--nx-tabbar-clearance) + max(var(--nx-dock-clearance), 8px) +
-        var(--nx-bubble-clearance)
+      var(--nx-tabbar-clearance, 0px) + max(var(--nx-dock-clearance, 0px), 8px) +
+        var(--nx-bubble-clearance, 0px)
     );
   }
   html:not(:has(.nx-tabbar)) {
@@ -1395,11 +1395,11 @@
     background: var(--nx-bg);
     border-bottom: 1px solid var(--nx-border);
   }
-  /* A field reached by keyboard comes to rest under the stuck header. 108px is
-     the header at its tallest (title row, time note and status line); the
-     plain header is about 79px, so the reserve only ever errs on the safe side. */
+  /* A field reached by keyboard comes to rest under the stuck header. 108px
+     covers the title row, time note and status line (the plain header is about
+     79px). A header that grows past that publishes its own height. */
   html:has(.nx-workhdr) {
-    scroll-padding-top: calc(var(--sat) + 108px);
+    scroll-padding-top: calc(var(--sat) + var(--nx-workhdr-height, 108px));
   }
   .nx-workhdr-bar {
     display: flex;
@@ -5245,6 +5245,14 @@
     gap: 3px;
     padding: 8px 4px;
   }
+  /* Seven days share the row, so on a narrow phone the row gives its side
+     padding and part of its gaps to the days to keep each one 44px wide. */
+  @media (max-width: 367px) {
+    .nx-weekpick {
+      gap: 2px;
+      padding-inline: 0;
+    }
+  }
   .nx-weekpick-day {
     display: grid;
     min-width: 0;
@@ -5890,14 +5898,18 @@
   .nx-btn[data-variant="ghost"] {
     border-color: transparent;
   }
-  .nx-btn[data-variant="primary"] {
+  .nx-btn[data-variant="primary"]:not(:disabled, [aria-disabled="true"]) {
     background: Highlight;
     color: HighlightText;
     border-color: Highlight;
   }
-  .nx-btn:disabled {
+  /* An unavailable button is grey text on the page ground, never a dimmed
+     fill: opacity would fade the label past reading. */
+  .nx-btn:is(:disabled, [aria-disabled="true"]) {
+    background: Canvas;
     border-color: GrayText;
     color: GrayText;
+    opacity: 1;
   }
   .nx-label {
     border: 1px solid CanvasText;
@@ -5987,6 +5999,15 @@
   .nx-swatch[aria-checked="true"] > .nx-swatch-name {
     color: HighlightText;
   }
+  /* The ramp cannot show its accent here, so every swatch draws four empty
+     squares and the name carries the choice. */
+  .nx-swatch-ramp > i {
+    border: 1px solid ButtonText;
+    background: transparent;
+  }
+  .nx-swatch[aria-checked="true"] .nx-swatch-ramp > i {
+    border-color: HighlightText;
+  }
   .nx-gymtype,
   .nx-pick > span,
   .nx-facet,
@@ -6023,8 +6044,20 @@
     color: Highlight;
     border-color: HighlightText;
   }
-  .nx-tab[aria-current="page"]:focus-visible {
-    outline: 2px solid CanvasText;
+  .nx-tab-pending {
+    background: Highlight;
+  }
+  .nx-tab[aria-current="page"] .nx-tab-pending {
+    background: HighlightText;
+  }
+  /* A ring drawn inside a Highlight fill has to be the colour paired with
+     it, or it cannot be told from the fill. */
+  :is(
+    .nx-tab[aria-current="page"],
+    .nx-seg > button[aria-pressed="true"],
+    .nx-facet[aria-pressed="true"]
+  ):focus-visible {
+    outline: 2px solid HighlightText;
     outline-offset: -2px;
   }
   .nx-switch-track {
@@ -6059,10 +6092,24 @@
     background: Highlight;
     border: 2px solid HighlightText;
   }
+  .nx-restbar-track,
+  .nx-drafting-track {
+    border: 1px solid CanvasText;
+  }
+  .nx-restbar-track > i,
+  .nx-drafting-fill {
+    background: Highlight;
+  }
+  .nx-restbar-track[data-over="true"] {
+    border: 2px solid Highlight;
+  }
+  .nx-lifts > button[aria-pressed="true"] {
+    border-inline-start: 3px solid Highlight;
+  }
   /* The browser paints a Canvas plate behind forced text, which would blank
      out HighlightText on a Highlight fill; these fills keep their own colours. */
   :is(
-    .nx-btn[data-variant="primary"],
+    .nx-btn[data-variant="primary"]:not(:disabled, [aria-disabled="true"]),
     .nx-tab[aria-current="page"],
     .nx-tab-pill,
     .nx-weekpick-day[aria-pressed="true"] > span,
@@ -6074,7 +6121,7 @@
     .nx-seg > button[aria-pressed="true"]
   ),
   :is(
-      .nx-btn[data-variant="primary"],
+      .nx-btn[data-variant="primary"]:not(:disabled, [aria-disabled="true"]),
       .nx-tab[aria-current="page"],
       .nx-tab-pill,
       .nx-weekpick-day[aria-pressed="true"] > span,

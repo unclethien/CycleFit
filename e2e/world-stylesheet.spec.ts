@@ -281,11 +281,14 @@ test.describe("world stylesheet", () => {
       }
     }
 
-    await page.setViewportSize({ width: 375, height: 812 });
-    const targets = await page.evaluate(() => {
-      const pageEl = document.createElement("div");
-      pageEl.className = "nx-page";
-      pageEl.innerHTML = `
+    // 360px is the narrowest common phone; seven days in one row cannot all
+    // be 44px wide below it.
+    for (const width of [375, 360]) {
+      await page.setViewportSize({ width, height: 812 });
+      const targets = await page.evaluate(() => {
+        const pageEl = document.createElement("div");
+        pageEl.className = "nx-page";
+        pageEl.innerHTML = `
         <div class="nx-box">
           <button type="button" class="nx-dayedit-group">Superset Arms</button>
         </div>
@@ -302,28 +305,33 @@ test.describe("world stylesheet", () => {
               .join("")}
           </div>
         </div>`;
-      document.body.append(pageEl);
-      const group = pageEl.querySelector(".nx-dayedit-group")!.getBoundingClientRect();
-      const facetAll = pageEl.querySelector(".nx-facet")!.getBoundingClientRect();
-      const days = Array.from(pageEl.querySelectorAll(".nx-weekpick-day")).map((el) => {
-        const box = el.getBoundingClientRect();
-        return { w: box.width, h: box.height };
+        document.body.append(pageEl);
+        const group = pageEl
+          .querySelector(".nx-dayedit-group")!
+          .getBoundingClientRect();
+        const facetAll = pageEl.querySelector(".nx-facet")!.getBoundingClientRect();
+        const days = Array.from(pageEl.querySelectorAll(".nx-weekpick-day")).map(
+          (el) => {
+            const box = el.getBoundingClientRect();
+            return { w: box.width, h: box.height };
+          },
+        );
+        pageEl.remove();
+        return {
+          groupH: group.height,
+          allW: facetAll.width,
+          allH: facetAll.height,
+          days,
+        };
       });
-      pageEl.remove();
-      return {
-        groupH: group.height,
-        allW: facetAll.width,
-        allH: facetAll.height,
-        days,
-      };
-    });
 
-    expect(targets.groupH).toBeGreaterThanOrEqual(44);
-    expect(targets.allW).toBeGreaterThanOrEqual(44);
-    expect(targets.allH).toBeGreaterThanOrEqual(44);
-    for (const day of targets.days) {
-      expect(day.w).toBeGreaterThanOrEqual(44);
-      expect(day.h).toBeGreaterThanOrEqual(44);
+      expect(targets.groupH).toBeGreaterThanOrEqual(44);
+      expect(targets.allW).toBeGreaterThanOrEqual(44);
+      expect(targets.allH).toBeGreaterThanOrEqual(44);
+      for (const day of targets.days) {
+        expect(day.w).toBeGreaterThanOrEqual(44);
+        expect(day.h).toBeGreaterThanOrEqual(44);
+      }
     }
   });
 
