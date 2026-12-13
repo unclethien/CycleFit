@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   useForm,
   useWatch,
@@ -37,6 +37,8 @@ import { todayLocalDate } from "@/lib/dates/local-date";
 import {
   clearOnboardingDraft,
   readOnboardingDraft,
+  readOnboardingDraftText,
+  type OnboardingDraft,
   writeOnboardingDraft,
 } from "@/lib/onboarding/draft-storage";
 import {
@@ -61,13 +63,29 @@ import type { EquipmentOption } from "@/server/repositories/taxonomy";
  *
  * Unsubmitted answers are mirrored to `sessionStorage` tagged with the current
  * account's cookie id so a refresh does not discard them, and cleared on save,
- * sign-out or account change.
+ * sign-out or account change. The server stays the one source of truth: the
+ * draft is only what this tab typed and has not sent yet.
+ *
+ * Validation runs through `onboardingSchema`, the same module the Route Handler
+ * re-validates with (§6). The client copy is a courtesy to the person typing;
+ * the server's is the one that counts, and they cannot drift because there is
+ * only one.
+ *
+ * The start date is the one value on screen that is not part of that schema: it
+ * describes the cycle generated after the profile is saved, not the profile.
  *
  * When a lifter who already has a running or draft plan arrives from Settings
  * (`mode === "settings"`), steps can be opened in any order, the start-date
  * card is hidden, and saving returns to Settings without generating a plan.
  */
 
+/**
+ * Which fields each step owns. `Continue` triggers exactly these, so a step is
+ * never refused for a field the user cannot see.
+ *
+ * The one cross-field rule in the schema — the `superRefine` reporting on
+ * `workoutsPerWeek` — reads `availableDays` too, and both sit in step two.
+ */
 const STEPS = [
   {
     title: "About you",
@@ -114,6 +132,16 @@ export type OnboardingCatalogs = {
 
 export type OnboardingMode = "first-run" | "settings";
 
+/**
+ * How the waiting screen keeps time.
+ *
+ * `slowAfterMs` is when its copy stops promising "under a minute": the quick
+ * planner answers in about half of it, so a wait that reaches it is a real
+ * one and is told so. The poll is what runs after a connection has given up on
+ * the generate call (`mayHaveLandedAnyway`): two minutes of reads, five
+ * seconds apart, which covers the planner's own request budget plus one
+ * repair. Tests hand in a faster pace; the screen is otherwise the same.
+ */
 export type WaitingPace = PollPace & { slowAfterMs: number };
 
 export const WAITING_PACE: WaitingPace = {
@@ -122,16 +150,25 @@ export const WAITING_PACE: WaitingPace = {
   intervalMs: 5_000,
 };
 
+/**
+ * A server message ends its own sentence before ours starts: "Request failed
+ * (500)" arrives without a full stop, and would otherwise run into the next.
+ */
 function asSentence(message: string): string {
   const text = message.trim();
   return /[.!?…]$/.test(text) ? text : `${text}.`;
 }
 
+/**
+ * The generic text `fetchJson` falls back to when a response carries no message
+ * of its own. That text stays as it is because the sync engine matches it; this
+ * screen recognises it instead and says what happened in plain words.
+ */
 const GENERIC_HTTP_FAILURE = /^Request failed \(\d+\)$/;
 
 /**
  * Turns a low-level transport or gateway error into a plain sentence while
- * keeping specific server validation messages intact.
+ * keeping a specific server message, which already says what went wrong.
  */
 function planningFailureText(error: Error): string {
   const text = error.message.trim();
@@ -174,17 +211,54 @@ function defaultValuesFor(
   };
 }
 
-export function OnboardingForm({
-  state,
-  catalogs,
-  pace = WAITING_PACE,
-  mode = "first-run",
-}: {
+type OnboardingFormProps = {
   state: OnboardingState;
   catalogs: OnboardingCatalogs;
   pace?: WaitingPace;
   mode?: OnboardingMode;
-}) {
+};
+
+/** Session storage sends no event within its own tab, so there is nothing to hear. */
+function subscribeToNothing(): () => void {
+  return () => undefined;
+}
+
+/**
+ * Opens the wizard on the answers this tab typed before a refresh, if any.
+ *
+ * The server cannot see session storage, so the page is rendered and hydrated
+ * without a draft (`undefined` below), and the first client render reads the
+ * stored text. That first reading is kept: the draft the wizard writes as the
+ * lifter types must never remount it. When a draft for this account was found,
+ * the wizard mounts again on it before anyone has touched the page.
+ */
+export function OnboardingForm(props: OnboardingFormProps) {
+  const text = useSyncExternalStore<string | null | undefined>(
+    subscribeToNothing,
+    readOnboardingDraftText,
+    () => undefined,
+  );
+  const [opened, setOpened] = useState<{ draft: OnboardingDraft | null } | null>(null);
+  if (opened === null && text !== undefined) {
+    setOpened({ draft: readOnboardingDraft(undefined, text) });
+  }
+  const draft = opened?.draft ?? null;
+  return (
+    <OnboardingWizard
+      key={draft === null ? "fresh" : "restored"}
+      {...props}
+      draft={draft}
+    />
+  );
+}
+
+function OnboardingWizard({
+  state,
+  catalogs,
+  pace = WAITING_PACE,
+  mode = "first-run",
+  draft,
+}: OnboardingFormProps & { draft: OnboardingDraft | null }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const isSettingsEdit = mode === "settings";
@@ -195,28 +269,47 @@ export function OnboardingForm({
     resolver: zodResolver(onboardingSchema),
     // Seeded from what was saved last time so re-opening onboarding edits the
     // existing answers. A blank form here would submit blanks over them.
-    defaultValues: defaultValuesFor(state, today),
+    // A stored draft is laid over them: it is what this tab typed since.
+    defaultValues: { ...defaultValuesFor(state, today), ...draft?.values },
   });
 
-  const [step, setStep] = useState(0);
-  const [draftRevision, setDraftRevision] = useState(0);
+  const [step, setStep] = useState(draft?.step ?? 0);
+  /**
+   * Errors stay quiet until a step has been refused once, and that step then
+   * validates as you type. Cleared on every move so the next step starts quiet.
+   */
   const [refused, setRefused] = useState(false);
+  /**
+   * Set by Edit on the read-back: the step was already answered once, so its
+   * Continue goes straight back to the answers instead of through the steps
+   * after it, which passed their checks on the way there.
+   */
   const [editing, setEditing] = useState(false);
-  const [startsOn, setStartsOn] = useState(today);
+  const [startsOn, setStartsOn] = useState(draft?.startsOn ?? today);
   const [startsOnIssue, setStartsOnIssue] = useState<string | null>(null);
   const sending = useRef(false);
+  /**
+   * What the waiting screen says. `slow` flips after `pace.slowAfterMs` of one
+   * wait; `recovering` while the cycle list is being read back after the
+   * connection dropped the generate call. Both are reset when a wait starts.
+   */
   const [slow, setSlow] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
-  const previousStepRef = useRef(0);
-  const draftReadyRef = useRef(false);
-  const draftTouchedRef = useRef(false);
-  const stepRef = useRef(0);
-  const startsOnRef = useRef(today);
+  const previousStepRef = useRef(step);
+  /**
+   * The draft is written only once something differs from what the page opened
+   * with: opening the wizard and leaving it untouched stores nothing.
+   */
+  const draftTouchedRef = useRef(draft !== null);
+  const openedWith = useRef<string | null>(null);
 
-  stepRef.current = step;
-  startsOnRef.current = startsOn;
-
+  /**
+   * Aborted when this screen unmounts. The landing is a mutation, and a
+   * mutation runs on after the component that started it has gone; without
+   * this it would keep reading the cycle list from wherever the user went
+   * next and then route them away from there.
+   */
   const leaving = useRef<AbortController | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -226,54 +319,18 @@ export function OnboardingForm({
     };
   }, []);
 
-  // Restore any account-matched draft from sessionStorage after hydration so
-  // refreshing mid-wizard keeps the lifter's answers without hydration drift.
+  // Every answer, the step and the start date are mirrored to the stored draft,
+  // tagged with the account the cookie names.
+  const watched = useWatch({ control: form.control });
   useEffect(() => {
-    const draft = readOnboardingDraft();
-    if (draft !== null) {
-      form.reset({
-        ...defaultValuesFor(state, today),
-        ...draft.values,
-      } as OnboardingInput);
-      previousStepRef.current = draft.step;
-      setStep(draft.step);
-      if (draft.startsOn !== undefined) {
-        setStartsOn(draft.startsOn);
-      }
-      setDraftRevision((revision) => revision + 1);
+    if (!draftTouchedRef.current) {
+      const snapshot = JSON.stringify(watched);
+      openedWith.current ??= snapshot;
+      if (snapshot === openedWith.current && step === 0 && startsOn === today) return;
       draftTouchedRef.current = true;
     }
-    draftReadyRef.current = true;
-    // Run once on mount for the initial server state.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Persist changes to sessionStorage tagged with the active account cookie.
-  useEffect(() => {
-    const subscription = form.watch(() => {
-      if (!draftReadyRef.current) return;
-      draftTouchedRef.current = true;
-      writeOnboardingDraft({
-        step: stepRef.current,
-        startsOn: startsOnRef.current,
-        values: form.getValues(),
-      });
-    });
-    return () => {
-      subscription.unsubscribe();
-    };
-  }, [form]);
-
-  useEffect(() => {
-    if (!draftReadyRef.current) return;
-    if (!draftTouchedRef.current && step === 0 && startsOn === today) return;
-    draftTouchedRef.current = true;
-    writeOnboardingDraft({
-      step,
-      startsOn,
-      values: form.getValues(),
-    });
-  }, [form, step, startsOn, today]);
+    writeOnboardingDraft({ step, startsOn, values: form.getValues() });
+  }, [form, watched, step, startsOn, today]);
 
   // Move focus to the step heading and scroll to the top on every step change.
   useEffect(() => {
@@ -285,6 +342,17 @@ export function OnboardingForm({
 
   const generate = useGenerateFirstCycle();
 
+  /**
+   * Where a saved profile lands the user.
+   *
+   * Answering the questions is the whole input a first cycle needs, so someone
+   * who has no cycle yet gets one written and opens on it to review
+   * (docs/AI_SAFETY.md: a generated plan is a proposal, not a schedule). Anyone
+   * who already has cycles came here to change their answers, not to be handed
+   * another plan, so they go to today as before — and their answer to "when
+   * should it start" describes a cycle that is not being generated, so it is
+   * not sent.
+   */
   async function landAfterSaving(opensOn: string): Promise<void> {
     setSlow(false);
     setRecovering(false);
@@ -298,15 +366,23 @@ export function OnboardingForm({
 
     let cycleId: string;
     try {
+      // The recovery below reads the list back with its own screen, so the
+      // hook's read-back stays off.
       cycleId = (await generate.mutateAsync({ startsOn: opensOn, readBack: false }))
         .cycleId;
     } catch (error) {
+      // A proxy that gave up waiting answered before the server did, and the
+      // server is most likely still writing. Reporting now would send the user
+      // off to plan by hand a minute before their plan appears, so the list
+      // is read back first and the failure stands only if it stays empty.
       if (!mayHaveLandedAnyway(error)) throw error;
 
       setRecovering(true);
       const written = await awaitWrittenCycle(pace, leaving.current?.signal);
       if (leaving.current?.signal.aborted) return;
       if (written === null) throw error;
+      // The generate hook's own success path did this; a plan found by reading
+      // it back needs the same, or the plan list opens stale.
       void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
       cycleId = written;
     }
@@ -333,16 +409,40 @@ export function OnboardingForm({
     mutationFn: (input: Onboarding) =>
       fetchJson<{ onboardedAt: string }>("/api/onboarding", {
         method: "PUT",
+        /**
+         * The zone travels with the answers rather than being asked for: the
+         * device already knows, and every "what is today" decision in the app
+         * reads it. A device that will not say leaves the field off, and the
+         * deployment default registration wrote stands. Settings can correct it.
+         */
         body: JSON.stringify({ ...input, timezone: deviceTimeZone() ?? undefined }),
       }),
     onSuccess: (_saved, submitted) => {
+      // The answers are on the server now; a stored copy would only go stale.
       clearOnboardingDraft();
       draftTouchedRef.current = false;
+      openedWith.current = null;
+      /**
+       * Prime the status key rather than only invalidating it.
+       *
+       * `/today` gates its redirect on this exact query, and an invalidation
+       * leaves the stale answer in the cache until the refetch lands — so the
+       * screen we are about to push to would read "not onboarded", bounce
+       * straight back here, and the user would be stuck in a loop between two
+       * screens that each think the other is where they belong.
+       */
       queryClient.setQueryData(onboardingKeys.status(), {
         onboarded: true,
         unitSystem: submitted.unitSystem,
       });
+      // The full read really is stale — this form is what changed it.
       void queryClient.invalidateQueries({ queryKey: onboardingKeys.state() });
+      /**
+       * So is the Settings read. The app layout's appearance sync holds it
+       * with no stale time, fetched before these answers existed, so Settings
+       * would otherwise open with the goal and height blank — and a save from
+       * that form would write the blanks back over what was just answered.
+       */
       void queryClient.invalidateQueries({ queryKey: settingsKeys.preferences() });
     },
   });
@@ -365,7 +465,7 @@ export function OnboardingForm({
         <div className="grid gap-4" data-testid="bodyweight-confirm-dialog">
           <div>
             <h3>Plan with bodyweight exercises only?</h3>
-            <p className="text-[15px] leading-normal text-nx-muted">
+            <p className="text-[length:var(--nx-fs-secondary)] leading-normal text-nx-muted">
               You have not chosen any equipment. Pick the gear you can reach, or
               continue with bodyweight exercises only.
             </p>
@@ -418,6 +518,8 @@ export function OnboardingForm({
   }
 
   function goBack(): void {
+    // The errors `trigger` wrote would otherwise sit on the step until its next
+    // Continue, since `shouldValidate` is off again while nothing is refused.
     form.clearErrors(STEPS[step]!.fields);
     setRefused(false);
     setEditing(false);
@@ -461,8 +563,16 @@ export function OnboardingForm({
   }
 
   async function submit(values: Onboarding): Promise<void> {
+    /*
+     * One press, one write. `busy` disables the button, but only from the
+     * render that follows the press, and validation sits between the two —
+     * a gap a second press fits through. The ref closes it synchronously.
+     */
     if (sending.current) return;
 
+    // Re-checked here because a typed date bypasses the field's min and max in
+    // several browsers, and because the server refuses the same date anyway.
+    // Editing setup from Settings generates nothing, so it has no date.
     if (!isSettingsEdit) {
       const issue = startDateIssue(startsOn, today);
       setStartsOnIssue(issue);
@@ -472,11 +582,15 @@ export function OnboardingForm({
     sending.current = true;
     try {
       await save.mutateAsync(values);
+      // Editing setup leaves every plan as it is: the answers are saved and
+      // the lifter goes back to where they came from.
       if (isSettingsEdit) {
         if (leaving.current?.signal.aborted) return;
         router.push("/settings");
         return;
       }
+      // Landing is its own mutation so that its slower, failable half reports
+      // separately: the profile is already saved and must not read as lost.
       await land.mutateAsync(startsOn);
     } catch {
       // Both mutations carry their own error below; catching here only stops
@@ -625,27 +739,42 @@ export function OnboardingForm({
         </div>
       )}
 
+      {/*
+        While the plan is being written the form's last step gives way to the
+        waiting screen, but stays mounted underneath: the answers on it are
+        what a failure hands back, and its submit guard is what keeps a stray
+        Enter from starting a second generation.
+      */}
       <form
         noValidate
+        // One column that never grows past the page: a row wider than a 320px
+        // phone squeezes inside it instead of pushing the footer off screen.
         className="grid grid-cols-1 gap-4"
         data-testid="onboarding-form"
         aria-busy={land.isPending}
         onKeyDown={(event) => {
+          /*
+           * Enter in a text field means Continue on the steps before the last.
+           * Left alone it would mean nothing at all: those steps carry no
+           * submit button, and a browser ignores the key in a form that has
+           * several fields and no submit button.
+           */
           if (event.key !== "Enter" || step >= last) return;
           if (!(event.target instanceof HTMLInputElement)) return;
           event.preventDefault();
           void goNext();
         }}
         onSubmit={(event) => {
+          // The last step's button is the form's submit, so Enter there saves —
+          // which is what it looks like it should do. Nothing may be written
+          // from an earlier step, hence the guard.
           event.preventDefault();
           if (step < last) return;
           void form.handleSubmit(submit, onInvalid)(event);
         }}
       >
         {land.isPending ? <PlanWaiting mood={mood} /> : null}
-        {step === 0 ? (
-          <AboutYouStep form={form} refused={refused} draftRevision={draftRevision} />
-        ) : null}
+        {step === 0 ? <AboutYouStep form={form} refused={refused} /> : null}
         {step === 1 ? <YourWeekStep form={form} refused={refused} /> : null}
         {step === 2 ? (
           <EquipmentStep form={form} refused={refused} catalogs={catalogs} />
@@ -665,8 +794,20 @@ export function OnboardingForm({
           />
         ) : null}
 
+        {/*
+          The buttons are keyed because two of them share a slot. Without keys
+          React reuses one `<button>` element across the step change and only
+          rewrites its attributes — so the element a finger is still on turns
+          into the submit button, and the browser, which decides what a click
+          did after the handlers have run, submits the form. Pressing Continue
+          on the third step would save the profile.
+        */}
         {land.isPending ? null : step < last ? (
           <>
+            {/*
+              A failed save stays in sight on the way back through the steps,
+              not only in the answers box it was raised in.
+            */}
             {saveFailed || landFailed ? <div className="nx-box">{errors}</div> : null}
             <div className="nx-setup-nav">
               {step > 0 ? back : null}
@@ -709,6 +850,9 @@ export function OnboardingForm({
 /**
  * The last step's merge box: every finished step read back as a done check
  * with its answers on one line, and the save beneath them.
+ *
+ * `Edit` returns to that step; its answers are in the one form, so nothing is
+ * lost on the way there and Continue brings the person back here.
  */
 function SetupAnswers({
   form,

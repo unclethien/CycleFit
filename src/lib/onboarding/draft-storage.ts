@@ -36,19 +36,25 @@ function storage(): Storage | null {
   }
 }
 
-export function readOnboardingDraft(
-  accountId: string | null = readUserIdCookie(),
-): OnboardingDraft | null {
-  if (!accountId) return null;
+/**
+ * The stored text exactly as it is, for `useSyncExternalStore`: a string
+ * compares equal to itself between reads, where a parsed object never would.
+ */
+export function readOnboardingDraftText(): string | null {
   const store = storage();
   if (!store) return null;
-
-  let raw: string | null;
   try {
-    raw = store.getItem(ONBOARDING_DRAFT_KEY);
+    return store.getItem(ONBOARDING_DRAFT_KEY);
   } catch {
     return null;
   }
+}
+
+export function readOnboardingDraft(
+  accountId: string | null = readUserIdCookie(),
+  raw: string | null = readOnboardingDraftText(),
+): OnboardingDraft | null {
+  if (!accountId) return null;
   if (!raw) return null;
 
   try {
