@@ -1463,6 +1463,8 @@
     }
     html:has(.nx-workhdr) {
       --nx-workhdr-height: 0px;
+      /* Outright as well: an inline height on the root outranks the line above. */
+      scroll-padding-top: var(--sat);
     }
   }
   .nx-workhdr-bar {

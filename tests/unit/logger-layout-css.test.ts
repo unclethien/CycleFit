@@ -113,6 +113,11 @@ describe("the logger held sideways", () => {
   it("lets the workout header scroll away, with nothing stuck for a field to clear", () => {
     expect(landscape(".nx-workhdr")).toMatch(/position:\s*static/);
     expect(landscape("html:has(.nx-workhdr)")).toMatch(/--nx-workhdr-height:\s*0px/);
+    // Set outright, so a measured height a script left on the root cannot
+    // bring back room at the top for a header that no longer sticks.
+    expect(landscape("html:has(.nx-workhdr)")).toMatch(
+      /scroll-padding-top:\s*var\(--sat\)\s*;/,
+    );
   });
 
   it("collapses the demo to one touch-sized picture without its size control", () => {
