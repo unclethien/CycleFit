@@ -228,7 +228,14 @@ describe("the month labels over the squares", () => {
     vi.useRealTimers();
   });
 
-  it("leaves a month that opens in the last two columns unlabelled, where it would crowd the label before it", async () => {
+  function monthLabels(graph: HTMLElement) {
+    return [...graph.querySelectorAll<HTMLElement>(".nx-graph-month")].map((month) => ({
+      text: month.textContent,
+      end: month.dataset.end !== undefined,
+    }));
+  }
+
+  it("labels the newest month from its first week, ending at its column in the last one", async () => {
     // Wednesday 9 December: the last column is the week from Monday the 7th,
     // which opens December.
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -239,16 +246,29 @@ describe("the month labels over the squares", () => {
     await waitFor(() =>
       expect(graph.querySelectorAll(".nx-graph-month").length).toBe(26),
     );
-    const months = [...graph.querySelectorAll(".nx-graph-month")].map(
-      (month) => month.textContent,
-    );
-    expect(months.at(-1)).toBe("");
-    expect(months.at(-2)).toBe("");
-    // November keeps its label, and with it the room to its right.
-    expect(months.filter((month) => month !== "").at(-1)).toBe("Nov");
+    const months = monthLabels(graph);
+    expect(months.at(-1)).toEqual({ text: "Dec", end: true });
+    expect(months.filter((month) => month.text !== "").at(-2)).toEqual({
+      text: "Nov",
+      end: false,
+    });
   });
 
-  it("labels a month that opens three columns from the end", async () => {
+  it("ends the newest month's label at its column in the second-to-last one too", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 16, 12));
+    renderGraph();
+
+    const graph = await screen.findByTestId("today-graph");
+    await waitFor(() =>
+      expect(graph.querySelectorAll(".nx-graph-month").length).toBe(26),
+    );
+    const months = monthLabels(graph);
+    expect(months.at(-2)).toEqual({ text: "Dec", end: true });
+    expect(months.at(-1)).toEqual({ text: "", end: false });
+  });
+
+  it("lets a month three columns from the end read on to the right", async () => {
     // Wednesday 23 December: the week from Monday the 7th, which opens
     // December, is now third from the end.
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -259,10 +279,7 @@ describe("the month labels over the squares", () => {
     await waitFor(() =>
       expect(graph.querySelectorAll(".nx-graph-month").length).toBe(26),
     );
-    const months = [...graph.querySelectorAll(".nx-graph-month")].map(
-      (month) => month.textContent,
-    );
-    expect(months.at(-3)).toBe("Dec");
+    expect(monthLabels(graph).at(-3)).toEqual({ text: "Dec", end: false });
   });
 });
 

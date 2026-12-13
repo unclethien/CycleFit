@@ -27,3 +27,17 @@ describe("the graph heading's trailing items", () => {
     );
   });
 });
+
+describe("a month label in the last columns", () => {
+  it("ends at its column's edge and runs inward", () => {
+    const rule = declarations(".nx-graph-month[data-end]");
+    expect(rule).toMatch(/display:\s*flex/);
+    expect(rule).toMatch(/justify-content:\s*flex-end/);
+  });
+
+  it("lets the label before it give way, keeping its place in the row", () => {
+    expect(declarations(".nx-graph-month[data-crowded]")).toMatch(
+      /visibility:\s*hidden/,
+    );
+  });
+});

@@ -2580,6 +2580,17 @@
   .nx-graph-month {
     padding-bottom: 3px;
   }
+  /* The last columns have no room to their right: the label ends at its
+     column's edge and runs inward, never across the box's border. */
+  .nx-graph-month[data-end] {
+    display: flex;
+    justify-content: flex-end;
+  }
+  /* Measured, at the widths where the newest month's label would come too
+     close: the label before it gives way and keeps its place in the row. */
+  .nx-graph-month[data-crowded] {
+    visibility: hidden;
+  }
   .nx-graph-day {
     display: flex;
     align-items: center;

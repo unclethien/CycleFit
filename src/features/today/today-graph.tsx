@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 
 import { Icon } from "@/components/icon";
 import { useWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
@@ -12,6 +12,7 @@ import {
   summarizeHeatmap,
   type HeatmapCell,
 } from "@/lib/stats/heatmap-grid";
+import { useMonthLabelFit } from "@/lib/stats/month-label-fit";
 import {
   cycleDayCountOf,
   type SnapshotTodayPlanPayload,
@@ -28,16 +29,6 @@ const GRAPH_WEEKS = 26;
 
 /** Mon, Wed and Fri label their rows; the others stay blank, as on Stats. */
 const DAY_LABELS = ["Mon", "", "Wed", "", "Fri", "", ""];
-
-/**
- * A month label is wider than its column and reads on into the next ones. In
- * the last two columns there is no room left for that: run outward it crosses
- * the box's border, and run inward it reaches back over the label four or five
- * columns before it on a narrow phone. A month that opens there goes
- * unlabelled until it has moved far enough left to read on; today's square is
- * ringed meanwhile.
- */
-const UNLABELLED_END_COLUMNS = 2;
 
 /** The grid's shape before the counts arrive: every day at level 0. */
 const EMPTY_DAYS: HeatmapDay[] = [];
@@ -82,6 +73,9 @@ export function TodayGraph({ enabled }: { enabled: boolean }) {
     };
   }, [days]);
 
+  const gridRef = useRef<HTMLDivElement>(null);
+  useMonthLabelFit(gridRef, grid?.columns);
+
   const cycle = useMemo(
     () => cycleDates(cycleStartsOn, cycleDays),
     [cycleStartsOn, cycleDays],
@@ -109,18 +103,20 @@ export function TodayGraph({ enabled }: { enabled: boolean }) {
         <CycleHeading position={position} />
       )}
       <div className="nx-graph-box">
-        <div className="nx-graph-grid" aria-hidden="true">
+        <div ref={gridRef} className="nx-graph-grid" aria-hidden="true">
           <span />
           {DAY_LABELS.map((label, row) => (
             <span key={row} className="nx-graph-day">
               {label}
             </span>
           ))}
-          {grid.columns.map((column, index) => [
-            <span key={`m-${column.cells[0]?.date ?? ""}`} className="nx-graph-month">
-              {index >= grid.columns.length - UNLABELLED_END_COLUMNS
-                ? ""
-                : column.monthLabel}
+          {grid.columns.map((column) => [
+            <span
+              key={`m-${column.cells[0]?.date ?? ""}`}
+              className="nx-graph-month"
+              data-end={column.labelEnds || undefined}
+            >
+              {column.monthLabel}
             </span>,
             ...column.cells.map((cell) => (
               <i key={cell.date} {...cellState(cell, cycle)} />
