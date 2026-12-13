@@ -219,6 +219,21 @@ describe("<Heatmap />", () => {
     ).toBe("0");
   });
 
+  it("marks the last two month labels to end at their column, as Today's graph does", () => {
+    // The last two columns have no room to their right for a label to read
+    // into, whichever month opens there.
+    const columns = buildHeatmapGrid([], 12, TODAY);
+    const { container } = render(<Heatmap columns={columns} />);
+
+    const months = [...container.querySelectorAll(".nx-graph-month")];
+    expect(months).toHaveLength(columns.length);
+    expect(months.at(-1)?.hasAttribute("data-end")).toBe(true);
+    expect(months.at(-2)?.hasAttribute("data-end")).toBe(true);
+    expect(months.slice(0, -2).some((month) => month.hasAttribute("data-end"))).toBe(
+      false,
+    );
+  });
+
   it("says what a worked day holds, and nothing for an empty one", () => {
     const columns = buildHeatmapGrid(
       [day("2026-03-10", { sessions: 2, sets: 7 })],
