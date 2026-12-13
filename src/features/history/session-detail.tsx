@@ -7,13 +7,14 @@ import {
   timeBudgetOf,
 } from "@/domain/workouts/session-start-context";
 import { entryUnitFor } from "@/lib/workouts/load-units";
+import { setVariantFor } from "@/lib/workouts/modality";
 import {
   formatSessionDate,
   formatSessionDuration,
   formatSessionTime,
   statusLabel,
 } from "@/lib/workouts/session-display";
-import { summarizeSet } from "@/lib/workouts/set-summary";
+import { summarizeSetMeasurements } from "@/lib/workouts/set-summary";
 import type { SessionDetail } from "@/server/repositories/session-history";
 
 /**
@@ -30,7 +31,9 @@ import type { SessionDetail } from "@/server/repositories/session-history";
  */
 
 type Exercise = SessionDetail["exercises"][number];
+type LoggedSet = Exercise["sets"][number];
 type TargetSet = NonNullable<Exercise["targetSnapshot"]>["sets"][number];
+type Side = LoggedSet["side"];
 type Unit = ReturnType<typeof entryUnitFor>;
 
 export function SessionDetailScreen({
@@ -150,7 +153,15 @@ export function SessionDetailScreen({
   );
 }
 
-/** One exercise: its name over what it was asked for and what was done. */
+/**
+ * One exercise: its name, then one row per set with what was done and, beside
+ * it, the target that set was given.
+ *
+ * After a swap the captured targets still belong to the exercise the plan
+ * asked for. They are kept whole and shown as that exercise's plan, in their
+ * own labelled part, apart from what the substitute performed: they were never
+ * targets for the substitute, so nothing lays them beside its results.
+ */
 function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) {
   // A workout logged outside the plan captures every target empty and unknown.
   // There is nothing to say about those, and a row of dashes would read as a
@@ -158,13 +169,7 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
   const snapshot = isEmptyCapture(exercise.targetSnapshot)
     ? null
     : exercise.targetSnapshot;
-  const provenance = snapshot
-    ? snapshot.exerciseId !== exercise.exerciseId
-      ? "These targets were set for the exercise you swapped out, so this one is not counted against them."
-      : "Targets as set when the workout started. What you did is shown beside them."
-    : exercise.targetSnapshot
-      ? null
-      : "Historical targets unknown. This workout did not record its targets.";
+  const swapped = snapshot ? snapshot.exerciseId !== exercise.exerciseId : false;
 
   return (
     <section data-testid={`detail-exercise-${exercise.id}`}>
@@ -194,48 +199,198 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
           ) : null}
         </div>
 
-        {provenance === null ? null : (
+        {exercise.targetSnapshot ? null : (
           <p
             className="nx-box-text"
             data-testid={`detail-target-provenance-${exercise.id}`}
           >
-            {provenance}
+            Historical targets unknown. This workout did not record its targets.
           </p>
         )}
 
-        {snapshot?.sets.map((target) => (
-          <Row
-            key={`target-${target.setNumber}-${target.side}`}
-            className="nx-settarget"
-            testId={`detail-target-${exercise.id}-${target.setNumber}-${target.side}`}
-            title={`Target ${target.isWarmup ? "warm-up" : `set ${target.setNumber}`}`}
-            subtitle={sourcesOf(target)}
-            value={
-              <span className="tabular-nums">{summarizeTarget(target, unit)}</span>
-            }
-          />
-        ))}
-
-        {/* The two sides of a unilateral set share its number; the side is in
-            the summary, which is where `summarizeSet` writes it. */}
-        {exercise.sets.map((set) => (
-          <Row
-            key={set.id}
-            testId={`detail-set-${set.id}`}
-            title={set.isWarmup ? "Warm-up" : `Set ${String(set.setNumber)}`}
-            value={
-              set.completed ? (
-                <span className="tabular-nums">{summarizeSet(set, unit)}</span>
-              ) : (
-                <span data-state="missed">not logged</span>
-              )
-            }
-          />
-        ))}
+        {snapshot && swapped ? (
+          <>
+            <div className="nx-setpart" data-testid={`detail-planned-${exercise.id}`}>
+              <h3 className="nx-setpart-head">
+                <span className="nx-setpart-key">Planned</span>{" "}
+                <span data-testid={`detail-planned-name-${exercise.id}`}>
+                  {exercise.plannedExerciseName ?? "the planned exercise"}
+                </span>
+              </h3>
+              <ol className="nx-setrecords">
+                {sortRows(snapshot.sets).map((goal) => (
+                  <li key={rowKey(goal)} className="nx-setrecord">
+                    <span className="nx-setrecord-set">{setLabel(goal)}</span>
+                    <span
+                      className="nx-setrecord-value tabular-nums"
+                      data-testid={`detail-target-${exercise.id}-${goal.setNumber}-${goal.side}`}
+                    >
+                      {summarizeGoal(goal, unit)}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+            <div className="nx-setpart" data-testid={`detail-performed-${exercise.id}`}>
+              <h3 className="nx-setpart-head">
+                <span className="nx-setpart-key">Performed</span>{" "}
+                <span>{exercise.name}</span>
+              </h3>
+              <ol className="nx-setrecords">
+                {exercise.sets.map((set) => (
+                  <li key={set.id} className="nx-setrecord">
+                    <span className="nx-setrecord-set">{setLabel(set)}</span>
+                    <SetResult set={set} exercise={exercise} unit={unit} />
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </>
+        ) : (
+          <ol className="nx-setrecords">
+            {pairRows(snapshot?.sets ?? [], exercise.sets).map((row) => (
+              <li key={row.key} className="nx-setrecord">
+                <span className="nx-setrecord-set">{setLabel(row.label)}</span>
+                <span className="nx-setrecord-pair">
+                  {row.set ? (
+                    <SetResult set={row.set} exercise={exercise} unit={unit} />
+                  ) : (
+                    <span className="nx-setrecord-value" data-state="missed">
+                      Not logged
+                    </span>
+                  )}
+                  {row.goal ? (
+                    <span
+                      className="nx-setrecord-goal tabular-nums"
+                      data-testid={`detail-target-${exercise.id}-${row.goal.setNumber}-${row.goal.side}`}
+                    >
+                      <span className="nx-setpart-key">Target</span>{" "}
+                      {summarizeGoal(row.goal, unit)}
+                    </span>
+                  ) : null}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
       </div>
       {exercise.notes === null ? null : <p className="nx-box-foot">{exercise.notes}</p>}
     </section>
   );
+}
+
+/** What one logged set recorded, or that it was not logged. */
+function SetResult({
+  set,
+  exercise,
+  unit,
+}: {
+  set: LoggedSet;
+  exercise: Exercise;
+  unit: Unit;
+}) {
+  return set.completed ? (
+    <span
+      className="nx-setrecord-value tabular-nums"
+      data-testid={`detail-set-${set.id}`}
+    >
+      {summarizeResult(set, exercise, unit)}
+    </span>
+  ) : (
+    <span
+      className="nx-setrecord-value"
+      data-state="missed"
+      data-testid={`detail-set-${set.id}`}
+    >
+      Not logged
+    </span>
+  );
+}
+
+/**
+ * A done set in the words the logger uses. A lift that is loaded, done with no
+ * weight in any of its load columns, says "No weight", as the logger's cell
+ * does once the set is ticked, rather than leaving the reader to notice a
+ * missing number.
+ */
+function summarizeResult(set: LoggedSet, exercise: Exercise, unit: Unit): string {
+  const summary = summarizeSetMeasurements(set, unit);
+  const loaded = setVariantFor({ modality: exercise.modality }).fields.includes("load");
+  const noWeight =
+    loaded &&
+    set.loadKg === null &&
+    set.addedLoadKg === null &&
+    set.assistedLoadKg === null &&
+    set.bodyweightKg === null;
+  if (!noWeight) return summary;
+  return summary === "—" ? "No weight" : `${summary} · No weight`;
+}
+
+type RowShape = { setNumber: number; side: Side; isWarmup: boolean };
+
+/** "Set 2 · Left", "Warm-up": the side is part of the set's name. */
+function setLabel(row: RowShape): string {
+  const name = row.isWarmup ? "Warm-up" : `Set ${String(row.setNumber)}`;
+  return row.side === "both" ? name : `${name} · ${SIDE_WORDS[row.side]}`;
+}
+
+const SIDE_WORDS: Record<Exclude<Side, "both">, string> = {
+  left: "Left",
+  right: "Right",
+};
+
+const SIDE_ORDER: Record<Side, number> = { both: 0, left: 1, right: 2 };
+
+function rowKey(row: RowShape): string {
+  return `${row.isWarmup ? "w" : "s"}-${String(row.setNumber)}-${row.side}`;
+}
+
+/** Warm-ups first, then by set number, left before right. */
+function compareRows(a: RowShape, b: RowShape): number {
+  return (
+    Number(b.isWarmup) - Number(a.isWarmup) ||
+    a.setNumber - b.setNumber ||
+    SIDE_ORDER[a.side] - SIDE_ORDER[b.side]
+  );
+}
+
+function sortRows<T extends RowShape>(rows: readonly T[]): T[] {
+  return [...rows].sort(compareRows);
+}
+
+type PairedRow = {
+  key: string;
+  label: RowShape;
+  goal: TargetSet | null;
+  set: LoggedSet | null;
+};
+
+/**
+ * Each logged set beside the target captured for the same set and side. A
+ * target with no logged set still gets its row, so a planned set that never
+ * happened shows as one; a logged set with no target stands alone.
+ */
+function pairRows(
+  goals: readonly TargetSet[],
+  sets: readonly LoggedSet[],
+): PairedRow[] {
+  const byKey = new Map<string, PairedRow>();
+  const rows: PairedRow[] = [];
+  for (const goal of goals) {
+    const row: PairedRow = { key: rowKey(goal), label: goal, goal, set: null };
+    byKey.set(row.key, row);
+    rows.push(row);
+  }
+  for (const set of sets) {
+    const row = byKey.get(rowKey(set));
+    if (row !== undefined && row.set === null) {
+      row.set = set;
+      row.label = set;
+    } else {
+      rows.push({ key: set.id, label: set, goal: null, set });
+    }
+  }
+  return rows.sort((a, b) => compareRows(a.label, b.label));
 }
 
 /**
@@ -245,32 +400,21 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
 function isEmptyCapture(snapshot: Exercise["targetSnapshot"]): boolean {
   if (!snapshot || snapshot.sets.length === 0) return false;
   return snapshot.sets.every(
-    (target) =>
-      Object.values(target.values).every(
+    (goal) =>
+      Object.values(goal.values).every(
         (value) => value === null || value === undefined,
-      ) && Object.values(target.sources).every((source) => source === "unknown"),
+      ) && Object.values(goal.sources).every((source) => source === "unknown"),
   );
 }
 
-/**
- * Where each shown target value came from, once each; unknown ones are left
- * out. The effort sources are skipped: the effort target is not shown here, so
- * naming where it came from would credit a value nobody sees.
- */
-function sourcesOf(target: TargetSet): string {
-  const { rir: _rir, rpe: _rpe, ...shown } = target.sources;
-  const known = new Set(Object.values(shown).filter((source) => source !== "unknown"));
-  return [...known].join(" · ") || "Unknown values";
-}
-
 /** A frozen target in the same words a performed set is summarised in. */
-function summarizeTarget(target: TargetSet, unit: Unit): string {
-  const values = target.values;
-  return summarizeSet(
+function summarizeGoal(goal: TargetSet, unit: Unit): string {
+  const values = goal.values;
+  return summarizeSetMeasurements(
     {
       ...values,
-      side: target.side,
-      isWarmup: target.isWarmup,
+      side: goal.side,
+      isWarmup: goal.isWarmup,
       bodyweightKg: null,
       loadKg: values.loadKg?.toString() ?? null,
       addedLoadKg: values.addedLoadKg?.toString() ?? null,

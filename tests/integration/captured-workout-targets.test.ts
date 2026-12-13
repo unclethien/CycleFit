@@ -267,3 +267,41 @@ it("captures every accepted target and writes no row for the deferred slot", asy
     context?.baseSlots.find((slot) => slot.id === deferred.id)?.exerciseLogId,
   ).toBeNull();
 });
+
+it("names the planned exercise a swap replaced, beside its captured goals, and nothing without a swap", async () => {
+  const start = await capturedStart();
+  await apply(start);
+  const log = start.payload.exerciseLogs[0]!;
+  const before = await findSessionDetail(userId, start.entityId);
+  const original = before?.exercises.find((exercise) => exercise.id === log.id);
+  expect(original?.plannedExerciseName).toBeNull();
+
+  const [planned] = await db
+    .select()
+    .from(exercises)
+    .where(eq(exercises.id, log.exerciseId));
+  const substitute = plan.planned.find((row) => row.exerciseId !== log.exerciseId)!;
+  await db
+    .update(exercises)
+    .set({
+      modality: planned!.modality,
+      laterality: planned!.laterality,
+      assisted: planned!.assisted,
+      active: true,
+    })
+    .where(eq(exercises.id, substitute.exerciseId));
+  await apply({
+    operationId: uuidv7(),
+    kind: "substitute_exercise",
+    entityId: log.id,
+    payload: { exerciseId: substitute.exerciseId },
+  });
+
+  const after = (await findSessionDetail(userId, start.entityId))?.exercises.find(
+    (exercise) => exercise.id === log.id,
+  );
+  expect(after?.exerciseId).toBe(substitute.exerciseId);
+  // The captured snapshot is kept whole: it still belongs to the planned one.
+  expect(after?.targetSnapshot).toEqual(log.targetSnapshot);
+  expect(after?.plannedExerciseName).toBe(planned!.name);
+});

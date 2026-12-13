@@ -7,7 +7,7 @@ import {
   type SessionStartContext,
 } from "@/domain/workouts/session-start-context";
 import "server-only";
-import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
 import { db } from "@/server/db/client";
@@ -79,6 +79,12 @@ export type SessionDetailExercise = {
   position: number;
   substituted: boolean;
   substitutionReason: string | null;
+  /**
+   * The name of the exercise the captured targets were set for, when that is
+   * not the exercise performed: after a swap, the one the plan asked for. Null
+   * when no swap separates them or the exercise cannot be read.
+   */
+  plannedExerciseName?: string | null;
   painFlag: boolean;
   notes: string | null;
   sets: SessionDetailSet[];
@@ -426,15 +432,61 @@ export async function findSessionDetail(
     else existing.push(set);
   }
 
+  const readLogs = logs.map((log) => ({
+    ...log,
+    targetSnapshot: readExerciseTargetSnapshot(log.targetSnapshot),
+  }));
+  const plannedNames = await findPlannedExerciseNames(userId, readLogs);
+
   return {
     ...session,
     startContext: readSessionStartContext(session.startContext),
-    exercises: logs.map((log) => ({
+    exercises: readLogs.map((log) => ({
       ...log,
-      targetSnapshot: readExerciseTargetSnapshot(log.targetSnapshot),
+      plannedExerciseName:
+        log.targetSnapshot && log.targetSnapshot.exerciseId !== log.exerciseId
+          ? (plannedNames.get(log.targetSnapshot.exerciseId) ?? null)
+          : null,
       sets: setsByLog.get(log.id) ?? [],
     })),
   };
+}
+
+/**
+ * The names of the exercises a workout's captured targets were set for where a
+ * swap put another exercise in the slot. The capture names the planned
+ * exercise by id, and exercises are never deleted (a custom one deactivates),
+ * so it can still be read after the plan row it came from is gone. Only
+ * built-in exercises and the user's own are read.
+ */
+async function findPlannedExerciseNames(
+  userId: string,
+  logs: readonly {
+    exerciseId: string;
+    targetSnapshot: ExerciseTargetSnapshot | null;
+  }[],
+): Promise<Map<string, string>> {
+  const ids = [
+    ...new Set(
+      logs.flatMap((log) =>
+        log.targetSnapshot && log.targetSnapshot.exerciseId !== log.exerciseId
+          ? [log.targetSnapshot.exerciseId]
+          : [],
+      ),
+    ),
+  ];
+  if (ids.length === 0) return new Map();
+
+  const rows = await db
+    .select({ id: exercises.id, name: exercises.name })
+    .from(exercises)
+    .where(
+      and(
+        inArray(exercises.id, ids),
+        or(isNull(exercises.createdBy), eq(exercises.createdBy, userId)),
+      ),
+    );
+  return new Map(rows.map((row) => [row.id, row.name]));
 }
 
 /**
