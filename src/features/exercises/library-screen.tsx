@@ -43,7 +43,9 @@ const MODES = [
   { value: "meaning", label: "Meaning" },
 ] as const;
 
-const NO_FACETS: Pick<ExerciseListParams, ListFacet> = {
+/** What All restores: no facet and the default status. Sort is not a filter. */
+const NO_FILTERS: Pick<ExerciseListParams, ListFacet | "active"> = {
+  active: true,
   muscle: [],
   equipment: [],
   modality: [],
@@ -129,7 +131,10 @@ export function LibraryScreen({
   const rows = list.data?.pages.flatMap((page) => page.rows) ?? [];
   const total = list.data?.pages[0]?.totalCount ?? 0;
 
-  const facetsOn = FACETS.some(({ facet }) => params[facet].length > 0);
+  // Status narrows the list as a facet does, so it counts here too: All is lit
+  // only when nothing narrows it.
+  const filtersOn =
+    params.active !== true || FACETS.some(({ facet }) => params[facet].length > 0);
   // Filters out of sight in More filters are counted on its button, so a
   // narrowed list always says by how much from the row above it. Status is a
   // filter; sort is not, and only lights the button.
@@ -238,8 +243,8 @@ export function LibraryScreen({
               <button
                 type="button"
                 className="nx-facet"
-                aria-pressed={!facetsOn}
-                onClick={() => change(NO_FACETS)}
+                aria-pressed={!filtersOn}
+                onClick={() => change(NO_FILTERS)}
                 data-testid="facet-all"
               >
                 All
