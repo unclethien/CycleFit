@@ -655,7 +655,9 @@ and the editor's week groups all read these weeks.
     ("8–12"), never reps earned on the exercise it replaced; its reps cell
     starts on the range's low end, which is what a tick records. The server
     stores the moment of each swap; a swap recorded before the app kept that
-    moment counts as made before every tick.
+    moment counts as made before every tick. The slipped-digit check on a
+    substitute weighs only the sets ticked on it, never the heavier lift it
+    replaced.
   - **A ticked set shows what was recorded.** A completed set shows its stored
     values only; a cell left empty when it was ticked stays empty rather than
     showing a target or a carried weight.
@@ -664,16 +666,33 @@ and the editor's week groups all read these weeks.
     and no weight asks "Log this set with no weight?". Add weight opens the
     weight cell; Log reps only stores the set and is not asked again for that
     exercise in this workout on this tab. A substitute is asked about afresh,
-    and the answer is forgotten when the workout is finished or abandoned. No bar weight is guessed. The empty
-    weight of a set still to do reads "Add kg" or "Add lb"; a done set's reads
-    "No weight". Emptying a stored cell of a done set and applying it clears
-    the stored value (and, for a weight, the unit it was entered in). A cell
-    holding text that is not a number is refused with a word on the row, never
-    read as empty; a decimal comma ("60,5") is read as a decimal point. A correction typed into a done set and not applied is
-    asked about before Finish, Abandon and Back to Today: Apply stores it the
-    way the set's own update would, slipped-digit check included, and Discard
-    puts the stored values back. Nothing is saved on blur, and a reload or
-    the browser's back button drops an unapplied correction.
+    and the answer is forgotten when the workout is finished or abandoned. No
+    bar weight is guessed. The empty weight of a set still to do reads "Add kg"
+    or "Add lb"; a done set's reads "No weight". Emptying a stored cell of a
+    done set and applying it clears the stored value (and, for a weight, the
+    unit it was entered in).
+  - **A cell takes a plain number, within what a set can hold.** Every
+    measurement cell reads plain decimals ("60", "62.5", "60." and ".5"), and
+    one comma is read as the decimal point ("60,5", ",5"). A number that could
+    be read two ways is refused rather than guessed: "1,000" or "1.000,5" asks
+    for "1000". Text that is not a number ("60 kg", "0x10", "1e2") is refused
+    too, never read as empty. So is a number outside the cell's limits, which
+    are the operation schema's own: a negative weight, reps, time, distance or
+    speed; a fraction of a rep or a second; or more than the column holds,
+    with a load's limit stated in the lifter's unit. Incline may be negative,
+    from −999.9 to 999.9. Each refusal says at the row which cell and why,
+    marks that cell invalid, and stores nothing, whether the set was ticked,
+    corrected or completed by stopping the work timer (the stopped time stays
+    in its cell). Changing a cell or discarding the correction takes the
+    message away. A done set holding such text counts as a correction not yet
+    applied, so a tap does not untick it and the exits ask about it.
+  - **An unapplied correction is asked about.** A correction typed into a
+    done set and not applied is asked about before Finish, Abandon and Back to
+    Today: Apply stores it the way the set's own update would, slipped-digit
+    check included, and Discard puts the stored values back. A correction
+    already applied is not asked about again while its stored set reads back,
+    so it is queued once. Nothing is saved on blur, and a reload or the
+    browser's back button drops an unapplied correction.
   - **One counter.** The header's "done / total" sets is the only count of
     progress; the position bar below it says where the walk is, never how much is
     done.

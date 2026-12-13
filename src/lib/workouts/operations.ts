@@ -136,6 +136,13 @@ const setMeasurements = z.object({
 export type SetMeasurements = z.infer<typeof setMeasurements>;
 
 /**
+ * Each measurement's own rule, so a set row can say at the cell that a value
+ * is outside what a set holds before it builds an operation the queue would
+ * refuse. One source for the limits: the row reads them from here.
+ */
+export const setMeasurementShape = setMeasurements.shape;
+
+/**
  * The measurements a correction to a stored set may carry, where `null` means
  * "clear the stored value" and absence keeps its meaning: leave it alone.
  *
