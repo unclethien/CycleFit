@@ -104,10 +104,13 @@ test.describe("the inspiration inbox with no model", () => {
       await page
         .getByTestId("inspiration-url")
         .fill("https://www.instagram.com/reel/CyCleFitReel01/");
+      // A title typed beside a link is kept with it.
+      await page.getByTestId("inspiration-title").fill("Reel from the gym");
       await page.getByTestId("inspiration-submit").click();
 
       const first = newestEntry(page);
       await expect(first).toBeVisible({ timeout: 30_000 });
+      await expect(first).toContainText("Reel from the gym");
       await expect(status(first)).toHaveText("Needs upload");
 
       await first.locator('input[type="file"]').setInputFiles(attach("reel-frame.png"));
