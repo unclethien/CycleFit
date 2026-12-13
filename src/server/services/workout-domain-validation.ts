@@ -4,7 +4,7 @@ import type { CanonicalExercise } from "@/domain/workouts/planned-targets";
 import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modality";
 import {
   MAX_SET_LOGS_PER_EXERCISE,
-  type SetMeasurements,
+  type SetMeasurementCorrection,
 } from "@/lib/workouts/operations";
 
 /**
@@ -19,7 +19,7 @@ export {
   type PlannedTargets,
 } from "@/domain/workouts/planned-targets";
 
-type SetPayload = SetMeasurements & {
+type SetPayload = SetMeasurementCorrection & {
   side?: "both" | "left" | "right";
 };
 
@@ -40,6 +40,10 @@ const MEASUREMENT_FIELDS = [
  * The wire schema stays wide for forward/offline compatibility. This is the
  * authoritative domain boundary that prevents a crafted payload from turning
  * that storage shape into false workout history.
+ *
+ * A `null` measurement clears a stored value. It is held to the same field
+ * list as a number, so a clear can only touch a cell the exercise shows, and it
+ * never counts as a load: a unit needs a load that is actually there.
  */
 export function validateSetPayload(
   exercise: CanonicalExercise,
@@ -85,9 +89,9 @@ export function validateSetPayload(
   }
 
   const hasLoad =
-    payload.loadKg !== undefined ||
-    payload.addedLoadKg !== undefined ||
-    payload.assistedLoadKg !== undefined;
+    payload.loadKg != null ||
+    payload.addedLoadKg != null ||
+    payload.assistedLoadKg != null;
   if (payload.entryUnit !== undefined && !hasLoad) {
     return "entryUnit requires a load measurement.";
   }

@@ -81,6 +81,7 @@ export function CycleEditor({
   changeMenu = null,
   exitControl = null,
   coachEntry = null,
+  restrictionsNote = null,
   firstCycle = cycle?.firstCycle ?? false,
   timeZone = null,
   runningPlan = null,
@@ -125,6 +126,11 @@ export function CycleEditor({
   exitControl?: ReactNode;
   /** The coach entry point, when this deployment has a coach to enter. */
   coachEntry?: ReactNode;
+  /**
+   * What the lifter's restrictions keep out of their plans, read by the page
+   * on the server. Shown on a draft only, at the top of the page's body.
+   */
+  restrictionsNote?: ReactNode;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -677,6 +683,8 @@ export function CycleEditor({
       />
 
       <div className="grid gap-4">
+        {isDraft ? restrictionsNote : null}
+
         {record !== null ? (
           <DayNavigation
             startsOn={record.startsOn}

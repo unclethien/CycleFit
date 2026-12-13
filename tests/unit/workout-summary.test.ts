@@ -32,6 +32,11 @@ let counter = 0;
 const id = (): string =>
   `01936b3c-0000-7000-8000-${String(++counter).padStart(12, "0")}`;
 
+/** The exercise every log and every previous session here is of, unless a test says otherwise. */
+const EXERCISE = "01936b3c-0000-7000-8000-ffffffffffff";
+/** An exercise swapped into a slot whose previous session was another lift. */
+const SUBSTITUTE = "01936b3c-0000-7000-8000-eeeeeeeeeeee";
+
 function set(overrides: Partial<SetLog> = {}): SetLog {
   return {
     id: id(),
@@ -81,7 +86,7 @@ function previous(overrides: Partial<PreviousSet> = {}): PreviousSet {
 }
 
 function session(
-  logs: { id?: string; sets: SetLog[] }[],
+  logs: { id?: string; exerciseId?: string; sets: SetLog[] }[],
   startedAt = "2026-08-29T15:00:00.000Z",
 ): SnapshotActiveSessionPayload {
   return {
@@ -96,7 +101,7 @@ function session(
     exerciseLogs: logs.map((log, position) => ({
       id: log.id ?? id(),
       plannedExerciseId: null,
-      exerciseId: id(),
+      exerciseId: log.exerciseId ?? EXERCISE,
       position,
       substituted: false,
       substitutionReason: null,
@@ -131,7 +136,7 @@ function planned(previousSets: PreviousSet[] | null): PlannedExercise {
       previousSets === null
         ? null
         : {
-            exerciseId: id(),
+            exerciseId: EXERCISE,
             sessionId: id(),
             performedAt: "2026-08-22T15:00:00.000Z",
             sets: previousSets,
@@ -234,6 +239,27 @@ describe("recordThresholdKg", () => {
     const log = session([{ sets: [set({ loadKg: "105.00" })] }]).exerciseLogs[0]!;
     expect(recordThresholdKg(log, planned([previous({ loadKg: "100.00" })]))).toBe(105);
   });
+  it("ignores a previous session of the exercise a substitution replaced", () => {
+    const log = session([{ exerciseId: SUBSTITUTE, sets: [set({ loadKg: "40.00" })] }])
+      .exerciseLogs[0]!;
+
+    // Neither a record against the old lift's 100 kg nor a threshold that denies one.
+    expect(
+      recordThresholdKg(log, planned([previous({ loadKg: "100.00" })])),
+    ).toBeNull();
+    expect(
+      recordThresholdKg(log, {
+        ...planned(null),
+        previousPerformanceSummary: summaryOf(EXERCISE, 100),
+      }),
+    ).toBeNull();
+    expect(
+      recordThresholdKg(log, {
+        ...planned(null),
+        previousPerformanceSummary: summaryOf(SUBSTITUTE, 30),
+      }),
+    ).toBe(40);
+  });
 });
 
 describe("personalRecords", () => {
@@ -264,7 +290,65 @@ describe("personalRecords", () => {
       },
     ]);
   });
+  it("names no record against the exercise a substitution replaced", () => {
+    const s = session([
+      { id: "swapped", exerciseId: SUBSTITUTE, sets: [set({ loadKg: "105.00" })] },
+      {
+        id: "swapped-summary",
+        exerciseId: SUBSTITUTE,
+        sets: [set({ loadKg: "105.00" })],
+      },
+    ]);
+    const plans: Record<string, PlannedExercise> = {
+      swapped: planned([previous({ loadKg: "100.00" })]),
+      "swapped-summary": {
+        ...planned(null),
+        previousPerformanceSummary: summaryOf(EXERCISE, 100),
+      },
+    };
+
+    expect(
+      personalRecords({
+        session: s,
+        plannedFor: (log) => plans[log.id] ?? null,
+        nameFor: (log) => `Exercise ${log.id}`,
+      }),
+    ).toEqual([]);
+  });
 });
+
+/** A long previous session, kept as a summary of its working sets. */
+function summaryOf(
+  exerciseId: string,
+  bestWorkingLoadKg: number,
+): NonNullable<PlannedExercise["previousPerformanceSummary"]> {
+  const none = { observedCount: 0, min: null, max: null };
+  const measurements = {
+    loadKg: { observedCount: 1, min: bestWorkingLoadKg, max: bestWorkingLoadKg },
+    addedLoadKg: none,
+    assistedLoadKg: none,
+    bodyweightKg: none,
+    reps: none,
+    durationSeconds: none,
+    distanceM: none,
+    speedKmh: none,
+    inclinePct: none,
+    rir: none,
+    rpe: none,
+  };
+  return {
+    version: 1,
+    exerciseId,
+    sessionId: id(),
+    performedAt: "2026-08-22T15:00:00.000Z",
+    totalRows: 1,
+    workingRows: 1,
+    sideCounts: { both: 1, left: 0, right: 0 },
+    bestWorkingLoadKg,
+    measurements,
+    sideMeasurements: { both: measurements, left: measurements, right: measurements },
+  };
+}
 
 describe("formatElapsed", () => {
   it("reads minutes and seconds for an ordinary workout", () => {

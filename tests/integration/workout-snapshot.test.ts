@@ -35,6 +35,8 @@ import { workoutSnapshotSchema } from "@/lib/workouts/snapshot";
 import { readPreparationFacts } from "@/lib/workouts/workout-preparation";
 import {
   CATALOG,
+  EQUIPMENT_ITEMS,
+  MUSCLE_GROUPS,
   resetCatalog,
   seedCatalog,
   type CatalogSpec,
@@ -856,6 +858,261 @@ describe("exercise names", () => {
     // Without this the logger would render a blank where the substituted
     // exercise's name belongs, and only when offline.
     expect(snapshot.exerciseNames.map((row) => row.id)).toContain(replacement);
+  });
+
+  it("returns when an exercise was substituted, and null for one never swapped", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const operation = buildStartSession({ plan, dayOffset: 0 });
+    await applyWorkoutOperation({ userId, operation });
+
+    const exerciseLogId = operation.payload.exerciseLogs[0]?.id;
+    const original = plannedForDay(plan, 0)[0];
+    const replacementSpec = catalog.specByIndex.find(
+      (spec) =>
+        original !== undefined &&
+        spec.active &&
+        spec.modality === original.modality &&
+        spec.laterality === original.laterality &&
+        catalog.idByIndex[spec.index] !== original.exerciseId,
+    );
+    const replacement =
+      replacementSpec === undefined
+        ? undefined
+        : catalog.idByIndex[replacementSpec.index];
+    if (!exerciseLogId || !replacement)
+      throw new Error("fixture has no compatible replacement");
+
+    const swappedAt = new Date(Date.now() - 5 * 60_000).toISOString();
+    const substituted = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "substitute_exercise",
+        entityId: exerciseLogId,
+        payload: { exerciseId: replacement, substitutedAt: swappedAt },
+      },
+    });
+    expect(substituted.status).toBe("applied");
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const logs = snapshot.activeSession?.exerciseLogs ?? [];
+    const swapped = logs.find((log) => log.id === exerciseLogId);
+
+    expect(swapped?.substitutedAt).toBe(swappedAt);
+    expect(logs.filter((log) => log.id !== exerciseLogId).length).toBeGreaterThan(0);
+    for (const log of logs) {
+      if (log.id !== exerciseLogId) expect(log.substitutedAt).toBeNull();
+    }
+    // And it survives the client's own schema, which is what the offline cache
+    // stores.
+    const cached = workoutSnapshotSchema.parse(JSON.parse(JSON.stringify(snapshot)));
+    expect(
+      cached.activeSession?.exerciseLogs.find((log) => log.id === exerciseLogId)
+        ?.substitutedAt,
+    ).toBe(swappedAt);
+  });
+});
+
+describe("whether an exercise takes a load", () => {
+  /** The spec behind a seeded exercise id. */
+  function specOf(exerciseId: string): CatalogSpec {
+    const index = catalog.idByIndex.indexOf(exerciseId);
+    const spec = catalog.specByIndex[index];
+    if (!spec) throw new Error("exercise is not in the fixture catalog");
+    return spec;
+  }
+
+  it("is decided by the exercise's equipment, not its modality", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    const planned = plannedForDay(plan, 0);
+    expect(planned.length).toBeGreaterThan(0);
+    for (const row of planned) {
+      const name = snapshot.exerciseNames.find((entry) => entry.id === row.exerciseId);
+      // Barbell and dumbbell are on the closed list; bodyweight is not.
+      expect(name?.takesLoad).toBe(
+        specOf(row.exerciseId).equipmentSlug !== "bodyweight",
+      );
+    }
+  });
+
+  it("reads bodyweight as not loaded, and counts a loaded secondary piece, such as a kettlebell held in a slider lunge", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const [row] = plannedForDay(plan, 0);
+    if (!row) throw new Error("fixture day has no exercises");
+    const kit = new Map(
+      (
+        await db
+          .select({ id: equipment.id, slug: equipment.slug })
+          .from(equipment)
+          .where(inArray(equipment.slug, ["bodyweight", "dumbbell"]))
+      ).map((entry) => [entry.slug, entry.id]),
+    );
+    const original = await db
+      .select()
+      .from(exerciseEquipment)
+      .where(eq(exerciseEquipment.exerciseId, row.exerciseId));
+    const takesLoadNow = async () =>
+      (await getWorkoutSnapshot(userId, NOW)).exerciseNames.find(
+        (entry) => entry.id === row.exerciseId,
+      )?.takesLoad;
+
+    try {
+      await db
+        .delete(exerciseEquipment)
+        .where(eq(exerciseEquipment.exerciseId, row.exerciseId));
+      await db.insert(exerciseEquipment).values({
+        exerciseId: row.exerciseId,
+        equipmentId: kit.get("bodyweight")!,
+        role: "primary",
+        quantity: 1,
+      });
+      expect(await takesLoadNow()).toBe(false);
+
+      await db.insert(exerciseEquipment).values({
+        exerciseId: row.exerciseId,
+        equipmentId: kit.get("dumbbell")!,
+        role: "secondary",
+        quantity: 1,
+      });
+      expect(await takesLoadNow()).toBe(true);
+    } finally {
+      await db
+        .delete(exerciseEquipment)
+        .where(eq(exerciseEquipment.exerciseId, row.exerciseId));
+      await db.insert(exerciseEquipment).values(original);
+    }
+  });
+
+  // A slug the catalogue does not have, and the catalogue's own pieces whose
+  // weight the lifter rarely knows or that carry none.
+  it.each([
+    ["Mystery Rig", "mystery-rig"],
+    ["Indian Club", "indian-club"],
+    ["Tire", "tire"],
+    ["Battle Ropes", "battle-ropes"],
+    ["Sledge Hammer", "sledge-hammer"],
+  ])("reads %s as not loaded", async (name, slug) => {
+    const plan = await seedPlanStartingSoThat(0);
+    const loaded = plannedForDay(plan, 0).find(
+      (row) => specOf(row.exerciseId).equipmentSlug !== "bodyweight",
+    );
+    if (!loaded) throw new Error("fixture day has no loaded exercise");
+    const [kit] = await db
+      .insert(equipment)
+      .values({ name, slug })
+      .returning({ id: equipment.id });
+    const original = await db
+      .select()
+      .from(exerciseEquipment)
+      .where(eq(exerciseEquipment.exerciseId, loaded.exerciseId));
+    await db
+      .delete(exerciseEquipment)
+      .where(eq(exerciseEquipment.exerciseId, loaded.exerciseId));
+    await db.insert(exerciseEquipment).values({
+      exerciseId: loaded.exerciseId,
+      equipmentId: kit!.id,
+      role: "primary",
+      quantity: 1,
+    });
+
+    try {
+      const snapshot = await getWorkoutSnapshot(userId, NOW);
+      expect(
+        snapshot.exerciseNames.find((row) => row.id === loaded.exerciseId)?.takesLoad,
+      ).toBe(false);
+    } finally {
+      await db
+        .delete(exerciseEquipment)
+        .where(eq(exerciseEquipment.exerciseId, loaded.exerciseId));
+      await db.insert(exerciseEquipment).values(original);
+      await db.delete(equipment).where(eq(equipment.id, kit!.id));
+    }
+  });
+
+  it("is carried by a substitution candidate too, so a swap made offline still asks", async () => {
+    const rows = await db.select({ id: equipment.id }).from(equipment);
+    for (const row of rows) {
+      await db.insert(userEquipment).values({ userId, equipmentId: row.id });
+    }
+    const plan = await seedPlanStartingSoThat(0);
+    const plannedIds = new Set(plannedForDay(plan, 0).map((row) => row.exerciseId));
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const candidates = snapshot.exerciseNames.filter((row) => !plannedIds.has(row.id));
+
+    expect(candidates.length).toBeGreaterThan(0);
+    for (const row of candidates) {
+      expect(row.takesLoad).toBe(specOf(row.id).equipmentSlug !== "bodyweight");
+    }
+  });
+});
+
+describe("an exercise's text details", () => {
+  it("carries the catalogue's muscles and equipment for the workout's own exercises", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const [first] = plannedForDay(plan, 0);
+    if (!first) throw new Error("fixture day has no exercises");
+    const index = catalog.idByIndex.indexOf(first.exerciseId);
+    const spec = catalog.specByIndex[index]!;
+    const group = MUSCLE_GROUPS.find((entry) => entry.slug === spec.groupSlug)!;
+    const kit = EQUIPMENT_ITEMS.find((entry) => entry.slug === spec.equipmentSlug)!;
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const row = snapshot.exerciseNames.find((entry) => entry.id === first.exerciseId);
+
+    // Imported rows have no description; the muscles and equipment stand in.
+    expect(row?.details).toEqual({
+      description: null,
+      primaryMuscles: [group.name, group.child.name],
+      secondaryMuscles: [],
+      equipment: [kit.name],
+    });
+    // And the parse the offline cache applies keeps them.
+    const parsed = workoutSnapshotSchema.parse(JSON.parse(JSON.stringify(snapshot)));
+    expect(
+      parsed.exerciseNames.find((entry) => entry.id === first.exerciseId)?.details,
+    ).toEqual(row?.details);
+  });
+
+  it("carries a description the catalogue holds", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const [first] = plannedForDay(plan, 0);
+    if (!first) throw new Error("fixture day has no exercises");
+    await db
+      .update(exercises)
+      .set({ description: "  Brace, then drive the floor away.  " })
+      .where(eq(exercises.id, first.exerciseId));
+
+    try {
+      const snapshot = await getWorkoutSnapshot(userId, NOW);
+      expect(
+        snapshot.exerciseNames.find((row) => row.id === first.exerciseId)?.details
+          ?.description,
+      ).toBe("Brace, then drive the floor away.");
+    } finally {
+      await db
+        .update(exercises)
+        .set({ description: null })
+        .where(eq(exercises.id, first.exerciseId));
+    }
+  });
+
+  it("is left off the substitution shortlist, which only needs a name", async () => {
+    const rows = await db.select({ id: equipment.id }).from(equipment);
+    for (const row of rows) {
+      await db.insert(userEquipment).values({ userId, equipmentId: row.id });
+    }
+    const plan = await seedPlanStartingSoThat(0);
+    const plannedIds = new Set(plannedForDay(plan, 0).map((row) => row.exerciseId));
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    for (const row of snapshot.exerciseNames) {
+      if (plannedIds.has(row.id)) expect(row.details).toBeDefined();
+      else expect(row).not.toHaveProperty("details");
+    }
   });
 });
 

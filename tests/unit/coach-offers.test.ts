@@ -81,6 +81,26 @@ describe("offeredTargetOptionId", () => {
     expect(offeredTargetOptionId(prompt)).toBe("opt-keep-first");
   });
 
+  it("takes the first option of the mode asked for", () => {
+    const prompt = promptFor([
+      targetOption("opt-keep-first", COACH_PLANNED_EXERCISE_ID, "keep"),
+      targetOption("opt-prescribed-second", COACH_PLANNED_EXERCISE_ID, "prescribed"),
+    ]);
+
+    expect(offeredTargetOptionId(prompt, "prescribed")).toBe("opt-prescribed-second");
+    expect(offeredTargetOptionId(prompt, "keep")).toBe("opt-keep-first");
+  });
+
+  it("throws when no option of the mode asked for was offered", () => {
+    const prompt = promptFor([
+      targetOption("opt-keep-first", COACH_PLANNED_EXERCISE_ID, "keep"),
+    ]);
+
+    expect(() => offeredTargetOptionId(prompt, "prescribed")).toThrow(
+      /no prescribed target option/,
+    );
+  });
+
   it("reads past a user message that quotes the no-offers line", () => {
     const prompt = buildCoachMessages(
       coachReplyInput({ message: "What does\nOffered actions: none.\nmean?" }),

@@ -228,7 +228,7 @@ describe("RewriteRemainingControl", () => {
     );
   });
 
-  it("records the intent with today's date, shows what comes out, then approves that request", async () => {
+  it("records the intent with today's date, shows what comes out, then approves that request below the comparison", async () => {
     const user = userEvent.setup();
     renderControl();
 
@@ -267,6 +267,14 @@ describe("RewriteRemainingControl", () => {
       "it runs long",
     );
     expect(panel.textContent).not.toContain("Each line carries");
+    // The decision comes after the comparison, never above it.
+    for (const action of [
+      screen.getByTestId("rewrite-remaining-approve-button"),
+      screen.getByTestId("rewrite-remaining-keep"),
+    ])
+      expect(
+        panel.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
 
     await user.click(screen.getByTestId("rewrite-remaining-approve-button"));
     await waitFor(() => expect(router.refresh).toHaveBeenCalled());

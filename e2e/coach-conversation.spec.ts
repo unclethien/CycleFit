@@ -172,7 +172,11 @@ async function onboard(page: Page): Promise<void> {
  */
 async function buildAndActivate(
   page: Page,
-  options: { regularCycle?: boolean; dayNames?: [string, string] } = {},
+  options: {
+    regularCycle?: boolean;
+    dayNames?: [string, string];
+    progressing?: boolean;
+  } = {},
 ): Promise<string> {
   await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
   // Onboarding's own generated draft is discarded: a leftover draft is what a
@@ -197,6 +201,7 @@ async function buildAndActivate(
     await expect(offered).toBeVisible({ timeout: 10_000 });
     await offered.click();
     await expect(page.getByTestId(`exercise-row-${String(dayIndex)}-0`)).toBeVisible();
+    if (options.progressing === true) await chooseDoubleProgression(page, dayIndex);
   }
 
   const dayCount = await editorDayCount(page);
@@ -216,6 +221,20 @@ async function buildAndActivate(
   return cycleId;
 }
 
+/**
+ * A picked exercise starts on the manual rule, under which the engine computes
+ * no next target and "keep" is the only option on any day. A rule it drives is
+ * what lets a logged workout become a step up the coach can propose.
+ */
+async function chooseDoubleProgression(page: Page, dayIndex: number): Promise<void> {
+  const id = `${String(dayIndex)}-0`;
+  await page.getByTestId(`exercise-row-${id}`).click();
+  await page.getByTestId(`progression-${id}`).click();
+  await page.getByTestId(`pick-progression-${id}-double_progression`).click();
+  await page.getByTestId(`exercise-settings-done-${id}`).click();
+  await expect(page.getByTestId("exercise-settings")).toHaveCount(0);
+}
+
 function field(row: Locator, name: "load" | "reps"): Locator {
   return row.getByTestId(new RegExp(`^set-${name}-[0-9a-f-]{36}$`));
 }
@@ -223,9 +242,9 @@ function field(row: Locator, name: "load" | "reps"): Locator {
 /**
  * Today's workout, logged and finished, so the engine has evidence.
  *
- * Three completed working sets at the planned target is what a linear
- * progression needs to offer the next one; without them the only target option
- * on any day is "keep", and the proposal journey would be asserting nothing.
+ * Completed working sets are the evidence a progression rule reads. On a plan
+ * built with `progressing` they make the engine offer a step up; without them,
+ * or under the manual rule, "keep" is the only target option on any day.
  */
 async function logAndFinishToday(page: Page): Promise<void> {
   await expect(page.getByTestId("today-workout")).toBeVisible({ timeout: 20_000 });
@@ -565,11 +584,13 @@ test.describe("asking the coach in a browser", () => {
     try {
       await register(page, "Progressing");
       await onboard(page);
-      const cycleId = await buildAndActivate(page);
+      const cycleId = await buildAndActivate(page, { progressing: true });
       await logAndFinishToday(page);
       const activated = (await planState(cycleId)).revision;
       await useScenario({
         kind: "propose_option",
+        // The progression, not the option that keeps every value as it is.
+        mode: "prescribed",
         reply: "Your logged sets support a small step up on the next session.",
       });
 
@@ -604,11 +625,13 @@ test.describe("asking the coach in a browser", () => {
     try {
       await register(page, "Comparing");
       await onboard(page);
-      const cycleId = await buildAndActivate(page);
+      const cycleId = await buildAndActivate(page, { progressing: true });
       await logAndFinishToday(page);
       const activated = (await planState(cycleId)).revision;
       await useScenario({
         kind: "propose_option",
+        // The progression, not the option that keeps every value as it is.
+        mode: "prescribed",
         reply: "Your logged sets support a small step up on the next session.",
       });
 
@@ -681,11 +704,13 @@ test.describe("asking the coach in a browser", () => {
     try {
       await register(page, "Declining");
       await onboard(page);
-      const cycleId = await buildAndActivate(page);
+      const cycleId = await buildAndActivate(page, { progressing: true });
       await logAndFinishToday(page);
       const activated = (await planState(cycleId)).revision;
       await useScenario({
         kind: "propose_option",
+        // The progression, not the option that keeps every value as it is.
+        mode: "prescribed",
         reply: "Your logged sets support a small step up on the next session.",
       });
 
@@ -700,6 +725,43 @@ test.describe("asking the coach in a browser", () => {
       await expect(page.getByTestId("coach-proposal-review")).toHaveCount(0, {
         timeout: 30_000,
       });
+      const after = await planState(cycleId);
+      expect(after.revision).toBe(activated);
+      expect(after.requests).toEqual([{ status: "cancelled", kind: "edit" }]);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("an option that keeps every value asks for nothing, and Dismiss withdraws it", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Keeping");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      await logAndFinishToday(page);
+      const activated = (await planState(cycleId)).revision;
+      await useScenario({
+        kind: "propose_option",
+        mode: "keep",
+        reply: "Stay where you are for one more session.",
+      });
+
+      await askFromPlan(page, "Should I change anything?");
+
+      const proposal = page.getByTestId("coach-proposal");
+      await expect(proposal).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId("coach-proposal-keep")).toContainText(/^Keep /);
+      await expect(proposal).not.toContainText("The exercise changes");
+      await expect(page.getByTestId("coach-proposal-approve")).toHaveCount(0);
+      // Nothing to approve, so the bubble has no change waiting to report.
+      await expect(page.getByTestId("coach-review-jump")).toHaveCount(0);
+
+      await page.getByTestId("coach-proposal-dismiss").click();
+      await expect(proposal).toHaveCount(0, { timeout: 30_000 });
+
       const after = await planState(cycleId);
       expect(after.revision).toBe(activated);
       expect(after.requests).toEqual([{ status: "cancelled", kind: "edit" }]);
@@ -1332,8 +1394,10 @@ test.describe("asking the coach in a browser", () => {
       await askFromPlan(page, "Can I go up next time?");
       await expect(page.getByTestId("coach-proposal")).toBeVisible({ timeout: 60_000 });
 
+      // Deleting lives in the header's menu, away from Ask.
+      await page.getByTestId("coach-menu").click();
       await page.getByTestId("coach-delete").click();
-      await page.getByTestId("coach-delete-confirm-button").click();
+      await page.getByTestId("coach-delete-confirm-confirm").click();
 
       // The content is gone from the screen…
       await expect(page.getByTestId("coach-empty")).toBeVisible({ timeout: 30_000 });
@@ -1344,6 +1408,69 @@ test.describe("asking the coach in a browser", () => {
       const after = await planState(cycleId);
       expect(after.revision).toBe(activated);
       expect(after.requests).toEqual([{ status: "cancelled", kind: "edit" }]);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("the panel never reopens by itself after expanding, and Escape closes it from anywhere", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Expanding");
+      await onboard(page);
+      await page.setViewportSize({ width: 375, height: 812 });
+
+      await page.goto("/today");
+      const bubble = page.getByTestId("coach-bubble");
+      const panel = page.getByTestId("coach-panel");
+      const shell = page.locator(".app-shell");
+      await expect(bubble).toBeVisible({ timeout: 20_000 });
+
+      // --- at phone width the panel is modal, and Escape lets the page go ---
+      await bubble.click();
+      await expect(panel).toBeVisible();
+      await expect(panel).toHaveAttribute("aria-modal", "true");
+      await expect(shell).toHaveAttribute("inert", "");
+      await expect(page.locator("#tabbar")).toHaveAttribute("inert", "");
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(bubble).toBeFocused();
+      await expect(shell).not.toHaveAttribute("inert", "");
+
+      // --- expanding closes the panel; leaving the page shows the bubble ----
+      await bubble.click();
+      await expect(panel).toBeVisible();
+      await page.getByTestId("coach-panel-expand").click();
+      await expect(page).toHaveURL(/\/coach$/, { timeout: 20_000 });
+      await expect(panel).toHaveAttribute("data-presentation", "full");
+      await expect(shell).not.toHaveAttribute("inert", "");
+
+      await page.getByTestId("coach-route-home").click();
+      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+      await expect(bubble).toBeVisible({ timeout: 20_000 });
+      await expect(panel).toBeHidden();
+
+      await page.getByTestId("settings-link").click();
+      await expect(page).toHaveURL(/\/settings/, { timeout: 20_000 });
+      await expect(bubble).toBeVisible({ timeout: 20_000 });
+      await expect(panel).toBeHidden();
+
+      // A full load restores nothing either.
+      await page.reload();
+      await expect(bubble).toBeVisible({ timeout: 20_000 });
+      await expect(panel).toBeHidden();
+
+      // --- wide, focus wanders into the page, and Escape still closes it ----
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await bubble.click();
+      await expect(panel).toHaveAttribute("aria-modal", "false");
+      await expect(shell).not.toHaveAttribute("inert", "");
+      await shell.locator("a[href], button").first().focus();
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(bubble).toBeFocused();
     } finally {
       await authenticator.dispose();
     }

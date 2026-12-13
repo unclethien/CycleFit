@@ -182,6 +182,19 @@ reaches the very next plan. If the lifting would not leave room, the lifting is
 trimmed from its end rather than the cardio. [`cardio-block.ts`](../src/domain/planning/cardio-block.ts)
 owns the placement rules and the row's exact shape.
 
+**Movement restrictions and notes.** Only chosen movement patterns filter
+exercises out of generated plans. Onboarding's equipment step separates the
+two: "Movements to keep out of your plans" offers plain examples that select
+real catalog movement-pattern slugs alongside a pattern picker showing plain
+names before biomechanics terms, while free-text notes are labelled as notes
+("Recorded only, does not filter.") and are never parsed or matched
+automatically. Both the onboarding review step and the setup summary list
+filtering patterns under "Kept out of your plans" and free-text entries under
+"Notes". On a draft plan, the app reports how many otherwise-eligible
+exercises each active movement-pattern restriction keeps out of the lifter's
+plans, with plain examples computed on load from the lifter's current
+equipment, visible exercises and restricted patterns.
+
 **The shape of a planned day.** Generated plans are written the way a personal
 trainer writes a session. A day runs compound, then the same muscle from other
 angles, then isolation; the opening lifts are four sets pyramided 15, 12, 10, 10
@@ -619,10 +632,45 @@ and the editor's week groups all read these weeks.
     beyond logging sets sits behind the one ⋯ menu in the exercise's header:
     substitute, flag pain, demo videos and remove set. Add set sits under the
     sets.
-  - **Weights carry forward.** A set with no weight of its own opens on the
-    weight just logged for the same exercise on that side, so one weight is
-    typed once per exercise; a recorded set is never overwritten
+  - **Weights carry forward on straight sets.** An unchecked set with no
+    weight of its own opens on the weight just logged for the same exercise on
+    that side when it has no target weight, or when its target weight is the
+    same as the target of the set just logged. So one weight is typed once for
+    3 × 10 at one weight, while a set planned at a different weight (a ladder or
+    a pyramid) keeps its own target. A weight crosses to the other side of a
+    one-sided lift only into a set with no target weight and nothing typed of
+    its own, and never into that side's same-numbered set. Targets are compared
+    in kilograms at stored precision, and a missing target is not a target of
+    zero. A value the lifter typed or recorded is never overwritten
     ([`set-entry.ts`](../src/lib/workouts/set-entry.ts) owns the order).
+  - **A swap starts the exercise afresh.** Substituting an exercise carries no
+    weight from sets ticked before the swap, only from sets ticked on the
+    substitute after it; a set unticked and ticked again after the swap counts
+    as ticked after it, and a second swap starts afresh again. A number typed
+    into a set still to do does not survive the swap. The substitute's target
+    states the slot's planned reps, as a range when the plan gives one
+    ("8–12"), never reps earned on the exercise it replaced; its reps cell
+    starts on the range's low end, which is what a tick records. The server
+    stores the moment of each swap; a swap recorded before the app kept that
+    moment counts as made before every tick.
+  - **A ticked set shows what was recorded.** A completed set shows its stored
+    values only; a cell left empty when it was ticked stays empty rather than
+    showing a target or a carried weight.
+  - **A weight is asked for, and a cleared one is gone.** Ticking a set of a
+    lift that takes a load (the server decides from its equipment) with reps
+    and no weight asks "Log this set with no weight?". Add weight opens the
+    weight cell; Log reps only stores the set and is not asked again for that
+    exercise in this workout on this tab. A substitute is asked about afresh,
+    and the answer is forgotten when the workout is finished or abandoned. No bar weight is guessed. The empty
+    weight of a set still to do reads "Add kg" or "Add lb"; a done set's reads
+    "No weight". Emptying a stored cell of a done set and applying it clears
+    the stored value (and, for a weight, the unit it was entered in). A cell
+    holding text that is not a number is refused with a word on the row, never
+    read as empty; a decimal comma ("60,5") is read as a decimal point. A correction typed into a done set and not applied is
+    asked about before Finish, Abandon and Back to Today: Apply stores it the
+    way the set's own update would, slipped-digit check included, and Discard
+    puts the stored values back. Nothing is saved on blur, and a reload or
+    the browser's back button drops an unapplied correction.
   - **One counter.** The header's "done / total" sets is the only count of
     progress; the position bar below it says where the walk is, never how much is
     done.
@@ -679,12 +727,17 @@ and the editor's week groups all read these weeks.
 - **Navigation**: bottom bar Today/Plan/Start/Stats/Library; settings separate.
   The coach is a floating bubble under the name the user gave it, on every app
   screen except `/coach` (which is the conversation already) and `/workout`
-  (the rest-timer bar owns that corner). It opens a non-modal panel over the
-  screen and minimizes back to the bubble, so a suggestion can be checked
-  against the plan underneath without leaving it; the entries on the plan
-  screens open that same panel, and Today leaves the coach to the bubble.
-  `/coach` remains the full-screen route for deep links, the no-model
-  explanation and desktop. No sixth bar slot either way.
+  (the rest-timer bar owns that corner). It opens a panel over the screen and
+  minimizes back to the bubble. At 768px and wider the panel is non-modal, so a
+  suggestion can be checked against the plan underneath without leaving it;
+  below 768px it covers most of the screen and is modal (focus stays in it and
+  the page behind is inert). Escape minimizes it from anywhere once no sheet is
+  open. The entries on the plan screens open that same panel, and Today leaves
+  the coach to the bubble. `/coach` remains the full-screen route for deep
+  links, the no-model explanation and desktop; expanding the panel to it closes
+  the panel and keeps the conversation, so leaving `/coach` shows the bubble.
+  Pages where the bubble shows leave room to scroll their last control clear
+  of it. No sixth bar slot either way.
   History is the last segment of `/stats` and `/history` redirects to it; one
   workout stays its own route at `/history/[sessionId]` (cards on phone; admin
   tables on desktop).

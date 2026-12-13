@@ -186,9 +186,13 @@ describe("exercise settings sheet", () => {
     await openSettings(user);
 
     // Sets → 4; load → 2.5 (one step up from nothing); rest → 15.
-    for (const stepper of ["sets-0-0", "load-0-0", "rest-0-0"]) {
+    for (const [stepper, buttonName] of [
+      ["sets-0-0", "Increase sets"],
+      ["load-0-0", "Increase load (kg)"],
+      ["rest-0-0", "Increase rest (s)"],
+    ] as const) {
       await user.click(
-        within(screen.getByTestId(stepper)).getByRole("button", { name: "Increase" }),
+        within(screen.getByTestId(stepper)).getByRole("button", { name: buttonName }),
       );
     }
     await user.click(screen.getByTestId("exercise-settings-done-0-0"));
@@ -235,7 +239,7 @@ describe("exercise settings sheet", () => {
     await openSettings(user);
 
     const increase = within(screen.getByTestId("load-0-0")).getByRole("button", {
-      name: "Increase",
+      name: "Increase load (lb)",
     });
     await user.click(increase);
     await user.click(increase);
