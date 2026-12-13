@@ -173,8 +173,9 @@ inspiration and 2 for an import. The file's type-specific cap (12 MiB image,
 chunk is kept, and the character limits are still checked after. Part headers
 are capped at 4 KiB; busboy truncates past that silently, so an oversized
 header surfaces as an unknown or missing part rather than as its own error.
-Busboy can go silent on malformed framing (no finish, no error), so every wait
-on it is bounded to the next event-loop turn and silence is refused as a 400.
+Busboy up to 3.2.2 could go silent on malformed framing (no finish, no error);
+3.2.6 answers it, and every wait on it stays bounded to the next event-loop
+turn, with silence refused as a 400.
 The Content-Type must follow RFC 2045's parameter grammar with one RFC 2046
 boundary, quoted if it holds a space or a tspecial, so the boundary read is the
 one busboy splits on. A refusal mid-body cancels the stream and answers with
