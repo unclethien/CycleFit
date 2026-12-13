@@ -48,10 +48,16 @@ const GIF = Buffer.from(
 );
 const EXERCISE = "Bench Variation 00";
 
+/** The demo's row, which only this spec writes; deleting first makes a rerun clean. */
+async function forgetDemo(pool: Pool): Promise<void> {
+  await pool.query("delete from exercise_media where storage_path = $1", [GIF_PATH]);
+}
+
 test.beforeAll(async () => {
   const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
   try {
     await resetIdentity(pool);
+    await forgetDemo(pool);
     await pool.query(
       `insert into exercise_media (id, exercise_id, kind, storage_path, mime)
        select gen_random_uuid(), id, 'gif', $1, 'image/gif' from exercises where name = $2`,
@@ -64,8 +70,16 @@ test.beforeAll(async () => {
   await writeFile(join(MEDIA_ROOT, GIF_PATH), GIF);
 });
 
+// The row goes with the file, so no later spec in the run is handed a demo
+// whose file is gone.
 test.afterAll(async () => {
-  await rm(join(MEDIA_ROOT, MEDIA_DIRECTORY), { recursive: true, force: true });
+  const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+  try {
+    await forgetDemo(pool);
+  } finally {
+    await pool.end();
+    await rm(join(MEDIA_ROOT, MEDIA_DIRECTORY), { recursive: true, force: true });
+  }
 });
 
 async function onboard(page: Page): Promise<void> {
