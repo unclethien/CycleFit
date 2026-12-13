@@ -2407,6 +2407,16 @@
     letter-spacing: -0.01em;
     text-wrap: balance;
   }
+  /* The greeting is one quiet line above the day's workout. It keeps its line
+     while the static shell has no clock to fill it, so the title never moves. */
+  .nx-todayhdr-greeting {
+    min-height: 1.35em;
+    margin-bottom: 2px;
+    overflow-wrap: anywhere;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
   .nx-todayhdr-date {
     margin-top: 4px;
     font-size: var(--nx-fs-secondary);

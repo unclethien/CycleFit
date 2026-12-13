@@ -17,6 +17,7 @@ import { TodayGraph } from "@/features/today/today-graph";
 import { TodayStatusRow } from "@/features/today/today-status-row";
 import { WorkoutCard } from "@/features/today/workout-card";
 import { FreestyleStart } from "@/features/workouts/freestyle-picker";
+import { useProfileNow } from "@/features/today/use-profile-day";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { useCachedSnapshot } from "@/features/workouts/use-workout-snapshot";
 import { profileToday } from "@/lib/dates/profile-today";
@@ -25,6 +26,9 @@ import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { onboardingKeys } from "@/lib/query/keys";
 import { greetingFor, greetingParts } from "@/lib/today/greeting";
+import { todayTitleFor } from "@/lib/today/title";
+import { sessionPlanFor } from "@/lib/workouts/planned-exercise";
+import { todayCardFor } from "@/lib/workouts/today-card";
 
 /**
  * How long Today waits for the onboarding status before treating the read as
@@ -42,8 +46,9 @@ type OnboardingStatus = {
 };
 
 /**
- * Today: the greeting, then at most four blocks: what to do now, the check-in,
- * the graph of training so far, and one line for anything that needs attention.
+ * Today: the day's workout as the title with the greeting a small line above
+ * it, then at most four blocks: what to do now, the check-in, the graph of
+ * training so far, and one line for anything that needs attention.
  *
  * A client screen on a `force-static` route (FRONTEND_DATA_ARCHITECTURE.md §1):
  * the service worker precaches the shell (PWA.md §2) so a force-quit into
@@ -135,8 +140,12 @@ export function TodayScreen() {
   // with this phone's queue laid over it, so a start nobody has delivered yet
   // counts, and the gap between a delivered start and the refresh that learns of
   // it does not read as "no workout". Asks the server only once the card does.
-  const workoutOpen =
-    useActiveSession({ live: showWorkout, waitForLive: false }).session !== null;
+  const active = useActiveSession({ live: showWorkout, waitForLive: false });
+  const workoutOpen = active.session !== null;
+  const title = useTodayTitle(
+    active,
+    showWorkout && !(endedCycle !== null && !workoutOpen),
+  );
   useEffect(() => {
     if (needsOnboarding) router.replace("/onboarding");
   }, [needsOnboarding, router]);
@@ -173,12 +182,12 @@ export function TodayScreen() {
             The hour is read once, at render. A screen left open across noon
             keeps the greeting it opened with, as the date line keeps its date.
             The space before the name is what a screen reader hears between
-            the two; the test for the heading's exact text guards it.
+            the two; the test for the line's exact text guards it. Empty in
+            the static shell, which no clock may stamp, and holding its line
+            so the title does not move when the device fills it.
           */}
-          <h1 className="nx-todayhdr-title" data-testid="today-greeting">
-            {greeting === null ? (
-              "Today"
-            ) : (
+          <p className="nx-todayhdr-greeting" data-testid="today-greeting">
+            {greeting === null ? null : (
               <>
                 {greeting.phrase}
                 {greeting.name === null ? null : (
@@ -189,6 +198,9 @@ export function TodayScreen() {
                 )}
               </>
             )}
+          </p>
+          <h1 className="nx-todayhdr-title" data-testid="today-title">
+            {title}
           </h1>
           {pending && !showWorkout ? null : (
             <p className="nx-todayhdr-date">{formatToday()}</p>
@@ -292,4 +304,25 @@ function useDeviceHour(): number | null {
     () => new Date().getHours(),
     () => null,
   );
+}
+
+/**
+ * The title Today leads with: the workout under way, else the day the saved
+ * copy describes. "Today" while nothing is known yet and when the slot holds
+ * something other than a day's workout, such as a cycle waiting for review.
+ */
+function useTodayTitle(
+  active: ReturnType<typeof useActiveSession>,
+  shown: boolean,
+): string {
+  const { session, snapshot, completion, isPending, liveFailed } = active;
+  const now = useProfileNow(readProfileTimeZone(snapshot));
+  if (!shown || isPending || (snapshot === null && liveFailed)) return "Today";
+  return todayTitleFor({
+    card: todayCardFor({ snapshot, completion, now }),
+    session:
+      session === null
+        ? null
+        : { name: sessionPlanFor(session, snapshot?.todayPlan ?? null)?.name ?? null },
+  });
 }
