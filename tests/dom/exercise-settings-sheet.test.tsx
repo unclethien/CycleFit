@@ -284,7 +284,7 @@ describe("exercise settings sheet", () => {
     await openSettings(user);
 
     // A squat is planned by reps: there is no Time to pick, so no kind control.
-    expect(screen.queryByTestId("target-mode-0-0")).toBeNull();
+    expect(screen.queryByTestId("pick-target-mode-0-0-reps")).toBeNull();
     expect(screen.queryByTestId("pick-target-mode-0-0-time")).toBeNull();
     expect(screen.getByTestId("rep-min-0-0-value")).toHaveProperty("value", "8");
     expect(screen.queryByTestId("duration-0-0")).toBeNull();
@@ -298,12 +298,33 @@ describe("exercise settings sheet", () => {
 
     expect(screen.getByTestId("duration-0-0-value")).toHaveProperty("value", "45");
     expect(screen.queryByTestId("rep-min-0-0")).toBeNull();
-    expect(screen.queryByTestId("target-mode-0-0")).toBeNull();
+    expect(screen.queryByTestId("pick-target-mode-0-0-reps")).toBeNull();
+    expect(screen.queryByTestId("pick-target-mode-0-0-time")).toBeNull();
     // A plank's set row has no weight box, so no load is offered to plan.
     expect(screen.queryByTestId("load-0-0")).toBeNull();
     await user.click(screen.getByTestId("exercise-settings-done-0-0"));
     expect(screen.getByTestId("exercise-row-0-0").textContent).toContain("3 × 45 s");
     expect(screen.queryByTestId("exercise-error-0-0")).toBeNull();
+  });
+
+  it("keeps a hold planned by time while its seconds are retyped", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSettings(user, PLANK);
+
+    // Clearing the box to type a new number leaves it empty for a moment; a
+    // plank is still planned by time then, not switched over to reps.
+    await user.clear(screen.getByTestId("duration-0-0-value"));
+    expect(screen.getByTestId("duration-0-0-value")).toHaveProperty("value", "");
+    expect(screen.queryByTestId("rep-min-0-0")).toBeNull();
+    expect(screen.queryByTestId("pick-target-mode-0-0-reps")).toBeNull();
+    expect(screen.queryByTestId("pick-target-mode-0-0-time")).toBeNull();
+
+    await user.type(screen.getByTestId("duration-0-0-value"), "60");
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+    const exercise = await savedExercise(user);
+    expect(exercise.targetDurationSeconds).toBe(60);
+    expect(exercise.repMin).toBeNull();
   });
 
   it("keeps a timed target free of reps when saved", async () => {

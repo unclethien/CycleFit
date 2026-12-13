@@ -4,7 +4,7 @@ import { useWatch, type UseFormReturn } from "react-hook-form";
 
 import { Button, Segmented, SelectRow, Stepper } from "@/components/nx";
 import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
-import { groupTitle, isTimedTarget } from "@/lib/cycles/describe";
+import { groupTitle } from "@/lib/cycles/describe";
 import {
   LOADED_REPS_STRATEGY_NOTE,
   PROGRESSION_STRATEGY_HINTS,
@@ -27,6 +27,7 @@ import {
 import {
   describePlanProblem,
   plannedTargetFields,
+  plannedTargetKindOf,
   plannedTargetProblem,
   type CanonicalExercise,
   type PlannedTargetKind,
@@ -165,7 +166,6 @@ export function ExerciseSettingsSheet({
     kg == null ? null : fromKilograms(kg, unit);
   const stored = (value: number | null) =>
     value === null ? null : toKilograms(value, unit);
-  const timed = isTimedTarget(exercise);
   const strategy = exercise.progressionStrategy ?? "manual";
   const usesTrainingMax = TRAINING_MAX_STRATEGIES.some((value) => value === strategy);
   const usesShare = strategy === "percentage_based";
@@ -173,11 +173,6 @@ export function ExerciseSettingsSheet({
   /** A weight and reps on the same set row: what the four loaded rules need. */
   const carriesLoadedReps =
     modality == null || modalityCarriesLoadedReps(modality, assisted);
-  const ruleOptions = needsManualSetProgression(exercise.plannedSets)
-    ? PROGRESSION_OPTIONS.filter((option) => option.value === "manual")
-    : timed || !carriesLoadedReps
-      ? PLAIN_PROGRESSION_OPTIONS
-      : PROGRESSION_OPTIONS;
 
   /**
    * The exercise as the shared target rule reads it, or null while the catalog
@@ -200,7 +195,22 @@ export function ExerciseSettingsSheet({
     canonical === null
       ? null
       : plannedTargetFields(canonical, exercise.targetAssistedLoadKg);
-  const kind: PlannedTargetKind = timed ? "time" : "reps";
+  const kinds: PlannedTargetKind[] | undefined =
+    fields === null
+      ? undefined
+      : TARGET_MODES.map((mode) => mode.value).filter((value) => fields[value]);
+  /**
+   * The kind the row is planned by. A row with neither reps nor seconds, as a
+   * box is while its number is retyped, keeps the kind its exercise records,
+   * so clearing a plank's seconds never turns it into a rep target.
+   */
+  const kind: PlannedTargetKind = plannedTargetKindOf(exercise) ?? kinds?.[0] ?? "reps";
+  const timed = kind === "time";
+  const ruleOptions = needsManualSetProgression(exercise.plannedSets)
+    ? PROGRESSION_OPTIONS.filter((option) => option.value === "manual")
+    : timed || !carriesLoadedReps
+      ? PLAIN_PROGRESSION_OPTIONS
+      : PROGRESSION_OPTIONS;
   /**
    * Only the kinds this exercise's set row records. A row that already holds
    * another kind keeps it in the list, so the person sees what it is and can
@@ -209,11 +219,46 @@ export function ExerciseSettingsSheet({
   const targetModes = TARGET_MODES.filter(
     (mode) => mode.value === kind || fields === null || fields[mode.value],
   );
-  const kinds: PlannedTargetKind[] | undefined =
-    fields === null
-      ? undefined
-      : TARGET_MODES.map((mode) => mode.value).filter((value) => fields[value]);
   const problem = canonical === null ? null : plannedTargetProblem(canonical, exercise);
+  /**
+   * Targets the row holds that this exercise records nowhere and the sheet has
+   * no box for: an effort, a distance or an assistance left by an older plan,
+   * or a time stored beside reps. Only these are cleared by the one action the
+   * problem offers; sets, rest, group and notes stay as they are.
+   */
+  const strayTime =
+    exercise.targetDurationSeconds != null &&
+    (exercise.repMin != null || exercise.repMax != null);
+  const unsupported =
+    fields === null
+      ? []
+      : [
+          ...(!fields.effort && exercise.targetRir != null
+            ? (["targetRir"] as const)
+            : []),
+          ...(!fields.effort && exercise.targetRpe != null
+            ? (["targetRpe"] as const)
+            : []),
+          ...(!fields.distance && exercise.targetDistanceM != null
+            ? (["targetDistanceM"] as const)
+            : []),
+          ...(!fields.assistedLoad && exercise.targetAssistedLoadKg != null
+            ? (["targetAssistedLoadKg"] as const)
+            : []),
+          ...(!fields.load && exercise.targetLoadKg != null
+            ? (["targetLoadKg", "targetLoadSource"] as const)
+            : []),
+          // Both shapes at once: the one the exercise does not record goes.
+          ...(strayTime && fields.time && !fields.reps
+            ? (["repMin", "repMax"] as const)
+            : strayTime
+              ? (["targetDurationSeconds"] as const)
+              : []),
+        ];
+
+  function clearUnsupported(): void {
+    for (const field of unsupported) form.setValue(`${base}.${field}`, null, write);
+  }
   /** A load the row cannot carry is still shown while it holds one, so it can be cleared. */
   const offersLoad =
     fields === null ? assisted !== true : fields.load || exercise.targetLoadKg != null;
@@ -242,10 +287,20 @@ export function ExerciseSettingsSheet({
         `${base}.plannedSets`,
         {
           ...exercise.plannedSets,
+          /*
+           * Each set keeps its place and its role, warm-ups included, and takes
+           * the new kind's opening target: the old number cannot be read as
+           * the new kind, and dropping the sets would lose the sequence.
+           */
           items: exercise.plannedSets.items.map((item) =>
             mode === "time"
-              ? { ...item, reps: null, tempo: null }
-              : { ...item, durationSeconds: null },
+              ? {
+                  ...item,
+                  reps: null,
+                  durationSeconds: DEFAULT_HOLD_SECONDS,
+                  tempo: null,
+                }
+              : { ...item, reps: DEFAULT_REP_MIN, durationSeconds: null },
           ),
         },
         write,
@@ -302,6 +357,15 @@ export function ExerciseSettingsSheet({
             reason: problem.reason,
           })}
         </p>
+      )}
+      {problem === null || unsupported.length === 0 ? null : (
+        <Button
+          variant="ghost"
+          onClick={clearUnsupported}
+          data-testid={`exercise-settings-clear-unsupported-${id}`}
+        >
+          Clear targets this exercise doesn&rsquo;t record
+        </Button>
       )}
 
       {targetModes.length > 1 ? (

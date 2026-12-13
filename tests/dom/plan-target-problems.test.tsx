@@ -112,6 +112,47 @@ function draftWithTimedPlank(): EditableCycle {
   } as EditableCycle;
 }
 
+/** The same draft, with the plank row on day three changed as a case needs. */
+function draftHolding(overrides: Partial<Row>): EditableCycle {
+  const cycle = draftWithTimedPlank();
+  return {
+    ...cycle,
+    days: cycle.days.map((day) =>
+      day.dayOffset === 2
+        ? {
+            ...day,
+            exercises: day.exercises.map((held) => ({ ...held, ...overrides })),
+          }
+        : day,
+    ),
+  };
+}
+
+type SentRow = {
+  sets: number | null;
+  repMin: number | null;
+  repMax: number | null;
+  targetDurationSeconds: number | null;
+  targetRir: number | null;
+  targetRpe: number | null;
+  targetDistanceM: number | null;
+  restSeconds: number | null;
+  note: string | null;
+  plannedSets: {
+    items: { role: string; reps: number | null; durationSeconds: number | null }[];
+  } | null;
+};
+
+/** What the save sent for the row on day three. */
+async function savedPlankRow(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<SentRow> {
+  await user.click(screen.getByTestId("save-cycle"));
+  await waitFor(() => expect(sent.length).toBe(1));
+  const body = sent[0]?.body as { days: { exercises: SentRow[] }[] };
+  return body.days[2]?.exercises[0] as SentRow;
+}
+
 function renderEditor(cycle: EditableCycle): void {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -206,7 +247,9 @@ describe("a draft holding a target its exercise cannot record", () => {
     // The time it holds stays on offer so it can be seen and switched away from.
     await user.click(screen.getByTestId("pick-target-mode-2-0-reps"));
     expect(screen.queryByTestId("exercise-settings-problem-2-0")).toBeNull();
-    expect(screen.queryByTestId("target-mode-2-0")).toBeNull();
+    // Once it holds the kind it records, there is nothing left to switch to.
+    expect(screen.queryByTestId("pick-target-mode-2-0-reps")).toBeNull();
+    expect(screen.queryByTestId("pick-target-mode-2-0-time")).toBeNull();
     await user.click(screen.getByTestId("exercise-settings-done-2-0"));
     expect(screen.queryByTestId("exercise-error-2-0")).toBeNull();
 
@@ -226,6 +269,119 @@ describe("a draft holding a target its exercise cannot record", () => {
       repMax: 12,
       targetDurationSeconds: null,
     });
+  });
+});
+
+describe("a stored row holding a target the sheet has no control for", () => {
+  it("clears a leftover effort target on a hold, and nothing else", async () => {
+    const user = userEvent.setup();
+    renderEditor(
+      draftHolding({
+        modality: "isometric",
+        targetRir: 2,
+        sets: 4,
+        restSeconds: 60,
+        note: "Brace hard",
+      }),
+    );
+
+    await user.click(screen.getByTestId("exercise-row-2-0"));
+    expect(screen.getByTestId("exercise-settings-problem-2-0").textContent).toContain(
+      "This exercise has no effort to plan.",
+    );
+    await user.click(screen.getByTestId("exercise-settings-clear-unsupported-2-0"));
+    expect(screen.queryByTestId("exercise-settings-problem-2-0")).toBeNull();
+    expect(screen.queryByTestId("exercise-settings-clear-unsupported-2-0")).toBeNull();
+    await user.click(screen.getByTestId("exercise-settings-done-2-0"));
+    expect(screen.queryByTestId("exercise-error-2-0")).toBeNull();
+
+    expect(await savedPlankRow(user)).toMatchObject({
+      targetRir: null,
+      targetRpe: null,
+      targetDurationSeconds: 45,
+      sets: 4,
+      restSeconds: 60,
+      note: "Brace hard",
+    });
+  });
+
+  it("clears a stray time beside the reps of a rep-only move", async () => {
+    const user = userEvent.setup();
+    renderEditor(draftHolding({ repMin: 8, repMax: 12, targetDurationSeconds: 45 }));
+
+    await user.click(screen.getByTestId("exercise-row-2-0"));
+    expect(screen.getByTestId("exercise-settings-problem-2-0")).toBeDefined();
+    // Reps are its kind already, so there is no switch that would clear the time.
+    expect(screen.queryByTestId("duration-2-0")).toBeNull();
+    await user.click(screen.getByTestId("exercise-settings-clear-unsupported-2-0"));
+    expect(screen.queryByTestId("exercise-settings-problem-2-0")).toBeNull();
+    await user.click(screen.getByTestId("exercise-settings-done-2-0"));
+
+    expect(await savedPlankRow(user)).toMatchObject({
+      repMin: 8,
+      repMax: 12,
+      targetDurationSeconds: null,
+    });
+  });
+
+  it("offers no clearing on a row with nothing to clear", async () => {
+    const user = userEvent.setup();
+    renderEditor(draftWithTimedPlank());
+
+    // This row's problem is its kind, which the switch puts right.
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    expect(screen.queryByTestId("exercise-settings-clear-unsupported-0-0")).toBeNull();
+  });
+});
+
+describe("switching kind on a row with individual set targets", () => {
+  it("keeps every set and its role, each given the new kind's target", async () => {
+    const user = userEvent.setup();
+    renderEditor(
+      draftHolding({
+        sets: 3,
+        plannedSets: {
+          version: 1,
+          items: [
+            {
+              setNumber: 1,
+              role: "warmup",
+              reps: null,
+              durationSeconds: 20,
+              tempo: null,
+            },
+            {
+              setNumber: 2,
+              role: "working",
+              reps: null,
+              durationSeconds: 45,
+              tempo: null,
+            },
+            {
+              setNumber: 3,
+              role: "working",
+              reps: null,
+              durationSeconds: 45,
+              tempo: null,
+            },
+          ],
+        },
+        progressionStrategy: "manual",
+      }),
+    );
+
+    await user.click(screen.getByTestId("exercise-row-2-0"));
+    await user.click(screen.getByTestId("pick-target-mode-2-0-reps"));
+    expect(screen.queryByTestId("exercise-settings-problem-2-0")).toBeNull();
+    await user.click(screen.getByTestId("exercise-settings-done-2-0"));
+    expect(screen.queryByTestId("exercise-error-2-0")).toBeNull();
+
+    const saved = await savedPlankRow(user);
+    expect(saved.plannedSets?.items).toEqual([
+      expect.objectContaining({ role: "warmup", reps: 8, durationSeconds: null }),
+      expect.objectContaining({ role: "working", reps: 8, durationSeconds: null }),
+      expect.objectContaining({ role: "working", reps: 8, durationSeconds: null }),
+    ]);
   });
 });
 
