@@ -41,6 +41,7 @@ vi.mock("@/server/auth/middleware", () => ({
 }));
 
 const { POST: createCycleRoute } = await import("@/app/api/cycles/route");
+const { PUT: updateCycleRoute } = await import("@/app/api/cycles/[cycleId]/route");
 const { POST: activateRoute } =
   await import("@/app/api/cycles/[cycleId]/activate/route");
 
@@ -335,5 +336,35 @@ describe("a refused save", () => {
       },
     ]);
     expect(await db.select().from(trainingCycles)).toHaveLength(0);
+  });
+
+  it("will not replace a draft's plan with one holding such a target either", async () => {
+    const cycleId = await createPlan();
+    const draft = plan();
+    const row = draft.days[0]!.exercises![1]!;
+    Object.assign(row, { repMin: null, repMax: null, targetDurationSeconds: 45 });
+
+    const response = await updateCycleRoute(request("PUT", draft), context(cycleId));
+    const body = (await response.json()) as {
+      error: { message: string; details: { problems: Problem[] } };
+    };
+
+    expect(response.status).toBe(400);
+    expect(body.error.details.problems).toEqual([
+      {
+        dayIndex: 0,
+        dayName: "Upper A",
+        plannedExerciseId: row.id,
+        exerciseName: nameOf(1),
+        reason: "this exercise is planned by reps, not time.",
+      },
+    ]);
+    // The stored plan is the one created, untouched: nothing holds a time but the hold.
+    const stored = await db
+      .select({ seconds: plannedExercises.targetDurationSeconds })
+      .from(plannedExercises)
+      .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
+      .where(eq(workoutDays.cycleId, cycleId));
+    expect(stored.filter((held) => held.seconds !== null)).toHaveLength(1);
   });
 });
