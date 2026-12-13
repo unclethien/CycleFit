@@ -316,22 +316,28 @@ describe("substituting an exercise", () => {
   /**
    * The invariant that makes substituting safe mid-exercise.
    *
-   * The row's controls come from the exercise's modality and laterality, and the
-   * assist target comes from the plan row. Both survive, so the set the user is
-   * part-way through does not change shape underneath them.
+   * The row's controls come from the exercise's modality and laterality, and
+   * whether it records assistance comes from the plan row. Both survive, so the
+   * set the user is part-way through does not change shape underneath them.
+   * The replaced exercise's assist weight does not: it was another lift's, and
+   * the cell is left for the lifter to fill.
    */
-  it("leaves the set row's controls exactly as they were", async () => {
+  it("keeps the set row's controls and drops the replaced exercise's assist weight", async () => {
     await cache(snapshot());
     renderLogger();
 
     // The row's description names the exercise, so it follows the swap; the
-    // controls around it must not change at all.
+    // controls around it must not change at all. Values are compared apart, and
+    // so is whether a stepper shows, which follows whether its cell holds a number.
     const controls = (row: HTMLElement): string => {
       const copy = row.cloneNode(true) as HTMLElement;
       copy.querySelector(`#set-about-${setId}`)?.remove();
-      return copy.innerHTML;
+      return copy.innerHTML.replace(/ value="[^"]*"| hidden=""/g, "");
     };
+    const assist = () =>
+      (screen.getByTestId(`set-assisted-load-${setId}`) as HTMLInputElement).value;
     const before = controls(await screen.findByTestId(`set-row-${setId}`));
+    expect(assist()).toBe("44.1");
 
     await openPicker();
     await userEvent.click(screen.getByTestId(`substitute-with-${CANDIDATE_A}`));
@@ -344,6 +350,152 @@ describe("substituting an exercise", () => {
     expect(controls(screen.getByTestId(`set-row-${setId}`))).toBe(before);
     expect(document.getElementById(`set-about-${setId}`)?.textContent).toContain(
       "Band Pull-up",
+    );
+    await waitFor(() => {
+      expect(assist()).toBe("");
+    });
+    expect((screen.getByTestId(`set-reps-${setId}`) as HTMLInputElement).value).toBe(
+      "5",
+    );
+  });
+
+  /**
+   * The slot keeps its sets and reps; the replaced exercise's weights, last
+   * time and verdict are another lift's and leave the card with it.
+   */
+  it("shows none of the replaced exercise's weight, last time or verdict after a swap", async () => {
+    const base = snapshot();
+    const lastSession = newOperationId();
+    const lastTime = {
+      exerciseId: PLANNED_EXERCISE,
+      sessionId: lastSession,
+      performedAt: "2026-08-25T15:00:00.000Z",
+      sets: [
+        {
+          setNumber: 1,
+          side: "both" as const,
+          isWarmup: false,
+          loadKg: "60",
+          addedLoadKg: null,
+          assistedLoadKg: null,
+          bodyweightKg: null,
+          reps: 10,
+          durationSeconds: null,
+          distanceM: null,
+          speedKmh: null,
+          inclinePct: null,
+          rir: null,
+          rpe: null,
+          effortScale: null,
+          entryUnit: "kg" as const,
+        },
+      ],
+    };
+    const hold = {
+      policy: "linear" as const,
+      kind: "hold" as const,
+      unit: "kg" as const,
+      weight: 60,
+      reps: 10,
+      sets: 1,
+      seconds: null,
+      why: null,
+    };
+    const [log] = base.activeSession.exerciseLogs;
+    const [row] = base.todayPlan.plannedExercises;
+    const payload: WorkoutSnapshotPayload = {
+      ...base,
+      activeSession: {
+        ...base.activeSession,
+        exerciseLogs: [
+          {
+            ...log!,
+            targetSnapshot: {
+              version: 1,
+              exerciseId: PLANNED_EXERCISE,
+              plannedExerciseId: PLANNED_ID,
+              modality: "strength",
+              manual: false,
+              reason: null,
+              previousSessionId: lastSession,
+              displayPreviousPerformance: lastTime,
+              displayPrescription: hold,
+              sets: [
+                {
+                  setNumber: 1,
+                  side: "both",
+                  isWarmup: false,
+                  values: {
+                    loadKg: 60,
+                    addedLoadKg: null,
+                    assistedLoadKg: null,
+                    reps: 10,
+                    durationSeconds: null,
+                    distanceM: null,
+                    speedKmh: null,
+                    inclinePct: null,
+                    rir: null,
+                    rpe: null,
+                  },
+                  sources: {
+                    loadKg: "progression",
+                    addedLoadKg: "unknown",
+                    assistedLoadKg: "unknown",
+                    reps: "progression",
+                    durationSeconds: "unknown",
+                    distanceM: "unknown",
+                    speedKmh: "unknown",
+                    inclinePct: "unknown",
+                    rir: "unknown",
+                    rpe: "unknown",
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      todayPlan: {
+        ...base.todayPlan,
+        plannedExercises: [
+          {
+            ...row!,
+            targetLoadKg: "60",
+            targetAssistedLoadKg: null,
+            previousPerformance: lastTime,
+            prescription: hold,
+          },
+        ],
+      },
+    };
+    await cache(payload);
+    renderLogger();
+
+    const load = async () =>
+      ((await screen.findByTestId(`set-load-${setId}`)) as HTMLInputElement).value;
+    const lastCell = () =>
+      screen.getByTestId(`set-last-${setId}`).getAttribute("aria-label");
+    expect(await load()).not.toBe("");
+    expect(screen.getByTestId(`exercise-target-${logId}`).textContent).toContain("lb");
+    expect(screen.queryByTestId(`prescription-${logId}`)).not.toBeNull();
+    expect(lastCell()).not.toBe("No previous set");
+
+    await openPicker();
+    await userEvent.click(screen.getByTestId(`substitute-with-${CANDIDATE_A}`));
+    await waitFor(() => {
+      expect(screen.getByTestId(`exercise-name-${logId}`).textContent).toContain(
+        "Band Pull-up",
+      );
+    });
+
+    await waitFor(async () => {
+      expect(await load()).toBe("");
+    });
+    expect(screen.getByTestId(`exercise-target-${logId}`).textContent).toBe("1 × 10");
+    expect(screen.queryByTestId(`prescription-${logId}`)).toBeNull();
+    expect(lastCell()).toBe("No previous set");
+    expect((screen.getByTestId(`set-reps-${setId}`) as HTMLInputElement).value).toBe(
+      "10",
     );
   });
 

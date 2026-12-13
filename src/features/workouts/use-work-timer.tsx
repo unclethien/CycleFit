@@ -6,6 +6,7 @@ import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 import type { StoppedWork } from "@/features/workouts/set-row-fields";
 import { WorkTimerSheet } from "@/features/workouts/work-timer";
 import { plannedExerciseFor } from "@/lib/workouts/planned-exercise";
+import { targetSnapshotForDisplay } from "@/lib/workouts/target-copy";
 import { unlockRestCue } from "@/lib/workouts/rest-cue";
 import type {
   SnapshotActiveSessionPayload,
@@ -131,7 +132,7 @@ export function useWorkTimer({
           // name is not a reason to stop counting a set someone is holding.
           exerciseName: exercisesById.get(runningLog.exerciseId)?.name ?? "this set",
           targetSeconds: runningLog.targetSnapshot
-            ? (runningLog.targetSnapshot.sets.find(
+            ? (targetSnapshotForDisplay(runningLog)!.sets.find(
                 (set) =>
                   set.setNumber === timedSet.setNumber && set.side === timedSet.side,
               )?.values.durationSeconds ?? null)
