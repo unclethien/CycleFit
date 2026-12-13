@@ -131,7 +131,8 @@ export function TimerBar({
     const root = document.documentElement.style;
     const publish = (): void => {
       const inset = parseFloat(getComputedStyle(element).paddingBottom) || 0;
-      root.setProperty("--nx-restbar-height", `${element.offsetHeight - inset}px`);
+      const height = Math.max(0, element.offsetHeight - inset);
+      root.setProperty("--nx-restbar-height", `${height}px`);
     };
     publish();
     const observer =

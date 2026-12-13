@@ -1,7 +1,14 @@
 import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -914,6 +921,58 @@ describe("the rest on a short screen", () => {
     // The next open set is A1's second, in another card: the partner cue is
     // the way there, not the page moving under the finger.
     expect(scrollBy).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The dock's height, published on the root while it is up so a toast can sit
+ * on its top edge. The test DOM lays nothing out, so the dock is given a
+ * height and a bottom safe-area padding.
+ */
+describe("the dock's published height", () => {
+  function sizeDock(height: number, inset: number): void {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.id === "timer" ? height : 0;
+    });
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+      const style = real(element, pseudo);
+      if ((element as HTMLElement).id !== "timer") return style;
+      return { ...style, paddingBottom: `${inset}px` } as CSSStyleDeclaration;
+    });
+  }
+
+  const published = (): string =>
+    document.documentElement.style.getPropertyValue("--nx-restbar-height");
+
+  it("is the dock's height above the safe area while resting, and gone once skipped", async () => {
+    sizeDock(90, 34);
+    await cache(snapshot());
+    renderLogger();
+    expect(published()).toBe("");
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+    expect(published()).toBe("56px");
+
+    await openRestActions();
+    await userEvent.click(screen.getByTestId("rest-skip"));
+    expect(published()).toBe("");
+  });
+
+  it("is never negative, and is taken away when the logger closes", async () => {
+    sizeDock(0, 34);
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+    expect(published()).toBe("0px");
+
+    cleanup();
+    expect(published()).toBe("");
   });
 });
 
