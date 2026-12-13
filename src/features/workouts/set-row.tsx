@@ -633,6 +633,7 @@ export const SetRow = memo(function SetRow({
           </>
         ),
         cancelLabel: "Change it",
+        primary: "cancel",
         testId: `load-check-${set.id}`,
         onConfirm: () => {
           confirmed = true;

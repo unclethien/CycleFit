@@ -264,6 +264,21 @@ describe("a load far past last session's best", () => {
     expect(await setOps()).toHaveLength(0);
   });
 
+  it("makes Change it the filled answer, first and focused, and saving the secondary one", async () => {
+    const load = await open(snapshot({ previousLoadKg: "100.00" }));
+    await enter(load, "1000");
+    await tick();
+
+    const sheet = await screen.findByTestId(`load-check-${setId}`);
+    const change = screen.getByTestId(`load-check-${setId}-cancel`);
+    const save = screen.getByTestId(`load-check-${setId}-confirm`);
+    expect(change.getAttribute("data-variant")).toBe("primary");
+    expect(save.getAttribute("data-variant")).toBe("plain");
+    const answers = [...sheet.querySelectorAll<HTMLElement>("button")];
+    expect(answers.indexOf(change)).toBeLessThan(answers.indexOf(save));
+    await waitFor(() => expect(document.activeElement).toBe(change));
+  });
+
   it("saves the load as typed on confirm", async () => {
     const load = await open(snapshot({ previousLoadKg: "100.00" }));
     await enter(load, "1000");
