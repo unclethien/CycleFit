@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -185,6 +185,8 @@ function name(index: number): HTMLElement {
 let scrollTo: ReturnType<typeof vi.spyOn>;
 /** Where the shown unit's head sits in the viewport. */
 let unitTop: number;
+/** How tall the sticky header measures. */
+let headerHeight: number;
 
 beforeEach(() => {
   userId = newOperationId();
@@ -196,6 +198,7 @@ beforeEach(() => {
   );
 
   unitTop = 400;
+  headerHeight = 100;
   scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
   vi.stubGlobal("scrollY", 50);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
@@ -208,7 +211,7 @@ beforeEach(() => {
         : this.classList.contains("nx-ex")
           ? unitTop
           : 0;
-    const height = this.classList.contains("nx-workhdr") ? 100 : 0;
+    const height = this.classList.contains("nx-workhdr") ? headerHeight : 0;
     return { top, height, bottom: top + height } as DOMRect;
   });
 });
@@ -337,9 +340,10 @@ describe("leaving a workout that is open", () => {
     const leave = screen.getByTestId("leave-workout");
     expect(leave.getAttribute("href")).toBe("/today");
     expect(leave.textContent).toBe("Back to Today");
-    // The two ways that end the workout are still the header's.
-    expect(screen.getByTestId("abandon-workout")).toBeDefined();
-    expect(screen.getByTestId("finish-workout")).toBeDefined();
+    // The header ends the workout through one labelled Finish; discarding or
+    // abandoning is inside the sheet it opens, not a second header button.
+    expect(screen.getByTestId("finish-workout").textContent).toBe("Finish");
+    expect(screen.queryByTestId("abandon-workout")).toBeNull();
   });
 
   it("keeps a way home in the sticky header, where it stays in reach", async () => {
@@ -349,5 +353,76 @@ describe("leaving a workout that is open", () => {
     const home = within(header).getByRole("link", { name: "Back to Today" });
     expect(home.getAttribute("href")).toBe("/today");
     expect(home.getAttribute("data-testid")).toBe("header-leave-workout");
+  });
+});
+
+describe("the header's measured height", () => {
+  let breakpoint: (() => void) | null;
+  let observers: (() => void)[];
+  let sticky: HTMLStyleElement;
+
+  beforeEach(() => {
+    observers = [];
+    breakpoint = null;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: () => void) {
+          observers.push(() => {
+            this.callback();
+          });
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: (_: string, listener: () => void) => {
+        if (query === "(max-height: 480px)") breakpoint = listener;
+      },
+      removeEventListener: () => {},
+    }));
+    // The stylesheet's rule, which the test DOM does not load.
+    sticky = document.createElement("style");
+    sticky.textContent = ".nx-workhdr { position: sticky; }";
+    document.head.append(sticky);
+  });
+
+  afterEach(() => {
+    sticky.remove();
+  });
+
+  const published = () =>
+    document.documentElement.style.getPropertyValue("--nx-workhdr-height");
+
+  it("is published for the page's scroll padding, follows the header as it grows and goes with the logger", async () => {
+    await renderLogger();
+    expect(published()).toBe("100px");
+
+    // A wrapped title or the time note makes the header taller.
+    headerHeight = 151.5;
+    for (const fire of observers) fire();
+    expect(published()).toBe("152px");
+
+    cleanup();
+    expect(published()).toBe("");
+  });
+
+  it("is withdrawn while the header scrolls with the page on a short screen, and back once it sticks again", async () => {
+    await renderLogger();
+    expect(published()).toBe("100px");
+
+    // Turned sideways: the stylesheet stops the header sticking, and the
+    // breakpoint says so without the header changing size.
+    sticky.textContent = ".nx-workhdr { position: static; }";
+    expect(breakpoint).not.toBeNull();
+    breakpoint?.();
+    expect(published()).toBe("");
+
+    sticky.textContent = ".nx-workhdr { position: sticky; }";
+    breakpoint?.();
+    expect(published()).toBe("100px");
   });
 });

@@ -197,8 +197,9 @@ the cached snapshot and the outbox, with the logger's query keys) without
 mounting a second sync engine. While that workout is open on `/workout` the
 bar renders `hidden` (the Start briefing, with nothing open, keeps it) and a
 stylesheet rule sets `--bottom-nav-height` to zero, so everything docked "on the
-bar" sits on the screen's edge; the logger offers abandon, finish, a home icon in its
-sticky header and a "Back to Today" link at its foot instead. The `(app)` layout reads no request data (`docs/PWA.md`).
+bar" sits on the screen's edge; the logger offers a home icon and one labelled Finish
+button in its sticky header (Discard and Abandon are inside the Finish sheet it
+opens) and a "Back to Today" link at its foot instead. The `(app)` layout reads no request data (`docs/PWA.md`).
 
 The rest and work timers (`src/features/workouts/timer-bar.tsx`) are
 timestamp-based, so a clock survives the app being backgrounded

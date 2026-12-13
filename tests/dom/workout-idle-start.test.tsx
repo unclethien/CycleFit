@@ -485,6 +485,30 @@ describe("the Start tab's briefing", () => {
     expect(start.disabled).toBe(true);
   });
 
+  it("leaves the way home to the tab bar instead of a header link", async () => {
+    renderLogger(longDay());
+
+    await screen.findByRole("heading", { level: 1, name: "Lower A" });
+    expect(screen.queryByRole("link", { name: "Back to today" })).toBeNull();
+    expect(document.querySelector('header a[href="/today"]')).toBeNull();
+  });
+
+  it("says a one-sided exercise's sets are done on each side, and only that one", async () => {
+    const body = longDay();
+    renderLogger({
+      ...body,
+      exerciseNames: body.exerciseNames.map((row) =>
+        row.name === "Walking Lunge" ? { ...row, laterality: "unilateral" } : row,
+      ),
+    });
+
+    const rows = await screen.findAllByTestId(/^today-exercise-(?!list)/);
+    const lunge = rows.find((row) => row.textContent?.includes("Walking Lunge"));
+    const squat = rows.find((row) => row.textContent?.includes("Back Squat"));
+    expect(lunge?.textContent).toMatch(/· each side/);
+    expect(squat?.textContent).not.toMatch(/each side/);
+  });
+
   it("pins Start in the dock, ahead of the alternatives", async () => {
     renderLogger(longDay());
 

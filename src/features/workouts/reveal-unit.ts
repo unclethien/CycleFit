@@ -21,6 +21,10 @@
  *
  * Called after the render that unhid the unit. Smooth scrolling is a courtesy
  * and is dropped when the phone asks for less motion.
+ *
+ * `revealOnward` does the same for the way on from an exercise that has just
+ * folded, which would otherwise leave focus in the hidden body and the next
+ * step off the screen.
  */
 
 /** Space left between the sticky header and the unit's top edge. */
@@ -65,7 +69,63 @@ export function revealUnit(root: HTMLElement): void {
   // the sheet closes, and a jump from the list is a move to the unit.
   const fromBar =
     bar !== null && document.activeElement?.closest("[data-focus-step]") != null;
-  const anchorTop = (fromBar ? bar : unit).getBoundingClientRect().top;
+  scrollUnder(fromBar ? bar : unit, header);
+}
+
+/**
+ * Hands the way on from an exercise that has just folded to the lifter: focus
+ * goes to the control (Next exercise, or Finish workout on the last one), and
+ * when it is not already on screen the folded card's head comes to rest under
+ * the header, with the control right below it.
+ *
+ * Only when focus was lost with the folding body, or is still in this card: a
+ * fold caused by a tick somewhere else must not take focus from that tick.
+ */
+export function revealOnward(card: HTMLElement, control: HTMLElement): void {
+  const active = document.activeElement;
+  if (!focusIsLost() && (active === null || !card.contains(active))) return;
+
+  control.focus({ preventScroll: true });
+
+  const header = document.querySelector<HTMLElement>(".nx-workhdr");
+  const headerBottom = header?.getBoundingClientRect().bottom ?? 0;
+  const bottomClearance =
+    parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
+  const { top, bottom } = control.getBoundingClientRect();
+  if (top >= headerBottom && bottom <= window.innerHeight - bottomClearance) return;
+
+  scrollUnder(card, header);
+}
+
+/**
+ * Takes the lifter to a superset partner's next open set, from the cue on the
+ * card they just ticked: its first field takes focus, and when the row is not
+ * already clear of the header and the dock it comes to rest under the header.
+ *
+ * Only ever on a tap of the cue. The logger does not scroll by itself after a
+ * tick, so a correction to the set just ticked is never moved off the screen.
+ */
+export function revealSetRow(setId: string): void {
+  const row = document.querySelector<HTMLElement>(`[data-testid="set-row-${setId}"]`);
+  if (row === null) return;
+
+  row
+    .querySelector<HTMLElement>("input:not([disabled]), button:not([disabled])")
+    ?.focus({ preventScroll: true });
+
+  const header = document.querySelector<HTMLElement>(".nx-workhdr");
+  const headerBottom = header?.getBoundingClientRect().bottom ?? 0;
+  const bottomClearance =
+    parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
+  const { top, bottom } = row.getBoundingClientRect();
+  if (top >= headerBottom && bottom <= window.innerHeight - bottomClearance) return;
+
+  scrollUnder(row, header);
+}
+
+/** Scrolls the page so `anchor`'s top edge sits just under the sticky header. */
+function scrollUnder(anchor: HTMLElement, header: HTMLElement | null): void {
+  const anchorTop = anchor.getBoundingClientRect().top;
   const clearance = (header?.getBoundingClientRect().height ?? 0) + GAP_PX;
   const top = Math.max(0, anchorTop + window.scrollY - clearance);
   window.scrollTo({ top, behavior: prefersReducedMotion() ? "auto" : "smooth" });

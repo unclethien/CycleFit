@@ -22,8 +22,11 @@ export function WorkoutFocusControls({
   onNext,
   onList,
 }: {
-  /** `Exercise 3 of 7`, or `Superset A · 2 exercises`. */
-  position: string;
+  /**
+   * `3 of 7`, counted in walk units (a superset is one), and the group's name
+   * when the unit is one: `Superset Triceps`.
+   */
+  position: { position: string; unit: string | null };
   hasPrevious: boolean;
   hasNext: boolean;
   onPrevious: () => void;
@@ -51,7 +54,13 @@ export function WorkoutFocusControls({
 
       <div className="nx-focusbar-mid">
         <div className="nx-focusbar-title" data-testid="focus-position">
-          {position}
+          <span className="nx-focusbar-pos">{position.position}</span>
+          {position.unit === null ? null : (
+            <>
+              {" "}
+              <span className="nx-focusbar-unit">· {position.unit}</span>
+            </>
+          )}
         </div>
       </div>
 

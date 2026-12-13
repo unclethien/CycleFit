@@ -35,12 +35,43 @@ export type PersonalRecord = {
   previousLoadKg: number;
 };
 
-/** Sets that were performed, counted over the whole session. */
-export function completedSetCount(session: SnapshotActiveSessionPayload): number {
-  return session.exerciseLogs.reduce(
-    (total, log) => total + log.setLogs.filter((set) => set.completed).length,
-    0,
-  );
+/** The two fields of a set row that decide how it counts. */
+type CountedLog = {
+  setLogs: readonly { setNumber: number; completed: boolean }[];
+};
+
+/**
+ * Sets done against sets there are, by the one counting rule every screen uses
+ * (PRODUCT_SPEC "Counting sets"): a planned set is one set, warm-ups included,
+ * and a one-sided set is one set whose two sides share its number. It counts
+ * as done once both sides are.
+ *
+ * The rows are not the sets: a one-sided exercise of three sets is six rows,
+ * and counting rows made a workout announced as six sets open at nought of
+ * nine. The SQL `completedSetCount()` applies the same rule, so History shows
+ * the number the finish sheet showed.
+ */
+export function setTally(logs: readonly CountedLog[]): { done: number; total: number } {
+  let done = 0;
+  let total = 0;
+
+  for (const log of logs) {
+    const sets = new Map<number, boolean>();
+    for (const row of log.setLogs) {
+      sets.set(row.setNumber, (sets.get(row.setNumber) ?? true) && row.completed);
+    }
+    total += sets.size;
+    for (const complete of sets.values()) if (complete) done += 1;
+  }
+
+  return { done, total };
+}
+
+/** Sets that were performed, counted over the whole session by `setTally`'s rule. */
+export function completedSetCount(session: {
+  exerciseLogs: readonly CountedLog[];
+}): number {
+  return setTally(session.exerciseLogs).done;
 }
 
 /**
