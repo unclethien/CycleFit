@@ -49,6 +49,10 @@ export type RowProps = {
   className?: string;
   testId?: string | undefined;
   "aria-label"?: string;
+  /** The message that says what is wrong with this row, read out with it. */
+  "aria-describedby"?: string | undefined;
+  /** Whether that message is an error the row must be put right for. */
+  "aria-invalid"?: boolean | undefined;
 };
 
 /**
@@ -71,6 +75,8 @@ export function Row({
   className,
   testId,
   "aria-label": ariaLabel,
+  "aria-describedby": ariaDescribedBy,
+  "aria-invalid": ariaInvalid,
 }: RowProps) {
   const shared = {
     className: className ? `nx-row ${className}` : "nx-row",
@@ -78,6 +84,8 @@ export function Row({
     "data-danger": danger || undefined,
     "data-testid": testId,
     "aria-label": ariaLabel,
+    "aria-describedby": ariaDescribedBy,
+    "aria-invalid": ariaInvalid,
   };
   const content = (
     <>

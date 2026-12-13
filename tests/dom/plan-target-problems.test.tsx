@@ -208,6 +208,31 @@ describe("a draft holding a target its exercise cannot record", () => {
     expect(screen.getByText("Saved as a draft")).toBeDefined();
   });
 
+  it("ties the reason to its row, so the row is read out with it", async () => {
+    const user = userEvent.setup();
+    renderEditor(draftWithTimedPlank());
+
+    const row = screen.getByTestId("exercise-row-2-0");
+    const error = screen.getByTestId("exercise-error-2-0");
+    expect(error.id).not.toBe("");
+    expect(row.getAttribute("aria-describedby")).toBe(error.id);
+    expect(row.getAttribute("aria-invalid")).toBe("true");
+    // A row with nothing wrong points at nothing.
+    const fine = screen.getByTestId("exercise-row-0-0");
+    expect(fine.getAttribute("aria-describedby")).toBeNull();
+    expect(fine.getAttribute("aria-invalid")).toBeNull();
+
+    await user.click(row);
+    await user.click(screen.getByTestId("pick-target-mode-2-0-reps"));
+    await user.click(screen.getByTestId("exercise-settings-done-2-0"));
+    expect(
+      screen.getByTestId("exercise-row-2-0").getAttribute("aria-describedby"),
+    ).toBeNull();
+    expect(
+      screen.getByTestId("exercise-row-2-0").getAttribute("aria-invalid"),
+    ).toBeNull();
+  });
+
   it("will not start it: lists the row and takes the person to it", async () => {
     const user = userEvent.setup();
     renderEditor(draftWithTimedPlank());
