@@ -24,24 +24,46 @@ import type {
 /** A phone held sideways: the screen too short for the dock and two set rows. */
 const SHORT_SCREEN = "(max-height: 480px)";
 
+/** Room left between the line brought forward and the dock's top edge. */
+const CLEARANCE = 8;
+
 /**
- * The open set, brought clear of the dock when a rest starts on a short
- * screen. Upright there is room for the set just ticked, its question and the
- * next set above the dock; sideways the question alone pushes the next set
- * under it. `nearest` moves the page only as far as the shared scroll padding
- * needs, which already keeps the dock's height clear, and not at all when the
- * set is in view. Smooth unless the phone asks for less motion, so a bounce of
- * the tick lands where the finger already was.
+ * The next set of the exercise just ticked, brought clear of the dock when its
+ * rest starts on a short screen. Upright there is room for the set just
+ * ticked, its question and the next set above the dock; sideways the question
+ * alone pushes the next set under it.
+ *
+ * Only the next set's main line is brought up, against the dock as it is
+ * drawn (a new rest opens it closed), not the whole open set against the room
+ * kept for the dock's open actions: moving that far would take the set just
+ * ticked, and the question under the lifter's finger, off the top.
+ *
+ * Never across cards: in a superset the open set is the partner's, and the
+ * cue button is the way there. Never into a hidden card, and never while a
+ * field has focus, where the page moving would move the caret's line too.
+ * Smooth unless the phone asks for less motion.
  */
-function bringOpenSetClear(): void {
+function bringNextSetClear(dock: HTMLElement, exerciseLogId: string): void {
   if (typeof window.matchMedia !== "function") return;
   if (!window.matchMedia(SHORT_SCREEN).matches) return;
-  const open = document.querySelector<HTMLElement>(
+  const focused = document.activeElement;
+  if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
+    return;
+  }
+  const card = document.querySelector<HTMLElement>(
+    `[data-testid="exercise-${CSS.escape(exerciseLogId)}"]`,
+  );
+  const open = card?.querySelector<HTMLElement>(
     '[data-testid^="set-row-"][data-open="true"]',
   );
-  if (open === null) return;
+  if (!open || open.closest("[hidden]") !== null) return;
+  const line = open.querySelector<HTMLElement>(".nx-set-line") ?? open;
+  const overlap =
+    line.getBoundingClientRect().bottom -
+    (dock.getBoundingClientRect().top - CLEARANCE);
+  if (overlap <= 0) return;
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  open.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+  window.scrollBy({ top: overlap, behavior: still ? "auto" : "smooth" });
 }
 
 export function TimerBar({
@@ -121,12 +143,23 @@ export function TimerBar({
     };
   }, [showing]);
 
-  // Once per rest, when it starts: a later redraw of the same rest leaves the
-  // page wherever the lifter has put it.
-  const restKey = showing ? rest.restKey : null;
+  /*
+   * Once per rest, and only for a rest a tick has just started: the latest
+   * tick this screen has seen is remembered from the first render, so opening
+   * or reloading the logger mid-rest moves nothing, and neither does an untick
+   * that hands the rest back to an earlier set.
+   */
+  const { restFromMs, restLogId } = rest;
+  const latestTick = useRef(restFromMs);
   useEffect(() => {
-    if (restKey !== null) bringOpenSetClear();
-  }, [restKey]);
+    if (restFromMs === null) return;
+    const seen = latestTick.current;
+    if (seen !== null && restFromMs <= seen) return;
+    latestTick.current = restFromMs;
+    if (showing && restLogId !== null && dock.current !== null) {
+      bringNextSetClear(dock.current, restLogId);
+    }
+  }, [restFromMs, restLogId, showing]);
 
   if (!showing || rest.state === null) return null;
 
