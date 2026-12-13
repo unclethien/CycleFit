@@ -236,14 +236,7 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
                 <span className="nx-setpart-key">Performed</span>{" "}
                 <span>{exercise.name}</span>
               </h3>
-              <ol className="nx-setrecords">
-                {exercise.sets.map((set) => (
-                  <li key={set.id} className="nx-setrecord">
-                    <span className="nx-setrecord-set">{setLabel(set)}</span>
-                    <SetResult set={set} exercise={exercise} unit={unit} />
-                  </li>
-                ))}
-              </ol>
+              <PerformedSets exercise={exercise} unit={unit} />
             </div>
           </>
         ) : (
@@ -276,6 +269,30 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
       </div>
       {exercise.notes === null ? null : <p className="nx-box-foot">{exercise.notes}</p>}
     </section>
+  );
+}
+
+/**
+ * The sets a substitute was done for, in the order every list here uses.
+ *
+ * Only the done ones. The rows left unticked were made for the replaced
+ * exercise's plan when the workout started, so they are not sets the
+ * substitute missed, and showing them as "Not logged" would compare the two.
+ */
+function PerformedSets({ exercise, unit }: { exercise: Exercise; unit: Unit }) {
+  const done = sortRows(exercise.sets.filter((set) => set.completed));
+  if (done.length === 0) {
+    return <p className="nx-box-text">No sets logged.</p>;
+  }
+  return (
+    <ol className="nx-setrecords">
+      {done.map((set) => (
+        <li key={set.id} className="nx-setrecord">
+          <span className="nx-setrecord-set">{setLabel(set)}</span>
+          <SetResult set={set} exercise={exercise} unit={unit} />
+        </li>
+      ))}
+    </ol>
   );
 }
 

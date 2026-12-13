@@ -271,6 +271,51 @@ describe("the history detail of a swapped exercise", () => {
     expect(document.querySelector('[data-state="missed"]')).toBeNull();
   });
 
+  it("lists only the sets the substitute did, warm-ups first, and never as missed", () => {
+    const session = detail();
+    const exercise = session.exercises[0]!;
+    const warmUp = { ...logged(4, { reps: 8, loadKg: "60" }), isWarmup: true };
+    const untouched = { ...logged(3, {}), completed: false };
+    Object.assign(exercise, {
+      exerciseId: legPressId,
+      name: "Leg Press",
+      substituted: true,
+      plannedExerciseName: "Back Squat",
+      targetSnapshot: snapshot(squatId, { reps: 5, loadKg: 100 }),
+      sets: [logged(1, { reps: 12, loadKg: "140" }), untouched, warmUp],
+    });
+    render(<SessionDetailScreen session={session} unitSystem="metric" />);
+
+    const performed = screen.getByTestId(`detail-performed-${exerciseLogId}`);
+    const labels = [...performed.querySelectorAll(".nx-setrecord-set")].map(
+      (label) => label.textContent,
+    );
+    expect(labels).toEqual(["Warm-up", "Set 1"]);
+    // A row the replaced plan left behind is not a set the substitute missed.
+    expect(screen.queryByTestId(`detail-set-${untouched.id}`)).toBeNull();
+    expect(performed.textContent).not.toContain("Not logged");
+    expect(document.querySelector('[data-state="missed"]')).toBeNull();
+  });
+
+  it("says no sets were logged when the substitute has none done", () => {
+    const session = detail();
+    const exercise = session.exercises[0]!;
+    Object.assign(exercise, {
+      exerciseId: legPressId,
+      name: "Leg Press",
+      substituted: true,
+      plannedExerciseName: "Back Squat",
+      targetSnapshot: snapshot(squatId, { reps: 5, loadKg: 100 }),
+      sets: [{ ...logged(1, {}), completed: false }],
+    });
+    render(<SessionDetailScreen session={session} unitSystem="metric" />);
+
+    expect(
+      screen.getByTestId(`detail-performed-${exerciseLogId}`).textContent,
+    ).toContain("No sets logged.");
+    expect(document.querySelector('[data-state="missed"]')).toBeNull();
+  });
+
   it("says the planned exercise when its name cannot be read", () => {
     renderSwap(null);
 
