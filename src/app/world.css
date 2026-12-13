@@ -5153,6 +5153,62 @@
   }
 
   /* ------------------------------------------------- settings, set-up -- */
+  /* A full-width stacked row inside a box (such as the Settings goal field)
+     so longer text wraps across lines instead of clipping in a narrow cell. */
+  .nx-row-stack {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-row-stack:last-child {
+    border-bottom: 0;
+  }
+  .nx-row-stack > label {
+    font-size: var(--nx-fs-row-title);
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--nx-fg);
+  }
+  .nx-row-stack > textarea.nx-input {
+    min-height: 72px;
+  }
+  .nx-row-stack > .nx-field-error {
+    margin-top: 0;
+  }
+  /* Docked save bar while Settings has unsaved changes. Publishes its height
+     on `html` through `--nx-dock-clearance` so the shared fixed-furniture rule
+     keeps focused fields clear of it, and pads the page bottom so the last
+     control can scroll above the bar. */
+  html:has(.nx-savedock) {
+    --nx-dock-clearance: 64px;
+  }
+  .nx-page:has(.nx-savedock) {
+    padding-bottom: calc(
+      24px + var(--nx-dock-clearance, 64px) + var(--sab) +
+        var(--nx-bubble-clearance, 0px)
+    );
+  }
+  /* Under Kai's bubble and panel (55), which stay usable while Settings has
+     unsaved changes; the start dock it is built on never shares a page with
+     them. */
+  .nx-savedock {
+    z-index: 54;
+  }
+  .nx-savedock .nx-btn[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .nx-savedock-in {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+  .nx-savedock-error {
+    grid-column: 1 / -1;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    color: var(--nx-danger);
+  }
   /* An error inside a box sits on the box's inset, not on its border. */
   .nx-box > .nx-field-error {
     margin: 0;

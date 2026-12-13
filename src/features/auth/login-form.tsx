@@ -2,20 +2,43 @@
 
 import { useMutation } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import { Button, TextField } from "@/components/nx";
+import { Button, FieldError, TextField } from "@/components/nx";
 import { FortnightMark } from "@/components/nx/fortnight-mark";
 import { fetchJson } from "@/lib/query/fetch-json";
 
 import { useAccountCoordinator } from "./account-provider";
 import { signInThenReplace } from "./account-transition";
+import { formatLoginError } from "./auth-errors";
 import { DeviceClearNotice, type DeviceClearFlag } from "./device-clear-notice";
 import { PasswordField } from "./password-field";
 import { usePasskeyCeremony } from "./use-passkey-ceremony";
 
 /** Where a successful sign-in lands; Today sends a new account on to onboarding. */
 const SIGNED_IN_DESTINATION = "/today";
+
+type LoginField = "username" | "password";
+
+const LOGIN_FIELD_IDS: Record<LoginField, string> = {
+  username: "username",
+  password: "password",
+};
+
+const LOGIN_ERROR_IDS: Record<LoginField, string> = {
+  username: "username-error",
+  password: "password-error",
+};
+
+function clearFieldError<K extends string>(
+  errors: Partial<Record<K, string>>,
+  field: K,
+): Partial<Record<K, string>> {
+  if (!(field in errors)) return errors;
+  const next = { ...errors };
+  delete next[field];
+  return next;
+}
 
 /**
  * Sign-in.
@@ -44,9 +67,13 @@ export function LoginForm({
 } = {}) {
   const coordinator = useAccountCoordinator();
   const ceremony = usePasskeyCeremony();
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<LoginField, string>>>(
+    {},
+  );
   const [passkeyTransition, setPasskeyTransition] = useState(false);
 
   // Each door is one account transition ending in a fresh document, never a
@@ -86,6 +113,31 @@ export function LoginForm({
   function handleSubmit(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     if (busy) return;
+
+    const errors: Partial<Record<LoginField, string>> = {};
+    if (username.trim() === "") {
+      errors.username = "Enter your username.";
+    }
+    if (password === "") {
+      errors.password = "Enter your password.";
+    }
+
+    const firstInvalid: LoginField | undefined = errors.username
+      ? "username"
+      : errors.password
+        ? "password"
+        : undefined;
+
+    if (firstInvalid) {
+      setFieldErrors(errors);
+      signIn.reset();
+      formRef.current
+        ?.querySelector<HTMLElement>(`#${LOGIN_FIELD_IDS[firstInvalid]}`)
+        ?.focus();
+      return;
+    }
+
+    setFieldErrors({});
     signIn.mutate({ username, password });
   }
 
@@ -94,7 +146,7 @@ export function LoginForm({
    * under the password box, a failed passkey under the passkey button, so
    * neither reads as the other's problem.
    */
-  const passwordError = signIn.isError ? signIn.error.message : null;
+  const passwordError = signIn.isError ? formatLoginError(signIn.error) : null;
   const passkeyError = passwordError === null ? (ceremony.error ?? null) : null;
 
   return (
@@ -108,7 +160,13 @@ export function LoginForm({
       {deviceClear === null ? null : <DeviceClearNotice flag={deviceClear} />}
 
       <section className="nx-box">
-        <form className="nx-box-body" onSubmit={handleSubmit} data-testid="signin-form">
+        <form
+          ref={formRef}
+          noValidate
+          className="nx-box-body"
+          onSubmit={handleSubmit}
+          data-testid="signin-form"
+        >
           <div className="nx-field">
             <label className="nx-field-label" htmlFor="username">
               Username
@@ -117,13 +175,25 @@ export function LoginForm({
               id="username"
               type="text"
               value={username}
-              onChange={(event) => setUsername(event.target.value)}
+              onChange={(event) => {
+                setUsername(event.target.value);
+                setFieldErrors((prev) => clearFieldError(prev, "username"));
+              }}
               autoComplete="username"
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
               maxLength={32}
+              aria-invalid={fieldErrors.username ? "true" : undefined}
+              aria-describedby={
+                fieldErrors.username ? LOGIN_ERROR_IDS.username : undefined
+              }
               data-testid="username-input"
+            />
+            <FieldError
+              id={LOGIN_ERROR_IDS.username}
+              message={fieldErrors.username}
+              testId="username-error"
             />
           </div>
 
@@ -134,9 +204,19 @@ export function LoginForm({
             <PasswordField
               id="password"
               value={password}
-              onChange={setPassword}
+              onChange={(value) => {
+                setPassword(value);
+                setFieldErrors((prev) => clearFieldError(prev, "password"));
+              }}
               autoComplete="current-password"
               testId="password-input"
+              invalid={Boolean(fieldErrors.password)}
+              describedBy={fieldErrors.password ? LOGIN_ERROR_IDS.password : undefined}
+            />
+            <FieldError
+              id={LOGIN_ERROR_IDS.password}
+              message={fieldErrors.password}
+              testId="password-error"
             />
           </div>
 

@@ -189,7 +189,7 @@ describe("register form", () => {
     });
   });
 
-  it("refuses a username with a space and a short password without a request", async () => {
+  it("refuses a username with a space and a short password at their fields without a request", async () => {
     const user = userEvent.setup();
     renderForm(true);
     await screen.findByText("Set up CycleFit");
@@ -201,9 +201,10 @@ describe("register form", () => {
     });
     await user.click(screen.getByTestId("register-button"));
 
-    expect((await screen.findByTestId("auth-error")).textContent).toContain(
+    expect((await screen.findByTestId("username-error")).textContent).toContain(
       "lowercase letters",
     );
+    expect(screen.queryByTestId("auth-error")).toBeNull();
     expect(registrations()).toEqual([]);
 
     await user.clear(screen.getByTestId("username-input"));
@@ -212,10 +213,111 @@ describe("register form", () => {
     await user.type(screen.getByTestId("password-input"), "elevenchar");
     await user.click(screen.getByTestId("register-button"));
 
-    expect((await screen.findByTestId("auth-error")).textContent).toBe(
+    expect((await screen.findByTestId("password-error")).textContent).toBe(
       "Use at least 12 characters.",
     );
+    expect(screen.queryByTestId("auth-error")).toBeNull();
     expect(registrations()).toEqual([]);
+  });
+
+  it("reports every invalid field at once at its field and focuses the first", async () => {
+    const user = userEvent.setup();
+    renderForm(true);
+    await screen.findByText("Set up CycleFit");
+
+    await user.click(screen.getByTestId("register-button"));
+
+    const usernameError = await screen.findByTestId("username-error");
+    const displayNameError = screen.getByTestId("display-name-error");
+    const passwordError = screen.getByTestId("password-error");
+
+    expect(usernameError.id).toBeTruthy();
+    expect(displayNameError.id).toBeTruthy();
+    expect(passwordError.id).toBeTruthy();
+    expect(screen.getByTestId("username-input").getAttribute("aria-describedby")).toBe(
+      usernameError.id,
+    );
+    expect(
+      screen.getByTestId("display-name-input").getAttribute("aria-describedby"),
+    ).toBe(displayNameError.id);
+    expect(screen.getByTestId("password-input").getAttribute("aria-describedby")).toBe(
+      passwordError.id,
+    );
+    expect(document.activeElement).toBe(screen.getByTestId("username-input"));
+    expect(screen.queryByTestId("auth-error")).toBeNull();
+    expect(registrations()).toEqual([]);
+
+    await user.type(screen.getByTestId("username-input"), "sam");
+    await user.type(screen.getByTestId("password-input"), "short");
+    await user.click(screen.getByTestId("register-button"));
+
+    expect(screen.queryByTestId("username-error")).toBeNull();
+    expect(await screen.findByTestId("display-name-error")).toBeDefined();
+    expect(screen.getByTestId("password-error").textContent).toBe(
+      "Use at least 12 characters.",
+    );
+    expect(document.activeElement).toBe(screen.getByTestId("display-name-input"));
+
+    await user.type(screen.getByTestId("display-name-input"), "Sam");
+    await user.click(screen.getByTestId("register-button"));
+
+    expect(screen.queryByTestId("display-name-error")).toBeNull();
+    expect(await screen.findByTestId("password-error")).toBeDefined();
+    expect(document.activeElement).toBe(screen.getByTestId("password-input"));
+    expect(registrations()).toEqual([]);
+  });
+
+  it("reports a password matching the username at the password field", async () => {
+    const user = userEvent.setup();
+    renderForm(true);
+    await screen.findByText("Set up CycleFit");
+
+    await fillAccount(user, {
+      username: "samthelifter",
+      displayName: "Sam",
+      password: "samthelifter",
+    });
+    await user.click(screen.getByTestId("register-button"));
+
+    expect((await screen.findByTestId("password-error")).textContent).toBe(
+      "Choose something other than your username.",
+    );
+    expect(document.activeElement).toBe(screen.getByTestId("password-input"));
+    expect(screen.queryByTestId("auth-error")).toBeNull();
+    expect(registrations()).toEqual([]);
+  });
+
+  it("maps server validation boilerplate to a plain sentence", async () => {
+    const user = userEvent.setup();
+    let failMode: "validation" | "internal" = "validation";
+    renderForm(true, () =>
+      Promise.reject(
+        failMode === "validation"
+          ? new HttpError(400, "Request body failed validation.")
+          : new HttpError(500, "Request failed (500)"),
+      ),
+    );
+    await screen.findByText("Set up CycleFit");
+
+    await fillAccount(user, {
+      username: "sam",
+      displayName: "Sam",
+      password: "correct horse battery",
+    });
+    await user.click(screen.getByTestId("register-button"));
+
+    const error = await screen.findByTestId("auth-error");
+    expect(error.textContent).not.toContain("Request body failed validation.");
+    expect(error.textContent).toBe("Check your details and try again.");
+
+    failMode = "internal";
+    await user.click(screen.getByTestId("register-button"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("auth-error").textContent).toBe(
+        "Could not create your account right now. Try again.",
+      ),
+    );
   });
 
   it("reveals the password on demand and hides it again", async () => {
@@ -238,7 +340,7 @@ describe("register form", () => {
     expect(screen.getByTestId("password-input").getAttribute("type")).toBe("password");
   });
 
-  it("shows the server's refusal of a taken username", async () => {
+  it("shows the server's refusal of a taken username at the username field", async () => {
     const user = userEvent.setup();
     renderForm(true, () =>
       Promise.reject(new HttpError(409, "That username is taken.")),
@@ -252,10 +354,18 @@ describe("register form", () => {
     });
     await user.click(screen.getByTestId("register-button"));
 
-    expect((await screen.findByTestId("auth-error")).textContent).toBe(
-      "That username is taken.",
-    );
+    const message = await screen.findByTestId("username-error");
+    const field = screen.getByTestId("username-input");
+    expect(message.textContent).toBe("That username is taken.");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(field.getAttribute("aria-describedby")).toBe(message.id);
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(screen.queryByTestId("auth-error")).toBeNull();
     expect(documentReplacements()).toEqual([]);
+
+    // Editing the name clears the refusal it was about.
+    await user.type(field, "x");
+    expect(screen.queryByTestId("username-error")).toBeNull();
   });
 
   it("sends the trimmed account and continues to the install walkthrough", async () => {
@@ -312,7 +422,7 @@ describe("register form", () => {
     expect(documentReplacements()).toEqual([]);
   });
 
-  it("points the refused field at the message explaining it", async () => {
+  it("points the refused field at the message explaining it and focuses it", async () => {
     const user = userEvent.setup();
     renderForm(true);
     await screen.findByText("Set up CycleFit");
@@ -324,11 +434,13 @@ describe("register form", () => {
     });
     await user.type(screen.getByTestId("username-input"), "{Enter}");
 
-    const message = await screen.findByTestId("auth-error");
+    const message = await screen.findByTestId("username-error");
     const field = screen.getByTestId("username-input");
     expect(field.getAttribute("aria-invalid")).toBe("true");
     expect(field.getAttribute("aria-describedby")).toBe(message.id);
     expect(message.id).toBeTruthy();
+    expect(document.activeElement).toBe(field);
+    expect(screen.queryByTestId("auth-error")).toBeNull();
     expect(
       screen.getByTestId("display-name-input").getAttribute("aria-describedby"),
     ).toBeNull();
@@ -403,7 +515,7 @@ describe("register form", () => {
       password: "correct horse battery",
     });
     await user.click(screen.getByTestId("register-button"));
-    await screen.findByTestId("auth-error");
+    await screen.findByTestId("username-error");
     expect(testAccountCoordinator().isBlocked()).toBe(false);
 
     refuse = false;
