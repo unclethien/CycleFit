@@ -2,13 +2,15 @@
 
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 import { Icon, type IconName } from "@/components/icon";
 import { useAccount } from "@/features/auth/account-provider";
 import { NEEDS_CONNECTION, useServerUnreachable } from "@/features/offline/online-only";
 import { getOfflineDb, readSnapshot } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
+import { subscribeToSnapshotCommits } from "@/lib/offline/snapshot-refresh";
 import { workoutKeys } from "@/lib/query/keys";
 import { resolveActiveSession } from "@/lib/workouts/active-session";
 
@@ -92,11 +94,25 @@ function owns(pathname: string, tab: Tab): boolean {
  * render and hydration have none, and say Start. The query keys are the
  * logger's, so a set logged on `/workout` reaches the bar through the shared
  * cache.
+ *
+ * The bar also outlives those screens. On Stats or Plan nothing else reads the
+ * saved copy, so the bar listens for a new copy committed itself: otherwise a
+ * finish delivered there leaves it holding the copy from before, with the
+ * workout still open, and the next read of the emptied queue says Resume.
  */
 function useWorkoutUnderWay(): boolean {
   const { ownerId } = useAccount();
   const db = ownerId === null ? null : getOfflineDb(ownerId);
   const key = ownerId ?? "unavailable";
+  const queryClient = useQueryClient();
+  const dbName = db?.name ?? null;
+
+  useEffect(() => {
+    if (dbName === null) return;
+    return subscribeToSnapshotCommits(dbName, () => {
+      void queryClient.invalidateQueries({ queryKey: workoutKeys.cachedSnapshot(key) });
+    });
+  }, [dbName, key, queryClient]);
 
   const snapshot = useQuery({
     queryKey: workoutKeys.cachedSnapshot(key),
