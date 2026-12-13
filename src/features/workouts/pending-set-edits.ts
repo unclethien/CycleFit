@@ -20,6 +20,8 @@
 import { useEffect, useRef } from "react";
 
 export type PendingSetEdit = {
+  /** The set the correction is for, which names it in a list. */
+  setId: string;
   /** Names the set in a question: "set 2 of Bench Press". */
   label: string;
   /**
@@ -39,8 +41,11 @@ const edits = new Map<string, PendingSetEdit>();
  * refresh keeps the row's place in the list, which is the order the lifter
  * started correcting in.
  */
-export function setPendingSetEdit(setId: string, edit: PendingSetEdit): void {
-  edits.set(setId, edit);
+export function setPendingSetEdit(
+  setId: string,
+  edit: Omit<PendingSetEdit, "setId">,
+): void {
+  edits.set(setId, { setId, ...edit });
 }
 
 /** The row has nothing pending any more, or has gone. */

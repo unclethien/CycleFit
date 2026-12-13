@@ -165,6 +165,17 @@ const clearableSetMeasurements = setMeasurements.extend({
 
 export type SetMeasurementCorrection = z.infer<typeof clearableSetMeasurements>;
 
+/**
+ * Whether a correction leaves the set with no load: it clears a load and names
+ * none. The unit a load was typed in then describes nothing and goes with it,
+ * so no export shows "kg" beside an empty weight. A row has one load column
+ * for its variant, so clearing the one named clears the set's load.
+ */
+export function clearsLoad(payload: SetMeasurementCorrection): boolean {
+  const loads = [payload.loadKg, payload.addedLoadKg, payload.assistedLoadKg];
+  return loads.includes(null) && loads.every((value) => value == null);
+}
+
 /** A set row as the client materializes it when the workout begins. */
 const plannedSetLog = setMeasurements.extend({
   id: uuid,
@@ -332,6 +343,15 @@ const substituteExercisePayload = z.object({
   /** What is actually being performed instead. */
   exerciseId: uuid,
   reason: shortNote.optional(),
+  /**
+   * When the lifter swapped, stamped on the device at the tap like a set's
+   * `completedAt`, so the two are read off one clock and a set ticked before
+   * the swap can be told from one ticked after it. The server pulls a time
+   * ahead of its own back to now, as it does a tick's. Additive: a client that
+   * predates it never sends it and the server stamps its own now, and a server
+   * that predates it strips it as an unknown key.
+   */
+  substitutedAt: instant.optional(),
 });
 
 const finishSessionPayload = z.object({

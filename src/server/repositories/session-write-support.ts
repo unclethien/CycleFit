@@ -11,6 +11,7 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import {
+  clearsLoad,
   type REPEAT_NOT_CONFIRMED_CODE,
   type SESSION_ALREADY_ACTIVE_CODE,
   type SetMeasurementCorrection,
@@ -98,7 +99,7 @@ export function measurementValues(
     rir: payload.rir,
     rpe: numeric(payload.rpe),
     effortScale: payload.effortScale,
-    entryUnit: payload.entryUnit,
+    entryUnit: payload.entryUnit ?? (clearsLoad(payload) ? null : undefined),
   });
 }
 

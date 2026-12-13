@@ -55,7 +55,11 @@ test.describe("reviewing a cycle and planning the next one", () => {
     try {
       await register(page, "Reviewer");
       await onboard(page);
-      const cycleId = await buildAndActivate(page);
+      // A regular fortnight, whatever weekday the suite runs on. A first cycle
+      // that starts after Monday has a short lead-in week, and the next cycle
+      // carries only the last fourteen days over, so the one trained day would
+      // be left behind and the drafted plan would have nothing to start.
+      const cycleId = await buildAndActivate(page, {}, { regularCycle: true });
       await logAndFinishToday(page);
 
       // --- the fortnight passes -------------------------------------------

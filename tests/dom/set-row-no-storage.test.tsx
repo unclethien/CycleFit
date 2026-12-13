@@ -47,6 +47,7 @@ describe("a set row on a browser with no storage", () => {
       <SetRow
         set={SET}
         siblings={[SET]}
+        exerciseId="01936b3c-0000-7000-8000-0000000000a4"
         planned={null}
         variant={setVariantFor({ modality: "strength" })}
         compact

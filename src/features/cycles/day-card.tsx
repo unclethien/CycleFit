@@ -16,10 +16,16 @@ import {
   type CyclePlanInput,
 } from "@/lib/cycles/plan-input";
 import type { UnitSystem } from "@/lib/workouts/load-units";
+import {
+  defaultPlannedTargets,
+  describePlanProblem,
+} from "@/domain/workouts/planned-targets";
 
 import { openExercisePicker } from "./exercise-picker";
 import { openExerciseSettings } from "./exercise-settings-sheet";
 import { openGroupSettings } from "./group-settings-sheet";
+import { dayHeadingId } from "./day-navigation";
+import { canonicalOf, rowTargetReason } from "./plan-target-check";
 
 /**
  * One of the cycle's days, as a node on its plan week's rail.
@@ -80,6 +86,7 @@ export function DayCard({
   modalities,
   assisteds,
   loadNotes,
+  rowProblems,
   unitSystem,
   onOpenSheet,
   onNameExercise,
@@ -108,6 +115,11 @@ export function DayCard({
    * that number.
    */
   loadNotes?: ReadonlyMap<string, { text: string; loadKg: number }>;
+  /**
+   * Why the server last refused a row, by planned-exercise id: a reason the
+   * editor cannot see for itself, such as an exercise retired from the library.
+   */
+  rowProblems?: ReadonlyMap<string, string>;
   /**
    * What each exercise's rank-1 movement pattern is, so the estimate can count
    * warm-up sets the way the server's stored estimate does. Absent for a row the
@@ -280,13 +292,19 @@ export function DayCard({
     onOpenSheet?.(
       openExercisePicker((exercise) => {
         onNameExercise(exercise);
+        // In the kind the exercise is planned by: a plank starts as a hold.
+        const canonical = canonicalOf(exercise.id, {
+          modalities: new Map([[exercise.id, exercise.modality ?? null]]),
+          assisteds: new Map([[exercise.id, exercise.assisted === true]]),
+        });
         exercises.append({
           id: uuidv7(),
           exerciseId: exercise.id,
           groupId: null,
           sets: 3,
-          repMin: 8,
-          repMax: 12,
+          ...(canonical === null
+            ? { repMin: 8, repMax: 12 }
+            : defaultPlannedTargets(canonical)),
         });
       }),
     );
@@ -319,8 +337,16 @@ export function DayCard({
     dayErrors?.exercises?.message ??
     dayErrors?.root?.message;
 
+  const hasTargetProblem =
+    !isRest &&
+    exerciseValues.some(
+      (exercise) =>
+        rowTargetReason(exercise, { modalities, assisteds }) !== null ||
+        rowProblems?.has(exercise.id) === true,
+    );
+
   const state: DayState =
-    dayErrors !== undefined
+    dayErrors !== undefined || hasTargetProblem
       ? "error"
       : isRest
         ? "rest"
@@ -359,7 +385,12 @@ export function DayCard({
         data-testid={`day-card-${dayIndex}`}
       >
         <div className="nx-dayedit-head">
-          <h3 className="nx-dayedit-title">
+          <h3
+            className="nx-dayedit-title"
+            id={dayHeadingId(dayIndex)}
+            tabIndex={-1}
+            data-plan-day={dayIndex}
+          >
             Day {dayIndex + 1}
             {date ? <span> · {date}</span> : null}
           </h3>
@@ -418,6 +449,35 @@ export function DayCard({
                     note !== undefined && Number(exercise?.targetLoadKg) === note.loadKg
                       ? note.text
                       : null;
+                  /*
+                   * The same rule activation applies, read live, so a draft that
+                   * already holds a target its exercise cannot record says so at
+                   * the row as it opens; the row is never rewritten behind the
+                   * person's back. A reason only the server knows comes after.
+                   */
+                  const targetReason =
+                    exercise === undefined
+                      ? null
+                      : (rowTargetReason(exercise, { modalities, assisteds }) ??
+                        rowProblems?.get(exercise.id) ??
+                        null);
+                  const rowError =
+                    firstExerciseError(
+                      dayErrors?.exercises?.[exerciseIndex] as
+                        ExerciseErrors | undefined,
+                    ) ??
+                    (targetReason === null
+                      ? undefined
+                      : describePlanProblem({
+                          dayIndex,
+                          exerciseName: name,
+                          reason: targetReason,
+                        }));
+                  /* The row a refusal moves focus to reads its reason out with it. */
+                  const rowErrorId =
+                    rowError === undefined
+                      ? undefined
+                      : `exercise-error-text-${dayIndex}-${exerciseIndex}`;
 
                   return (
                     <li key={field.id} data-grouped={group !== undefined || undefined}>
@@ -466,12 +526,12 @@ export function DayCard({
                           openExercise(exerciseIndex, name, modality, assisted)
                         }
                         testId={`exercise-row-${dayIndex}-${exerciseIndex}`}
+                        aria-describedby={rowErrorId}
+                        aria-invalid={rowError === undefined ? undefined : true}
                       />
                       <FieldError
-                        message={firstExerciseError(
-                          dayErrors?.exercises?.[exerciseIndex] as
-                            ExerciseErrors | undefined,
-                        )}
+                        id={rowErrorId}
+                        message={rowError}
                         testId={`exercise-error-${dayIndex}-${exerciseIndex}`}
                       />
                     </li>

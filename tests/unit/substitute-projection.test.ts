@@ -11,8 +11,8 @@ import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 /**
  * Projecting a queued substitution without losing the plan row behind it.
  *
- * The server updates `exercise_id`, `substituted` and `substitution_reason` and
- * never touches `planned_exercise_id` (`sessions.ts`), so a substituted exercise
+ * The server updates `exercise_id`, `substituted`, `substitution_reason` and
+ * `substituted_at` and never touches `planned_exercise_id` (`sessions.ts`), so a substituted exercise
  * keeps the targets, the rest length and the group of the row it replaced. These
  * are the tests that keep the client projection honest about that, and they are
  * written before the applier exists rather than after.
@@ -353,6 +353,50 @@ describe("projecting a queued substitution", () => {
     ]);
 
     expect(session.exerciseLogs[0]?.exerciseId).toBe(REPLACEMENT);
+  });
+
+  it("records the moment the swap was made, as the operation stamped it", () => {
+    const { session } = projected([
+      op(1, "substitute_exercise", LOG_1, {
+        exerciseId: REPLACEMENT,
+        substitutedAt: "2026-12-13T15:04:05.000Z",
+      }),
+    ]);
+
+    expect(session.exerciseLogs[0]?.substitutedAt).toBe("2026-12-13T15:04:05.000Z");
+  });
+
+  it("moves the moment forward on a second swap of the same exercise", () => {
+    const { session } = projected([
+      op(1, "substitute_exercise", LOG_1, {
+        exerciseId: REPLACEMENT,
+        substitutedAt: "2026-12-13T15:04:05.000Z",
+      }),
+      op(2, "substitute_exercise", LOG_1, {
+        exerciseId: EXERCISE_2,
+        substitutedAt: "2026-12-13T15:09:00.000Z",
+      }),
+    ]);
+
+    expect(session.exerciseLogs[0]?.exerciseId).toBe(EXERCISE_2);
+    expect(session.exerciseLogs[0]?.substitutedAt).toBe("2026-12-13T15:09:00.000Z");
+  });
+
+  /**
+   * A swap queued by a build that stamped no moment has none to project. Null
+   * reads as swapped before every tick, which carries nothing from the old
+   * exercise; a guessed moment could carry its weight.
+   */
+  it("projects no moment for a queued swap that carries none", () => {
+    const base = snapshot();
+    base.activeSession!.exerciseLogs[0]!.substituted = true;
+    base.activeSession!.exerciseLogs[0]!.substitutedAt = "2026-12-13T15:00:00.000Z";
+
+    const session = projectPendingOps(base.activeSession!, [
+      op(1, "substitute_exercise", LOG_1, { exerciseId: REPLACEMENT }),
+    ]);
+
+    expect(session.exerciseLogs[0]?.substitutedAt).toBeNull();
   });
 
   it("skips an operation whose exercise log is not in this session", () => {

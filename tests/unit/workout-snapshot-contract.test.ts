@@ -44,13 +44,23 @@ const serverFitsClient: Extends<WorkoutSnapshot, WorkoutSnapshotPayload> = true;
 // Legacy caches may omit provenance, the cycle's length, the zone the copy was
 // built for, the day a waiting cycle begins, and an exercise's slug and demo
 // videos, whether an exercise is assisted, whether it takes a load, and its
-// text details. Every new server snapshot supplies all of them but the details,
-// which are sent only for the workout's own exercises. The retired flag is sent
-// only when true, so it is optional on both sides.
+// text details, and when an exercise was substituted. Every new server snapshot
+// supplies all of them but the details, which are sent only for the workout's
+// own exercises. The retired flag is sent only when true, so it is optional on
+// both sides.
+type ServerActiveSession = NonNullable<WorkoutSnapshot["activeSession"]>;
 type LegacyCompatibleSnapshot = Omit<
   WorkoutSnapshot,
-  "todayPlan" | "preferences" | "exerciseNames"
+  "activeSession" | "todayPlan" | "preferences" | "exerciseNames"
 > & {
+  activeSession:
+    | (Omit<ServerActiveSession, "exerciseLogs"> & {
+        exerciseLogs: (Omit<
+          ServerActiveSession["exerciseLogs"][number],
+          "substitutedAt"
+        > & { substitutedAt?: string | null | undefined })[];
+      })
+    | null;
   exerciseNames: (Omit<
     WorkoutSnapshot["exerciseNames"][number],
     "slug" | "demoVideos" | "retired" | "assisted" | "takesLoad" | "details"
@@ -108,8 +118,9 @@ const populated: WorkoutSnapshot = {
         plannedExerciseId: "018f9c3a-0000-7000-8000-000000000005",
         exerciseId: "018f9c3a-0000-7000-8000-000000000006",
         position: 0,
-        substituted: false,
+        substituted: true,
         substitutionReason: null,
+        substitutedAt: "2026-08-25T17:03:00.000Z",
         painFlag: false,
         notes: null,
         setLogs: [
@@ -588,6 +599,30 @@ describe("the snapshot wire contract", () => {
     // reads absence as "do not ask" and the details sheet as "nothing to show".
     expect(parsed.data?.exerciseNames[0]?.takesLoad).toBeUndefined();
     expect(parsed.data?.exerciseNames[0]?.details).toBeUndefined();
+  });
+
+  it("carries when an exercise was substituted and reads an older cache as not saying", () => {
+    const session = populated.activeSession!;
+    const [log] = session.exerciseLogs;
+    if (!log) throw new Error("fixture has no exercise log");
+
+    const fresh = workoutSnapshotSchema.parse(JSON.parse(JSON.stringify(populated)));
+    expect(fresh.activeSession?.exerciseLogs[0]?.substitutedAt).toBe(
+      "2026-08-25T17:03:00.000Z",
+    );
+
+    const { substitutedAt: _omitted, ...logWithout } = log;
+    const cached: unknown = {
+      ...populated,
+      activeSession: { ...session, exerciseLogs: [logWithout] },
+    };
+    const parsed = workoutSnapshotSchema.safeParse(cached);
+
+    expect(parsed.success).toBe(true);
+    // Absent: the logger reads a substituted log with no moment as swapped
+    // before every tick, so nothing ticked on the old exercise carries.
+    expect(parsed.data?.activeSession?.exerciseLogs[0]?.substitutedAt).toBeUndefined();
+    expect(parsed.data?.activeSession?.exerciseLogs[0]?.substituted).toBe(true);
   });
 
   it("keeps the details to text, dropping anything else a newer server adds", () => {
