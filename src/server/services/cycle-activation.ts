@@ -45,7 +45,10 @@ import {
   loadPlanningContext,
   type PlanningContext,
 } from "@/server/services/planning-context";
-import { validatePlannedTargets } from "@/server/services/workout-domain-validation";
+import {
+  plannedTargetProblem,
+  type PlanProblem,
+} from "@/domain/workouts/planned-targets";
 import { localDate, resolveTimeZone } from "@/server/time/zone";
 
 /**
@@ -66,11 +69,46 @@ export type ActivationOutcome =
       reason:
         | "not_found"
         | "not_draft"
-        | "invalid"
         | "already_active"
         /** Every day of the plan is already behind the user; there is nothing to start. */
         | "window_passed";
+    }
+  | {
+      ok: false;
+      reason: "invalid";
+      /**
+       * Everything found wrong, in plan order: the day and exercise each one is
+       * about, so the plan screen can point at the row, and a plain reason.
+       */
+      problems: PlanProblem[];
     };
+
+/** The name an exercise the lifter can no longer see is given. */
+export const UNAVAILABLE_EXERCISE_NAME = "Unavailable exercise";
+
+/** The plain reason for each planning gate a stored plan can fail at approval. */
+const GATE_REASONS: Partial<Record<number, string>> = {
+  2: "this workout falls on a day you do not train. Move it to a training day or make it a rest day.",
+  3: "this exercise is no longer one the planner offers you. Replace it or remove it.",
+  4: "this exercise needs equipment you no longer have. Replace it or remove it.",
+  5: "this exercise is one you have restricted. Replace it or remove it.",
+  7: "this exercise cannot be given these targets. Check its settings.",
+  8: "the groups on this day no longer hold together. Check its groups.",
+  9: "this workout is longer than the time you have for one. Remove an exercise or a set.",
+  15: "this workout misses a muscle group it should train. Add an exercise for it or plan again.",
+};
+
+const invalid = (problems: PlanProblem[]) =>
+  ({ ok: false, reason: "invalid", problems }) as const;
+
+/** A problem with the plan as a whole, which no row can show. */
+const planProblem = (reason: string): PlanProblem => ({
+  dayIndex: null,
+  dayName: null,
+  plannedExerciseId: null,
+  exerciseName: null,
+  reason,
+});
 
 export async function activateCycle(
   userId: string,
@@ -200,9 +238,9 @@ export async function activateDraftCycle(
           .where(inArray(plannedExercises.workoutDayId, dayIds))
           .orderBy(asc(plannedExercises.position), asc(plannedExercises.id));
 
-  const storedOrderingIsValid = days.every((day) => {
-    const dayGroups = groups.filter((group) => group.workoutDayId === day.id);
-    const dayExercises = planned.filter((row) => row.workoutDayId === day.id);
+  const dayOrderingIsValid = (dayId: string) => {
+    const dayGroups = groups.filter((group) => group.workoutDayId === dayId);
+    const dayExercises = planned.filter((row) => row.workoutDayId === dayId);
     if (!hasContiguousPositions(dayGroups) || !hasContiguousPositions(dayExercises)) {
       return false;
     }
@@ -215,10 +253,22 @@ export async function activateDraftCycle(
       nextGroupPosition.set(row.groupId, expected + 1);
       return row.groupPosition === expected;
     });
-  });
+  };
+  const storedOrderingIsValid = days.every((day) => dayOrderingIsValid(day.id));
 
   if (!storedOrderingIsValid) {
-    return { ok: false, reason: "invalid" } as const;
+    const broken = days.findIndex((day) => !dayOrderingIsValid(day.id));
+    const day = days[broken];
+    return invalid([
+      {
+        dayIndex: broken === -1 ? null : broken,
+        dayName: day?.name ?? null,
+        plannedExerciseId: null,
+        exerciseName: null,
+        reason:
+          "the order of this day's exercises is damaged. Save the plan again to repair it.",
+      },
+    ]);
   }
 
   const exerciseIds = [...new Set(planned.map((row) => row.exerciseId))];
@@ -228,6 +278,7 @@ export async function activateDraftCycle(
       : await tx
           .select({
             id: exercises.id,
+            name: exercises.name,
             active: exercises.active,
             modality: exercises.modality,
             laterality: exercises.laterality,
@@ -238,6 +289,26 @@ export async function activateDraftCycle(
           .for("share")
           .orderBy(asc(exercises.id));
   const canonicalById = new Map(canonical.map((row) => [row.id, row]));
+
+  /**
+   * Where each planned row sits, for pointing at it. Names come only from the
+   * rows read through `visibleExercisesFor`: an exercise this lifter cannot see
+   * is not named to them, whoever it belongs to.
+   */
+  const dayIndexById = new Map(days.map((day, index) => [day.id, index]));
+  const rowProblem = (row: (typeof planned)[number], reason: string): PlanProblem => {
+    const dayIndex = dayIndexById.get(row.workoutDayId) ?? null;
+    return {
+      dayIndex,
+      dayName: dayIndex === null ? null : (days[dayIndex]?.name ?? null),
+      plannedExerciseId: row.id,
+      exerciseName:
+        canonicalById.get(row.exerciseId)?.name ?? UNAVAILABLE_EXERCISE_NAME,
+      reason,
+    };
+  };
+  const rowsAt = (dayIndex: number) =>
+    planned.filter((row) => row.workoutDayId === days[dayIndex]?.id);
 
   /*
    * A generated draft written before the pairing was refused may hold an
@@ -314,35 +385,77 @@ export async function activateDraftCycle(
     })),
   });
 
-  if (!persistedPlan.success || canonical.length !== exerciseIds.length) {
-    return { ok: false, reason: "invalid" } as const;
+  /*
+   * Every row is judged before anything is refused, so a plan with three
+   * mistakes says all three at once rather than one per tap.
+   */
+  const rowProblems: PlanProblem[] = [];
+  for (const row of days.flatMap((_day, index) => rowsAt(index))) {
+    const exercise = canonicalById.get(row.exerciseId);
+    if (!exercise) {
+      rowProblems.push(
+        rowProblem(
+          row,
+          "this exercise is no longer available to you. Replace it or remove it.",
+        ),
+      );
+      continue;
+    }
+    if (!exercise.active) {
+      rowProblems.push(
+        rowProblem(
+          row,
+          "this exercise has been retired from the library. Replace it or remove it.",
+        ),
+      );
+      continue;
+    }
+    const problem = plannedTargetProblem(exercise, {
+      repMin: row.repMin,
+      plannedSets: row.plannedSets,
+      repMax: row.repMax,
+      targetLoadKg: row.targetLoadKg,
+      targetAssistedLoadKg: row.targetAssistedLoadKg,
+      targetRir: row.targetRir,
+      targetRpe: row.targetRpe,
+      targetDurationSeconds: row.targetDurationSeconds,
+      targetDistanceM: row.targetDistanceM,
+    });
+    if (problem) rowProblems.push(rowProblem(row, problem.reason));
+  }
+  if (rowProblems.length > 0) return invalid(rowProblems);
+
+  if (!persistedPlan.success) {
+    return invalid(
+      schemaProblems(persistedPlan.error.issues, (dayIndex, exerciseIndex) => {
+        const row =
+          exerciseIndex === null ? undefined : rowsAt(dayIndex)[exerciseIndex];
+        return row
+          ? rowProblem(
+              row,
+              "one of its numbers is outside what a plan can hold. Check its settings.",
+            )
+          : {
+              ...planProblem(
+                "something on this day is outside what a plan can hold. Check it and save the plan again.",
+              ),
+              dayIndex,
+              dayName: days[dayIndex]?.name ?? null,
+            };
+      }),
+    );
   }
 
   // The schema accepts any cycle length from eleven to nineteen days; the
   // cycle's own dates say which one this is. A day missing from the end would
   // otherwise activate and leave /today with nothing to schedule.
-  if (persistedPlan.data.days.length !== dayCountOf(cycle.startsOn, cycle.endsOn)) {
-    return { ok: false, reason: "invalid" } as const;
-  }
-
-  for (const row of planned) {
-    const exercise = canonicalById.get(row.exerciseId);
-    if (
-      !exercise?.active ||
-      validatePlannedTargets(exercise, {
-        repMin: row.repMin,
-        plannedSets: row.plannedSets,
-        repMax: row.repMax,
-        targetLoadKg: row.targetLoadKg,
-        targetAssistedLoadKg: row.targetAssistedLoadKg,
-        targetRir: row.targetRir,
-        targetRpe: row.targetRpe,
-        targetDurationSeconds: row.targetDurationSeconds,
-        targetDistanceM: row.targetDistanceM,
-      })
-    ) {
-      return { ok: false, reason: "invalid" } as const;
-    }
+  const expectedDays = dayCountOf(cycle.startsOn, cycle.endsOn);
+  if (persistedPlan.data.days.length !== expectedDays) {
+    return invalid([
+      planProblem(
+        `this plan has ${String(persistedPlan.data.days.length)} days, and its dates need ${String(expectedDays)}. Check the start date and save the plan again.`,
+      ),
+    ]);
   }
 
   /**
@@ -360,7 +473,12 @@ export async function activateDraftCycle(
 
     // No usable profile means the questions the gates ask have no answers,
     // and an unanswerable safety check is a failed one.
-    if (planning === null) return { ok: false, reason: "invalid" } as const;
+    if (planning === null)
+      return invalid([
+        planProblem(
+          "your training profile is not complete. Finish setting it up, then start the plan.",
+        ),
+      ]);
 
     /*
      * An exercise approved from the inspiration inbox is not in the pool the
@@ -388,7 +506,32 @@ export async function activateDraftCycle(
     );
 
     const stale = revalidateStoredCycle(persistedPlan.data, gates);
-    if (stale.length > 0) return { ok: false, reason: "invalid" } as const;
+    if (stale.length > 0) {
+      return invalid(
+        dedupe(
+          stale.map((issue) => {
+            const reason =
+              issue.gate === 7 && issue.path.endsWith(".progressionStrategy")
+                ? "this exercise cannot use its progression rule. Pick another rule in its settings."
+                : (GATE_REASONS[issue.gate] ??
+                  "this plan no longer passes the checks a planned plan must pass. Plan it again.");
+            const at = gatePath(issue.path);
+            if (at === null) return planProblem(reason);
+            const row =
+              at.exerciseIndex === null
+                ? undefined
+                : rowsAt(at.dayIndex)[at.exerciseIndex];
+            return row
+              ? rowProblem(row, reason)
+              : {
+                  ...planProblem(reason),
+                  dayIndex: at.dayIndex,
+                  dayName: days[at.dayIndex]?.name ?? null,
+                };
+          }),
+        ),
+      );
+    }
 
     const enacted = await stillEnactsItsReview(
       tx,
@@ -397,7 +540,12 @@ export async function activateDraftCycle(
       cycle.startsOn,
       gates,
     );
-    if (!enacted) return { ok: false, reason: "invalid" } as const;
+    if (!enacted)
+      return invalid([
+        planProblem(
+          "the review this plan was drafted from has changed since. Plan the next cycle again from the review.",
+        ),
+      ]);
   }
 
   /**
@@ -609,4 +757,48 @@ async function completePreviousCycle(
 
 function hasContiguousPositions(rows: readonly { position: number }[]): boolean {
   return rows.every((row, index) => row.position === index);
+}
+
+/** `days[3].exercises[1].exerciseId` as day 3, exercise 1; null for the plan as a whole. */
+function gatePath(
+  path: string,
+): { dayIndex: number; exerciseIndex: number | null } | null {
+  const match = /^days\[(\d+)\](?:\.exercises\[(\d+)\])?/.exec(path);
+  if (!match) return null;
+  return {
+    dayIndex: Number(match[1]),
+    exerciseIndex: match[2] === undefined ? null : Number(match[2]),
+  };
+}
+
+/** The schema's issues as problems, one per row or day, in plan order. */
+function schemaProblems(
+  issues: readonly { path: readonly PropertyKey[] }[],
+  at: (dayIndex: number, exerciseIndex: number | null) => PlanProblem,
+): PlanProblem[] {
+  const found = issues.map((issue) => {
+    const [days, dayIndex, exercises, exerciseIndex] = issue.path;
+    if (days !== "days" || typeof dayIndex !== "number")
+      return planProblem(
+        "the plan holds something it cannot keep. Check the start date and goal, then save it again.",
+      );
+    return at(
+      dayIndex,
+      exercises === "exercises" && typeof exerciseIndex === "number"
+        ? exerciseIndex
+        : null,
+    );
+  });
+  return dedupe(found);
+}
+
+/** The same row or day said once, for the first reason found about it. */
+function dedupe(problems: readonly PlanProblem[]): PlanProblem[] {
+  const seen = new Set<string>();
+  return problems.filter((problem) => {
+    const key = `${String(problem.dayIndex)}:${problem.plannedExerciseId ?? ""}:${problem.dayIndex === null ? problem.reason : ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
