@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useForm, useWatch } from "react-hook-form";
 
 import {
@@ -15,6 +15,7 @@ import {
   Segmented,
   Stepper,
   Switch,
+  TextArea,
   TextField,
 } from "@/components/nx";
 import { withCoachDefaults } from "@/lib/coach/preferences";
@@ -257,6 +258,47 @@ export function PreferencesScreen({
   );
 }
 
+/** Fallback height for the docked save bar when layout cannot be measured. */
+const DEFAULT_SAVE_DOCK_HEIGHT_PX = 64;
+
+/**
+ * Publishes the docked save bar's height to `html` as `--nx-dock-clearance`
+ * while it is visible, so the scrolling root keeps focused fields clear of it.
+ */
+function useDockClearance(
+  active: boolean,
+  ref: RefObject<HTMLDivElement | null>,
+): void {
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!active) {
+      root.style.removeProperty("--nx-dock-clearance");
+      return;
+    }
+
+    const sync = (): void => {
+      const measured = Math.ceil(ref.current?.getBoundingClientRect().height ?? 0);
+      const px = measured > 0 ? measured : DEFAULT_SAVE_DOCK_HEIGHT_PX;
+      root.style.setProperty("--nx-dock-clearance", `${String(px)}px`);
+    };
+
+    sync();
+
+    if (typeof ResizeObserver === "undefined" || !ref.current) {
+      return () => {
+        root.style.removeProperty("--nx-dock-clearance");
+      };
+    }
+
+    const observer = new ResizeObserver(sync);
+    observer.observe(ref.current);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--nx-dock-clearance");
+    };
+  }, [active, ref]);
+}
+
 /**
  * Mounted only once the read has landed, so `defaultValues` seeds from real
  * answers — a blank form here would save blanks over them.
@@ -272,6 +314,11 @@ function PreferencesForm({
   equipment: EquipmentOption[];
 }) {
   const queryClient = useQueryClient();
+  const dockRef = useRef<HTMLDivElement | null>(null);
+  const [resetCount, setResetCount] = useState(0);
+  const [savedGoal, setSavedGoal] = useState<string | null>(
+    initial.primaryGoal ?? null,
+  );
 
   // The stored scale is not part of the form: no screen sets it, so a save
   // never sends it and the stored value stays as it is.
@@ -313,6 +360,7 @@ function PreferencesForm({
   });
   const timezone = useWatch({ control: form.control, name: "timezone" });
   const heightCm = useWatch({ control: form.control, name: "heightCm" });
+  const primaryGoal = useWatch({ control: form.control, name: "primaryGoal" });
 
   /**
    * Appearance previews as it is picked, without touching the mirror the
@@ -351,6 +399,7 @@ function PreferencesForm({
         theme: result.preferences.theme,
         accent: result.preferences.accent,
       };
+      setSavedGoal(result.preferences.primaryGoal ?? null);
       applyAppearance(saved.current, { mirrorFor: account?.ownerId ?? null });
       // The logger reads these from the snapshot and `/today` reads the unit
       // from the onboarding status; both are stale the moment this saved.
@@ -367,12 +416,19 @@ function PreferencesForm({
   const release = useUnsavedGuard(form.formState.isDirty, {
     body: "This page has changes that are not saved. If you leave now they are lost.",
   });
+  useDockClearance(form.formState.isDirty, dockRef);
   useEffect(() => {
     releaseGuardRef.current = release;
     return () => {
       releaseGuardRef.current = null;
     };
   }, [release, releaseGuardRef]);
+
+  function handleDiscard(): void {
+    form.reset();
+    save.reset();
+    setResetCount((count) => count + 1);
+  }
 
   // Custom controls write through `setValue`; the native coach-name input
   // uses `register`. Dirtying keeps the form honest about changes.
@@ -418,28 +474,25 @@ function PreferencesForm({
       <Section
         title="Profile"
         footer={
-          (goalError ?? heightError) ? (
-            <>
-              <FieldError message={goalError} testId="goal-error" />
-              <FieldError
-                id="height-error"
-                message={heightError}
-                testId="height-error"
-              />
-            </>
+          heightError ? (
+            <FieldError id="height-error" message={heightError} testId="height-error" />
           ) : (
-            "What the planner builds around. Your time zone decides which day is today for your plan; leave the goal or your height blank to keep what is stored."
+            "What the planner builds around. Your time zone decides which day is today for your plan; leave your height blank to keep what is stored."
           )
         }
       >
-        <Row title={<label htmlFor="primary-goal">Training for</label>}>
-          <TextField
+        <div className="nx-row-stack">
+          <label htmlFor="primary-goal">Training for</label>
+          <TextArea
             id="primary-goal"
+            rows={2}
             maxLength={MAX_GOAL_LENGTH}
             autoComplete="off"
             placeholder="e.g. Squat 405"
             aria-invalid={Boolean(goalError)}
-            aria-describedby={goalError ? "goal-error" : undefined}
+            aria-describedby={
+              goalError ? "goal-error primary-goal-note" : "primary-goal-note"
+            }
             data-testid="preferences-goal"
             {...form.register("primaryGoal", {
               // Blank means "leave it alone", which is what omitting an
@@ -450,7 +503,19 @@ function PreferencesForm({
                 typeof value === "string" && value.trim() === "" ? undefined : value,
             })}
           />
-        </Row>
+          <FieldError id="goal-error" message={goalError} testId="goal-error" />
+          <span
+            id="primary-goal-note"
+            className="nx-form-note"
+            data-testid="primary-goal-note"
+          >
+            {savedGoal !== null
+              ? primaryGoal === undefined || primaryGoal.trim() === ""
+                ? `Leaving this blank keeps your saved goal (“${savedGoal}”). Type a new goal to replace it.`
+                : "Clearing this field keeps your saved goal. Type a new goal to replace it."
+              : "Optional. Tell the planner what you are working towards."}
+          </span>
+        </div>
         <SelectRow
           title="Experience"
           sheetTitle="How long have you been training?"
@@ -461,12 +526,12 @@ function PreferencesForm({
         />
         <Row title="Height">
           {/*
-            Remounted when the units change, so the fields are re-seeded from
-            the stored centimetres once per toggle rather than converted back
-            and forth while someone types.
+            Remounted when the units change or edits are discarded, so the
+            fields are re-seeded from the stored centimetres once rather than
+            converted back and forth while someone types.
           */}
           <HeightFields
-            key={unitSystem}
+            key={`${unitSystem}-${String(resetCount)}`}
             testIdPrefix="preferences-height"
             unitSystem={unitSystem}
             heightCm={heightCm}
@@ -685,6 +750,50 @@ function PreferencesForm({
       >
         {save.isPending ? "Saving…" : "Save"}
       </Button>
+
+      <p
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        data-testid="settings-dirty-status"
+      >
+        {form.formState.isDirty ? "Unsaved changes. Save changes or discard." : ""}
+      </p>
+
+      {form.formState.isDirty ? (
+        <div
+          ref={dockRef}
+          className="nx-startdock nx-savedock"
+          role="region"
+          aria-label="Unsaved changes"
+          data-testid="settings-save-bar"
+        >
+          <div className="nx-startdock-in nx-savedock-in">
+            {save.isError ? (
+              <p className="nx-savedock-error" data-testid="settings-save-bar-error">
+                {save.error.message}
+              </p>
+            ) : null}
+            <Button
+              variant="plain"
+              type="button"
+              disabled={save.isPending}
+              onClick={handleDiscard}
+              data-testid="settings-discard-changes"
+            >
+              Discard
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              disabled={save.isPending}
+              data-testid="settings-save-changes"
+            >
+              {save.isPending ? "Saving…" : "Save changes"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
     </form>
   );
 }

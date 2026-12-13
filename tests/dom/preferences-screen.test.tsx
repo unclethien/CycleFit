@@ -601,12 +601,133 @@ describe("preferences screen", () => {
     // Blank is an omission, which the Route Handler reads as "leave it alone";
     // sending "" would fail validation and lock the whole screen for a profile
     // that never answered the question.
-    await user.clear(await screen.findByTestId("preferences-goal"));
+    const goal = await screen.findByTestId<HTMLTextAreaElement>("preferences-goal");
+    expect(goal.tagName).toBe("TEXTAREA");
+    await user.clear(goal);
+    expect(screen.getByTestId("primary-goal-note").textContent).toContain(
+      "keeps your saved goal",
+    );
+    expect(screen.getByTestId("primary-goal-note").textContent).toContain(
+      "Get stronger",
+    );
     await user.click(screen.getByTestId("save-preferences"));
 
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]?.body).not.toHaveProperty("primaryGoal");
     expect(screen.queryByTestId("goal-error")).toBeNull();
+  });
+
+  it("links the goal validation error by id only while the error is shown", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    const goal = await screen.findByTestId<HTMLTextAreaElement>("preferences-goal");
+    expect(goal.getAttribute("aria-describedby")).not.toContain("goal-error");
+    for (const id of (goal.getAttribute("aria-describedby") ?? "")
+      .split(/\s+/)
+      .filter(Boolean)) {
+      expect(document.getElementById(id)).not.toBeNull();
+    }
+
+    fireEvent.change(goal, { target: { value: "a".repeat(201) } });
+    await user.click(screen.getByTestId("save-preferences"));
+
+    const error = await screen.findByTestId("goal-error");
+    expect(error.id).toBe("goal-error");
+    expect(goal.getAttribute("aria-invalid")).toBe("true");
+    expect(goal.getAttribute("aria-describedby")?.split(/\s+/)).toContain("goal-error");
+    expect(document.getElementById("goal-error")).toBe(error);
+    expect(sent).toHaveLength(0);
+
+    fireEvent.change(goal, { target: { value: "Squat 405" } });
+    await waitFor(() => expect(screen.queryByTestId("goal-error")).toBeNull());
+    expect(goal.getAttribute("aria-describedby")).not.toContain("goal-error");
+  });
+
+  it("shows a docked save bar on the first change, saves or discards, and updates dock clearance", async () => {
+    const user = userEvent.setup();
+    renderScreen({ heightCm: 178 });
+
+    await screen.findByTestId("preferences-form");
+    expect(screen.queryByTestId("settings-save-bar")).toBeNull();
+    expect(screen.getByTestId("settings-dirty-status").textContent).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--nx-dock-clearance")).toBe(
+      "",
+    );
+
+    // First edit brings up the bar, announces it, and publishes dock clearance.
+    await user.click(screen.getByTestId("pick-theme-light"));
+    await user.click(screen.getByTestId("pick-accent-sky"));
+    await user.clear(screen.getByTestId("preferences-height-feet"));
+    await user.type(screen.getByTestId("preferences-height-feet"), "6");
+
+    const bar = await screen.findByTestId("settings-save-bar");
+    expect(bar.className).toContain("nx-startdock");
+    expect(screen.getByTestId("settings-dirty-status").getAttribute("role")).toBe(
+      "status",
+    );
+    expect(screen.getByTestId("settings-dirty-status").textContent).toContain(
+      "Unsaved changes",
+    );
+    expect(
+      document.documentElement.style.getPropertyValue("--nx-dock-clearance"),
+    ).toMatch(/^\d+px$/);
+    expect(document.documentElement.dataset.theme).toBe("light");
+
+    // Discard restores fields, appearance preview, and height inputs without saving.
+    await user.click(screen.getByTestId("settings-discard-changes"));
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(sent).toHaveLength(0);
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.dataset.accent).toBe("lime");
+    expect(screen.getByTestId<HTMLInputElement>("preferences-height-feet").value).toBe(
+      "5",
+    );
+    expect(document.documentElement.style.getPropertyValue("--nx-dock-clearance")).toBe(
+      "",
+    );
+
+    // Editing again and saving from the bar submits and dismisses the bar.
+    await user.click(screen.getByTestId("pick-preferences-unit-system-metric"));
+    await screen.findByTestId("settings-save-bar");
+    await user.click(screen.getByTestId("settings-save-changes"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toMatchObject({ unitSystem: "metric" });
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(document.documentElement.style.getPropertyValue("--nx-dock-clearance")).toBe(
+      "",
+    );
+  });
+
+  it("clears dock clearance when unmounting with unsaved changes", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click(await screen.findByTestId("pick-preferences-unit-system-metric"));
+    await screen.findByTestId("settings-save-bar");
+    expect(
+      document.documentElement.style.getPropertyValue("--nx-dock-clearance"),
+    ).toMatch(/^\d+px$/);
+
+    cleanup();
+    expect(document.documentElement.style.getPropertyValue("--nx-dock-clearance")).toBe(
+      "",
+    );
+  });
+
+  it("keeps the save bar visible with the failure message when a dirty save fails", async () => {
+    const user = userEvent.setup();
+    putStatus = 500;
+    renderScreen();
+
+    await user.click(await screen.findByTestId("pick-preferences-unit-system-metric"));
+    await user.click(await screen.findByTestId("settings-save-changes"));
+
+    expect(
+      (await screen.findByTestId("settings-save-bar-error")).textContent,
+    ).toContain("Database unavailable.");
+    expect(screen.getByTestId("settings-save-bar")).toBeDefined();
   });
 
   it("offers the stored zone even when the canonical list omits it", async () => {
