@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  getSyncEngine,
   resetSyncEngine,
   SyncEngineProvider,
 } from "@/features/offline/sync-engine-provider";
@@ -110,6 +111,13 @@ function snapshot(
     },
     ...extra,
   } as Snapshot;
+}
+
+function json(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
 }
 
 /** The snapshot answers; the operations endpoint does not, as in a gym. */
@@ -378,6 +386,87 @@ describe("a day already trained", () => {
     );
     await userEvent.click(repeat);
     expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("lifts the hold once the finish has synced and the server's copy says so", async () => {
+    const today = plan();
+    let finished: { sessionId: string; endedAt: string } | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/workouts/ops")) {
+          type Sent = { operationId: string; kind: string; entityId: string };
+          const body = JSON.parse(String(init?.body ?? "{}")) as Partial<Sent> & {
+            operations?: Sent[];
+          };
+          // One operation at a time, or a batch of them.
+          const finish = [body, ...(body.operations ?? [])].find(
+            (op) => op.kind === "finish_session",
+          );
+          if (finish?.entityId !== undefined) {
+            finished = {
+              sessionId: finish.entityId,
+              endedAt: "2026-08-29T16:00:00.000Z",
+            };
+          }
+          return json(
+            body.operations === undefined
+              ? { ok: true }
+              : {
+                  applied: body.operations.map(({ operationId }) => ({ operationId })),
+                  stopped: null,
+                },
+          );
+        }
+        return json(snapshot(plan({ ...today, completedToday: finished })));
+      }),
+    );
+    await queueWorkout(today, "finish_session");
+    renderCard();
+
+    const repeat = await screen.findByTestId("start-another");
+    await waitFor(() => expect((repeat as HTMLButtonElement).disabled).toBe(false));
+    expect(repeat.hasAttribute("aria-describedby")).toBe(false);
+    expect(screen.queryByTestId("start-another-held")).toBeNull();
+    expect(await listAllOps(getOfflineDb(userId))).toEqual([]);
+  });
+
+  it("does not hold the repeat when a later refresh fails with nothing queued", async () => {
+    const today = plan({ completedToday: finished });
+    await writeSnapshot(getOfflineDb(userId), snapshot(today));
+    // Something unrelated is sent and applied, and the refresh after it
+    // fails: the server already had the finish, so nothing is being saved.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/workouts/ops")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            operations?: { operationId: string }[];
+          };
+          return json(
+            body.operations === undefined
+              ? { ok: true }
+              : {
+                  applied: body.operations.map(({ operationId }) => ({ operationId })),
+                  stopped: null,
+                },
+          );
+        }
+        return new Response("unavailable", { status: 503 });
+      }),
+    );
+    await queueWorkout(plan({ workoutDayId: newOperationId() }), "abandon_session");
+    renderCard();
+
+    const repeat = await screen.findByTestId("start-another");
+    await waitFor(async () =>
+      expect(await listAllOps(getOfflineDb(userId))).toEqual([]),
+    );
+    await waitFor(() =>
+      expect(getSyncEngine(userId)?.getState().snapshotStale).toBe(true),
+    );
+    expect((repeat as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByTestId("start-another-held")).toBeNull();
   });
 
   it("keeps the repeat open offline, where the finish cannot be sent anyway", async () => {
