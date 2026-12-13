@@ -336,7 +336,16 @@ describe("substituting an exercise", () => {
     };
     const assist = () =>
       (screen.getByTestId(`set-assisted-load-${setId}`) as HTMLInputElement).value;
+    // The comparison above ignores `hidden`, so the drawer's own state is
+    // checked apart: a swap must not fold the row the lifter has open.
+    const drawerHidden = (): boolean | undefined =>
+      screen
+        .getByTestId(`set-row-${setId}`)
+        .querySelector(".nx-set-drawer")
+        ?.hasAttribute("hidden");
     const before = controls(await screen.findByTestId(`set-row-${setId}`));
+    const drawerHiddenBefore = drawerHidden();
+    expect(drawerHiddenBefore).toBeDefined();
     expect(assist()).toBe("44.1");
 
     await openPicker();
@@ -348,6 +357,7 @@ describe("substituting an exercise", () => {
     });
 
     expect(controls(screen.getByTestId(`set-row-${setId}`))).toBe(before);
+    expect(drawerHidden()).toBe(drawerHiddenBefore);
     expect(document.getElementById(`set-about-${setId}`)?.textContent).toContain(
       "Band Pull-up",
     );
