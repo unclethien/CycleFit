@@ -129,6 +129,13 @@ function logged(
   };
 }
 
+/** A moment `minutes` into the workout, on the clock sets and swaps share. */
+const at = (minutes: number): Date => new Date(Date.UTC(2026, 8, 13, 15, minutes));
+
+/** Each set's label and result, in the order a part lists them. */
+const rowsOf = (part: Element): string[] =>
+  [...part.querySelectorAll(".nx-setrecord")].map((row) => row.textContent ?? "");
+
 describe("the history detail of a workout with no frozen targets", () => {
   it("says its targets were not recorded, without the word prescription", () => {
     render(<SessionDetailScreen session={detail()} unitSystem="metric" />);
@@ -249,7 +256,11 @@ describe("the history detail of a swapped exercise", () => {
       substitutionReason: "Rack taken",
       plannedExerciseName,
       targetSnapshot: snapshot(squatId, { reps: 5, loadKg: 100 }),
-      sets: [logged(1, { reps: 12, loadKg: "140" }), logged(2, { reps: 10 })],
+      substitutedAt: at(5),
+      sets: [
+        logged(1, { reps: 12, loadKg: "140", completedAt: at(10) }),
+        logged(2, { reps: 10, completedAt: at(15) }),
+      ],
     });
     render(<SessionDetailScreen session={session} unitSystem="metric" />);
     return exercise;
@@ -304,7 +315,12 @@ describe("the history detail of a swapped exercise", () => {
       substituted: true,
       plannedExerciseName: "Back Squat",
       targetSnapshot: snapshot(squatId, { reps: 5, loadKg: 100 }),
-      sets: [logged(1, { reps: 12, loadKg: "140" }), untouched, warmUp],
+      substitutedAt: at(0),
+      sets: [
+        logged(1, { reps: 12, loadKg: "140", completedAt: at(10) }),
+        untouched,
+        { ...warmUp, completedAt: at(5) },
+      ],
     });
     render(<SessionDetailScreen session={session} unitSystem="metric" />);
 
@@ -328,6 +344,7 @@ describe("the history detail of a swapped exercise", () => {
       substituted: true,
       plannedExerciseName: "Back Squat",
       targetSnapshot: snapshot(squatId, { reps: 5, loadKg: 100 }),
+      substitutedAt: at(0),
       sets: [{ ...logged(1, {}), completed: false }],
     });
     render(<SessionDetailScreen session={session} unitSystem="metric" />);
@@ -344,6 +361,164 @@ describe("the history detail of a swapped exercise", () => {
     expect(screen.getByTestId(`detail-planned-name-${exerciseLogId}`).textContent).toBe(
       "the planned exercise",
     );
+  });
+});
+
+describe("the history detail of a swap made part-way through", () => {
+  /**
+   * A planned Back Squat swapped for a Leg Press at `swappedAt`, with the
+   * sets given. One stored moment is all a log keeps of its swaps: a later
+   * swap moves it forward, and a swap back to the plan keeps it.
+   */
+  const renderSwapAt = (
+    swappedAt: Date | null,
+    sets: LoggedSet[],
+    performedId = legPressId,
+    performedName = "Leg Press",
+  ) => {
+    const session = detail();
+    Object.assign(session.exercises[0]!, {
+      exerciseId: performedId,
+      name: performedName,
+      substituted: true,
+      // The read names the planned exercise only when another one is in its
+      // place; after a swap back, the name in the slot is the plan's.
+      plannedExerciseName: performedId === squatId ? null : "Back Squat",
+      targetSnapshot: snapshot(squatId, { reps: 5, loadKg: 100 }),
+      substitutedAt: swappedAt,
+      sets,
+    });
+    render(<SessionDetailScreen session={session} unitSystem="metric" />);
+  };
+
+  const squatSets = (): LoggedSet[] => [
+    logged(1, { reps: 5, loadKg: "100", completedAt: at(5) }),
+    logged(2, { reps: 5, loadKg: "100", completedAt: at(10) }),
+  ];
+
+  it("keeps the sets done on the replaced exercise apart, under its name", () => {
+    renderSwapAt(at(12), [
+      ...squatSets(),
+      logged(3, { reps: 12, loadKg: "140", completedAt: at(20) }),
+    ]);
+
+    const before = screen.getByTestId(`detail-before-${exerciseLogId}`);
+    expect(before.querySelector("h3")?.textContent).toBe("Before the swap Back Squat");
+    expect(rowsOf(before)).toEqual(["Set 15 reps · 100 kg", "Set 25 reps · 100 kg"]);
+
+    const performed = screen.getByTestId(`detail-performed-${exerciseLogId}`);
+    expect(performed.querySelector("h3")?.textContent).toBe("Performed Leg Press");
+    // A set done on the squat is never shown as a leg press set.
+    expect(rowsOf(performed)).toEqual(["Set 312 reps · 140 kg"]);
+    expect(performed.textContent).not.toContain("100 kg");
+    expect(document.querySelector('[data-state="missed"]')).toBeNull();
+  });
+
+  it("counts a set ticked at the very moment of the swap as the substitute's", () => {
+    renderSwapAt(at(10), squatSets());
+
+    expect(rowsOf(screen.getByTestId(`detail-before-${exerciseLogId}`))).toEqual([
+      "Set 15 reps · 100 kg",
+    ]);
+    expect(rowsOf(screen.getByTestId(`detail-performed-${exerciseLogId}`))).toEqual([
+      "Set 25 reps · 100 kg",
+    ]);
+  });
+
+  it("shows every set as the replaced exercise's when the swap came after them all", () => {
+    renderSwapAt(at(30), squatSets());
+
+    expect(rowsOf(screen.getByTestId(`detail-before-${exerciseLogId}`))).toHaveLength(
+      2,
+    );
+    expect(
+      screen.getByTestId(`detail-performed-${exerciseLogId}`).textContent,
+    ).toContain("No sets logged.");
+  });
+
+  it("has no before part when the swap came before any set", () => {
+    renderSwapAt(at(0), [
+      logged(1, { reps: 12, loadKg: "140", completedAt: at(5) }),
+      logged(2, { reps: 12, loadKg: "140", completedAt: at(10) }),
+    ]);
+
+    expect(screen.queryByTestId(`detail-before-${exerciseLogId}`)).toBeNull();
+    expect(
+      rowsOf(screen.getByTestId(`detail-performed-${exerciseLogId}`)),
+    ).toHaveLength(2);
+  });
+
+  it("names no exercise for the sets before a swap back to the plan", () => {
+    // Back Squat, then Leg Press, then Back Squat again: the moment is the swap
+    // back, and a set before it may have been either lift.
+    renderSwapAt(
+      at(12),
+      [...squatSets(), logged(3, { reps: 5, loadKg: "100", completedAt: at(20) })],
+      squatId,
+      "Back Squat",
+    );
+
+    const before = screen.getByTestId(`detail-before-${exerciseLogId}`);
+    expect(before.querySelector("h3")?.textContent).toBe("Before the swap back");
+    expect(before.textContent).toContain(
+      "Which exercise these were done on was not recorded.",
+    );
+    expect(before.textContent).not.toMatch(/Squat|Leg Press/);
+    expect(rowsOf(before)).toHaveLength(2);
+
+    const performed = screen.getByTestId(`detail-performed-${exerciseLogId}`);
+    expect(performed.querySelector("h3")?.textContent).toBe("Performed Back Squat");
+    expect(rowsOf(performed)).toEqual(["Set 35 reps · 100 kg"]);
+    // The plan's targets are still shown as the plan, under the plan's own
+    // exercise, and nothing reads as missed.
+    expect(
+      screen.getByTestId(`detail-planned-${exerciseLogId}`).querySelector("h3")
+        ?.textContent,
+    ).toBe("Planned Back Squat");
+    expect(document.querySelector('[data-state="missed"]')).toBeNull();
+  });
+
+  it("keeps one list for a swap saved without its moment, naming no exercise", () => {
+    renderSwapAt(null, [
+      ...squatSets(),
+      logged(3, { reps: 12, loadKg: "140", completedAt: at(20) }),
+    ]);
+
+    const done = screen.getByTestId(`detail-done-${exerciseLogId}`);
+    expect(done.querySelector("h3")?.textContent).toBe("Sets done");
+    expect(done.textContent).toContain(
+      "This swap was saved without its time, so these may include sets done before it.",
+    );
+    expect(rowsOf(done)).toHaveLength(3);
+    expect(screen.queryByTestId(`detail-before-${exerciseLogId}`)).toBeNull();
+    expect(screen.queryByTestId(`detail-performed-${exerciseLogId}`)).toBeNull();
+    expect(done.querySelector("h3")?.textContent).not.toMatch(/Squat|Leg Press/);
+  });
+
+  it("splits warm-ups and both sides of a one-sided lift at the swap, each part in order", () => {
+    const warmUp = (setNumber: number, minute: number): LoggedSet => ({
+      ...logged(setNumber, { reps: 8, loadKg: "20", completedAt: at(minute) }),
+      isWarmup: true,
+    });
+    renderSwapAt(at(20), [
+      logged(1, { reps: 10, loadKg: "30", completedAt: at(10) }, "right"),
+      logged(1, { reps: 10, loadKg: "30", completedAt: at(8) }, "left"),
+      warmUp(9, 2),
+      logged(2, { reps: 12, loadKg: "40", completedAt: at(30) }, "right"),
+      warmUp(8, 22),
+      logged(2, { reps: 12, loadKg: "40", completedAt: at(28) }, "left"),
+    ]);
+
+    expect(rowsOf(screen.getByTestId(`detail-before-${exerciseLogId}`))).toEqual([
+      "Warm-up8 reps · 20 kg",
+      "Set 1 · Left10 reps · 30 kg",
+      "Set 1 · Right10 reps · 30 kg",
+    ]);
+    expect(rowsOf(screen.getByTestId(`detail-performed-${exerciseLogId}`))).toEqual([
+      "Warm-up8 reps · 20 kg",
+      "Set 2 · Left12 reps · 40 kg",
+      "Set 2 · Right12 reps · 40 kg",
+    ]);
   });
 });
 

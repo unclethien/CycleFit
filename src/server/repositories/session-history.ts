@@ -89,6 +89,13 @@ export type SessionDetailExercise = {
   substituted: boolean;
   substitutionReason: string | null;
   /**
+   * When the latest swap was made, on the clock a set's `completedAt` uses.
+   * Only the latest: a later swap moves it forward, a swap back to the plan
+   * keeps it, and none of them clears it. Null for a swap saved before the
+   * moment was kept; absent reads the same.
+   */
+  substitutedAt?: Date | null;
+  /**
    * The name of the exercise the captured targets were set for, when that is
    * not the exercise performed: after a swap, the one the plan asked for. Null
    * when no swap separates them or the exercise cannot be read.
@@ -397,6 +404,7 @@ export async function findSessionDetail(
       position: exerciseLogs.position,
       substituted: exerciseLogs.substituted,
       substitutionReason: exerciseLogs.substitutionReason,
+      substitutedAt: exerciseLogs.substitutedAt,
       targetSnapshot: exerciseLogs.targetSnapshot,
       painFlag: exerciseLogs.painFlag,
       notes: exerciseLogs.notes,
