@@ -495,6 +495,39 @@ describe("a correction left unapplied when the workout is finished", () => {
     expect(await opKinds()).toEqual([]);
   });
 
+  it("hands focus back to Finish when the slipped-digit check it led to is answered Change it", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "600");
+
+    await userEvent.click(screen.getByTestId("finish-workout"));
+    await userEvent.click(await screen.findByTestId("pending-edits-apply"));
+    await userEvent.click(await screen.findByTestId(`load-check-${first}-cancel`));
+
+    await waitFor(() => expect(screen.queryByTestId(`load-check-${first}`)).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("finish-workout"));
+  });
+
+  it("hands focus back to Abandon when the slipped-digit check it led to is closed", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "600");
+
+    await userEvent.click(screen.getByTestId("abandon-workout"));
+    await userEvent.click(await screen.findByTestId("pending-edits-apply"));
+    await screen.findByTestId(`load-check-${first}`);
+    await userEvent.keyboard("{Escape}");
+
+    await waitFor(() => expect(screen.queryByTestId(`load-check-${first}`)).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("abandon-workout"));
+  });
+
   it("opens the summary once a slipped-digit check is answered with the save", async () => {
     await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
     renderLogger();
