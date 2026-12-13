@@ -25,6 +25,13 @@ import {
   MANUAL_SET_SEQUENCE_REASON,
 } from "@/domain/workouts/planned-set-prescription";
 import {
+  describePlanProblem,
+  plannedTargetFields,
+  plannedTargetProblem,
+  type CanonicalExercise,
+  type PlannedTargetKind,
+} from "@/domain/workouts/planned-targets";
+import {
   entryUnitFor,
   fromKilograms,
   loadIncrement,
@@ -173,21 +180,87 @@ export function ExerciseSettingsSheet({
       : PROGRESSION_OPTIONS;
 
   /**
+   * The exercise as the shared target rule reads it, or null while the catalog
+   * has not been read for it (every kind stays on offer then, and the server
+   * judges the row when it is saved).
+   */
+  const canonical: CanonicalExercise | null =
+    modality == null
+      ? null
+      : {
+          modality,
+          laterality: null,
+          assisted: assisted === true,
+          targetAssistedLoadKg:
+            exercise.targetAssistedLoadKg == null
+              ? null
+              : String(exercise.targetAssistedLoadKg),
+        };
+  const fields =
+    canonical === null
+      ? null
+      : plannedTargetFields(canonical, exercise.targetAssistedLoadKg);
+  const kind: PlannedTargetKind = timed ? "time" : "reps";
+  /**
+   * Only the kinds this exercise's set row records. A row that already holds
+   * another kind keeps it in the list, so the person sees what it is and can
+   * switch away from it; the sheet never rewrites a stored row on its own.
+   */
+  const targetModes = TARGET_MODES.filter(
+    (mode) => mode.value === kind || fields === null || fields[mode.value],
+  );
+  const kinds: PlannedTargetKind[] | undefined =
+    fields === null
+      ? undefined
+      : TARGET_MODES.map((mode) => mode.value).filter((value) => fields[value]);
+  const problem = canonical === null ? null : plannedTargetProblem(canonical, exercise);
+  /** A load the row cannot carry is still shown while it holds one, so it can be cleared. */
+  const offersLoad =
+    fields === null ? assisted !== true : fields.load || exercise.targetLoadKg != null;
+
+  /**
    * Reps and time are two shapes of the same target, never both: a timed hold
    * with a rep range attached would prefill the logger with reps nobody counts.
+   * Whatever else the exercise's set row has no place for goes with the switch,
+   * so the row that is left is one the plan can start with.
    */
-  function setMode(mode: (typeof TARGET_MODES)[number]["value"]): void {
-    if (mode === "time" && !timed) {
+  function setMode(mode: PlannedTargetKind): void {
+    if (mode === kind) return;
+    if (mode === "time") {
       form.setValue(`${base}.repMin`, null, write);
       form.setValue(`${base}.repMax`, null, write);
       form.setValue(`${base}.targetDurationSeconds`, DEFAULT_HOLD_SECONDS, write);
       /* A percentage of a maximum means nothing for a hold, so it goes with the reps. */
       if (needsLoadedReps(strategy)) setStrategy("manual");
-    } else if (mode === "reps" && timed) {
+    } else {
       form.setValue(`${base}.targetDurationSeconds`, null, write);
       form.setValue(`${base}.repMin`, DEFAULT_REP_MIN, write);
       form.setValue(`${base}.repMax`, DEFAULT_REP_MAX, write);
     }
+    if (exercise?.plannedSets) {
+      form.setValue(
+        `${base}.plannedSets`,
+        {
+          ...exercise.plannedSets,
+          items: exercise.plannedSets.items.map((item) =>
+            mode === "time"
+              ? { ...item, reps: null, tempo: null }
+              : { ...item, durationSeconds: null },
+          ),
+        },
+        write,
+      );
+    }
+    if (fields === null) return;
+    if (!fields.load) {
+      form.setValue(`${base}.targetLoadKg`, null, write);
+      form.setValue(`${base}.targetLoadSource`, null, write);
+    }
+    if (!fields.effort) {
+      form.setValue(`${base}.targetRir`, null, write);
+      form.setValue(`${base}.targetRpe`, null, write);
+    }
+    if (!fields.distance) form.setValue(`${base}.targetDistanceM`, null, write);
   }
 
   /**
@@ -217,13 +290,29 @@ export function ExerciseSettingsSheet({
         <p className="nx-sheet-sub">Day {dayIndex + 1}</p>
       </div>
 
-      <Segmented
-        aria-label="Target"
-        testId={`target-mode-${id}`}
-        options={TARGET_MODES}
-        value={timed ? "time" : "reps"}
-        onChange={setMode}
-      />
+      {problem === null ? null : (
+        <p
+          className="nx-field-error"
+          role="alert"
+          data-testid={`exercise-settings-problem-${id}`}
+        >
+          {describePlanProblem({
+            dayIndex: null,
+            exerciseName: null,
+            reason: problem.reason,
+          })}
+        </p>
+      )}
+
+      {targetModes.length > 1 ? (
+        <Segmented
+          aria-label="Target"
+          testId={`target-mode-${id}`}
+          options={targetModes}
+          value={kind}
+          onChange={setMode}
+        />
+      ) : null}
 
       <div className="grid grid-cols-2 gap-3">
         {exercise.plannedSets ? (
@@ -275,7 +364,7 @@ export function ExerciseSettingsSheet({
             />
           </>
         )}
-        {assisted === true ? null : (
+        {!offersLoad ? null : (
           <Stepper
             label={`Load (${unit})`}
             testId={`load-${id}`}
@@ -303,6 +392,7 @@ export function ExerciseSettingsSheet({
       <PlannedSetsEditor
         value={exercise.plannedSets}
         count={exercise.sets}
+        kinds={kinds}
         onChange={(value) => {
           form.setValue(`${base}.plannedSets`, value, write);
           if (value) form.setValue(`${base}.sets`, value.items.length, write);

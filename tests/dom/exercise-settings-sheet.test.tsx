@@ -48,6 +48,13 @@ const ASSISTED_PULL_UP = {
   assisted: true,
 };
 
+/** Held for time: its set row records seconds, never reps or a load. */
+const PLANK = {
+  id: "01936b3c-0000-7000-8000-0000000000a4",
+  name: "Plank",
+  modality: "isometric",
+};
+
 type SentExercise = {
   plannedSets?: PlannedSets | null;
   sets: number | null;
@@ -83,7 +90,7 @@ function renderEditor(unitSystem: UnitSystem = "metric"): void {
 
 async function openSettings(
   user: ReturnType<typeof userEvent.setup>,
-  exercise: typeof SQUAT = SQUAT,
+  exercise: { id: string; name: string } = SQUAT,
 ): Promise<void> {
   await user.click(screen.getByTestId("add-exercise-0"));
   await user.type(screen.getByTestId("exercise-search-input"), exercise.name);
@@ -116,10 +123,13 @@ beforeEach(() => {
       });
       if (url.startsWith("/api/exercises")) {
         return Promise.resolve(
-          new Response(JSON.stringify({ rows: [SQUAT, PUSH_UP, ASSISTED_PULL_UP] }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          }),
+          new Response(
+            JSON.stringify({ rows: [SQUAT, PUSH_UP, ASSISTED_PULL_UP, PLANK] }),
+            {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            },
+          ),
         );
       }
       return Promise.resolve(
@@ -268,42 +278,55 @@ describe("exercise settings sheet", () => {
     );
   });
 
-  it("swaps the rep range for a hold when the target becomes time, and back", async () => {
+  it("offers only the target kind the exercise records", async () => {
     const user = userEvent.setup();
     renderEditor();
     await openSettings(user);
 
-    await user.click(screen.getByTestId("pick-target-mode-0-0-time"));
+    // A squat is planned by reps: there is no Time to pick, so no kind control.
+    expect(screen.queryByTestId("target-mode-0-0")).toBeNull();
+    expect(screen.queryByTestId("pick-target-mode-0-0-time")).toBeNull();
+    expect(screen.getByTestId("rep-min-0-0-value")).toHaveProperty("value", "8");
+    expect(screen.queryByTestId("duration-0-0")).toBeNull();
+    expect(screen.queryByTestId("exercise-settings-problem-0-0")).toBeNull();
+  });
+
+  it("adds a held exercise as a hold, with nothing but seconds to plan", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSettings(user, PLANK);
+
     expect(screen.getByTestId("duration-0-0-value")).toHaveProperty("value", "45");
     expect(screen.queryByTestId("rep-min-0-0")).toBeNull();
-
+    expect(screen.queryByTestId("target-mode-0-0")).toBeNull();
+    // A plank's set row has no weight box, so no load is offered to plan.
+    expect(screen.queryByTestId("load-0-0")).toBeNull();
     await user.click(screen.getByTestId("exercise-settings-done-0-0"));
     expect(screen.getByTestId("exercise-row-0-0").textContent).toContain("3 × 45 s");
-
-    // Back to reps restores a range rather than leaving the hold behind.
-    await user.click(screen.getByTestId("exercise-row-0-0"));
-    await user.click(screen.getByTestId("pick-target-mode-0-0-reps"));
-    expect(screen.getByTestId("rep-min-0-0-value")).toHaveProperty("value", "8");
-    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
-
-    const exercise = await savedExercise(user);
-    expect(exercise.targetDurationSeconds).toBeNull();
-    expect(exercise.repMin).toBe(8);
-    expect(exercise.repMax).toBe(12);
+    expect(screen.queryByTestId("exercise-error-0-0")).toBeNull();
   });
 
   it("keeps a timed target free of reps when saved", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await openSettings(user);
-
-    await user.click(screen.getByTestId("pick-target-mode-0-0-time"));
+    await openSettings(user, PLANK);
     await user.click(screen.getByTestId("exercise-settings-done-0-0"));
 
     const exercise = await savedExercise(user);
     expect(exercise.targetDurationSeconds).toBe(45);
     expect(exercise.repMin).toBeNull();
     expect(exercise.repMax).toBeNull();
+  });
+
+  it("offers each set only the field its exercise records", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSettings(user, PLANK);
+    await user.click(screen.getByRole("button", { name: "Set individual targets" }));
+
+    expect(screen.getByLabelText("Set 1 seconds")).toBeDefined();
+    expect(screen.queryByLabelText("Set 1 reps")).toBeNull();
+    expect(screen.queryByLabelText("Set 1 tempo")).toBeNull();
   });
 
   it("offers no effort target controls", async () => {
@@ -382,21 +405,14 @@ describe("exercise settings sheet", () => {
   it("keeps the percentage rules away from a hold measured in seconds", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await openSettings(user);
+    await openSettings(user, PLANK);
 
-    await user.click(screen.getByTestId("progression-0-0"));
-    await user.click(screen.getByTestId("pick-progression-0-0-wave_531"));
-    await user.type(screen.getByTestId("training-max-0-0-value"), "100");
-
-    // The same row as a timed hold: a share of a maximum for a number of reps
-    // says nothing about a plank, so the rule and its reference both go.
-    await user.click(screen.getByTestId("pick-target-mode-0-0-time"));
-    expect(screen.queryByTestId("training-max-0-0")).toBeNull();
-
+    // A share of a maximum for a number of reps says nothing about a plank.
     await user.click(screen.getByTestId("progression-0-0"));
     expect(screen.queryByTestId("pick-progression-0-0-wave_531")).toBeNull();
     expect(screen.queryByTestId("pick-progression-0-0-percentage_based")).toBeNull();
     await user.click(screen.getByTestId("pick-progression-0-0-time_progression"));
+    expect(screen.queryByTestId("training-max-0-0")).toBeNull();
     await user.click(screen.getByTestId("exercise-settings-done-0-0"));
 
     const exercise = await savedExercise(user);

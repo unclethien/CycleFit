@@ -26,6 +26,7 @@ import {
 import { relayWeekByWeekday } from "@/lib/cycles/relay-week";
 import { profileToday } from "@/lib/dates/profile-today";
 import { useGenerateFirstCycle } from "@/lib/cycles/generate";
+import type { PlanProblem } from "@/domain/workouts/planned-targets";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { cycleKeys, workoutKeys } from "@/lib/query/keys";
 import { postDeterministicPlan } from "@/lib/reviews/review-client";
@@ -43,6 +44,12 @@ import { DiscardConfirm } from "./discard-confirm";
 import { GeneratedDraftBanner } from "./generated-draft-banner";
 import { PlanDiffPanel } from "./plan-diff-panel";
 import { PlanRecord } from "./plan-record";
+import { PlanRefusedError, planRequest } from "./plan-request";
+import {
+  focusPlanRow,
+  planTargetProblems,
+  problemRowTestId,
+} from "./plan-target-check";
 import {
   StartPlanBar,
   StartPlanBox,
@@ -215,11 +222,11 @@ export function CycleEditor({
   const save = useMutation({
     mutationFn: ({ plan }: { plan: CyclePlan; intent: SaveIntent }) =>
       cycleId === null
-        ? fetchJson<{ cycleId: string }>("/api/cycles", {
+        ? planRequest<{ cycleId: string }>("/api/cycles", {
             method: "POST",
             body: JSON.stringify(plan),
           })
-        : fetchJson<{ cycleId: string }>(`/api/cycles/${cycleId}`, {
+        : planRequest<{ cycleId: string }>(`/api/cycles/${cycleId}`, {
             method: "PUT",
             body: JSON.stringify(plan),
           }),
@@ -269,7 +276,7 @@ export function CycleEditor({
      * POST handed back, and the prop is still undefined.
      */
     mutationFn: (id: string) =>
-      fetchJson<{ activatedAt: string }>(`/api/cycles/${id}/activate`, {
+      planRequest<{ activatedAt: string }>(`/api/cycles/${id}/activate`, {
         method: "POST",
       }),
     onSuccess: () => {
@@ -334,6 +341,59 @@ export function CycleEditor({
    */
   const [staleStart, setStaleStart] = useState(false);
 
+  const [starting, setStarting] = useState(false);
+
+  /**
+   * Every row that stopped the last save or start, found by the editor before
+   * sending or named by the server in its refusal. Cleared by the next edit:
+   * the rows themselves keep saying what is still wrong with them.
+   */
+  const [problems, setProblems] = useState<PlanProblem[]>([]);
+  useEffect(
+    () =>
+      form.subscribe({
+        formState: { values: true },
+        callback: () => setProblems((current) => (current.length === 0 ? current : [])),
+      }),
+    [form],
+  );
+
+  /**
+   * The row to take the person to once the editor is unlocked again: a row
+   * inside the fieldset a start disables cannot take focus until then.
+   */
+  const pendingFocus = useRef<PlanProblem | null>(null);
+  useEffect(() => {
+    if (starting || pendingFocus.current === null) return;
+    focusPlanRow(problemRowTestId(pendingFocus.current, form.getValues("days")));
+    pendingFocus.current = null;
+  });
+
+  function showProblems(list: PlanProblem[]): void {
+    setProblems(list);
+    pendingFocus.current = list.find((problem) => problem.dayIndex !== null) ?? null;
+  }
+
+  /**
+   * The editor's own check, by the rule activation applies: a plan holding a
+   * target its exercise cannot record is neither saved nor started.
+   */
+  function refusedHere(): boolean {
+    const list = planTargetProblems(form.getValues("days"), {
+      names: exerciseNames,
+      modalities,
+      assisteds,
+    });
+    if (list.length === 0) return false;
+    showProblems(list);
+    return true;
+  }
+
+  /** A refusal that named rows lists them; any other failure keeps its message. */
+  function showRefusal(error: unknown): void {
+    if (error instanceof PlanRefusedError) showProblems(error.problems);
+  }
+
   /**
    * One operation on this cycle at a time, decided synchronously.
    *
@@ -388,8 +448,6 @@ export function CycleEditor({
     editorSheets.current.clear();
   }
 
-  const [starting, setStarting] = useState(false);
-
   /**
    * Which Start was pressed last, or whether the last thing was a save. A start
    * from the head of a long plan reports back at the head, and a start or save
@@ -416,6 +474,7 @@ export function CycleEditor({
     setStartFrom(from);
     setStarting(true);
     setStaleStart(false);
+    setProblems([]);
 
     /**
      * Taken off the screen before anything is sent, and for the whole
@@ -430,6 +489,8 @@ export function CycleEditor({
     dismissEditorSheets();
 
     try {
+      if (refusedHere()) return;
+
       if (cycleId !== null && !unsaved) {
         await activate.mutateAsync(cycleId);
         return;
@@ -461,8 +522,10 @@ export function CycleEditor({
       if (target === undefined) return;
 
       await activate.mutateAsync(target);
-    } catch {
-      // Both mutations carry their own error, and both are reported below.
+    } catch (error) {
+      // Both mutations carry their own error, and both are reported below; a
+      // refusal that named rows is listed with them.
+      showRefusal(error);
     } finally {
       endOperation();
       setStarting(false);
@@ -528,18 +591,32 @@ export function CycleEditor({
     );
   }
 
+  /** A refusal that named rows is said by its list, which an edit clears. */
+  const failure = (error: Error | null) =>
+    error === null || error instanceof PlanRefusedError ? undefined : error.message;
   const startErrors: StartErrors = {
     daysError: form.formState.errors.days?.message,
-    saveError: save.isError ? save.error.message : undefined,
-    activateError: activate.isError ? activate.error.message : undefined,
+    saveError: save.isError ? failure(save.error) : undefined,
+    activateError: activate.isError ? failure(activate.error) : undefined,
     staleStart,
+    problems,
   };
   const noErrors: StartErrors = {
     daysError: undefined,
     saveError: undefined,
     activateError: undefined,
     staleStart: false,
+    problems: [],
   };
+  const rowProblems = new Map(
+    problems.flatMap((problem) =>
+      problem.plannedExerciseId === null
+        ? []
+        : [[problem.plannedExerciseId, problem.reason] as const],
+    ),
+  );
+  const showProblem = (problem: PlanProblem) =>
+    focusPlanRow(problemRowTestId(problem, form.getValues("days")));
   const hasFormErrors = Object.keys(form.formState.errors).length > 0;
 
   return (
@@ -562,6 +639,7 @@ export function CycleEditor({
             busy={busy}
             starting={starting}
             onStart={() => void startPlan("top")}
+            onShowProblem={showProblem}
           />
         ) : null}
 
@@ -637,6 +715,7 @@ export function CycleEditor({
               data-testid="cycle-form"
               onSubmit={(event) => {
                 setStaleStart(false);
+                setProblems([]);
 
                 // A save started while a start is mid-flight would land between
                 // that start's own save and its activation.
@@ -646,13 +725,19 @@ export function CycleEditor({
                 }
                 setStartFrom("bottom");
 
+                if (refusedHere()) {
+                  event.preventDefault();
+                  endOperation();
+                  return;
+                }
+
                 // The `.catch` discards the rejection at this call site only; the
                 // mutation's own isError/error still drive the message below.
                 void form
                   .handleSubmit((values) =>
                     save
                       .mutateAsync({ plan: values, intent: "save" })
-                      .catch(() => undefined),
+                      .catch(showRefusal),
                   )(event)
                   // Released on a refused validation too, where no request was
                   // ever made and the user is expected to fix it and try again.
@@ -683,6 +768,7 @@ export function CycleEditor({
                   modalities={modalities}
                   assisteds={assisteds}
                   loadNotes={loadNotes}
+                  rowProblems={rowProblems}
                   patternSlugs={patternSlugs}
                   onOpenSheet={trackSheet}
                   onNameExercise={nameExercise}
@@ -698,6 +784,7 @@ export function CycleEditor({
                 starting={starting}
                 saving={save.isPending && !starting}
                 onStart={() => void startPlan("bottom")}
+                onShowProblem={showProblem}
               >
                 {cycle !== undefined && cycle.status === "draft" ? (
                   <StoredDraftActions

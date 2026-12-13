@@ -2,6 +2,10 @@
 
 import { Icon } from "@/components/icon";
 import { Button, FieldError } from "@/components/nx";
+import {
+  describePlanProblem,
+  type PlanProblem,
+} from "@/domain/workouts/planned-targets";
 
 /**
  * What stopped a start, as the screen reads it: the plan's own problem, a
@@ -14,21 +18,81 @@ export type StartErrors = {
   saveError: string | undefined;
   activateError: string | undefined;
   staleStart: boolean;
+  /**
+   * Every row or cause that stopped the last save or start, whether the editor
+   * found it before sending or the server named it in a refusal.
+   */
+  problems: PlanProblem[];
 };
+
+/**
+ * What has to change before the plan can start, one line per problem. A line
+ * that points at a row takes the person to it; one with no row says what to
+ * do instead.
+ */
+function PlanProblemList({
+  problems,
+  onShowProblem,
+}: {
+  problems: PlanProblem[];
+  onShowProblem: (problem: PlanProblem) => void;
+}) {
+  if (problems.length === 0) return null;
+  return (
+    <div className="nx-plan-problems" role="alert" data-testid="plan-problems">
+      <p className="nx-field-error">
+        {problems.length === 1
+          ? "This plan cannot start until this is fixed:"
+          : `This plan cannot start until these ${String(problems.length)} things are fixed:`}
+      </p>
+      <ul>
+        {problems.map((problem, index) => (
+          <li
+            key={`${String(problem.dayIndex)}-${problem.plannedExerciseId ?? ""}-${String(index)}`}
+          >
+            {problem.dayIndex === null ? (
+              <span data-testid={`plan-problem-${String(index)}`}>
+                {describePlanProblem(problem)}
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="nx-plan-problem"
+                data-testid={`plan-problem-${String(index)}`}
+                onClick={() => onShowProblem(problem)}
+              >
+                {describePlanProblem(problem)}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 function StartErrorLines({
   daysError,
   saveError,
   activateError,
   staleStart,
-}: StartErrors) {
+  problems,
+  onShowProblem,
+}: StartErrors & { onShowProblem: (problem: PlanProblem) => void }) {
+  // A refusal's own message names the first of its problems; the list says it all.
+  const listed = problems.length > 0;
   return (
     <>
       <FieldError message={daysError} testId="days-error" />
 
-      <FieldError message={saveError} testId="save-error" />
+      <PlanProblemList problems={problems} onShowProblem={onShowProblem} />
 
-      <FieldError message={activateError} testId="activate-error" />
+      <FieldError message={listed ? undefined : saveError} testId="save-error" />
+
+      <FieldError
+        message={listed ? undefined : activateError}
+        testId="activate-error"
+      />
 
       <FieldError
         message={
@@ -53,8 +117,10 @@ export function StartPlanBar({
   busy,
   starting,
   onStart,
+  onShowProblem,
 }: {
   errors: StartErrors;
+  onShowProblem: (problem: PlanProblem) => void;
   /** The form refused to save, with the reason on a field further down. */
   formInvalid: boolean;
   busy: boolean;
@@ -65,7 +131,8 @@ export function StartPlanBar({
     errors.daysError !== undefined ||
     errors.saveError !== undefined ||
     errors.activateError !== undefined ||
-    errors.staleStart;
+    errors.staleStart ||
+    errors.problems.length > 0;
 
   return (
     <section
@@ -86,7 +153,7 @@ export function StartPlanBar({
       >
         {starting ? "Starting…" : "Start this plan"}
       </Button>
-      <StartErrorLines {...errors} />
+      <StartErrorLines {...errors} onShowProblem={onShowProblem} />
       {formInvalid && !hasMessage ? (
         <FieldError
           message="Some fields need fixing before this plan can start. They are marked below."
@@ -111,10 +178,12 @@ export function StartPlanBox({
   saveError,
   activateError,
   staleStart,
+  problems,
   busy,
   starting,
   saving,
   onStart,
+  onShowProblem,
   children,
 }: {
   unsaved: boolean;
@@ -125,10 +194,12 @@ export function StartPlanBox({
   saveError: string | undefined;
   activateError: string | undefined;
   staleStart: boolean;
+  problems: PlanProblem[];
   busy: boolean;
   starting: boolean;
   saving: boolean;
   onStart: () => void;
+  onShowProblem: (problem: PlanProblem) => void;
   /** The actions only a stored draft offers, after the two main ones. */
   children?: React.ReactNode;
 }) {
@@ -137,7 +208,10 @@ export function StartPlanBox({
       <div
         className="nx-merge-status"
         data-state={
-          hasFormErrors || saveError !== undefined || activateError !== undefined
+          hasFormErrors ||
+          saveError !== undefined ||
+          activateError !== undefined ||
+          problems.length > 0
             ? "error"
             : undefined
         }
@@ -165,6 +239,8 @@ export function StartPlanBox({
           saveError={saveError}
           activateError={activateError}
           staleStart={staleStart}
+          problems={problems}
+          onShowProblem={onShowProblem}
         />
 
         <Button
