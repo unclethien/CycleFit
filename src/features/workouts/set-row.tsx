@@ -178,9 +178,10 @@ export const SetRow = memo(function SetRow({
   carryAfterMs?: number | null;
   /**
    * The exercise now performed in this slot, so a swap clears a number typed or
-   * stepped on a set not yet ticked: it was meant for the other exercise.
+   * stepped on a set not yet ticked (it was meant for the other exercise) and
+   * asks the weightless-set question again.
    */
-  exerciseId?: string;
+  exerciseId: string;
   planned: PlannedExercise | null;
   /** Which cells this modality poses — see `modality.ts`. */
   variant: SetVariant;
@@ -544,7 +545,7 @@ export const SetRow = memo(function SetRow({
       variantHasField(variant, "load") &&
       recorded.load === null &&
       (recorded.reps !== null || recorded.duration !== null) &&
-      !choseRepsOnly(sessionId, set.exerciseLogId)
+      !choseRepsOnly(sessionId, set.exerciseLogId, exerciseId)
     );
   }
 
@@ -587,7 +588,7 @@ export const SetRow = memo(function SetRow({
               data-testid={`no-weight-${set.id}-reps-only`}
               onClick={() => {
                 close();
-                rememberRepsOnly(sessionId, set.exerciseLogId);
+                rememberRepsOnly(sessionId, set.exerciseLogId, exerciseId);
                 void store(recorded);
               }}
             >
