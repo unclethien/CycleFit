@@ -337,6 +337,30 @@ describe("library server-side operations", () => {
     expect(requested.length).toBe(before + 1);
   });
 
+  it("treats a status filter as a filter: All is not lit and clears it too", async () => {
+    const user = userEvent.setup();
+    renderLibrary({ active: "false", muscle: ["chest"] });
+    await waitForRequestAfter(0);
+    expect(lastRequest().get("active")).toBe("false");
+
+    await user.click(screen.getByTestId("facet-muscle"));
+    await user.click(screen.getByTestId("filter-muscle-chest"));
+    await user.click(screen.getByTestId("facet-done"));
+    await waitFor(() => {
+      expect(lastRequest().getAll("muscle")).toEqual([]);
+    });
+    // Only the retired status narrows the list now, and All says so.
+    expect(screen.getByTestId("facet-all").getAttribute("aria-pressed")).toBe("false");
+
+    const before = requested.length;
+    await user.click(screen.getByTestId("facet-all"));
+    await waitForRequestAfter(before);
+
+    expect(lastRequest().get("active")).not.toBe("false");
+    expect(screen.getByTestId("facet-all").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("facet-more").textContent).toBe("More filters");
+  });
+
   it("gives each distinct list state its own cache entry", async () => {
     const user = userEvent.setup();
     const { queryClient } = renderLibrary();
