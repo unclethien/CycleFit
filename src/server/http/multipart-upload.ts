@@ -32,9 +32,10 @@ import { apiError } from "@/server/http/request";
  * events rather than stop; each of those events becomes the same refusal as
  * the check here that it backs up.
  *
- * Busboy can also stop without saying so: on some malformed framings it
- * neither finishes nor errors, and can swallow a write's callback. Every wait
- * on it is therefore bounded to the event loop's next turn, which is when a
+ * Busboy has also stopped without saying so: up to 3.2.2, some malformed
+ * framings left it neither finishing nor erroring, and it could swallow a
+ * write's callback. 3.2.6 answers every framing known to do that, but every
+ * wait on it is still bounded to the event loop's next turn, which is when a
  * working busboy has always answered, and silence is refused as malformed.
  *
  * A refusal cancels the body's stream without waiting (the rest of the body is
@@ -334,11 +335,12 @@ export async function readMultipartUpload<Field extends string>(
    * that never pauses it. So whatever busboy will ever say about a write it
    * says before the next check phase, backpressure included: a write over its
    * high-water marks is answered once its part stream has drained, which the
-   * same ticks do. Silence past that turn is the parser having stopped — after
-   * a delimiter lookalike or a delimiter inside a header block it neither
-   * finishes nor errors, and can swallow a write's callback — and it is
-   * refused as malformed rather than awaited forever. The source's pace never
-   * counts: this runs only while a chunk is with the parser.
+   * same ticks do. Silence past that turn is the parser having stopped — as
+   * busboy up to 3.2.2 did after a delimiter lookalike or a delimiter inside a
+   * header block, neither finishing nor erroring, and sometimes swallowing a
+   * write's callback — and it is refused as malformed rather than awaited
+   * forever. The source's pace never counts: this runs only while a chunk is
+   * with the parser.
    */
   function answered(pending: Promise<void>): Promise<boolean> {
     return new Promise((resolve) => {
@@ -544,9 +546,10 @@ const CR = Buffer.from("\r", "latin1");
  * reason. A boundary cannot contain CR or LF, so the delimiter cannot overlap
  * itself. On a well-formed body its first occurrence is where busboy completes
  * the form, and nothing after it may be written (see the pump). The scan says
- * nothing about a malformed body: busboy can stop earlier, at a lookalike or a
- * delimiter inside a header block, and that silence is caught by the pump's
- * deadline, not here. Returns the index just past it in `chunk`, or -1.
+ * nothing about a malformed body: busboy ends a part at a lookalike or cuts
+ * off a header block at a delimiter on its own, and any silence from it is
+ * caught by the pump's deadline, not here. Returns the index just past it in
+ * `chunk`, or -1.
  */
 function closeDelimiterScanner(boundary: string): (chunk: Buffer) => number {
   const needle = Buffer.from(`\r\n--${boundary}--`, "latin1");
