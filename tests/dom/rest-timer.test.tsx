@@ -763,8 +763,9 @@ describe("the rest between sets", () => {
  * set of the same exercise clear of it. Nothing else moves the page.
  *
  * The test DOM lays nothing out, so the dock and each set's main line are
- * given the places a 390 px tall screen puts them: the dock's top at 334 and a
- * set line 48 px tall ending at 408, under it.
+ * given the places a 390 px tall screen puts them: the dock laid out with its
+ * top at 334 (drawn 24 px lower while it rises in) and a set line ending at
+ * 408, under it.
  */
 describe("the rest on a short screen", () => {
   const DOCK_TOP = 334;
@@ -798,9 +799,16 @@ describe("the rest on a short screen", () => {
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
       this: Element,
     ) {
-      if (this.id === "timer") return rect(DOCK_TOP, 390);
+      // Mid-way through rising into place, as it is when the rest starts.
+      if (this.id === "timer") return rect(DOCK_TOP + 24, 390 + 24);
       if (this.classList.contains("nx-set-line")) return rect(360, LINE_BOTTOM);
       return rect(0, 0);
+    });
+    // Where the dock is laid out, which its entrance does not move.
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.id === "timer" ? DOCK_TOP : 0;
     });
     // Either way of moving the page counts as a move.
     const scrollBy = vi.fn();
