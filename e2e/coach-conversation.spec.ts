@@ -172,7 +172,11 @@ async function onboard(page: Page): Promise<void> {
  */
 async function buildAndActivate(
   page: Page,
-  options: { regularCycle?: boolean; dayNames?: [string, string] } = {},
+  options: {
+    regularCycle?: boolean;
+    dayNames?: [string, string];
+    progressing?: boolean;
+  } = {},
 ): Promise<string> {
   await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
   // Onboarding's own generated draft is discarded: a leftover draft is what a
@@ -197,6 +201,7 @@ async function buildAndActivate(
     await expect(offered).toBeVisible({ timeout: 10_000 });
     await offered.click();
     await expect(page.getByTestId(`exercise-row-${String(dayIndex)}-0`)).toBeVisible();
+    if (options.progressing === true) await chooseDoubleProgression(page, dayIndex);
   }
 
   const dayCount = await editorDayCount(page);
@@ -216,6 +221,20 @@ async function buildAndActivate(
   return cycleId;
 }
 
+/**
+ * A picked exercise starts on the manual rule, under which the engine computes
+ * no next target and "keep" is the only option on any day. A rule it drives is
+ * what lets a logged workout become a step up the coach can propose.
+ */
+async function chooseDoubleProgression(page: Page, dayIndex: number): Promise<void> {
+  const id = `${String(dayIndex)}-0`;
+  await page.getByTestId(`exercise-row-${id}`).click();
+  await page.getByTestId(`progression-${id}`).click();
+  await page.getByTestId(`pick-progression-${id}-double_progression`).click();
+  await page.getByTestId(`exercise-settings-done-${id}`).click();
+  await expect(page.getByTestId("exercise-settings")).toHaveCount(0);
+}
+
 function field(row: Locator, name: "load" | "reps"): Locator {
   return row.getByTestId(new RegExp(`^set-${name}-[0-9a-f-]{36}$`));
 }
@@ -223,9 +242,9 @@ function field(row: Locator, name: "load" | "reps"): Locator {
 /**
  * Today's workout, logged and finished, so the engine has evidence.
  *
- * Three completed working sets at the planned target is what a linear
- * progression needs to offer the next one; without them the only target option
- * on any day is "keep", and the proposal journey would be asserting nothing.
+ * Completed working sets are the evidence a progression rule reads. On a plan
+ * built with `progressing` they make the engine offer a step up; without them,
+ * or under the manual rule, "keep" is the only target option on any day.
  */
 async function logAndFinishToday(page: Page): Promise<void> {
   await expect(page.getByTestId("today-workout")).toBeVisible({ timeout: 20_000 });
@@ -565,7 +584,7 @@ test.describe("asking the coach in a browser", () => {
     try {
       await register(page, "Progressing");
       await onboard(page);
-      const cycleId = await buildAndActivate(page);
+      const cycleId = await buildAndActivate(page, { progressing: true });
       await logAndFinishToday(page);
       const activated = (await planState(cycleId)).revision;
       await useScenario({
@@ -606,7 +625,7 @@ test.describe("asking the coach in a browser", () => {
     try {
       await register(page, "Comparing");
       await onboard(page);
-      const cycleId = await buildAndActivate(page);
+      const cycleId = await buildAndActivate(page, { progressing: true });
       await logAndFinishToday(page);
       const activated = (await planState(cycleId)).revision;
       await useScenario({
@@ -685,7 +704,7 @@ test.describe("asking the coach in a browser", () => {
     try {
       await register(page, "Declining");
       await onboard(page);
-      const cycleId = await buildAndActivate(page);
+      const cycleId = await buildAndActivate(page, { progressing: true });
       await logAndFinishToday(page);
       const activated = (await planState(cycleId)).revision;
       await useScenario({
