@@ -5282,9 +5282,22 @@
     grid-template-columns: 96px minmax(0, 1fr) 64px;
     align-items: center;
     gap: 10px;
-    min-height: 32px;
+    width: 100%;
+    min-height: 44px;
     padding: 0 12px;
     font-size: var(--nx-fs-secondary);
+    text-align: left;
+    color: var(--nx-fg);
+    --nx-ring-offset: -2px;
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-rank:active {
+    background: var(--nx-raised);
+  }
+  /* The region open on the figure: the same "now" edge its outline takes. */
+  .nx-rank[aria-pressed="true"] {
+    background: var(--nx-now-tint);
+    box-shadow: inset 3px 0 0 var(--nx-now);
   }
   .nx-rank > span:first-child {
     overflow-wrap: anywhere;
@@ -6250,6 +6263,13 @@
     background: Highlight;
     color: HighlightText;
     border-color: Highlight;
+  }
+  .nx-rank[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .nx-bodymap g[data-selected] path {
+    stroke: Highlight;
   }
   .nx-gymtype[aria-pressed="true"] > .nx-gymtype-name,
   .nx-gymtype[aria-pressed="true"] > .nx-gymtype-hint {

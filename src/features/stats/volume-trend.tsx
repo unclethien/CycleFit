@@ -268,39 +268,43 @@ function TrendChart({
         </svg>
       </div>
 
-      {/* The same numbers as the bars, for a reader the bars are no use to. */}
-      <table className="sr-only" data-testid="volume-table">
-        <caption>Training volume per week and body region, in {unit}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Week of</th>
-            {shown.map((stack) => (
-              <th scope="col" key={stack.region}>
-                {REGION_NAMES[stack.region]}
-              </th>
-            ))}
-            <th scope="col">Total</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.weekStarts.map((week, index) => (
-            <tr key={week}>
-              <th scope="row">{fmtWeek(week)}</th>
+      {/* The same numbers as the bars, for a reader the bars are no use to.
+          Hidden by its wrapper: a table keeps its own width even when clipped,
+          and twelve columns of it widened the page past a phone screen. */}
+      <div className="sr-only">
+        <table data-testid="volume-table">
+          <caption>Training volume per week and body region, in {unit}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Week of</th>
               {shown.map((stack) => (
-                <td key={stack.region}>
-                  {fmtVolume(
-                    fromKilograms(
-                      byWeek.get(week)?.get(stack.region)?.volumeKg ?? 0,
-                      unit,
-                    ),
-                  )}
-                </td>
+                <th scope="col" key={stack.region}>
+                  {REGION_NAMES[stack.region]}
+                </th>
               ))}
-              <td>{fmtVolume(fromKilograms(weekTotals[index] ?? 0, unit))}</td>
+              <th scope="col">Total</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {data.weekStarts.map((week, index) => (
+              <tr key={week}>
+                <th scope="row">{fmtWeek(week)}</th>
+                {shown.map((stack) => (
+                  <td key={stack.region}>
+                    {fmtVolume(
+                      fromKilograms(
+                        byWeek.get(week)?.get(stack.region)?.volumeKg ?? 0,
+                        unit,
+                      ),
+                    )}
+                  </td>
+                ))}
+                <td>{fmtVolume(fromKilograms(weekTotals[index] ?? 0, unit))}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
       <div className="nx-series-legend" data-testid="volume-legend">
         {shown.map((stack) => (

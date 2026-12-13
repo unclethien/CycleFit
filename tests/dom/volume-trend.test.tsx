@@ -134,8 +134,11 @@ describe("<VolumeTrend />", () => {
 
     // The numbers themselves are in the table rather than in the sentence: a
     // paragraph of twelve weekly figures is not something anybody can skim.
+    // Hidden by a wrapper rather than on the table itself, which keeps its
+    // width when clipped and widened the page.
     const table = screen.getByTestId("volume-table");
-    expect(table.className).toContain("sr-only");
+    expect(table.parentElement?.tagName).toBe("DIV");
+    expect(table.parentElement?.className).toBe("sr-only");
     expect(table.textContent).toContain("Chest");
     expect(table.textContent).toContain("4k");
   });
