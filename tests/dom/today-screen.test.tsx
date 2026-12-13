@@ -441,6 +441,25 @@ describe("today screen", () => {
     );
   });
 
+  it("marks the review link while the server is out of reach, and keeps it a link", async () => {
+    const cycleId = "01936b3c-0000-7000-8000-0000000000c1";
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      renderScreen(true, null, USER, [
+        { id: cycleId, status: "active", endsOn: "2020-01-01" },
+      ]);
+
+      const link = await screen.findByTestId("cycle-ended-link");
+      await waitFor(() =>
+        expect(link.hasAttribute("data-needs-connection")).toBe(true),
+      );
+      expect(link.textContent).toContain("Needs connection");
+      expect(link.getAttribute("href")).toBe(`/review/${cycleId}?measure=1`);
+    } finally {
+      online.mockRestore();
+    }
+  });
+
   it("offers a workout of your own under the review card, since no plan is waiting", async () => {
     renderScreen(true, null, USER, [
       {
