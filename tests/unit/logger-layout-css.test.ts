@@ -120,6 +120,20 @@ describe("the logger held sideways", () => {
     );
   });
 
+  it("keeps a folded card's head buttons inside the card under the tighter head", () => {
+    // 4px of padding each side, and buttons that reach 4px past their box:
+    // a one-line head is then as tall as its 44px buttons, so the card's
+    // clipping edge cuts neither the buttons nor their focus ring.
+    expect(landscape(".nx-workout:not(.nx-brief) .nx-ex-head")).toMatch(
+      /padding-block:\s*4px/,
+    );
+    expect(
+      landscape(
+        ".nx-workout:not(.nx-brief) .nx-ex-head > :is(.nx-iconbtn, .nx-ex-fold)",
+      ),
+    ).toMatch(/margin-block:\s*-4px/);
+  });
+
   it("collapses the demo to one touch-sized picture without its size control", () => {
     expect(landscape(".nx-workout:not(.nx-brief) .nx-media-play")).toMatch(
       /width:\s*44px/,
