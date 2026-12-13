@@ -18,7 +18,13 @@ import type { RunningPlan } from "./start-gate";
  */
 export type StartGate =
   | { kind: "open" }
-  | { kind: "running"; plan: RunningPlan; successor: boolean }
+  | {
+      kind: "running";
+      plan: RunningPlan;
+      successor: boolean;
+      /** Its last day has passed; it stays the active plan until one follows it. */
+      ended: boolean;
+    }
   | { kind: "empty" };
 
 const EMPTY_PLAN_REASON = "Add an exercise to at least one day to start this plan.";
@@ -30,20 +36,25 @@ const EMPTY_PLAN_REASON = "Add an exercise to at least one day to start this pla
 function RunningPlanNote({
   plan,
   successor,
+  ended,
   testId,
 }: {
   plan: RunningPlan;
   successor: boolean;
+  ended: boolean;
   testId: string;
 }) {
   const name = plan.goal ? `Your current plan, “${plan.goal}”,` : "Your current plan";
   return (
     <div className="nx-start-blocked" data-testid={testId}>
       <p>
-        {name} runs until {dayDate(plan.endsOn, 0)}.{" "}
-        {successor
-          ? "This plan can start the day after it ends."
-          : "One plan runs at a time, so this one can start once that plan has ended."}
+        {ended
+          ? `${name} ended on ${dayDate(plan.endsOn, 0)} and is still the active plan. One plan runs at a time, so end that plan to start this one.`
+          : `${name} runs until ${dayDate(plan.endsOn, 0)}. ${
+              successor
+                ? "This plan can start the day after it ends."
+                : "One plan runs at a time, so this one can start once that plan has ended."
+            }`}
       </p>
       <Link
         href={`/plan/${plan.id}`}
@@ -196,6 +207,7 @@ export function StartPlanBar({
         <RunningPlanNote
           plan={gate.plan}
           successor={gate.successor}
+          ended={gate.ended}
           testId="start-blocked-top"
         />
       ) : (
@@ -320,6 +332,7 @@ export function StartPlanBox({
           <RunningPlanNote
             plan={gate.plan}
             successor={gate.successor}
+            ended={gate.ended}
             testId="start-blocked"
           />
         ) : (
