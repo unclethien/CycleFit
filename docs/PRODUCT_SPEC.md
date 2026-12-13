@@ -750,6 +750,20 @@ close/reopen, network loss. Offline scope = active workout, not a DB replica.
 The count of unsynced changes is said in Today's status row. Details:
 docs/OFFLINE_SYNC.md.
 
+Only Today and the workout open offline; every other page lands on one static
+offline page. While the server is out of reach, the ways to those pages say so
+before they are tapped: Today's links carry a small "Needs connection" label,
+the Plan, Stats and Library tabs read quieter and say "needs connection" in
+their accessible name, and the Settings button says it too. They stay tappable,
+because the connection may be back before the app notices. The offline page
+names where the lifter was going ("Library needs a connection") from a closed
+list of places, never the address itself. The workout's saved copy carries each
+planned and logged exercise's details in words (description when the catalogue
+has one, muscles, equipment), so the details open with no network: from the
+exercise's preview on Today in place of the library link, and from the
+exercise's menu in the logger. A copy saved before the details were carried
+offers no details until one online refresh.
+
 The one-off duration above is decided on the device, so it works with no
 network — but only from a plan whose saved copy carries the server's signed
 statement of it. A copy cached before that existed asks for one online refresh
