@@ -7,23 +7,19 @@
 # substitutes placeholders during `next build` and validates for real at boot.
 
 # ---------------------------------------------------------------------------
-# Base — Node 24 (Active LTS) with pnpm 11 via corepack.
+# Base — Node 26 (Active LTS) with pnpm 11.
 # ---------------------------------------------------------------------------
-FROM node:24-slim AS base
+FROM node:26-slim AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH="$PNPM_HOME:$PATH"
 
-# Corepack downloads the pinned pnpm on first use and caches it under $HOME.
-# The runtime stage runs as a non-root user with no writable home, so that
-# download would fail there — and it would also mean the deployed image
-# reaching out to the network just to run a migration. Fetching it once here,
-# into a world-readable location, makes every later `pnpm` call offline and
-# user-agnostic.
-ENV COREPACK_HOME=/opt/corepack
-RUN mkdir -p "$COREPACK_HOME" \
-    && corepack enable \
-    && corepack prepare pnpm@11.9.0 --activate \
-    && chmod -R a+rX "$COREPACK_HOME"
+# Node 25 and later no longer ship corepack, so pnpm is installed with npm, at
+# the version package.json's `packageManager` names (keep the two equal, or
+# pnpm switches versions and reaches the network on first use). Installed
+# globally here, it is world-readable, so the non-root runtime user can run a
+# migration offline.
+RUN npm install --global pnpm@11.9.0 \
+    && npm cache clean --force
 
 WORKDIR /app
 
@@ -116,7 +112,7 @@ COPY --from=builder --chown=cyclefit:cyclefit /app/public ./public
 
 # Migrations run explicitly via `docker compose run --rm web pnpm db:migrate`,
 # never on boot — so the runtime image needs the migration SQL and the runner
-# script. The runner is plain TypeScript executed by Node 24's native type
+# script. The runner is plain TypeScript executed by Node's native type
 # stripping, so no tsx or build step is involved; the modules it imports are
 # pulled into the traced output by `outputFileTracingIncludes` in next.config.
 # (package.json is not copied here — Next's standalone output already contains

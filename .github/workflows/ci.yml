@@ -31,8 +31,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Same major as the Dockerfile's base image (node:24-slim).
-  NODE_VERSION: "24"
+  # Same major as the Dockerfile's base image (node:26-slim).
+  NODE_VERSION: "26"
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:

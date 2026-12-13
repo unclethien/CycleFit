@@ -34,7 +34,7 @@ Tailwind v4 · Drizzle ORM · PostgreSQL 17 + pgvector · scrypt passwords and
 passkeys via SimpleWebAuthn · TanStack Query · Serwist service worker ·
 Vitest · Playwright.
 
-Node 24, pnpm 11.
+Node 24 or later (the image and CI run Node 26), pnpm 11.
 
 ## Quickstart (local development)
 
