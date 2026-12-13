@@ -219,19 +219,28 @@ describe("<Heatmap />", () => {
     ).toBe("0");
   });
 
-  it("marks the last two month labels to end at their column, as Today's graph does", () => {
-    // The last two columns have no room to their right for a label to read
-    // into, whichever month opens there.
-    const columns = buildHeatmapGrid([], 12, TODAY);
+  it("ends a month's label at its column when the month opens in the last two columns, as Today's graph does", () => {
+    // 1 June 2026 is a Monday, so on the 3rd June opens in the last column,
+    // where a label has no room to its right to read into.
+    const columns = buildHeatmapGrid([], 12, new Date(2026, 5, 3));
     const { container } = render(<Heatmap columns={columns} />);
 
     const months = [...container.querySelectorAll(".nx-graph-month")];
     expect(months).toHaveLength(columns.length);
+    expect(months.at(-1)?.textContent).toBe("Jun");
     expect(months.at(-1)?.hasAttribute("data-end")).toBe(true);
-    expect(months.at(-2)?.hasAttribute("data-end")).toBe(true);
-    expect(months.slice(0, -2).some((month) => month.hasAttribute("data-end"))).toBe(
+    expect(months.slice(0, -1).some((month) => month.hasAttribute("data-end"))).toBe(
       false,
     );
+  });
+
+  it("leaves every label starting at its column when no month opens in the last two", () => {
+    const columns = buildHeatmapGrid([], 12, new Date(2026, 5, 24));
+    const { container } = render(<Heatmap columns={columns} />);
+
+    const months = [...container.querySelectorAll(".nx-graph-month")];
+    expect(months.some((month) => (month.textContent ?? "") !== "")).toBe(true);
+    expect(months.some((month) => month.hasAttribute("data-end"))).toBe(false);
   });
 
   it("says what a worked day holds, and nothing for an empty one", () => {

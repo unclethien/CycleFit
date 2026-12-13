@@ -1,13 +1,11 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import { useRef, type CSSProperties } from "react";
 
 import type { HeatmapColumn } from "@/lib/stats/heatmap-grid";
+import { useMonthLabelFit } from "@/lib/stats/month-label-fit";
 
 type Cell = HeatmapColumn["cells"][number];
-
-/** Month labels in the last columns that end at their column, as on Today's graph. */
-const INWARD_MONTH_COLUMNS = 2;
 
 /** Mon, Wed and Fri label their rows, as on Today's graph. */
 const DAY_LABELS = ["Mon", "", "Wed", "", "Fri", "", ""];
@@ -25,26 +23,30 @@ const DAY_LABELS = ["Mon", "", "Wed", "", "Fri", "", ""];
  * "nothing on this day" is what the shape of the graph already says.
  */
 export function Heatmap({ columns }: { columns: readonly HeatmapColumn[] }) {
+  const gridRef = useRef<HTMLDivElement>(null);
+  useMonthLabelFit(gridRef, columns);
+
   return (
     <div
       className="nx-activity"
       data-testid="heatmap"
       style={{ "--nx-weeks": columns.length } as CSSProperties}
     >
-      <div className="nx-graph-grid">
+      <div ref={gridRef} className="nx-graph-grid">
         <span aria-hidden="true" />
         {DAY_LABELS.map((label, row) => (
           <span key={row} className="nx-graph-day" aria-hidden="true">
             {label}
           </span>
         ))}
-        {columns.map((column, index) => [
-          // The same mark Today's graph puts on its last two labels: there is
-          // no room to their right, so they end at their column instead.
+        {columns.map((column) => [
+          // The same row Today's graph draws: a label in the last two columns
+          // ends at its column, and the label before it gives way where the
+          // two would crowd.
           <span
             key={`m-${column.cells[0]?.date ?? ""}`}
             className="nx-graph-month"
-            data-end={index >= columns.length - INWARD_MONTH_COLUMNS || undefined}
+            data-end={column.labelEnds || undefined}
             aria-hidden="true"
           >
             {column.monthLabel}
