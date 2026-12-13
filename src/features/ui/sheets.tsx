@@ -119,6 +119,7 @@ function useSwipeToClose(
 ): {
   onTouchStart: (event: ReactTouchEvent) => void;
   onTouchEnd: (event: ReactTouchEvent<HTMLDivElement>) => void;
+  onTouchCancel: (event: ReactTouchEvent<HTMLDivElement>) => void;
 } {
   const gesture = useRef<{ from: number; travel: number } | null>(null);
   const locked = useRef(sheet.locked);
@@ -173,7 +174,16 @@ function useSwipeToClose(
     }
   };
 
-  return { onTouchStart, onTouchEnd };
+  const onTouchCancel = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const node = event.currentTarget;
+    const g = gesture.current;
+    gesture.current = null;
+    if (!g) return;
+    node.style.transition = "transform 180ms cubic-bezier(0.25, 1, 0.5, 1)";
+    node.style.transform = "";
+  };
+
+  return { onTouchStart, onTouchEnd, onTouchCancel };
 }
 
 /**
@@ -197,7 +207,11 @@ function trapKeys(event: KeyboardEvent<HTMLDivElement>) {
     return;
   }
   const active = document.activeElement;
-  if (event.shiftKey ? active === first : active === last) {
+  const outsideOrFrame =
+    active === event.currentTarget ||
+    !(active instanceof Node) ||
+    !event.currentTarget.contains(active);
+  if (outsideOrFrame || (event.shiftKey ? active === first : active === last)) {
     event.preventDefault();
     (event.shiftKey ? last : first).focus();
   }

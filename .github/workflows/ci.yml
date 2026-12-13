@@ -3,10 +3,10 @@
 # Three independent jobs:
 #   checks       the hermetic gate: `pnpm verify` split into named steps.
 #   integration  the Vitest integration project against a throwaway Postgres.
-#   e2e-smoke    three Playwright specs (offline workout, sign-in, installed
-#                app) in Chromium against the compiled standalone app and a
-#                throwaway Postgres. Runs on pushes to main, on demand, and on
-#                Dependabot pull requests only.
+#   e2e-smoke    four Playwright specs (offline workout, sign-in, installed
+#                app, forced colours) in Chromium against the compiled
+#                standalone app and a throwaway Postgres. Runs on pushes to
+#                main, on demand, and on Dependabot pull requests only.
 #
 # No secrets are used or needed. The rest of the Playwright suite is not run
 # here, and nothing here can stand in for iOS Safari.
@@ -272,10 +272,10 @@ jobs:
       # its second attempt. The offline workout is the journey the app exists
       # for; sign-in and the installed-app shell are what a dependency update
       # is most likely to break without failing a unit test.
-      - name: Offline workout, sign-in and installed-app journeys
+      - name: Offline workout, sign-in, installed-app and forced-colours journeys
         run: >-
           pnpm test:e2e e2e/offline-workout.spec.ts e2e/auth.spec.ts
-          e2e/pwa.spec.ts --retries=0
+          e2e/pwa.spec.ts e2e/forced-colours.spec.ts --retries=0
 
       - name: Upload failure traces
         if: failure()
