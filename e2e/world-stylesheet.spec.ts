@@ -210,6 +210,42 @@ test.describe("world stylesheet", () => {
     expect(sizes.appShellMain.minHeight).toBeCloseTo(sizes.appShellMain.expected, 0);
   });
 
+  test("inputs, selects and textareas draw neutral 3:1 outlines thinner than the focus ring", async ({
+    page,
+  }) => {
+    for (const theme of THEMES) {
+      const checked = await page.evaluate((nextTheme) => {
+        document.documentElement.dataset.theme = nextTheme;
+        const holder = document.createElement("div");
+        holder.innerHTML = `
+          <input class="nx-input" data-field="input" />
+          <select class="nx-input" data-field="select"><option>A</option></select>
+          <textarea class="nx-input" data-field="textarea"></textarea>
+          <span data-probe="faint" style="color: var(--nx-faint)"></span>`;
+        document.body.append(holder);
+        const faint = getComputedStyle(
+          holder.querySelector('[data-probe="faint"]')!,
+        ).color;
+        const fields = ["input", "select", "textarea"].map((name) => {
+          const el = holder.querySelector(`[data-field="${name}"]`) as HTMLElement;
+          const style = getComputedStyle(el);
+          return {
+            name,
+            borderColor: style.borderTopColor,
+            borderWidth: Number.parseFloat(style.borderTopWidth),
+          };
+        });
+        holder.remove();
+        return { faint, fields };
+      }, theme);
+
+      for (const field of checked.fields) {
+        expect(field.borderColor, `${theme} ${field.name}`).toBe(checked.faint);
+        expect(field.borderWidth, `${theme} ${field.name}`).toBe(1);
+      }
+    }
+  });
+
   test("a ring inside a clipping container is drawn inside its control", async ({
     page,
   }) => {
