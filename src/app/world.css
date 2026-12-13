@@ -442,7 +442,8 @@
     --nx-dock-clearance: 0px;
     --nx-bubble-clearance: 0px;
     scroll-padding-bottom: calc(
-      var(--nx-tabbar-clearance) + max(var(--nx-dock-clearance), 8px)
+      var(--nx-tabbar-clearance) + max(var(--nx-dock-clearance), 8px) +
+        var(--nx-bubble-clearance)
     );
   }
   html:not(:has(.nx-tabbar)) {
@@ -1394,6 +1395,9 @@
     background: var(--nx-bg);
     border-bottom: 1px solid var(--nx-border);
   }
+  /* A field reached by keyboard comes to rest under the stuck header. 108px is
+     the header at its tallest (title row, time note and status line); the
+     plain header is about 79px, so the reserve only ever errs on the safe side. */
   html:has(.nx-workhdr) {
     scroll-padding-top: calc(var(--sat) + 108px);
   }
