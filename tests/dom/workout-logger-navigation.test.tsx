@@ -438,4 +438,15 @@ describe("the header's measured height", () => {
     breakpoint?.();
     expect(published()).toBe("100px");
   });
+
+  it("is never negative, even before the header has a height to measure", async () => {
+    await renderLogger();
+
+    // A notch inset larger than the header's measured box: a first layout
+    // pass before the header's own content has a size.
+    sticky.textContent = ".nx-workhdr { position: sticky; padding-top: 52px; }";
+    headerHeight = 0;
+    for (const fire of observers) fire();
+    expect(published()).toBe("0px");
+  });
 });
