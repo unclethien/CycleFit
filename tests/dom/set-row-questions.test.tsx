@@ -378,6 +378,72 @@ describe("a cell holding text that is not a number", () => {
     expect(await opKinds()).toEqual([]);
   });
 
+  it("refuses text typed into a done set's empty cell rather than taking the tick back", async () => {
+    await cache(snapshot({ done: [{ loadKg: null, reps: 8 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60 kg");
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+
+    expect((await screen.findByTestId(`set-error-${first}`)).textContent).toBe(
+      "Load (kg) holds “60 kg”, which is not a number. Correct it to save this set.",
+    );
+    expect(screen.getByTestId(`set-row-${first}`).getAttribute("data-completed")).toBe(
+      "true",
+    );
+    expect(await opKinds()).toEqual([]);
+  });
+
+  it("asks at Finish about text typed into a done set's empty cell", async () => {
+    await cache(snapshot({ done: [{ loadKg: null, reps: 8 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60 kg");
+    await userEvent.click(screen.getByTestId("finish-workout"));
+
+    await screen.findByTestId("pending-edits");
+    expect(screen.queryByTestId("finish-form")).toBeNull();
+    expect(await opKinds()).toEqual([]);
+  });
+
+  it("takes the refusal away once the cell holds the stored weight again", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60 kg");
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+    await screen.findByTestId(`set-error-${first}`);
+
+    await retype(`set-load-${first}`, "60");
+
+    expect(screen.queryByTestId(`set-error-${first}`)).toBeNull();
+    expect(input(`set-load-${first}`).getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("takes the refusal away when Finish discards the correction", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60 kg");
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+    await screen.findByTestId(`set-error-${first}`);
+
+    await userEvent.click(screen.getByTestId("finish-workout"));
+    await userEvent.click(await screen.findByTestId("pending-edits-discard"));
+
+    await screen.findByTestId("finish-form");
+    expect(input(`set-load-${first}`).value).toBe("60");
+    expect(screen.queryByTestId(`set-error-${first}`)).toBeNull();
+  });
+
   it("reads a decimal comma as the decimal point", async () => {
     await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
     renderLogger();
@@ -615,6 +681,56 @@ describe("a correction left unapplied at the other exits", () => {
     expect(navigation.followed).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("pending-edits")).toBeNull();
     expect(await opKinds()).toEqual(["edit_set"]);
+  });
+
+  it("queues an applied correction once, when the queue cannot be re-read and another is refused", async () => {
+    await cache(
+      snapshot({
+        setCount: 3,
+        done: [
+          { loadKg: "60", reps: 5 },
+          { loadKg: "60", reps: 5 },
+        ],
+      }),
+    );
+    renderLogger();
+
+    const [first, second] = [setIds[0]!, setIds[1]!];
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-reps-${first}`, "7");
+    await retype(`set-reps-${second}`, "6 x");
+    // Neither the re-read nor the drain tells the screen what was queued, so
+    // the row still shows the correction it has just stored.
+    const engine = getSyncEngine(userId)!;
+    vi.spyOn(engine, "refreshState").mockRejectedValue(new Error("queue read failed"));
+    const drain = vi.spyOn(engine, "triggerDrain").mockResolvedValue({
+      sent: 0,
+      reauthRequired: false,
+      failedGroups: [],
+      retryGroups: [],
+    });
+
+    await userEvent.click(screen.getByTestId("finish-workout"));
+    await userEvent.click(await screen.findByTestId("pending-edits-apply"));
+    await screen.findByTestId(`set-error-${second}`);
+    expect(input(`set-reps-${first}`).value).toBe("7");
+    expect(screen.queryByTestId("finish-form")).toBeNull();
+
+    await retype(`set-reps-${second}`, "6");
+    await userEvent.click(screen.getByTestId("finish-workout"));
+
+    const question = await screen.findByTestId("pending-edits");
+    expect(within(question).getByRole("heading").textContent).toBe(
+      "Apply your change to set 2 of Bench Press?",
+    );
+    drain.mockRestore();
+    await userEvent.click(screen.getByTestId("pending-edits-apply"));
+
+    await screen.findByTestId("finish-form");
+    const edits = (await listAllOps(getOfflineDb(userId))).filter(
+      (op) => op.kind === "edit_set",
+    );
+    expect(edits.map((op) => op.entityId)).toEqual([first, second]);
   });
 
   it("stays put when the question is closed without an answer", async () => {
