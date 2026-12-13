@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { useForm, useWatch } from "react-hook-form";
 
 import {
@@ -315,6 +315,8 @@ function PreferencesForm({
 }) {
   const queryClient = useQueryClient();
   const dockRef = useRef<HTMLDivElement | null>(null);
+  const saveButtonRef = useRef<HTMLButtonElement | null>(null);
+  const barPressedFromKeyboard = useRef(false);
   const [resetCount, setResetCount] = useState(0);
   const [savedGoal, setSavedGoal] = useState<string | null>(
     initial.primaryGoal ?? null,
@@ -428,6 +430,22 @@ function PreferencesForm({
     form.reset();
     save.reset();
     setResetCount((count) => count + 1);
+  }
+
+  // The bar leaves the page once nothing is unsaved. When one of its buttons
+  // was pressed from the keyboard, focus would fall back to the page with it,
+  // so it goes to the form's own Save button, beside the "Saved" note. A tap
+  // or a mouse press is left alone: moving focus there would scroll the page.
+  const isDirty = form.formState.isDirty;
+  useEffect(() => {
+    if (isDirty || !barPressedFromKeyboard.current) return;
+    barPressedFromKeyboard.current = false;
+    saveButtonRef.current?.focus();
+  }, [isDirty]);
+
+  function noteBarPress(event: MouseEvent<HTMLButtonElement>): void {
+    // A click that a key produced carries no click count.
+    barPressedFromKeyboard.current = event.detail === 0;
   }
 
   // Custom controls write through `setValue`; the native coach-name input
@@ -746,6 +764,7 @@ function PreferencesForm({
         type="submit"
         className="w-full"
         disabled={save.isPending}
+        ref={saveButtonRef}
         data-testid="save-preferences"
       >
         {save.isPending ? "Saving…" : "Save"}
@@ -778,7 +797,10 @@ function PreferencesForm({
               variant="plain"
               type="button"
               disabled={save.isPending}
-              onClick={handleDiscard}
+              onClick={(event) => {
+                noteBarPress(event);
+                handleDiscard();
+              }}
               data-testid="settings-discard-changes"
             >
               Discard
@@ -787,6 +809,7 @@ function PreferencesForm({
               variant="primary"
               type="submit"
               disabled={save.isPending}
+              onClick={noteBarPress}
               data-testid="settings-save-changes"
             >
               {save.isPending ? "Saving…" : "Save changes"}
