@@ -758,19 +758,37 @@ describe("the set rows", () => {
 });
 
 describe("the workout header", () => {
-  it("offers to discard the workout while nothing is logged, and to abandon it after a set", async () => {
+  it("holds Home on the left and one labelled Finish on the right, and nothing else", async () => {
     await cache(snapshot());
     renderLogger();
 
-    const button = await screen.findByTestId("abandon-workout");
-    expect(button.getAttribute("aria-label")).toBe("Discard workout");
+    const header = await screen.findByTestId("workout-header");
+    const buttons = within(header)
+      .getAllByRole("button")
+      .map((button) => button.textContent);
+    expect(buttons).toEqual(["Finish"]);
+    expect(within(header).getByRole("link").getAttribute("href")).toBe("/today");
+  });
+
+  it("opens Finish with nothing logged, offering Discard there, and Abandon once a set is logged", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("finish-workout"));
+    expect((await screen.findByTestId("abandon-workout")).textContent).toBe(
+      "Discard workout",
+    );
+    await userEvent.click(screen.getByTestId("finish-cancel"));
 
     await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
-
     await waitFor(() =>
-      expect(screen.getByTestId("abandon-workout").getAttribute("aria-label")).toBe(
-        "Abandon workout",
-      ),
+      expect(
+        screen.getByTestId(`set-row-${setIds[0]}`).getAttribute("data-completed"),
+      ).toBe("true"),
+    );
+    await userEvent.click(screen.getByTestId("finish-workout"));
+    expect((await screen.findByTestId("abandon-workout")).textContent).toBe(
+      "Abandon workout",
     );
   });
 

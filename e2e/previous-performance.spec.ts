@@ -243,7 +243,9 @@ test.describe("prefilling a set from the previous session", () => {
 
       // --- finish it, because only a completed session is history --------
       await page.getByTestId("finish-workout").click();
-      await expect(page.getByTestId("finish-set-count")).toContainText("1 set logged");
+      await expect(page.getByTestId("finish-set-count")).toContainText(
+        "1 of 3 sets logged",
+      );
       await page.getByTestId("finish-energy-2").click();
       await page.getByTestId("finish-session").click();
       await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
@@ -370,7 +372,7 @@ test.describe("a ladder from last time, and a substitute that starts clean", () 
         await expect(field(rows.nth(index), "load")).toHaveValue(load);
       }
       await capture(page, "ladder-after-first-tick");
-      await finish(page, "1 set logged");
+      await finish(page, "1 of 4 sets logged");
 
       // --- third workout: swap the exercise before lifting ---------------
       await startWorkout(page, true);

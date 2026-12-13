@@ -367,12 +367,16 @@ test.describe("a ticked set shows its stored values", () => {
   }
 
   /** Three sets of ten at a planned 55 kg, on manual progression. */
-  async function buildAndActivateCycle(page: Page): Promise<void> {
+  async function buildAndActivateCycle(
+    page: Page,
+    dayName = "Bench day",
+    sets = 3,
+  ): Promise<void> {
     await page.goto("/plan/new");
     await expect(page.getByTestId("cycle-form")).toBeVisible();
 
     await page.getByTestId("cycle-goal-input").fill("Log what was lifted");
-    await page.getByTestId("day-name-0").fill("Bench day");
+    await page.getByTestId("day-name-0").fill(dayName);
 
     await page.getByTestId("add-exercise-0").click();
     await page.getByTestId("exercise-search-input").fill("Bench Variation 00");
@@ -382,7 +386,7 @@ test.describe("a ticked set shows its stored values", () => {
 
     await expect(page.getByTestId("exercise-row-0-0")).toBeVisible();
     await page.getByTestId("exercise-row-0-0").click();
-    await page.getByTestId("sets-0-0-value").fill("3");
+    await page.getByTestId("sets-0-0-value").fill(String(sets));
     await page.getByTestId("rep-min-0-0-value").fill("10");
     await page.getByTestId("rep-max-0-0-value").fill("10");
     await page.getByTestId("load-0-0-value").fill("55");
@@ -484,7 +488,9 @@ test.describe("a ticked set shows its stored values", () => {
 
       // The Finish sheet counts the set and no volume.
       await page.getByTestId("finish-workout").click();
-      await expect(page.getByTestId("finish-set-count")).toContainText("1 set logged");
+      await expect(page.getByTestId("finish-set-count")).toContainText(
+        "1 of 3 sets logged",
+      );
       await expect(page.getByTestId("finish-volume")).toHaveText("—");
       await page.getByTestId("finish-cancel").click();
       await expect(page.getByTestId("finish-form")).toHaveCount(0);
@@ -528,7 +534,9 @@ test.describe("a ticked set shows its stored values", () => {
       await capture(page, "ticked-sets-after-correction");
 
       await page.getByTestId("finish-workout").click();
-      await expect(page.getByTestId("finish-set-count")).toContainText("2 sets logged");
+      await expect(page.getByTestId("finish-set-count")).toContainText(
+        "2 of 3 sets logged",
+      );
       await expect(page.getByTestId("finish-volume")).toHaveText("575 kg");
       await capture(page, "finish-sheet-recorded-volume");
       await page.getByTestId("finish-energy-2").click();
@@ -566,5 +574,91 @@ test.describe("a ticked set shows its stored values", () => {
     } finally {
       await authenticator.dispose();
     }
+  });
+
+  // Registration is open only to the first account, so this one starts afresh.
+  test.describe("with a header taller than its allowance", () => {
+    test.beforeAll(async () => {
+      const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+      try {
+        await resetIdentity(pool);
+      } finally {
+        await pool.end();
+      }
+    });
+
+    test("a field reached with Shift+Tab comes to rest below a header grown by a wrapped title, at 320 px", async ({
+      page,
+    }) => {
+      const authenticator = await addVirtualAuthenticator(page);
+
+      try {
+        await page.setViewportSize({ width: 320, height: 568 });
+        await register(page, "Header Reader");
+        await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+        await fillAboutYou(page);
+        await fillYourWeek(page, { weekdays: [1, 3] });
+        await fillEquipment(page);
+        await submitOnboarding(page);
+        await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
+        // A name long enough to wrap the title onto a second line at this width.
+        await buildAndActivateCycle(page, "Heavy bench and overhead press day", 8);
+
+        await expect(page.getByTestId("today-workout")).toBeVisible({
+          timeout: 20_000,
+        });
+        await page.getByTestId("start-workout").click();
+        await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
+        const rows = page.getByTestId(/^set-row-/);
+        await expect(rows).toHaveCount(8, { timeout: 20_000 });
+        await expect(field(rows.first(), "load")).toBeVisible({ timeout: 20_000 });
+
+        const header = page.getByTestId("workout-header");
+        const headerBottom = async () =>
+          (await header.boundingBox())!.y + (await header.boundingBox())!.height;
+        // Taller than the stylesheet's own 108 px allowance, which is the point.
+        expect((await header.boundingBox())!.height).toBeGreaterThan(108);
+        await expect
+          .poll(() =>
+            page.evaluate(() =>
+              document.documentElement.style.getPropertyValue("--nx-workhdr-height"),
+            ),
+          )
+          .toMatch(/^\d+px$/);
+
+        // Scroll the first row fully under the header, put focus on the next
+        // row's first box without moving the page, then Shift+Tab back up.
+        const first = rows.first();
+        const firstBox = (await first.boundingBox())!;
+        const coverBy = firstBox.y + firstBox.height - (await headerBottom());
+        await page.evaluate((by) => {
+          window.scrollBy({ top: by, behavior: "instant" });
+        }, coverBy);
+        const covered = (await first.boundingBox())!;
+        expect(covered.y + covered.height).toBeLessThanOrEqual(
+          (await headerBottom()) + 1,
+        );
+
+        await field(rows.nth(1), "load").evaluate((input) => {
+          (input as HTMLElement).focus({ preventScroll: true });
+        });
+        await page.keyboard.press("Shift+Tab");
+
+        const focusedInFirst = await first.evaluate((row) =>
+          row.contains(document.activeElement),
+        );
+        expect(focusedInFirst).toBe(true);
+        await expect
+          .poll(async () => {
+            const top = await page.evaluate(
+              () => document.activeElement!.getBoundingClientRect().top,
+            );
+            return top - (await headerBottom());
+          })
+          .toBeGreaterThanOrEqual(0);
+      } finally {
+        await authenticator.dispose();
+      }
+    });
   });
 });
