@@ -193,6 +193,19 @@ export function carryAfterFor(log: {
   return Number.isNaN(at) ? Number.POSITIVE_INFINITY : at;
 }
 
+/**
+ * Whether a set was ticked on the exercise now performed: after the swap's
+ * moment (`carryAfterFor`), or at any time when the exercise was not swapped.
+ * Strictly after: a tie cannot say which came first, and the safe reading of
+ * a doubt is that it belongs to the lift swapped out.
+ */
+export function tickedSinceSwap(set: SetLog, carryAfterMs: number | null): boolean {
+  return (
+    carryAfterMs === null ||
+    (set.completedAt !== null && Date.parse(set.completedAt) > carryAfterMs)
+  );
+}
+
 /** The checked set `carriedLoadFor` reads its weight from, or null. */
 function carrySourceFor(
   sets: readonly SetLog[],
@@ -204,15 +217,10 @@ function carrySourceFor(
     return null;
   }
 
-  // Strictly after: a tie cannot say which came first, and the safe reading
-  // of a doubt is no carry.
-  const tickedSince = (other: SetLog): boolean =>
-    carryAfterMs === null ||
-    (other.completedAt !== null && Date.parse(other.completedAt) > carryAfterMs);
   const earlier = sets.filter(
     (other) =>
       other.completed &&
-      tickedSince(other) &&
+      tickedSinceSwap(other, carryAfterMs) &&
       other.isWarmup === set.isWarmup &&
       other.setNumber < set.setNumber,
   );

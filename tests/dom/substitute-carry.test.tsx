@@ -55,8 +55,15 @@ function goOffline(): void {
   );
 }
 
-/** Bench Press, three straight sets planned at 60 kg; `ticked` of them done at 60. */
-function snapshot(ticked: number): WorkoutSnapshotPayload {
+/**
+ * Bench Press, three straight sets planned at 60 kg; `ticked` of them done at
+ * 60. `lastTime` is what the slot's previous session recorded, and on which
+ * exercise; none by default.
+ */
+function snapshot(
+  ticked: number,
+  lastTime: { exerciseId: string; loadKg: string } | null = null,
+): WorkoutSnapshotPayload {
   // Ticked a few minutes ago, on the clock the swap is stamped with.
   const tickedAt = new Date(Date.now() - 5 * 60_000).toISOString();
 
@@ -140,7 +147,34 @@ function snapshot(ticked: number): WorkoutSnapshotPayload {
           restSeconds: 120,
           progressionStrategy: "manual",
           note: null,
-          previousPerformance: null,
+          previousPerformance:
+            lastTime === null
+              ? null
+              : {
+                  exerciseId: lastTime.exerciseId,
+                  sessionId: newOperationId(),
+                  performedAt: "2026-12-06T15:00:00.000Z",
+                  sets: [
+                    {
+                      setNumber: 1,
+                      side: "both" as const,
+                      isWarmup: false,
+                      loadKg: lastTime.loadKg,
+                      addedLoadKg: null,
+                      assistedLoadKg: null,
+                      bodyweightKg: null,
+                      reps: 8,
+                      durationSeconds: null,
+                      distanceM: null,
+                      speedKmh: null,
+                      inclinePct: null,
+                      rir: null,
+                      rpe: null,
+                      effortScale: null,
+                      entryUnit: "kg" as const,
+                    },
+                  ],
+                },
           prescription: null,
         },
       ],
@@ -246,6 +280,28 @@ describe("weights after a swap", () => {
     await userEvent.click(screen.getByTestId(`complete-set-${second}`));
 
     await waitFor(() => expect(loadCell(third).value).toBe("24"));
+  });
+
+  it("checks a slipped digit on the substitute against its own weights, not the lift swapped out", async () => {
+    // Last time this slot was dumbbells at 20 kg; today two barbell sets at 60.
+    await writeSnapshot(
+      getOfflineDb(userId),
+      snapshot(2, { exerciseId: DUMBBELL_BENCH, loadKg: "20.00" }),
+    );
+    renderLogger();
+    const [, , third] = setIds;
+
+    await swapToDumbbellBench();
+    await userEvent.clear(loadCell(third));
+    await userEvent.type(loadCell(third), "100");
+    await userEvent.click(screen.getByTestId(`complete-set-${third}`));
+
+    // 100 is more than twice the dumbbells' 20, though not the barbell's 60.
+    expect(await screen.findByTestId(`load-check-${third}`)).toBeDefined();
+    const ticks = (await listAllOps(getOfflineDb(userId))).filter(
+      (op) => op.kind === "complete_set",
+    );
+    expect(ticks).toEqual([]);
   });
 
   it("drops a number stepped on a set not yet ticked when the exercise is swapped", async () => {
