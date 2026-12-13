@@ -304,6 +304,14 @@ export const SetRow = memo(function SetRow({
   /** The weight cell, which "Add weight" opens with the number pad. */
   const loadInput = useRef<HTMLInputElement>(null);
   const touched = useRef(new Set<MeasuredField>());
+  /*
+   * The cells as they were last written to the queue, until the stored set
+   * reads back. Till then the row still looks edited, and a correction it has
+   * written is not offered to an exit again, or a later Apply would queue it
+   * twice. Forgotten once the stored set changes, so a correction the server
+   * later refuses is asked about again.
+   */
+  const written = useRef<string | null>(null);
 
   useEffect(() => {
     const last = seeded.current;
@@ -311,6 +319,7 @@ export const SetRow = memo(function SetRow({
     seeded.current = { storedKey, prefilledKey };
 
     if (last.storedKey !== storedKey) {
+      written.current = null;
       touched.current.clear();
       setDraft(toDraft(prefilled));
       return;
@@ -379,6 +388,7 @@ export const SetRow = memo(function SetRow({
       setBusy(false);
       return false;
     }
+    written.current = draftKey;
 
     // Re-read the queue before releasing the check, so the status shown next
     // comes from what the engine actually holds. Released whatever the read
@@ -411,6 +421,7 @@ export const SetRow = memo(function SetRow({
    */
   const fields = variant.fields.filter(isMeasured);
   const problems = cellProblems(draft, fields, unit);
+  const draftKey = MEASURED_FIELDS.map((field) => draft[field]).join("|");
   const dirty =
     set.completed && (entryDiffers(entry, prefilled, variant) || problems.length > 0);
   const loadStep = loadIncrement({ unitSystem });
@@ -665,7 +676,7 @@ export const SetRow = memo(function SetRow({
    * No state, so registering never re-renders the card.
    */
   useEffect(() => {
-    if (!dirty) {
+    if (!dirty || written.current === draftKey) {
       clearPendingSetEdit(set.id);
       return;
     }
