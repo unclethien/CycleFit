@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -287,9 +287,7 @@ describe("the focused workout", () => {
     await cache(snapshot(THREE_UNITS));
     renderLogger();
 
-    expect((await screen.findByTestId("focus-position")).textContent).toBe(
-      "Exercise 1 of 3",
-    );
+    expect((await screen.findByTestId("focus-position")).textContent).toBe("1 of 3");
     expect(screen.queryByTestId("focus-progress")).toBeNull();
     expect(screen.getByTestId("workout-header").textContent).toContain(
       "0 of 5 sets done",
@@ -315,7 +313,7 @@ describe("the focused workout", () => {
     await userEvent.click(await screen.findByTestId("focus-next"));
 
     expect(screen.getByTestId("focus-position").textContent).toBe(
-      "Superset A · 2 exercises",
+      "2 of 3 · Superset A",
     );
     expect(onScreen(await unit(1))).toBe(true);
     expect(onScreen(await unit(2))).toBe(true);
@@ -342,7 +340,7 @@ describe("the focused workout", () => {
 
     await userEvent.click(screen.getByTestId("focus-previous"));
     expect(screen.getByTestId("focus-position").textContent).toBe(
-      "Superset A · 2 exercises",
+      "2 of 3 · Superset A",
     );
   });
 
@@ -411,7 +409,9 @@ describe("what moving between units must never cost", () => {
     await userEvent.click(screen.getByTestId("focus-next"));
 
     expect(onScreen(screen.getByTestId("finish-workout"))).toBe(true);
-    expect(onScreen(screen.getByTestId("abandon-workout"))).toBe(true);
+    expect(
+      onScreen(within(screen.getByTestId("workout-header")).getByRole("link")),
+    ).toBe(true);
     expect(onScreen(screen.getByTestId("finish-workout-bottom"))).toBe(true);
   });
 
@@ -438,7 +438,7 @@ describe("what moving between units must never cost", () => {
         screen.getByTestId(`set-row-${setIds[0]![0]}`).getAttribute("data-completed"),
       ).toBe("true"),
     );
-    expect(screen.getByTestId("focus-position").textContent).toBe("Exercise 1 of 2");
+    expect(screen.getByTestId("focus-position").textContent).toBe("1 of 2");
     expect(onScreen(await unit(0))).toBe(true);
     expect(onScreen(await unit(1))).toBe(false);
   });
@@ -462,7 +462,7 @@ describe("what moving between units must never cost", () => {
 
     await userEvent.click(next);
 
-    expect(screen.getByTestId("focus-position").textContent).toBe("Exercise 2 of 2");
+    expect(screen.getByTestId("focus-position").textContent).toBe("2 of 2");
     expect(onScreen(await unit(1))).toBe(true);
     // The last unit has nowhere further to go, so it offers no such button.
     await userEvent.click(screen.getByTestId(`complete-set-${setIds[1]![0]}`));
@@ -472,5 +472,63 @@ describe("what moving between units must never cost", () => {
       ).toBe("true"),
     );
     expect(screen.queryByTestId(`next-exercise-${logIds[1]}`)).toBeNull();
+  });
+
+  it("keeps Next exercise when the card folds after the last rating, and hands it focus", async () => {
+    await cache(
+      snapshot([
+        { name: "Back squat", groupPosition: null },
+        { name: "Leg curl", groupPosition: null },
+      ]),
+    );
+    renderLogger();
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]![0]}`));
+    await userEvent.click(await screen.findByTestId(`feel-${setIds[0]![0]}-right`));
+
+    const card = await unit(0);
+    await waitFor(() => expect(card.getAttribute("data-folded")).toBe("true"));
+    const next = screen.getByTestId(`next-exercise-${logIds[0]}`);
+    expect(onScreen(next)).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(next));
+    // Nothing moved on by itself: the unit on screen is still the first.
+    expect(screen.getByTestId("focus-position").textContent).toBe("1 of 2");
+    scrollTo.mockRestore();
+  });
+
+  it("holds Finish workout in Next's place on the last unit, and it opens the finish sheet", async () => {
+    await cache(snapshot([{ name: "Back squat", groupPosition: null }]));
+    renderLogger();
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]![0]}`));
+    await userEvent.click(await screen.findByTestId(`feel-${setIds[0]![0]}-right`));
+
+    const finish = await screen.findByTestId(`card-finish-${logIds[0]}`);
+    expect(finish.textContent).toBe("Finish workout");
+    expect(onScreen(finish)).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(finish));
+
+    await userEvent.click(finish);
+    expect(await screen.findByTestId("finish-form")).toBeDefined();
+    scrollTo.mockRestore();
+  });
+
+  it("does not take focus when the lifter folds a finished card with its own button", async () => {
+    await cache(
+      snapshot([
+        { name: "Back squat", groupPosition: null },
+        { name: "Leg curl", groupPosition: null },
+      ]),
+    );
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]![0]}`));
+    const fold = await screen.findByRole("button", { name: "Hide sets" });
+    await userEvent.click(fold);
+
+    expect((await unit(0)).getAttribute("data-folded")).toBe("true");
+    expect(document.activeElement).toBe(fold);
   });
 });

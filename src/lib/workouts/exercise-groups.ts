@@ -33,8 +33,14 @@ type ExerciseGroup = SnapshotTodayPlanPayload["groups"][number];
 export type WorkoutEntry = {
   log: ExerciseLog;
   planned: PlannedExercise | null;
-  /** `A1`, `A2` … Null for anything not in a superset or circuit. */
+  /**
+   * The chip: `A1`, `A2` for a group lettered `A`, and `A`, `B` by position
+   * for a group named with a word. Null for anything not in a superset or
+   * circuit.
+   */
   partnerLabel: string | null;
+  /** What the chip means, in full: `Superset Triceps, exercise 1 of 2`. */
+  partnerName: string | null;
 };
 
 export type WorkoutBlock = {
@@ -77,6 +83,18 @@ export function groupLabelFor(group: ExerciseGroup): string {
 }
 
 /**
+ * A partner's chip. A group whose label is one letter is written the usual
+ * way, `A1`, `A2`. Any other label is a word, and a number glued to it reads
+ * as one ("Triceps1"), so its partners are lettered by position instead: `A`,
+ * `B`, `C`, with the word in the group's header and in the full name.
+ */
+function partnerChip(label: string, groupPosition: number): string {
+  return /^\p{L}$/u.test(label)
+    ? `${label}${String(groupPosition + 1)}`
+    : letterFor(groupPosition);
+}
+
+/**
  * The workout as blocks, in the order it is being performed.
  *
  * A `normal` group is not a block. It exists in the schema as the absence of
@@ -105,14 +123,24 @@ export function blocksFor(input: {
     const grouped = group !== null && group.kind !== "normal" ? group : null;
 
     const label = grouped === null ? null : groupLabelFor(grouped);
+    const groupPosition = planned?.groupPosition ?? 0;
+    const groupSize =
+      grouped === null
+        ? 0
+        : (plan?.plannedExercises.filter((row) => row.groupId === grouped.id).length ??
+          0);
 
     const entry: WorkoutEntry = {
       log,
       planned,
       partnerLabel:
+        grouped === null || label === null ? null : partnerChip(label, groupPosition),
+      partnerName:
         grouped === null || label === null
           ? null
-          : `${label}${(planned?.groupPosition ?? 0) + 1}`,
+          : `${grouped.kind === "circuit" ? "Circuit" : "Superset"} ${label}, exercise ${String(
+              groupPosition + 1,
+            )} of ${String(Math.max(groupSize, groupPosition + 1))}`,
     };
 
     /**
