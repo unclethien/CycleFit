@@ -325,14 +325,22 @@ function SetResult({
 }
 
 /**
- * A done set in the words the logger uses. A lift that is loaded, done with no
- * weight in any of its load columns, says "No weight", as the logger's cell
+ * A done set in the words the logger uses. A lift that takes a load, done with
+ * no weight in any of its load columns, says "No weight", as the logger's cell
  * does once the set is ticked, rather than leaving the reader to notice a
- * missing number.
+ * missing number. The logger's test is the same: the set's variant records a
+ * load, the exercise is not assisted, and its equipment puts a load on it.
  */
 function summarizeResult(set: LoggedSet, exercise: Exercise, unit: Unit): string {
   const summary = summarizeSetMeasurements(set, unit);
-  const loaded = setVariantFor({ modality: exercise.modality }).fields.includes("load");
+  const variant = setVariantFor({
+    modality: exercise.modality,
+    assisted: exercise.assisted,
+  });
+  const loaded =
+    variant.kind !== "assisted" &&
+    variant.fields.includes("load") &&
+    exercise.takesLoad !== false;
   const noWeight =
     loaded &&
     set.loadKg === null &&
