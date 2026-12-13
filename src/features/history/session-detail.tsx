@@ -15,6 +15,7 @@ import {
   statusLabel,
 } from "@/lib/workouts/session-display";
 import { summarizeSetMeasurements } from "@/lib/workouts/set-summary";
+import { setTally } from "@/lib/workouts/workout-summary";
 import type { SessionDetail } from "@/server/repositories/session-history";
 
 /**
@@ -45,10 +46,11 @@ export function SessionDetailScreen({
 }) {
   const unit = entryUnitFor(unitSystem);
   const duration = formatSessionDuration(session.startedAt, session.completedAt);
-  const completedSets = session.exercises.reduce(
-    (total, exercise) => total + exercise.sets.filter((set) => set.completed).length,
-    0,
-  );
+  // Sets, not rows, as the History list counts them: a one-sided set is one
+  // set, done once both sides are.
+  const completedSets = setTally(
+    session.exercises.map((exercise) => ({ setLogs: exercise.sets })),
+  ).done;
   const budget = timeBudgetOf(session.startContext);
   const deferredIds = new Set(deferredSlotIdsOf(session.startContext));
   const deferred =
