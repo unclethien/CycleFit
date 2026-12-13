@@ -234,6 +234,38 @@ describe("Media", () => {
     );
   });
 
+  it("leaves focus where the lifter took it when a retry fails after they moved on", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <input aria-label="Reps" />
+        <Media gifPath={GIF} imagePath={IMAGE} alt="Barbell Bench Press" testId="m" />
+      </>,
+    );
+
+    fireEvent.error(animation());
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    // The request hangs; the lifter goes back to typing a set.
+    const reps = screen.getByRole("textbox", { name: "Reps" });
+    reps.focus();
+    fireEvent.error(animation());
+
+    // Said, but the field keeps focus: pulling it to Retry would close the
+    // number pad and scroll the page back to the demo.
+    expect(screen.getByTestId("m-failed")).toBeDefined();
+    expect(screen.getByRole("status").textContent).toBe("Demo still unavailable.");
+    expect(document.activeElement).toBe(reps);
+
+    // And a failure after that one is nobody's retry.
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.load(animation());
+    reps.focus();
+    await user.click(screen.getByRole("button", { name: "Pause Barbell Bench Press" }));
+    reps.focus();
+    fireEvent.error(animation());
+    expect(document.activeElement).toBe(reps);
+  });
+
   it("moves no focus when a file fails that nobody retried", async () => {
     const user = userEvent.setup();
     render(
