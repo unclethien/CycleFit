@@ -873,14 +873,20 @@ function DayHead({ title, meta }: { title: string; meta?: string }) {
   if (useContext(DayTitledByPage) === title) {
     return meta === undefined ? null : (
       <p className="nx-box-head nx-day-head">
-        <span className="nx-day-meta">{meta}</span>
+        <span className="nx-day-meta" data-testid="day-meta">
+          {meta}
+        </span>
       </p>
     );
   }
   return (
     <h2 className="nx-box-head nx-day-head">
       <span className="nx-day-name">{title}</span>
-      {meta === undefined ? null : <span className="nx-day-meta">{meta}</span>}
+      {meta === undefined ? null : (
+        <span className="nx-day-meta" data-testid="day-meta">
+          {meta}
+        </span>
+      )}
     </h2>
   );
 }
