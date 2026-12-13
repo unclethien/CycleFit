@@ -515,6 +515,29 @@ describe("what moving between units must never cost", () => {
     scrollTo.mockRestore();
   });
 
+  it("keeps one loud Finish workout: the card's, while it shows, and the bottom one otherwise", async () => {
+    await cache(
+      snapshot([
+        { name: "Back squat", groupPosition: null, done: 1 },
+        { name: "Leg curl", groupPosition: null, done: 1 },
+      ]),
+    );
+    renderLogger();
+
+    expect(await screen.findByTestId(`card-finish-${logIds[1]}`)).toBeDefined();
+    const bottom = screen.getByTestId("finish-workout-bottom");
+    expect(bottom.textContent).toBe("Finish workout");
+    expect(bottom.getAttribute("data-variant")).toBe("plain");
+
+    // Back on the first unit the card holds Next exercise, so the bottom
+    // control is the way to finish again.
+    await userEvent.click(screen.getByTestId("focus-previous"));
+    expect(screen.queryByTestId(`card-finish-${logIds[0]}`)).toBeNull();
+    expect(screen.getByTestId("finish-workout-bottom").getAttribute("data-variant")).toBe(
+      "primary",
+    );
+  });
+
   it("does not take focus when the lifter folds a finished card with its own button", async () => {
     await cache(
       snapshot([
