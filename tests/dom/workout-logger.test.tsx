@@ -1155,6 +1155,43 @@ describe("changing a set", () => {
   });
 });
 
+describe("an exercise's details in the logger", () => {
+  it("open from the exercise's menu, from the saved copy, with no connection", async () => {
+    const payload = snapshot();
+    payload.exerciseNames[0]!.details = {
+      description: null,
+      primaryMuscles: ["Quadriceps"],
+      secondaryMuscles: [],
+      equipment: ["Barbell"],
+    };
+    await cache(payload);
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    await openExerciseMenu();
+    await userEvent.click(await screen.findByTestId(`details-${logId}`));
+
+    const sheet = await screen.findByTestId("exercise-details-sheet");
+    expect(within(sheet).getByRole("heading", { name: "Back Squat" })).toBeDefined();
+    expect(sheet.textContent).toContain("Main muscles");
+    expect(sheet.textContent).toContain("Quadriceps");
+    expect(sheet.textContent).toContain("Barbell");
+    // Nothing the catalogue left empty is drawn as an empty heading.
+    expect(sheet.textContent).not.toContain("Also works");
+  });
+
+  it("are not offered when the saved copy predates them", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    await openExerciseMenu();
+
+    expect(await screen.findByTestId(`videos-${logId}`)).toBeDefined();
+    expect(screen.queryByTestId(`details-${logId}`)).toBeNull();
+  });
+});
+
 describe("an exercise the library has retired", () => {
   it("still logs, and says it is retired", async () => {
     const payload = snapshot();

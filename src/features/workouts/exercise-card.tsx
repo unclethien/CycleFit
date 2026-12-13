@@ -19,6 +19,8 @@ import {
 } from "@/features/workouts/exercise-card-parts";
 import {
   openSubstitutePicker,
+  hasExerciseDetails,
+  openExerciseDetails,
   openVideosSheet,
   openWhySheet,
 } from "@/features/workouts/exercise-card-sheets";
@@ -337,6 +339,8 @@ export const ExerciseCard = memo(function ExerciseCard({
    * but read only when it opens, so the pain label and the busy state are the
    * ones of that moment.
    */
+  // The words the saved copy carries about the exercise now in the slot.
+  const details = exerciseNames.find((entry) => entry.id === log.exerciseId)?.details;
   const menuActions: ItemMenuAction[] = [
     {
       key: "substitute",
@@ -362,6 +366,17 @@ export const ExerciseCard = memo(function ExerciseCard({
       onSelect: () => openVideosSheet({ logId: log.id, name, demoVideos }),
       testId: `videos-${log.id}`,
     },
+    ...(hasExerciseDetails(details)
+      ? [
+          {
+            key: "details",
+            label: "Exercise details",
+            icon: "info" as const,
+            onSelect: () => openExerciseDetails({ name, details }),
+            testId: `details-${log.id}`,
+          },
+        ]
+      : []),
     ...(canRemove && lastSetRowIds[0] !== undefined
       ? [
           {
