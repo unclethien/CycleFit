@@ -170,6 +170,40 @@ test.describe("forced colours", () => {
     expect(todayCheck.currentTabLabelPlate).toBe("none");
     expect(todayCheck.primaryLabelPlate).toBe("none");
 
+    // With no connection, the tabs and the Settings button whose pages need
+    // one keep their quieter mark in the system's colour for unavailable.
+    // A computed colour shows a system colour only when the stylesheet sets
+    // it, so it is compared with a probe's resolved GrayText.
+    await page.context().setOffline(true);
+    await expect(page.getByTestId("nav-plan")).toHaveAttribute(
+      "data-needs-connection",
+      "true",
+      { timeout: 20_000 },
+    );
+    const marks = await page.evaluate(() => {
+      const probe = document.createElement("i");
+      probe.style.color = "GrayText";
+      document.body.append(probe);
+      const grayText = getComputedStyle(probe).color;
+      probe.remove();
+      const color = (selector: string) =>
+        getComputedStyle(document.querySelector(selector)!).color;
+      return {
+        grayText,
+        plan: color('[data-testid="nav-plan"] .icn'),
+        today: color('[data-testid="nav-today"] .icn'),
+        settings: color('[data-testid="settings-link"]'),
+      };
+    });
+    expect(marks.plan).toBe(marks.grayText);
+    expect(marks.settings).toBe(marks.grayText);
+    expect(marks.today).not.toBe(marks.grayText);
+    await page.context().setOffline(false);
+    await expect(page.getByTestId("nav-plan")).not.toHaveAttribute(
+      "data-needs-connection",
+      { timeout: 20_000 },
+    );
+
     // On Settings, selected weekdays have a distinct background from unselected ones.
     await page.goto("/settings");
     const sunday = page.getByTestId("preferences-pick-day-0");

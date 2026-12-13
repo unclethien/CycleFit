@@ -6221,6 +6221,12 @@
   .nx-tab[aria-current="page"] .nx-tab-pending {
     background: HighlightText;
   }
+  /* A tab or the Settings button that needs a connection keeps its quieter
+     mark: the system's own colour for something not available right now. */
+  .nx-tab[data-needs-connection]:not([aria-current="page"]) .icn,
+  .nx-todayhdr > .nx-iconbtn[data-needs-connection] {
+    color: GrayText;
+  }
   /* A ring drawn inside a Highlight fill has to be the colour paired with
      it, or it cannot be told from the fill. */
   :is(
