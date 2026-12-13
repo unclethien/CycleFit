@@ -426,6 +426,19 @@ export async function cycleBelongsTo(
   return row !== undefined;
 }
 
+/** A cycle's dates, or null when it is not this user's. */
+export async function findCycleWindow(
+  userId: string,
+  cycleId: string,
+): Promise<{ startsOn: string; endsOn: string } | null> {
+  const [row] = await db
+    .select({ startsOn: trainingCycles.startsOn, endsOn: trainingCycles.endsOn })
+    .from(trainingCycles)
+    .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)))
+    .limit(1);
+  return row ?? null;
+}
+
 /**
  * One cycle as the editor holds it: days, each with its groups and exercises.
  *
