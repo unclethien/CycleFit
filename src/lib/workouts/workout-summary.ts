@@ -207,24 +207,45 @@ export function bestLoadKg(sets: readonly (SetLog | PreviousSet)[]): number | nu
 }
 
 /**
+ * The previous session's best working load for the exercise this log is of.
+ *
+ * The previous session is looked up through the planned slot, and a
+ * substitution keeps the slot while changing the exercise: that session is then
+ * another lift's, and is not this one's record to beat or to be denied by. So
+ * it counts only when it names the exercise being performed, as
+ * `slotHistoryKg` does. Undefined when there is no previous session of this
+ * exercise; null when there is one with no load in it.
+ */
+function previousBestKg(
+  log: ExerciseLog,
+  planned: PlannedExercise | null,
+): number | null | undefined {
+  const summary = planned?.previousPerformanceSummary;
+  if (summary) {
+    return summary.exerciseId === log.exerciseId
+      ? summary.bestWorkingLoadKg
+      : undefined;
+  }
+  const previous = planned?.previousPerformance ?? null;
+  if (previous === null || previous.exerciseId !== log.exerciseId) return undefined;
+  return bestLoadKg(previous.sets);
+}
+
+/**
  * The load a set has to beat to be a record for this exercise, right now.
  *
  * Both the previous session's best and the best already recorded in THIS
  * session count, so three sets at a new weight produce one toast rather than
  * three. Null when there is nothing to compare against: a first session of an
- * exercise has no record to break.
+ * exercise, including the first on an exercise swapped into a slot, has no
+ * record to break.
  */
 export function recordThresholdKg(
   log: ExerciseLog,
   planned: PlannedExercise | null,
 ): number | null {
-  const previous = planned?.previousPerformance ?? null;
-  if (previous === null && !planned?.previousPerformanceSummary) return null;
-
-  const before = planned?.previousPerformanceSummary
-    ? planned.previousPerformanceSummary.bestWorkingLoadKg
-    : bestLoadKg(previous?.sets ?? []);
-  if (before === null) return null;
+  const before = previousBestKg(log, planned);
+  if (before == null) return null;
 
   const today = bestLoadKg(log.setLogs);
   return today === null ? before : Math.max(before, today);
@@ -243,16 +264,9 @@ export function personalRecords(input: {
   const records: PersonalRecord[] = [];
 
   for (const log of input.session.exerciseLogs) {
-    const previous = input.plannedFor(log)?.previousPerformance ?? null;
-    if (previous === null && !input.plannedFor(log)?.previousPerformanceSummary)
-      continue;
-
-    const summary = input.plannedFor(log)?.previousPerformanceSummary;
-    const before = summary
-      ? summary.bestWorkingLoadKg
-      : bestLoadKg(previous?.sets ?? []);
+    const before = previousBestKg(log, input.plannedFor(log));
     const today = bestLoadKg(log.setLogs);
-    if (before === null || today === null || today <= before) continue;
+    if (before == null || today === null || today <= before) continue;
 
     records.push({
       exerciseLogId: log.id,

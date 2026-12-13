@@ -2,6 +2,9 @@ import type {
   SnapshotActiveSessionPayload,
   SnapshotTodayPlanPayload,
 } from "./snapshot";
+import { targetSnapshotForDisplay } from "./target-copy";
+
+type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
 
 /**
  * The plan row an exercise in the session came from.
@@ -31,6 +34,43 @@ export function plannedExerciseFor(
     plan.plannedExercises.find((planned) => planned.exerciseId === log.exerciseId) ??
     null
   );
+}
+
+/**
+ * A plan row as it may be shown for the exercise performed in its slot.
+ *
+ * A substitution keeps the slot, so the row still holds the replaced
+ * exercise's planned load and assistance, its last performance and the
+ * engine's verdict on it. Those are another lift's and are dropped here; what
+ * belongs to the slot stays: its exercise id (the record of what was planned),
+ * set count, rep range, time, rest, group and progression strategy. A last
+ * performance that names the exercise now in the slot is kept. The row itself
+ * comes back when nothing was substituted, so a memoised card keeps its props.
+ */
+export function plannedForDisplay(
+  planned: PlannedExercise | null,
+  log: { exerciseId: string },
+): PlannedExercise | null {
+  if (planned === null || planned.exerciseId === log.exerciseId) return planned;
+
+  const own = <T extends { exerciseId: string }>(value: T | null | undefined) =>
+    value != null && value.exerciseId === log.exerciseId ? value : undefined;
+  const {
+    previousPerformanceSummary: _summary,
+    previousSetLookup: _lookup,
+    ...rest
+  } = planned;
+  const summary = own(planned.previousPerformanceSummary);
+  const lookup = own(planned.previousSetLookup);
+  return {
+    ...rest,
+    ...(summary === undefined ? {} : { previousPerformanceSummary: summary }),
+    ...(lookup === undefined ? {} : { previousSetLookup: lookup }),
+    previousPerformance: own(planned.previousPerformance) ?? null,
+    prescription: null,
+    targetLoadKg: null,
+    targetAssistedLoadKg: null,
+  };
 }
 
 /**
@@ -65,9 +105,12 @@ export function sessionPlanFor(
     plannedExercises: context.baseSlots
       .filter((slot) => context.acceptedSlotIds.includes(slot.id))
       .map((slot) => {
-        const target = session.exerciseLogs.find(
-          (log) => log.id === slot.exerciseLogId,
-        )?.targetSnapshot;
+        const log = session.exerciseLogs.find((log) => log.id === slot.exerciseLogId);
+        // What the slot captured about an exercise since swapped out is not the
+        // substitute's: its last performance and verdict are left off the row.
+        // The slot's own plan (sets, reps, rest, whether it records assistance)
+        // stays; `plannedForDisplay` drops its loads where they are shown.
+        const target = log === undefined ? undefined : targetSnapshotForDisplay(log);
         return {
           ...slot,
           sourceType: slot.sourceType ?? undefined,
