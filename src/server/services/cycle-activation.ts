@@ -98,6 +98,24 @@ const GATE_REASONS: Partial<Record<number, string>> = {
   15: "this workout misses a muscle group it should train. Add an exercise for it or plan again.",
 };
 
+/**
+ * The plain reason for one gate issue. Gate 2 asks three different questions
+ * of a stored plan, so its reason follows the part of the plan the issue names:
+ * the whole schedule, one day's exercises, or one day's weekday.
+ */
+function gateReason(issue: { gate: number; path: string }): string {
+  if (issue.gate === 7 && issue.path.endsWith(".progressionStrategy"))
+    return "this exercise cannot use its progression rule. Pick another rule in its settings.";
+  if (issue.gate === 2 && issue.path === "days")
+    return "this plan no longer matches your training schedule. Plan it again or edit its days to match.";
+  if (issue.gate === 2 && issue.path.endsWith(".exercises"))
+    return "this workout has no exercises. Add one or make it a rest day.";
+  return (
+    GATE_REASONS[issue.gate] ??
+    "this plan no longer passes the checks a planned plan must pass. Plan it again."
+  );
+}
+
 const invalid = (problems: PlanProblem[]) =>
   ({ ok: false, reason: "invalid", problems }) as const;
 
@@ -510,11 +528,7 @@ export async function activateDraftCycle(
       return invalid(
         dedupe(
           stale.map((issue) => {
-            const reason =
-              issue.gate === 7 && issue.path.endsWith(".progressionStrategy")
-                ? "this exercise cannot use its progression rule. Pick another rule in its settings."
-                : (GATE_REASONS[issue.gate] ??
-                  "this plan no longer passes the checks a planned plan must pass. Plan it again.");
+            const reason = gateReason(issue);
             const at = gatePath(issue.path);
             if (at === null) return planProblem(reason);
             const row =
