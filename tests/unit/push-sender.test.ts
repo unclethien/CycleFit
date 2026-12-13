@@ -1,6 +1,6 @@
 import { createDecipheriv, createECDH, createHmac, randomBytes } from "node:crypto";
 
-import webpush from "web-push";
+import * as webpush from "web-push";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -49,6 +49,16 @@ import { createTestCertificates } from "../support/test-certificates";
  */
 
 vi.mock("@/server/env", () => ({ env: { ENABLE_PUSH: false } }));
+// `web-push` 4 is an ES module, whose exports cannot be spied on in place.
+// Its own sender is replaced instead, rejecting rather than calling through:
+// a regression to it would otherwise reach the real push service before an
+// assertion fails. Nothing here may call it.
+vi.mock("web-push", async (importOriginal) => ({
+  ...(await importOriginal<typeof webpush>()),
+  sendNotification: vi.fn(() =>
+    Promise.reject(new Error("sendNotification must not be called")),
+  ),
+}));
 vi.mock("@/server/push/subscriptions", () => ({
   readNotificationPreferences: vi.fn(),
   listPushSubscriptions: vi.fn(),
@@ -639,17 +649,13 @@ describe("the real request over the pinned transport", () => {
     const env = vapidEnv();
     const transport = toFixture(fixture, withCa);
 
-    // Rejects rather than calling through: a regression to it would otherwise
-    // reach the real push service before the assertion fails.
-    const sendNotification = vi
-      .spyOn(webpush, "sendNotification")
-      .mockRejectedValue(new Error("sendNotification must not be called"));
+    const sendNotification = vi.mocked(webpush.sendNotification);
+    sendNotification.mockClear();
     const sender = createPushSender({ webpush, http: transport, env });
     const result = await sender.sendToUser("u1", "cycle_ending", MESSAGE, "cycle:c1");
 
     expect(result).toEqual({ status: "attempted", sent: 1, failed: 0, removed: 0 });
     expect(sendNotification).not.toHaveBeenCalled();
-    sendNotification.mockRestore();
     expect(transport.urls).toEqual([SUBSCRIPTION.endpoint]);
 
     expect(fixture.requests).toHaveLength(1);

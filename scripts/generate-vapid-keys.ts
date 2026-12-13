@@ -16,7 +16,7 @@
  * BEFORE the environment is complete, and demanding a valid one would make it
  * useless for its only purpose.
  */
-import webpush from "web-push";
+import * as webpush from "web-push";
 
 /** How a push service reaches a human about this deployment. */
 const DEFAULT_SUBJECT = "mailto:admin@example.com";
