@@ -6135,6 +6135,12 @@
     font-weight: 500;
     color: var(--nx-muted);
   }
+  /* Grey on a filled button's colour cannot be read: there the word takes the
+     button's own text colour, and in forced colours the one paired with its
+     Highlight fill. Smaller and lighter is quiet enough. */
+  .nx-btn[data-variant="primary"] .nx-needs-connection {
+    color: inherit;
+  }
   a.nx-btn {
     text-decoration: none;
   }
