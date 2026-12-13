@@ -4320,6 +4320,17 @@
   .nx-exrow .nx-count {
     flex: none;
   }
+  /* From 600px the library leaves the 560px column and its lists spread into
+     as many columns as fit, each at least a readable row wide. */
+  @media (min-width: 600px) {
+    .nx-page.nx-library {
+      max-width: 960px;
+    }
+    .nx-exgrid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    }
+  }
   /* The facet buttons: one scrolling line of bordered menu buttons, each with
      its caret. A button with values picked reads in full ink on the raised
      ground; "All" is pressed when none is. */

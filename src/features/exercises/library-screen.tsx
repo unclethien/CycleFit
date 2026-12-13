@@ -130,10 +130,15 @@ export function LibraryScreen({
   const total = list.data?.pages[0]?.totalCount ?? 0;
 
   const facetsOn = FACETS.some(({ facet }) => params[facet].length > 0);
+  // Filters out of sight in More filters are counted on its button, so a
+  // narrowed list always says by how much from the row above it. Status is a
+  // filter; sort is not, and only lights the button.
+  const hiddenFacets = FACETS.filter((entry) => !entry.common);
+  const hiddenCount =
+    hiddenFacets.reduce((total, { facet }) => total + params[facet].length, 0) +
+    (params.active === true ? 0 : 1);
   const moreOn =
-    params.active !== true ||
-    params.sortKey !== "name" ||
-    params.sortDirection !== "asc";
+    hiddenCount > 0 || params.sortKey !== "name" || params.sortDirection !== "asc";
 
   const openFacet = (facet: ListFacet, label: string) =>
     openFacetSheet({
@@ -154,10 +159,18 @@ export function LibraryScreen({
         sortDirection: params.sortDirection,
       },
       onChange: change,
+      facets: hiddenFacets.map(({ facet, label }) => ({
+        facet,
+        label,
+        options: facetOptions(facet, taxonomy),
+        selected: params[facet],
+      })),
+      onFacetChange: (facet, values) =>
+        change({ [facet]: values } as Partial<ExerciseListParams>),
     });
 
   return (
-    <main className="nx-page">
+    <main className="nx-page nx-library">
       <header className="nx-pagehdr">
         <div>
           <h1>Library</h1>
@@ -170,13 +183,17 @@ export function LibraryScreen({
         {/* The two ways in for an exercise the catalog lacks: from a saved
             clip, or typed in by hand. */}
         <div className="nx-pagehdr-acts">
+          {/* Named in words: a sparkle alone says nothing about saved clips. */}
           <Link
             href="/inspiration"
-            className="nx-iconbtn"
+            className="nx-btn"
+            data-variant="ghost"
+            data-size="sm"
             aria-label="Inspiration inbox"
             data-testid="inspiration-link"
           >
             <Icon name="sparkles" />
+            <span>Inbox</span>
           </Link>
           <Link
             href="/library/new"
@@ -226,7 +243,7 @@ export function LibraryScreen({
               >
                 All
               </button>
-              {FACETS.map(({ facet, label }) => {
+              {FACETS.filter((entry) => entry.common).map(({ facet, label }) => {
                 const picked = params[facet].length;
                 return (
                   <button
@@ -252,7 +269,10 @@ export function LibraryScreen({
                 onClick={openMore}
                 data-testid="facet-more"
               >
-                <span>More</span>
+                <span>
+                  More filters
+                  {hiddenCount > 0 ? ` · ${String(hiddenCount)}` : ""}
+                </span>
                 <Icon name="chevronDown" />
               </button>
             </div>

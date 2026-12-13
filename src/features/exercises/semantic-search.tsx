@@ -97,7 +97,7 @@ export function SemanticSearch() {
             <Row icon="sparkles" title="No close matches." />
           </div>
         ) : (
-          <div className="nx-box" data-testid="semantic-results">
+          <div className="nx-box nx-exgrid" data-testid="semantic-results">
             {rows.map((row) => (
               <ExerciseItem
                 key={row.id}
