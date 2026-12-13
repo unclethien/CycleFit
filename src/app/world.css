@@ -3927,7 +3927,6 @@
     font-weight: 500;
     color: var(--nx-muted);
   }
-  .nx-move-line > .nx-label,
   .nx-move-candidates .nx-label {
     flex: none;
   }
@@ -5954,8 +5953,8 @@
     outline-offset: var(--nx-ring-offset, 2px);
   }
   /* A container that clips (a box, a day, the stepper, a sheet, a scrolling
-     strip) would cut the ring off a control that sits flush in it, so inside
-     one every ring is drawn inside its control. */
+     strip, the plan's index of days) would cut the ring off a control that
+     sits flush in it, so inside one every ring is drawn inside its control. */
   :is(
     .nx-box,
     .nx-dayedit,
@@ -5965,7 +5964,8 @@
     .nx-sheet,
     .nx-dialog,
     .nx-alt-panel,
-    .nx-coach-scroll
+    .nx-coach-scroll,
+    .nx-daynav
   ) {
     --nx-ring-offset: -2px;
   }

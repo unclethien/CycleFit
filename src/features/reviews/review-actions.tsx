@@ -15,8 +15,9 @@ import {
 /**
  * What the engine says may be done next, and what may not be done yet.
  *
- * Each scope is its own table, with a status column, and its rows are the
- * moves that change something. Blocked moves are folded rather than dropped:
+ * Each scope is its own list, and its rows are the moves that change
+ * something. Nothing ranks the moves against each other, so none is marked
+ * as the one to pick; a blocked move says so through its state. Blocked moves are folded rather than dropped:
  * "why can I not do this?" is one of the two questions the review exists to
  * answer, and an action that silently disappears reads as an app that forgot
  * about it. But a wall of moves nobody asked for buries the one that changes
