@@ -569,6 +569,7 @@
   }
   .nx-tab {
     display: grid;
+    grid-template-rows: 30px auto;
     place-items: center;
     align-content: center;
     gap: 3px;
@@ -3191,7 +3192,7 @@
     align-items: center;
     gap: 6px;
     width: 100%;
-    min-height: 36px;
+    min-height: 44px;
     padding: 6px 12px;
     font-size: var(--nx-fs-label);
     font-weight: 600;
@@ -4257,8 +4258,10 @@
   .nx-facet {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
     flex: none;
+    min-width: 44px;
     min-height: 44px;
     padding: 0 10px 0 12px;
     font-size: var(--nx-fs-secondary);
@@ -5235,8 +5238,8 @@
   .nx-weekpick {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 4px;
-    padding: 8px;
+    gap: 3px;
+    padding: 8px 4px;
   }
   .nx-weekpick-day {
     display: grid;
