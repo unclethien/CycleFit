@@ -670,10 +670,17 @@ and the editor's week groups all read these weeks.
     unit it was entered in).
   - **A cell takes a plain number, within what a set can hold.** Every
     measurement cell reads plain decimals ("60", "62.5", "60." and ".5"), and
-    one comma is read as the decimal point ("60,5", ",5"). A number that could
-    be read two ways is refused rather than guessed: "1,000" or "1.000,5" asks
-    for "1000". Text that is not a number ("60 kg", "0x10", "1e2") is refused
-    too, never read as empty. So is a number outside the cell's limits, which
+    one comma is read as the decimal point ("60,5", ",5"). A number typed with
+    a thousands mark is refused rather than guessed, whichever mark it uses:
+    "1,000" and "1.000" could each be a thousand or one, so the row names both
+    readings and asks for the one meant, with no mark ("2.500" could mean 2500
+    or 2.5). One that only grouping explains ("1,000,000", "1.000,5") is
+    refused too, naming the plain number to type ("1000.5"). Three decimals
+    after a leading zero ("0.125", ",125") are a decimal and are read. The
+    app never fills a cell with such a number itself: whatever it writes in
+    (a carried weight, a stored value, a step, a stopped time) has at most
+    two decimals. Text that is not a number ("60 kg", "0x10", "1e2") is
+    refused too, never read as empty. So is a number outside the cell's limits, which
     are the operation schema's own: a negative weight, reps, time, distance or
     speed; a fraction of a rep or a second; or more than the column holds,
     with a load's limit stated in the lifter's unit. Incline may be negative,
