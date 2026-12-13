@@ -15,6 +15,7 @@ import type {
   SnapshotExerciseNamePayload,
   SnapshotTodayPlanPayload,
 } from "@/lib/workouts/snapshot";
+import { setTally } from "@/lib/workouts/workout-summary";
 
 /**
  * Swapping one exercise of the workout for something the user can actually do.
@@ -68,7 +69,7 @@ export function SubstitutePicker({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const recordedSets = log.setLogs.filter((set) => set.completed).length;
+  const recorded = recordedNotice(log.setLogs);
   const candidates = substitutionCandidatesFor(exerciseNames, log, plan);
   const revertTo = revertTargetFor(exerciseNames, log, plan);
   const shown =
@@ -129,14 +130,12 @@ export function SubstitutePicker({
         modified; this is the user's own act, so the fix is to say so rather
         than to prevent it.
       */}
-      {recordedSets === 0 ? null : (
+      {recorded === null ? null : (
         <p
           className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted"
           data-testid={`substitute-history-${log.id}`}
         >
-          {recordedSets === 1
-            ? "1 set already recorded here will count for whatever you pick."
-            : `${String(recordedSets)} sets already recorded here will count for whatever you pick.`}
+          {recorded}
         </p>
       )}
 
@@ -239,4 +238,32 @@ export function SubstitutePicker({
       </div>
     </div>
   );
+}
+
+/**
+ * What the swap carries over, in sets as every screen counts them: a one-sided
+ * set is one set once both sides are in. A set with only one side ticked is
+ * not yet a set, but its ticked row carries over all the same, so it is named
+ * apart rather than left out.
+ */
+function recordedNotice(
+  rows: readonly { setNumber: number; completed: boolean }[],
+): string | null {
+  const sets = setTally([{ setLogs: rows }]).done;
+  const started = new Set(
+    rows.filter((row) => row.completed).map((row) => row.setNumber),
+  ).size;
+  const oneSide = started - sets;
+  if (started === 0) return null;
+
+  const whole = sets === 1 ? "1 set" : `${String(sets)} sets`;
+  const what =
+    sets === 0
+      ? oneSide === 1
+        ? "One side of a set"
+        : `One side of ${String(oneSide)} sets`
+      : oneSide === 0
+        ? whole
+        : `${whole} and one side of ${oneSide === 1 ? "another" : `${String(oneSide)} others`}`;
+  return `${what} already recorded here will count for whatever you pick.`;
 }
