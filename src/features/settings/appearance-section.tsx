@@ -1,5 +1,7 @@
 "use client";
 
+import type { KeyboardEvent } from "react";
+
 import { Row, Section, Segmented, type SegmentedOption } from "@/components/nx";
 import {
   ACCENTS,
@@ -37,6 +39,24 @@ export function AppearanceSection({
   onThemeChange: (theme: Theme) => void;
   onAccentChange: (accent: Accent) => void;
 }) {
+  const selectedIndex = Math.max(0, ACCENTS.indexOf(accent));
+
+  const onSwatchKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = {
+      ArrowRight: 1,
+      ArrowDown: 1,
+      ArrowLeft: -1,
+      ArrowUp: -1,
+    }[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    const nextIndex = (selectedIndex + step + ACCENTS.length) % ACCENTS.length;
+    onAccentChange(ACCENTS[nextIndex]!);
+    event.currentTarget
+      .querySelectorAll<HTMLButtonElement>('[role="radio"]')
+      [nextIndex]?.focus();
+  };
+
   return (
     <Section
       title="Appearance"
@@ -54,12 +74,18 @@ export function AppearanceSection({
       </Row>
       <div className="nx-accents">
         <span className="nx-accents-title">Accent colour</span>
-        <div className="nx-swatches" role="radiogroup" aria-label="Accent colour">
-          {ACCENTS.map((name) => (
+        <div
+          className="nx-swatches"
+          role="radiogroup"
+          aria-label="Accent colour"
+          onKeyDown={onSwatchKeyDown}
+        >
+          {ACCENTS.map((name, index) => (
             <button
               key={name}
               type="button"
               role="radio"
+              tabIndex={index === selectedIndex ? 0 : -1}
               aria-checked={name === accent}
               aria-label={ACCENT_LABELS[name]}
               className="nx-swatch"
