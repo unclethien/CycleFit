@@ -477,7 +477,7 @@ export const SetRow = memo(function SetRow({
   function refusedProblem(): boolean {
     const [first] = problems;
     if (first === undefined) return false;
-    setError(`${first.problem} Correct it to save this set.`);
+    setError(first.problem);
     return true;
   }
 
