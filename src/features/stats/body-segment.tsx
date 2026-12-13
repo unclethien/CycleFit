@@ -52,6 +52,9 @@ const BAR_CELLS = 10;
  */
 export function BodySegment({ unit }: { unit: EntryUnit }) {
   const [days, setDays] = useState("14");
+  // The region last opened, from the figure or from its row: shown on both, so
+  // a reader who tapped one can find it on the other.
+  const [selected, setSelected] = useState<BodyRegion | null>(null);
 
   const muscles = useQuery({
     queryKey: statsKeys.muscles(Number(days)),
@@ -66,6 +69,7 @@ export function BodySegment({ unit }: { unit: EntryUnit }) {
   const hardest = worked[0] === undefined ? 0 : (load[worked[0]] ?? 0);
 
   const openRegion = (region: BodyRegion) => {
+    setSelected(region);
     openSheet((close) => (
       <RegionSheet
         region={region}
@@ -106,7 +110,7 @@ export function BodySegment({ unit }: { unit: EntryUnit }) {
 
         {muscles.isSuccess ? (
           <>
-            <BodyMap levels={levels} onRegion={openRegion} />
+            <BodyMap levels={levels} selected={selected} onRegion={openRegion} />
             <BodyMapLegend />
 
             {worked.length === 0 ? (
@@ -120,9 +124,14 @@ export function BodySegment({ unit }: { unit: EntryUnit }) {
                   // At least one cell: a region in the ranking was worked.
                   const filled = Math.max(1, Math.round((sets / hardest) * BAR_CELLS));
                   return (
-                    <div
+                    // The same press as the region on the figure, at a size a
+                    // thumb can hit: some regions there are a few pixels tall.
+                    <button
+                      type="button"
                       className="nx-rank"
                       key={region}
+                      aria-pressed={selected === region}
+                      onClick={() => openRegion(region)}
                       data-testid={`body-row-${region}`}
                     >
                       <span>{REGION_NAMES[region]}</span>
@@ -135,7 +144,7 @@ export function BodySegment({ unit }: { unit: EntryUnit }) {
                         ))}
                       </span>
                       <span>{setsLabel(sets)}</span>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
