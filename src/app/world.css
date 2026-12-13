@@ -3340,6 +3340,31 @@
   .nx-merge-acts > .nx-merge-discard {
     justify-self: center;
   }
+  /* What stopped a start, one line per row; each line takes you to its row. */
+  .nx-plan-problems > .nx-field-error {
+    margin-top: 0;
+  }
+  .nx-plan-problems > ul {
+    display: grid;
+  }
+  .nx-plan-problems li > span {
+    display: block;
+    padding: 6px 0;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+  }
+  .nx-plan-problem {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    padding: 6px 0;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    text-align: left;
+    color: var(--nx-danger);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 
   /* ------------------------------------------------------ plan sheets -- */
   .nx-picker-note,
