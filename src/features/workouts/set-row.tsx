@@ -305,11 +305,13 @@ export const SetRow = memo(function SetRow({
   const loadInput = useRef<HTMLInputElement>(null);
   const touched = useRef(new Set<MeasuredField>());
   /*
-   * The cells as they were last written to the queue, until the stored set
-   * reads back. Till then the row still looks edited, and a correction it has
-   * written is not offered to an exit again, or a later Apply would queue it
-   * twice. Forgotten once the stored set changes, so a correction the server
-   * later refuses is asked about again.
+   * The cells as a save of them last wrote them to the queue, until the
+   * stored set reads back. Till then the row still looks edited, and a
+   * correction it has written is not offered to an exit again, or a later
+   * Apply would queue it twice. Only a save that carries the cells sets it: a
+   * feel tap or an untick writes none of them, and a correction typed before
+   * it is still the lifter's to apply. Forgotten once the stored set changes,
+   * so cells typed again after that are offered again.
    */
   const written = useRef<string | null>(null);
 
@@ -359,6 +361,8 @@ export const SetRow = memo(function SetRow({
   async function write(
     action: (database: NonNullable<typeof db>) => Promise<unknown>,
     onStored?: () => void,
+    /** The cells this write stores, for a write that carries them (`written`). */
+    cells?: string,
   ): Promise<boolean> {
     if (busy) return false;
 
@@ -388,7 +392,7 @@ export const SetRow = memo(function SetRow({
       setBusy(false);
       return false;
     }
-    written.current = draftKey;
+    if (cells !== undefined) written.current = cells;
 
     // Re-read the queue before releasing the check, so the status shown next
     // comes from what the engine actually holds. Released whatever the read
@@ -458,6 +462,7 @@ export const SetRow = memo(function SetRow({
       () => {
         if (!set.completed) announceRecord(recorded);
       },
+      draftKey,
     );
   }
 
