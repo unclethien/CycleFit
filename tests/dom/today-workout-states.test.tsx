@@ -19,6 +19,8 @@ import { profileToday } from "@/lib/dates/profile-today";
 import { materializeSession } from "@/lib/workouts/materialize-session";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
+import { accountWrapper, resetTestAccount } from "../fixtures/account-provider";
+
 /**
  * What Today's workout box says once a day has been trained, left open, cut for
  * another day or run out.
@@ -209,6 +211,7 @@ function renderCard(): void {
         <Sheets />
       </SyncEngineProvider>
     </QueryClientProvider>,
+    { wrapper: accountWrapper(userId) },
   );
 }
 
@@ -266,6 +269,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetTestAccount();
   resetUi();
   resetSyncEngine();
   vi.unstubAllGlobals();
@@ -1098,6 +1102,7 @@ describe("a workout of your own beside a day with nothing to start", () => {
           <Sheets />
         </SyncEngineProvider>
       </QueryClientProvider>,
+      { wrapper: accountWrapper(userId) },
     );
 
     expect(await screen.findByTestId("today-workout-none")).toBeDefined();

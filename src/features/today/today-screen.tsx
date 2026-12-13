@@ -12,7 +12,11 @@ import {
   useEndedCycle,
   type ListedCycle,
 } from "@/features/reviews/ended-cycle-card";
-import { NEEDS_CONNECTION, useServerUnreachable } from "@/features/offline/online-only";
+import {
+  isAccountOffline,
+  NEEDS_CONNECTION,
+  useServerUnreachable,
+} from "@/features/offline/online-only";
 import { CheckinSection } from "@/features/today/checkin-form";
 import { TodayGraph } from "@/features/today/today-graph";
 import { TodayStatusRow } from "@/features/today/today-status-row";
@@ -69,7 +73,7 @@ export function TodayScreen() {
   const pending = account.status === "checking";
   const session = useAccountSession();
   const user = session?.user ?? null;
-  const offline = account.status === "offline" && session?.user !== null;
+  const offline = isAccountOffline(account, session);
 
   /*
    * A user who has not onboarded has nothing to log, so Today sends them to

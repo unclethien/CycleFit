@@ -16,6 +16,8 @@ import { getOfflineDb } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 
+import { accountWrapper, resetTestAccount } from "../fixtures/account-provider";
+
 /**
  * Today's workout card.
  *
@@ -134,6 +136,7 @@ function renderCard(body: unknown): void {
         <Sheets />
       </SyncEngineProvider>
     </QueryClientProvider>,
+    { wrapper: accountWrapper(userId) },
   );
 }
 
@@ -146,6 +149,7 @@ afterEach(() => {
   // No delete: each test owns a differently-named database, so there is nothing
   // to clean up between them — and Dexie's delete is asynchronous enough that
   // tearing one down here landed inside the next test instead.
+  resetTestAccount();
   resetUi();
   resetSyncEngine();
   vi.unstubAllGlobals();
@@ -553,6 +557,40 @@ describe("today's workout card", () => {
           expect(await listAllOps(getOfflineDb(userId))).toHaveLength(0);
         } finally {
           restore();
+        }
+      });
+
+      it("switch to the saved copy when the phone goes offline with the preview open", async () => {
+        renderCard(withCatalogRow({ slug: "back-squat", details: DETAILS }));
+        vi.mocked(fetch).mockImplementation((input) =>
+          Promise.resolve(
+            new Response(
+              JSON.stringify(
+                String(input).startsWith("/api/workouts/ops")
+                  ? { results: [] }
+                  : withCatalogRow({ slug: "back-squat", details: DETAILS }),
+              ),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          ),
+        );
+        const sheet = await openPreview();
+        expect(
+          await within(sheet).findByTestId("exercise-preview-library"),
+        ).toBeDefined();
+
+        const restore = offline();
+        try {
+          window.dispatchEvent(new Event("offline"));
+          await userEvent.click(
+            await within(sheet).findByTestId("exercise-preview-details"),
+          );
+          expect(await screen.findByTestId("exercise-details-sheet")).toBeDefined();
+        } finally {
+          restore();
+          // React Query heard the same event and pauses every query until it
+          // hears the way back.
+          window.dispatchEvent(new Event("online"));
         }
       });
 

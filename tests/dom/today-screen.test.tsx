@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  getSyncEngine,
   resetSyncEngine,
   SyncEngineProvider,
 } from "@/features/offline/sync-engine-provider";
@@ -475,6 +476,56 @@ describe("today screen", () => {
     } finally {
       online.mockRestore();
     }
+  });
+
+  it("marks the settings button the moment the phone goes offline with Today open, and clears it on reconnect", async () => {
+    renderScreen(true);
+    const gear = await screen.findByTestId("settings-link");
+    await waitFor(() =>
+      expect(getSyncEngine(USER.id)?.getState().initialized).toBe(true),
+    );
+    expect(gear.getAttribute("aria-label")).toBe("Settings");
+
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      window.dispatchEvent(new Event("offline"));
+      await waitFor(() =>
+        expect(gear.getAttribute("aria-label")).toBe("Settings, needs connection"),
+      );
+    } finally {
+      online.mockRestore();
+    }
+
+    window.dispatchEvent(new Event("online"));
+    await waitFor(() => expect(gear.getAttribute("aria-label")).toBe("Settings"));
+  });
+
+  it("marks the settings button whenever the status row says offline, even with the radio on", async () => {
+    // The browser reports a connection, nothing is queued, and the server
+    // does not answer: a captive portal or a dead upstream.
+    answerSession({ kind: "unreachable" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SyncEngineProvider userId={USER.id}>
+          <TodayScreen />
+        </SyncEngineProvider>
+      </QueryClientProvider>,
+      { wrapper: accountWrapper(USER.id) },
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("today-offline-notice").textContent).toContain(
+        "Offline.",
+      ),
+    );
+    expect(navigator.onLine).toBe(true);
+    expect(screen.getByTestId("settings-link").getAttribute("aria-label")).toBe(
+      "Settings, needs connection",
+    );
   });
 
   it("names the settings button plainly while the server answers", async () => {
