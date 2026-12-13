@@ -784,6 +784,72 @@ describe("today in four blocks", () => {
     expectSensibleOutline();
   });
 
+  it("says a padded day name once, as the title, and not again under it", async () => {
+    renderScreen(true, null, newUser(true), [], { plan: plan({ name: "  Push " }) });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("today-title").textContent).toBe("Push"),
+    );
+    const card = await screen.findByTestId("today-workout");
+    expect(card.querySelector("h2")).toBeNull();
+    expect(card.querySelector(".nx-day-meta")?.textContent).toMatch(/exercise/);
+    expectSensibleOutline();
+  });
+
+  it("titles a blank day name as today's workout, once", async () => {
+    renderScreen(true, null, newUser(true), [], { plan: plan({ name: "   " }) });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("today-title").textContent).toBe("Today’s workout"),
+    );
+    expect((await screen.findByTestId("today-workout")).querySelector("h2")).toBeNull();
+    expectSensibleOutline();
+  });
+
+  it("keeps the workout's name on its box when the missed day's offer stands above it", async () => {
+    renderScreen(true, null, newUser(true), [], {
+      plan: plan({
+        planRevision: 2,
+        catchUp: { missed: [{ date: daysAgo(1), name: "Pull" }] },
+      }),
+    });
+
+    const offer = await screen.findByTestId("today-catch-up");
+    await waitFor(() =>
+      expect(screen.getByTestId("today-title").textContent).toBe("Push"),
+    );
+    const card = screen.getByTestId("today-workout");
+    // The offer's own heading sits between the title and the box, so the box
+    // names itself rather than reading as the missed workout's exercises.
+    expect(card.querySelector("h2 .nx-day-name")?.textContent).toBe("Push");
+    expect(
+      offer.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expectSensibleOutline();
+  });
+
+  it("keeps the rest day's heading when the missed day's offer stands above it", async () => {
+    renderScreen(true, null, newUser(true), [], {
+      plan: plan({
+        isRest: true,
+        name: null,
+        plannedExercises: [],
+        planRevision: 2,
+        catchUp: { missed: [{ date: daysAgo(1), name: "Pull" }] },
+      }),
+    });
+
+    await screen.findByTestId("today-catch-up");
+    await waitFor(() =>
+      expect(screen.getByTestId("today-title").textContent).toBe("Rest day"),
+    );
+    expect(
+      screen.getByTestId("today-workout-rest").querySelector("h2 .nx-day-name")
+        ?.textContent,
+    ).toBe("Rest day");
+    expectSensibleOutline();
+  });
+
   it("still shows the workout when the onboarding status cannot be read, and holds back the check-in", async () => {
     renderScreen("error", null, newUser(false), [], { plan: plan() });
 

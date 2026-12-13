@@ -23,7 +23,7 @@ import { useActiveSession } from "@/features/workouts/use-active-session";
 import { shiftDate } from "@/lib/cycles/start-date";
 import { dayDate, formatDateRange } from "@/lib/cycles/describe";
 import { profileToday } from "@/lib/dates/profile-today";
-import { upcomingTitle } from "@/lib/today/title";
+import { upcomingTitle, workoutName } from "@/lib/today/title";
 import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
 import type { TodayCompletion } from "@/lib/workouts/active-session";
 import { entryUnitFor, formatLoad, fromKilograms } from "@/lib/workouts/load-units";
@@ -394,11 +394,18 @@ function PlannedCard({
             missed={card.missed}
             todayIsRest={card.plan.isRest}
           />
-          {card.plan.isRest ? (
-            <RestDay />
-          ) : (
-            <PlannedDay today={card.plan} snapshot={snapshot} now={now} />
-          )}
+          {/*
+            The missed day's offer stands between the page title and today's
+            box, so the box keeps its own name; without it, it reads as the
+            missed workout's exercises.
+          */}
+          <DayTitledByPage.Provider value={null}>
+            {card.plan.isRest ? (
+              <RestDay />
+            ) : (
+              <PlannedDay today={card.plan} snapshot={snapshot} now={now} />
+            )}
+          </DayTitledByPage.Provider>
         </div>
       );
 
@@ -696,7 +703,7 @@ function PlannedDay({
   return (
     <section className="grid gap-2" data-testid="today-workout">
       <div className="nx-box">
-        <DayHead title={today.name ?? "Today’s workout"} meta={meta} />
+        <DayHead title={workoutName(today.name)} meta={meta} />
         <ul className="nx-daylist" data-testid="today-exercise-list">
           {shown.map((exercise, index) => {
             const load = targetLoad(exercise, unit);
@@ -861,7 +868,9 @@ export function openExercisePreview({
  *
  * Today leads with the day's workout as its `h1`, so a card heading saying the
  * same words straight below it is said twice. Today provides its title here;
- * the logger, which draws the same card under its own title, does not.
+ * the logger, which draws the same card under its own title, does not, and
+ * neither does anything Today draws between its title and the box. The two
+ * are compared trimmed, as the title shows a name.
  */
 export const DayTitledByPage = createContext<string | null>(null);
 
@@ -871,7 +880,7 @@ export const DayTitledByPage = createContext<string | null>(null);
  * left, and nothing at all when there is none.
  */
 function DayHead({ title, meta }: { title: string; meta?: string }) {
-  if (useContext(DayTitledByPage) === title) {
+  if (useContext(DayTitledByPage)?.trim() === title.trim()) {
     return meta === undefined ? null : (
       <p className="nx-box-head nx-day-head">
         <span className="nx-day-meta" data-testid="day-meta">

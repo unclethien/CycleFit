@@ -54,7 +54,8 @@ export function upcomingTitle(card: Extract<TodayCard, { kind: "upcoming" }>): s
   return `Your ${card.followsEarlier ? "new plan" : "first cycle"} starts ${dayDate(card.startsOn, 0)}`;
 }
 
-function workoutName(name: string | null): string {
+/** A plan day's name as Today shows it, in its title and on its card alike. */
+export function workoutName(name: string | null): string {
   return named(name) ?? "Today’s workout";
 }
 
