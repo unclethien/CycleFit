@@ -437,8 +437,9 @@ export function startablePlan(
 
 /**
  * The day is done: the workout is finished and saved, and a second go at it is
- * a deliberate choice rather than the first button on the screen. "Start
- * another" says so to the server, which refuses an unasked-for repeat.
+ * a deliberate choice rather than the first button on the screen. One tap on
+ * "Repeat Push" starts the whole day again, so the button names what it
+ * repeats, and it says so to the server, which refuses an unasked-for repeat.
  */
 function DoneToday({
   plan,
@@ -485,7 +486,7 @@ function DoneToday({
         data-testid="start-another"
         onClick={() => void start()}
       >
-        {starting ? "Starting…" : "Start another"}
+        {starting ? "Starting…" : `Repeat ${plan.name ?? "workout"}`}
       </Button>
       {error === null ? null : (
         <p className="nx-field-error" role="alert">
