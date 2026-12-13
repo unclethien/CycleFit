@@ -619,10 +619,20 @@ and the editor's week groups all read these weeks.
     beyond logging sets sits behind the one ⋯ menu in the exercise's header:
     substitute, flag pain, demo videos and remove set. Add set sits under the
     sets.
-  - **Weights carry forward.** A set with no weight of its own opens on the
-    weight just logged for the same exercise on that side, so one weight is
-    typed once per exercise; a recorded set is never overwritten
+  - **Weights carry forward on straight sets.** An unchecked set with no
+    weight of its own opens on the weight just logged for the same exercise on
+    that side when it has no target weight, or when its target weight is the
+    same as the target of the set just logged. So one weight is typed once for
+    3 × 10 at one weight, while a set planned at a different weight (a ladder or
+    a pyramid) keeps its own target. A weight crosses to the other side of a
+    one-sided lift only into a set with no target weight and nothing typed of
+    its own, and never into that side's same-numbered set. Targets are compared
+    in kilograms at stored precision, and a missing target is not a target of
+    zero. A value the lifter typed or recorded is never overwritten
     ([`set-entry.ts`](../src/lib/workouts/set-entry.ts) owns the order).
+  - **A ticked set shows what was recorded.** A completed set shows its stored
+    values only; a cell left empty when it was ticked stays empty rather than
+    showing a target or a carried weight.
   - **One counter.** The header's "done / total" sets is the only count of
     progress; the position bar below it says where the walk is, never how much is
     done.

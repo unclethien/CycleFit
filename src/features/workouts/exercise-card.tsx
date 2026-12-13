@@ -29,10 +29,12 @@ import {
   capturedTargetFor,
   previousSummaryCopy,
   targetLine,
+  targetSnapshotForDisplay,
 } from "@/lib/workouts/target-copy";
 import { chipOf, isCapturedReason, renderWhy } from "@/lib/progression/why-copy";
 import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
 import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modality";
+import { plannedForDisplay } from "@/lib/workouts/planned-exercise";
 import { isMeasured } from "@/lib/workouts/set-entry";
 import { feelOfSet, summarizeWorkingSets } from "@/lib/workouts/set-summary";
 import { recordThresholdKg } from "@/lib/workouts/workout-summary";
@@ -84,7 +86,7 @@ function sharedTempo(planned: PlannedExercise | null): string | null {
  */
 export const ExerciseCard = memo(function ExerciseCard({
   log,
-  planned,
+  planned: slotPlanned,
   name,
   mediaGifPath,
   mediaImagePath,
@@ -172,6 +174,19 @@ export const ExerciseCard = memo(function ExerciseCard({
   onNext?: (() => void) | null;
 }) {
   const { engine, db } = useSyncHandles();
+  /*
+   * After a substitution the slot's plan row and captured target still hold
+   * the replaced exercise's weights, last performance and verdict. Everything
+   * below reads them through these two, which keep the slot's sets, reps and
+   * rest and drop what belongs to the other lift; both keep their identity
+   * between renders, so the rows below stay memoised.
+   */
+  const exerciseId = log.exerciseId;
+  const planned = useMemo(
+    () => plannedForDisplay(slotPlanned, { exerciseId }),
+    [slotPlanned, exerciseId],
+  );
+  const snapshot = targetSnapshotForDisplay(log);
   /**
    * What the lifter chose for a finished exercise with the fold button: true to
    * hide its sets, false to show them, null to let the card decide.
@@ -200,14 +215,18 @@ export const ExerciseCard = memo(function ExerciseCard({
   /*
    * Resolved once per exercise, not per set: every set of one exercise poses
    * the same measurements, and two lines disagreeing about what is being
-   * recorded would be a fault.
+   * recorded would be a fault. Read off the slot as stored, not as displayed:
+   * whether the slot records assistance is its shape, which a substitution
+   * keeps so a set in progress does not change under the lifter. The replaced
+   * exercise's assist weight itself is not shown; the rows read the display
+   * target, which has none.
    */
   const workingTarget = log.targetSnapshot?.sets.find((set) => !set.isWarmup) ?? null;
   const targetAssistedLoadKg = log.targetSnapshot
     ? workingTarget?.values.assistedLoadKg == null
       ? null
       : String(workingTarget.values.assistedLoadKg)
-    : planned?.targetAssistedLoadKg;
+    : slotPlanned?.targetAssistedLoadKg;
   const variant = useMemo(
     () => setVariantFor({ modality, assisted, targetAssistedLoadKg }),
     [modality, assisted, targetAssistedLoadKg],
@@ -287,7 +306,7 @@ export const ExerciseCard = memo(function ExerciseCard({
 
   const tempo = variantHasField(variant, "reps") ? sharedTempo(planned) : null;
   const headTarget = [
-    targetLine(log.targetSnapshot, unit),
+    targetLine(snapshot, unit),
     tempo && `Tempo ${tempo}`,
     sides.length === 2 && "each side",
   ]
@@ -299,7 +318,7 @@ export const ExerciseCard = memo(function ExerciseCard({
    * why line's own words. A reason of its own (a manual target, say) is read
    * in the same sheet, after the engine's.
    */
-  const capturedReason = log.targetSnapshot?.reason ?? null;
+  const capturedReason = snapshot?.reason ?? null;
   const targetReason =
     capturedReason === null ||
     (chip !== null && isCapturedReason(capturedReason, prescription?.why))
@@ -309,7 +328,7 @@ export const ExerciseCard = memo(function ExerciseCard({
   const whyLine = why ?? targetReason;
 
   const threshold = recordThresholdKg(log, planned);
-  const loadHistoryKg = slotHistoryKg({ planned, exerciseId: log.exerciseId, variant });
+  const loadHistoryKg = slotHistoryKg({ planned, exerciseId, variant });
   const writes = useExerciseCardWrites({ sessionId, log, sets, sides, lastSetRowIds });
   const { busy } = writes;
 
@@ -444,7 +463,8 @@ export const ExerciseCard = memo(function ExerciseCard({
                 key={set.id}
                 set={set}
                 siblings={sets}
-                target={capturedTargetFor(log.targetSnapshot, set)}
+                target={capturedTargetFor(snapshot, set)}
+                siblingTargets={snapshot?.sets}
                 planned={planned}
                 variant={variant}
                 compact={compact}

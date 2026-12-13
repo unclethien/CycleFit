@@ -5,6 +5,73 @@ import type {
 } from "@/domain/workouts/exercise-target-snapshot";
 import { formatLoad, fromKilograms, type EntryUnit } from "./load-units";
 
+/**
+ * The measurements a captured target took from the exercise it was set for: its
+ * loads, and the speed and incline that only ever come from its last session.
+ */
+const BORROWED_VALUES = [
+  "loadKg",
+  "addedLoadKg",
+  "assistedLoadKg",
+  "speedKmh",
+  "inclinePct",
+] as const satisfies readonly (keyof TargetSet["values"])[];
+
+/** One display copy per stored target, so a card's props keep their identity. */
+const forOtherExercise = new WeakMap<ExerciseTargetSnapshot, ExerciseTargetSnapshot>();
+
+/**
+ * The target captured for a log's slot, as it may be shown for the exercise
+ * now in that slot.
+ *
+ * A substitution keeps the slot and changes the exercise; the captured target
+ * is left as it was stored, because History reads the difference between its
+ * exercise and the log's as the record of the swap. Shown for the new
+ * exercise, though, its weights, last performance and verdict would tell the
+ * lifter to repeat a load on a movement they may never have done. So when the
+ * target was set for another exercise this returns a copy that keeps the
+ * slot's set count, rep range, time, distance and planned effort, and drops
+ * every load, the last performance, the prescription and the reason. A target
+ * set for the exercise in the slot (including one a swap was put back to) is
+ * returned as it is.
+ *
+ * The exercise ids decide; the log's `substituted` flag is not consulted,
+ * because a swap that was put back keeps it set.
+ */
+export function targetSnapshotForDisplay<
+  T extends ExerciseTargetSnapshot | null | undefined,
+>(log: { exerciseId: string; substituted?: boolean; targetSnapshot?: T }): T {
+  const snapshot = log.targetSnapshot as T;
+  if (!snapshot || snapshot.exerciseId === log.exerciseId) return snapshot;
+
+  const known = forOtherExercise.get(snapshot);
+  if (known) return known as T;
+
+  const {
+    displayPreviousSummary: _summary,
+    previousSetLookup: _lookup,
+    ...rest
+  } = snapshot;
+  const shown: ExerciseTargetSnapshot = {
+    ...rest,
+    reason: null,
+    previousSessionId: null,
+    displayPreviousPerformance: null,
+    displayPrescription: null,
+    sets: snapshot.sets.map((set) => {
+      const values = { ...set.values };
+      const sources = { ...set.sources };
+      for (const field of BORROWED_VALUES) {
+        values[field] = null;
+        sources[field] = "unknown";
+      }
+      return { ...set, values, sources };
+    }),
+  };
+  forOtherExercise.set(snapshot, shown);
+  return shown as T;
+}
+
 export function capturedTargetFor(
   snapshot: ExerciseTargetSnapshot | null | undefined,
   set: { setNumber: number; side: string },
