@@ -445,6 +445,7 @@ export const ExerciseCard = memo(function ExerciseCard({
                 set={set}
                 siblings={sets}
                 target={capturedTargetFor(log.targetSnapshot, set)}
+                siblingTargets={log.targetSnapshot?.sets}
                 planned={planned}
                 variant={variant}
                 compact={compact}

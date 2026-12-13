@@ -133,6 +133,7 @@ export const SetRow = memo(function SetRow({
   set,
   siblings,
   target,
+  siblingTargets,
   planned,
   variant,
   compact,
@@ -156,6 +157,8 @@ export const SetRow = memo(function SetRow({
   /** Every set of this exercise, so an empty set can carry the weight of the one before it. */
   siblings: readonly SetLog[];
   target?: TargetSet | null | undefined;
+  /** The targets captured for every set of this exercise, for the carry rule. */
+  siblingTargets?: readonly TargetSet[] | undefined;
   planned: PlannedExercise | null;
   /** Which cells this modality poses — see `modality.ts`. */
   variant: SetVariant;
@@ -202,7 +205,14 @@ export const SetRow = memo(function SetRow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const prefilled = setEntryFor({ set, siblings, planned, unit, target });
+  const prefilled = setEntryFor({
+    set,
+    siblings,
+    siblingTargets,
+    planned,
+    unit,
+    target,
+  });
   /*
    * Last time's matching set, from the complete history only: an aggregated
    * one holds representatives, which the card says in words instead of a

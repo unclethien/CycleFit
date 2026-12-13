@@ -12,6 +12,7 @@ import {
   resolveDisplayedTargets,
   setEntryFor,
 } from "@/lib/workouts/set-entry";
+import { fromKilograms } from "@/lib/workouts/load-units";
 import { setVariantFor } from "@/lib/workouts/modality";
 import type {
   SnapshotActiveSessionPayload,
@@ -114,6 +115,33 @@ function withPrevious(sets: PreviousSet[]): PlannedExercise {
       sets,
     },
   });
+}
+
+/** A captured target holding only a load, in kilograms; every other value unknown. */
+function targetSet(
+  setNumber: number,
+  side: SetLog["side"],
+  loadKg: number | null,
+): TargetSet {
+  const values: TargetValues = {
+    loadKg,
+    addedLoadKg: null,
+    assistedLoadKg: null,
+    reps: 10,
+    durationSeconds: null,
+    distanceM: null,
+    speedKmh: null,
+    inclinePct: null,
+    rir: null,
+    rpe: null,
+  };
+  const sources = Object.fromEntries(
+    Object.entries(values).map(([field, value]) => [
+      field,
+      value === null ? "unknown" : "plan",
+    ]),
+  ) as TargetSet["sources"];
+  return { setNumber, side, isWarmup: false, values, sources };
 }
 
 it("preserves each planned target above history without overriding recorded values", () => {
@@ -432,27 +460,32 @@ describe("setEntryFor", () => {
       expect(carriedLoadFor([done, next], next)).toMatchObject({ loadKg: "61.23" });
     });
 
-    it("beats the prescription and the captured target, which are the same on every set", () => {
+    it("beats a captured target only when it equals the target of the set it carries from", () => {
       const done = setLog({ setNumber: 1, completed: true, loadKg: "61.23" });
       const next = setLog({ setNumber: 2 });
-      const entry = setEntryFor({
+      const planned = {
+        ...plannedExercise(),
+        prescription: { ...prescribed, unit: "lb" as const, weight: 100 },
+      };
+      const same = setEntryFor({
         ...input,
         set: next,
         siblings: [done, next],
-        planned: {
-          ...plannedExercise(),
-          prescription: { ...prescribed, unit: "lb", weight: 100 },
-        },
-        target: {
-          setNumber: 2,
-          side: "both",
-          isWarmup: false,
-          values: { loadKg: 40 } as TargetValues,
-          sources: {} as TargetSet["sources"],
-        },
+        planned,
+        target: targetSet(2, "both", 40),
+        siblingTargets: [targetSet(1, "both", 40), targetSet(2, "both", 40)],
+      });
+      const differs = setEntryFor({
+        ...input,
+        set: next,
+        siblings: [done, next],
+        planned,
+        target: targetSet(2, "both", 40),
+        siblingTargets: [targetSet(1, "both", 35), targetSet(2, "both", 40)],
       });
 
-      expect(entry.load).toBe(135);
+      expect(same.load).toBe(135);
+      expect(differs.load).toBe(fromKilograms(40, "lb"));
     });
 
     it("lets a recorded value beat the carried one", () => {
@@ -538,7 +571,7 @@ describe("setEntryFor", () => {
       ).toBe(70);
     });
 
-    it("falls back to any side when its own side has nothing checked yet", () => {
+    it("takes another side's weight only when the set has no target load of its own", () => {
       const both = setLog({
         setNumber: 1,
         side: "both",
@@ -551,6 +584,15 @@ describe("setEntryFor", () => {
         setEntryFor({ ...input, set: left, siblings: [both, left], planned: null })
           .load,
       ).toBe(60);
+      expect(
+        setEntryFor({
+          unit: "kg",
+          set: left,
+          siblings: [both, left],
+          planned: null,
+          target: targetSet(2, "left", 25),
+        }).load,
+      ).toBe(25);
     });
 
     it("leaves a side's first set to its own history rather than the other side's same-numbered set", () => {
@@ -611,6 +653,263 @@ describe("setEntryFor", () => {
           planned: null,
         }).load,
       ).toBeNull();
+    });
+  });
+
+  /**
+   * A ticked set vouches for what was recorded and nothing else: a target or a
+   * weight carried from the set above would pass for a result under its check.
+   */
+  describe("a completed set", () => {
+    it("shows only its stored values, never a target in an empty cell", () => {
+      const done = setLog({ completed: true, reps: 10 });
+      const entry = setEntryFor({
+        set: done,
+        planned: plannedExercise({
+          targetLoadKg: "55",
+          targetDurationSeconds: 30,
+          targetDistanceM: "400",
+          targetAssistedLoadKg: "20",
+        }),
+        unit: "kg",
+        target: targetSet(1, "both", 55),
+      });
+
+      expect(entry).toEqual({ ...emptyEntry(), reps: 10 });
+    });
+
+    it("shows no carried weight from the set above", () => {
+      const first = setLog({ setNumber: 1, completed: true, loadKg: "60" });
+      const second = setLog({ setNumber: 2, completed: true, reps: 8 });
+
+      expect(
+        setEntryFor({
+          set: second,
+          siblings: [first, second],
+          planned: null,
+          unit: "kg",
+        }).load,
+      ).toBeNull();
+    });
+
+    it("shows no reps, time or distance from last time when none were recorded", () => {
+      const done = setLog({ completed: true, loadKg: "60" });
+      const entry = setEntryFor({
+        set: done,
+        planned: withPrevious([
+          previousSet({
+            loadKg: "50",
+            addedLoadKg: "5",
+            reps: 8,
+            durationSeconds: 40,
+            distanceM: "300",
+            speedKmh: "9",
+            inclinePct: "2",
+          }),
+        ]),
+        unit: "kg",
+      });
+
+      expect(entry).toEqual({ ...emptyEntry(), load: 60 });
+    });
+
+    it("shows every value it stored, in the unit on screen", () => {
+      const done = setLog({
+        completed: true,
+        loadKg: "61.23",
+        reps: 6,
+        durationSeconds: 20,
+      });
+
+      expect(
+        setEntryFor({
+          set: done,
+          planned: null,
+          unit: "lb",
+          target: targetSet(1, "both", 40),
+        }),
+      ).toMatchObject({ load: 135, reps: 6, duration: 20 });
+    });
+
+    it("suggests on an unchecked row once the tick is taken back", () => {
+      const unchecked = setLog({ completed: false });
+
+      expect(
+        setEntryFor({
+          set: unchecked,
+          planned: null,
+          unit: "kg",
+          target: targetSet(1, "both", 55),
+        }).load,
+      ).toBe(55);
+    });
+  });
+
+  /**
+   * The weight just ticked carries to later sets while they were planned at the
+   * same weight. A set planned at a different weight (a ladder, a pyramid) keeps
+   * its own, and a weight crosses to the other side only into a set that has no
+   * target of its own.
+   */
+  describe("the carry rule", () => {
+    type Side = SetLog["side"];
+    const row = (
+      setNumber: number,
+      side: Side = "both",
+      loadKg: string | null = null,
+    ) => setLog({ setNumber, side, completed: loadKg !== null, loadKg });
+    const shown = (
+      sets: SetLog[],
+      targets: TargetSet[],
+      set: SetLog,
+      unit: "kg" | "lb" = "kg",
+    ) =>
+      setEntryFor({
+        set,
+        siblings: sets,
+        planned: null,
+        unit,
+        target: targets.find(
+          (target) => target.setNumber === set.setNumber && target.side === set.side,
+        ),
+        siblingTargets: targets,
+      }).load;
+
+    it("carries a straight set's new weight to the sets planned at the same weight", () => {
+      const sets = [row(1, "both", "62.5"), row(2), row(3)];
+      const targets = [1, 2, 3].map((n) => targetSet(n, "both", 60));
+
+      expect(shown(sets, targets, sets[1]!)).toBe(62.5);
+      expect(shown(sets, targets, sets[2]!)).toBe(62.5);
+    });
+
+    it("keeps a ladder's own targets when the first rung is ticked at its target", () => {
+      const sets = [row(1, "both", "60"), row(2), row(3), row(4)];
+      const targets = [60, 62.5, 67.5, 67.5].map((kg, i) =>
+        targetSet(i + 1, "both", kg),
+      );
+
+      expect(sets.slice(1).map((set) => shown(sets, targets, set))).toEqual([
+        62.5, 67.5, 67.5,
+      ]);
+    });
+
+    it("keeps a later set's own target when it differs from the ticked set's target", () => {
+      const sets = [row(1, "both", "65"), row(2), row(3), row(4)];
+      const targets = [60, 62.5, 67.5, 67.5].map((kg, i) =>
+        targetSet(i + 1, "both", kg),
+      );
+
+      expect(shown(sets, targets, sets[1]!)).toBe(62.5);
+      expect(shown(sets, targets, sets[3]!)).toBe(67.5);
+    });
+
+    it("carries the ticked weight when no set has a target", () => {
+      const sets = [row(1, "both", "40"), row(2), row(3)];
+      const targets = [1, 2, 3].map((n) => targetSet(n, "both", null));
+
+      expect(shown(sets, targets, sets[1]!)).toBe(40);
+      expect(shown(sets, targets, sets[2]!)).toBe(40);
+      // Without any captured target at all the rule reads the same.
+      expect(shown(sets, [], sets[2]!)).toBe(40);
+    });
+
+    it("carries along one side and leaves the other side's targets alone", () => {
+      const sets = [
+        row(1, "left", "20"),
+        row(1, "right"),
+        row(2, "left"),
+        row(2, "right"),
+      ];
+      const targets = sets.map((set) => targetSet(set.setNumber, set.side, 18));
+
+      expect(shown(sets, targets, sets[2]!)).toBe(20);
+      expect(shown(sets, targets, sets[1]!)).toBe(18);
+      expect(shown(sets, targets, sets[3]!)).toBe(18);
+    });
+
+    it("crosses sides only into a set with no target and nothing of its own", () => {
+      const sets = [
+        row(1, "left", "20"),
+        row(1, "right"),
+        row(2, "left"),
+        row(2, "right"),
+      ];
+      const targets = sets.map((set) => targetSet(set.setNumber, set.side, null));
+
+      // A side's first set never takes the other side's same-numbered set.
+      expect(shown(sets, targets, sets[1]!)).toBeNull();
+      expect(shown(sets, targets, sets[3]!)).toBe(20);
+    });
+
+    it("never crosses sides into a set that has a target", () => {
+      const sets = [
+        row(1, "left", "20"),
+        row(1, "right"),
+        row(2, "left"),
+        row(2, "right"),
+      ];
+      const targets = sets.map((set) =>
+        targetSet(set.setNumber, set.side, set.side === "right" ? 18 : null),
+      );
+
+      expect(shown(sets, targets, sets[3]!)).toBe(18);
+    });
+
+    it("treats a target of zero as a target, not as a missing one", () => {
+      const sets = [row(1, "both", "40"), row(2)];
+
+      expect(
+        shown(sets, [targetSet(1, "both", null), targetSet(2, "both", 0)], sets[1]!),
+      ).toBe(0);
+      expect(
+        shown(sets, [targetSet(1, "both", 0), targetSet(2, "both", 0)], sets[1]!),
+      ).toBe(40);
+
+      const sides = [row(1, "left", "20"), row(2, "right")];
+      expect(
+        shown(sides, [targetSet(1, "left", null), targetSet(2, "right", 0)], sides[1]!),
+      ).toBe(0);
+    });
+
+    it("compares targets in kilograms at stored precision, whatever the unit on screen", () => {
+      // 135 lb stored as 61.23 kg, with targets that differ below the stored precision.
+      const sets = [row(1, "both", "61.23"), row(2)];
+      const near = [targetSet(1, "both", 60.001), targetSet(2, "both", 60.004)];
+      const ladder = [targetSet(1, "both", 60), targetSet(2, "both", 62.5)];
+
+      expect(shown(sets, near, sets[1]!, "lb")).toBe(135);
+      expect(shown(sets, ladder, sets[1]!, "lb")).toBe(fromKilograms(62.5, "lb"));
+      expect(shown(sets, ladder, sets[1]!, "kg")).toBe(62.5);
+    });
+
+    it("never overwrites a value stored on the unchecked set", () => {
+      const sets = [row(1, "both", "60"), setLog({ setNumber: 2, loadKg: "57.5" })];
+      const targets = [1, 2].map((n) => targetSet(n, "both", 60));
+
+      expect(shown(sets, targets, sets[1]!)).toBe(57.5);
+    });
+
+    it("reads a set's target from the plan when none was captured for it", () => {
+      const sets = [row(1, "both", "65"), row(2)];
+
+      expect(
+        setEntryFor({
+          set: sets[1]!,
+          siblings: sets,
+          planned: plannedExercise({ targetLoadKg: "60" }),
+          unit: "kg",
+        }).load,
+      ).toBe(65);
+      expect(
+        setEntryFor({
+          set: sets[1]!,
+          siblings: sets,
+          planned: plannedExercise({ targetLoadKg: "60" }),
+          unit: "kg",
+          target: targetSet(2, "both", 62.5),
+        }).load,
+      ).toBe(62.5);
     });
   });
 
