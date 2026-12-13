@@ -58,8 +58,9 @@ export async function flagPain(
  * Swaps which exercise one logged row is for, keeping the row itself.
  *
  * The plan row behind the log is deliberately not named in the payload: the
- * server updates `exercise_id`, `substituted` and `substitution_reason` and
- * never touches `planned_exercise_id` (`sessions.ts`), so the substituted
+ * server updates `exercise_id`, `substituted`, `substitution_reason` and
+ * `substituted_at` and never touches `planned_exercise_id` (`sessions.ts`), so
+ * the substituted
  * exercise keeps the targets, the rest length and the group of the row it
  * replaced. The client projection mirrors that; see `applySubstitute`.
  *
@@ -67,7 +68,7 @@ export async function flagPain(
  */
 export async function substituteExercise(
   db: OfflineDb,
-  input: ExerciseContext & { exerciseId: string; reason?: string },
+  input: ExerciseContext & { exerciseId: string; reason?: string; now?: Date },
 ): Promise<void> {
   await enqueueOperation(db, {
     operation: {
@@ -77,6 +78,8 @@ export async function substituteExercise(
       payload: {
         exerciseId: input.exerciseId,
         ...(input.reason === undefined ? {} : { reason: input.reason }),
+        // Stamped like a tick (`completeSet`), on the same clock.
+        substitutedAt: (input.now ?? new Date()).toISOString(),
       },
     },
     queueGroup: sessionQueueGroup(input.sessionId),

@@ -4,6 +4,10 @@ import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit } from "@/server/http/request";
 import { uuidParams } from "@/server/http/route-params";
+import {
+  describePlanProblem,
+  type PlanProblem,
+} from "@/domain/workouts/planned-targets";
 import { activateCycle } from "@/server/services/cycle-activation";
 
 /**
@@ -19,7 +23,7 @@ export const dynamic = "force-dynamic";
 const FAILURES = {
   not_found: ["not_found", "That cycle does not exist."],
   not_draft: ["conflict", "Only a draft cycle can be activated."],
-  invalid: ["bad_request", "Fix the invalid cycle plan before activating it."],
+  invalid: ["bad_request", "This plan cannot start yet."],
   already_active: ["conflict", "You already have an active cycle."],
   window_passed: [
     "conflict",
@@ -46,6 +50,12 @@ export async function POST(
 
   if (!outcome.ok) {
     const [code, message] = FAILURES[outcome.reason];
+    // A refused plan says what to fix, item by item: the plan screen points at
+    // each day and exercise, and the message alone already names the first.
+    if (outcome.reason === "invalid")
+      return apiError(code, invalidPlanMessage(outcome.problems, message), {
+        details: { reason: outcome.reason, problems: outcome.problems },
+      });
     return apiError(code, message);
   }
 
@@ -53,4 +63,17 @@ export async function POST(
     cycleId,
     activatedAt: outcome.activatedAt.toISOString(),
   });
+}
+
+/** The first problem as a sentence, and how many more there are. */
+function invalidPlanMessage(
+  problems: readonly PlanProblem[],
+  fallback: string,
+): string {
+  const [first] = problems;
+  if (first === undefined) return fallback;
+  const more = problems.length - 1;
+  return more === 0
+    ? describePlanProblem(first)
+    : `${describePlanProblem(first)} ${String(more)} more ${more === 1 ? "thing needs" : "things need"} fixing.`;
 }

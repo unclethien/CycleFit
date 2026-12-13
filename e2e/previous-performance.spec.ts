@@ -140,6 +140,37 @@ async function waitForUnits(row: Locator): Promise<void> {
 }
 
 /**
+ * Waits until the server has closed every workout, then loads Today and waits
+ * for its snapshot. Waiting on a snapshot response alone is not enough: the
+ * finish can still be on its way to the server when one is read, and a start
+ * made from that copy would capture the workout before last as "last time".
+ */
+async function reloadTodayOnceFinished(page: Page): Promise<void> {
+  const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+  try {
+    await expect
+      .poll(
+        async () =>
+          (
+            await pool.query<{ open: string }>(
+              `select count(*)::text as open from workout_sessions where status = 'active'`,
+            )
+          ).rows[0]?.open,
+        { timeout: 20_000 },
+      )
+      .toBe("0");
+  } finally {
+    await pool.end();
+  }
+  await Promise.all([
+    page.waitForResponse(
+      (response) => response.url().includes("/api/workouts/snapshot") && response.ok(),
+    ),
+    page.goto("/today"),
+  ]);
+}
+
+/**
  * Today's workout, opened on the logger. `again` is the second go at a day
  * already finished, which Today offers as "Start another" instead of Start.
  */
@@ -224,13 +255,7 @@ test.describe("prefilling a set from the previous session", () => {
        * performance rides in the snapshot, and the cached copy still describes
        * the world before the first session was finished.
        */
-      await Promise.all([
-        page.waitForResponse(
-          (response) =>
-            response.url().includes("/api/workouts/snapshot") && response.ok(),
-        ),
-        page.goto("/today"),
-      ]);
+      await reloadTodayOnceFinished(page);
 
       const secondRow = await startWorkout(page, true);
 
@@ -261,9 +286,9 @@ test.describe("prefilling a set from the previous session", () => {
  * just ticked.
  *
  * Then a later workout swaps the exercise for one never done before. The slot
- * keeps its four sets and reps, and the card shows none of the replaced lift's
- * weights, last time or verdict; a heavy first set on the new exercise is not
- * announced as a record against the old one.
+ * keeps its four sets and its planned reps, and the card shows none of the
+ * replaced lift's weights, reps, last time or verdict; a heavy first set on
+ * the new exercise is not announced as a record against the old one.
  */
 test.describe("a ladder from last time, and a substitute that starts clean", () => {
   // Its own user: the journey above already registered this file's first one.
@@ -296,13 +321,7 @@ test.describe("a ladder from last time, and a substitute that starts clean", () 
     await page.getByTestId("finish-energy-2").click();
     await page.getByTestId("finish-session").click();
     await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
-    await Promise.all([
-      page.waitForResponse(
-        (response) =>
-          response.url().includes("/api/workouts/snapshot") && response.ok(),
-      ),
-      page.goto("/today"),
-    ]);
+    await reloadTodayOnceFinished(page);
   }
 
   test("ticking a ladder's first set keeps the later sets on their own weights, and a substitute borrows nothing", async ({
@@ -376,12 +395,13 @@ test.describe("a ladder from last time, and a substitute that starts clean", () 
       );
       expect(candidateName).not.toBe("");
 
-      // The slot keeps its four sets and reps; the old lift's numbers are gone.
+      // The slot keeps its four sets and the plan's reps, the low end of 5–8;
+      // the old lift's numbers, its 6 reps included, are gone.
       await expect(rows).toHaveCount(LADDER.length);
       for (let index = 0; index < LADDER.length; index += 1) {
         const row = rows.nth(index);
         await expect(field(row, "load")).toHaveValue("", { timeout: 20_000 });
-        await expect(field(row, "reps")).toHaveValue(REPS);
+        await expect(field(row, "reps")).toHaveValue("5");
         await expect(row.getByTestId(/^set-last-/)).toHaveText("—");
       }
       await expect(page.getByTestId(/^exercise-target-/)).not.toContainText("kg");
@@ -401,6 +421,118 @@ test.describe("a ladder from last time, and a substitute that starts clean", () 
       await page.getByTestId("finish-workout").click();
       await expect(page.getByTestId("finish-pr-count")).toHaveText("—");
       await capture(page, "substitute-finish-no-record");
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+});
+
+/**
+ * A swap mid-exercise: Bench Press set 1 ticked at 60 kg, then the exercise is
+ * swapped. The set ticked before the swap lends the substitute nothing, so
+ * sets 2 and 3 open empty; a weight ticked on the substitute carries as it
+ * always does. A reload reads the same from the server's copy, which stores
+ * when the swap was made.
+ */
+test.describe("a swap carries nothing ticked before it", () => {
+  test.beforeAll(async () => {
+    const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+    try {
+      await resetIdentity(pool);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  const CAPTURE_DIR = process.env.CAPTURE_DIR;
+  async function capture(page: Page, name: string): Promise<void> {
+    if (!CAPTURE_DIR) return;
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.screenshot({ path: `${CAPTURE_DIR}/${name}.png` });
+    if (size) await page.setViewportSize(size);
+  }
+
+  async function swapTimes(): Promise<(string | null)[]> {
+    const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+    try {
+      const result = await pool.query<{ at: string | null }>(
+        `select substituted_at::text as at from exercise_logs where substituted`,
+      );
+      return result.rows.map((row) => row.at);
+    } finally {
+      await pool.end();
+    }
+  }
+
+  test("sets after the swap open empty, and a weight ticked on the substitute carries, before and after a reload", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Swapper");
+      await onboard(page);
+      await buildAndActivateCycle(page, 3);
+      await startWorkout(page);
+
+      const rows = page.getByTestId(/^set-row-/);
+      await expect(rows).toHaveCount(3, { timeout: 20_000 });
+      const [first, second, third] = [rows.nth(0), rows.nth(1), rows.nth(2)];
+
+      // Set 1 at 60 kg: the next set opens on it, as it does without a swap.
+      await field(first, "load").fill("60");
+      await field(first, "reps").fill(REPS);
+      await first.getByTestId(/^complete-set-/).click();
+      await expect(first.getByTestId(/^complete-set-/)).toHaveText("Done", {
+        timeout: 20_000,
+      });
+      await expect(field(second, "load")).toHaveValue("60");
+
+      await page
+        .getByTestId(/^menu-[0-9a-f-]{36}$/)
+        .first()
+        .click();
+      await page.getByTestId(/^substitute-[0-9a-f-]{36}$/).click();
+      await expect(page.getByTestId(/^substitute-picker-/)).toBeVisible({
+        timeout: 20_000,
+      });
+      await page
+        .getByTestId(/^substitute-with-/)
+        .first()
+        .click();
+      await expect(page.getByTestId(/^substituted-/)).toBeVisible({ timeout: 20_000 });
+
+      // Set 1 keeps what it recorded; the sets still to do borrow none of it.
+      await expect(field(first, "load")).toHaveValue("60");
+      await expect(field(second, "load")).toHaveValue("", { timeout: 20_000 });
+      await expect(field(third, "load")).toHaveValue("");
+      await capture(page, "swap-sets-open-empty");
+
+      // A weight ticked on the substitute carries to the set after it.
+      await field(second, "load").fill("24");
+      await second.getByTestId(/^complete-set-/).click();
+      await expect(second.getByTestId(/^complete-set-/)).toHaveText("Done", {
+        timeout: 20_000,
+      });
+      await expect(field(third, "load")).toHaveValue("24");
+
+      // The server holds the moment of the swap once the queue drains.
+      await expect(page.getByTestId("workout-sync-label")).toHaveCount(0, {
+        timeout: 20_000,
+      });
+      await expect.poll(swapTimes, { timeout: 20_000 }).toHaveLength(1);
+      expect((await swapTimes())[0]).not.toBeNull();
+
+      // A reload reads the same rule back from the server's copy.
+      await page.reload();
+      await expect(rows).toHaveCount(3, { timeout: 20_000 });
+      await waitForUnits(first);
+      await expect(page.getByTestId(/^substituted-/)).toBeVisible({ timeout: 20_000 });
+      await expect(field(first, "load")).toHaveValue("60");
+      await expect(field(second, "load")).toHaveValue("24");
+      await expect(field(third, "load")).toHaveValue("24");
+      await capture(page, "swap-after-reload");
     } finally {
       await authenticator.dispose();
     }

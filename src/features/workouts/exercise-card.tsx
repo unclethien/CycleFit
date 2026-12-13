@@ -30,6 +30,7 @@ import { useExerciseCardWrites } from "@/features/workouts/use-exercise-card-wri
 import {
   capturedTargetFor,
   previousSummaryCopy,
+  substituteRepRange,
   targetLine,
   targetSnapshotForDisplay,
 } from "@/lib/workouts/target-copy";
@@ -37,7 +38,7 @@ import { chipOf, isCapturedReason, renderWhy } from "@/lib/progression/why-copy"
 import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
 import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modality";
 import { plannedForDisplay } from "@/lib/workouts/planned-exercise";
-import { isMeasured } from "@/lib/workouts/set-entry";
+import { carryAfterFor, isMeasured } from "@/lib/workouts/set-entry";
 import { feelOfSet, summarizeWorkingSets } from "@/lib/workouts/set-summary";
 import { recordThresholdKg } from "@/lib/workouts/workout-summary";
 import type { DemoVideo } from "@/lib/exercises/youtube-links";
@@ -188,7 +189,10 @@ export const ExerciseCard = memo(function ExerciseCard({
     () => plannedForDisplay(slotPlanned, { exerciseId }),
     [slotPlanned, exerciseId],
   );
-  const snapshot = targetSnapshotForDisplay(log);
+  // Reps a swapped-out exercise earned give way to the slot's plan.
+  const snapshot = targetSnapshotForDisplay(log, { planned: slotPlanned });
+  // A weight ticked on the exercise swapped out never carries onto this one.
+  const carryAfterMs = carryAfterFor(log);
   /**
    * What the lifter chose for a finished exercise with the fold button: true to
    * hide its sets, false to show them, null to let the card decide.
@@ -308,7 +312,7 @@ export const ExerciseCard = memo(function ExerciseCard({
 
   const tempo = variantHasField(variant, "reps") ? sharedTempo(planned) : null;
   const headTarget = [
-    targetLine(snapshot, unit),
+    targetLine(snapshot, unit, substituteRepRange(log, slotPlanned)),
     tempo && `Tempo ${tempo}`,
     sides.length === 2 && "each side",
   ]
@@ -480,6 +484,8 @@ export const ExerciseCard = memo(function ExerciseCard({
                 siblings={sets}
                 target={capturedTargetFor(snapshot, set)}
                 siblingTargets={snapshot?.sets}
+                carryAfterMs={carryAfterMs}
+                exerciseId={exerciseId}
                 planned={planned}
                 variant={variant}
                 compact={compact}

@@ -1,0 +1,1 @@
+ALTER TABLE "exercise_logs" ADD COLUMN "substituted_at" timestamp with time zone;

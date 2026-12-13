@@ -3,7 +3,7 @@ import type { Locator, Page, TestInfo } from "@playwright/test";
 import { Pool } from "pg";
 
 import { register } from "./support/auth";
-import { forwardedFor } from "./support/client-address";
+import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
 import {
   fillAboutYou,
   fillEquipment,
@@ -32,7 +32,7 @@ test.describe.configure({ mode: "serial" });
 // Its own documentation-range address, so its passkey ceremonies do not share
 // the rate limiter's bucket with another spec (see `client-address.ts`).
 test.use({
-  extraHTTPHeaders: forwardedFor("192.0.2.61"),
+  extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.setRecording),
   viewport: { width: 375, height: 812 },
 });
 

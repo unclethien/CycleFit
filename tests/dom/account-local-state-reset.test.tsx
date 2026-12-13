@@ -19,6 +19,10 @@ import { getUiState, openSheet, resetUi, toast } from "@/features/ui/sheet-store
 import { Sheets } from "@/features/ui/sheets";
 import { applyAppearance } from "@/features/ui/theme";
 import { Toast } from "@/features/ui/toast";
+import {
+  ONBOARDING_DRAFT_KEY,
+  writeOnboardingDraft,
+} from "@/lib/onboarding/draft-storage";
 
 /**
  * The module stores outside React — the sheet stack, the toast line, the coach
@@ -349,5 +353,33 @@ describe("account-local state across an owner change", () => {
     expect(getCoachPanel().open).toBe(true);
     expect(getCoachPanel().cycleId).toBe("cycle-a");
     expect(getUiState().toastMessage).toBe("Saved");
+  });
+
+  it("clears the stored onboarding draft when the account owner changes", async () => {
+    setCookie("user-a");
+    writeOnboardingDraft(
+      { step: 2, basis: "saved", values: { primaryGoal: "Ann's draft goal" } },
+      "user-a",
+    );
+    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).not.toBeNull();
+
+    render(
+      <Providers>
+        <Chrome />
+      </Providers>,
+    );
+    await answerSession(A);
+
+    act(() => {
+      coordinator!.begin();
+    });
+    setCookie("user-b");
+    const switchAccount = coordinator!.verify();
+    await answerSession(B);
+    await act(async () => {
+      await switchAccount;
+    });
+
+    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).toBeNull();
   });
 });

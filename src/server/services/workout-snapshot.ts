@@ -84,7 +84,8 @@ export type SnapshotSetLog = Omit<SessionSetLogRow, "completedAt"> & {
   completedAt: string | null;
 };
 
-export type SnapshotExerciseLog = SessionExerciseLogRow & {
+export type SnapshotExerciseLog = Omit<SessionExerciseLogRow, "substitutedAt"> & {
+  substitutedAt: string | null;
   setLogs: SnapshotSetLog[];
 };
 
@@ -478,6 +479,7 @@ async function buildActiveSession(
     exerciseLogs: logs.map((log) => ({
       ...log,
       targetSnapshot: readExerciseTargetSnapshot(log.targetSnapshot),
+      substitutedAt: log.substitutedAt?.toISOString() ?? null,
       setLogs: setsByLog.get(log.id) ?? [],
     })),
   };
@@ -848,8 +850,9 @@ function demoVideos(exerciseId: SQL): SQL<{ url: string; position: number }[]> {
  * takes a load when any of its equipment, primary or secondary, is listed: a
  * slider lunge holding a kettlebell is loaded by the kettlebell.
  *
- * Doubtful values are left out on purpose: a tyre and a sledgehammer have a
- * fixed weight the lifter rarely knows, and battle ropes carry none.
+ * Doubtful values are left out on purpose: a tyre, a sledgehammer and an
+ * Indian club have a fixed weight the lifter rarely knows, and battle ropes
+ * carry none.
  */
 export const LOADED_EQUIPMENT: readonly string[] = [
   "barbell",
@@ -859,7 +862,6 @@ export const LOADED_EQUIPMENT: readonly string[] = [
   "dumbbell",
   "ez-bar",
   "heavy-sandbag",
-  "indian-club",
   "kettlebell",
   "landmine",
   "macebell",

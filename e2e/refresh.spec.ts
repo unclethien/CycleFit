@@ -101,7 +101,7 @@ test.describe("rotating an exercise the user does not enjoy", () => {
       const offer = page.getByTestId(/^review-action-refresh_exercise-/).first();
       await expect(offer).toBeVisible();
       await expect(offer).toContainText("Refresh this exercise");
-      await expect(offer).toContainText("Ready");
+      await expect(offer).toHaveAttribute("data-state", "ready");
       // The review's own sentence about why, quoting what the user said.
       await expect(offer).toContainText("you would rather not do");
 

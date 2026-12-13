@@ -152,7 +152,7 @@ test.describe("an approved inspiration exercise reaches the next cycle", () => {
       // The approval is what unblocks the offer; nothing else feeds it.
       const offer = page.getByTestId("review-action-introduce_inspiration_exercise");
       await expect(offer).toBeVisible();
-      await expect(offer).toContainText("Ready");
+      await expect(offer).toHaveAttribute("data-state", "ready");
 
       // --- the model plans the fortnight and adds it ------------------------
       await useScenario({ kind: "next_cycle_plan" });

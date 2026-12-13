@@ -4,6 +4,7 @@ import { CycleEditor } from "@/features/cycles/cycle-editor";
 import { requirePageUser } from "@/server/auth/middleware";
 import { db } from "@/server/db/client";
 import { isFirstCycle } from "@/server/repositories/cycle-editor";
+import { findActiveCycle } from "@/server/repositories/cycles";
 import { findOnboardingStatus } from "@/server/repositories/profile";
 
 export const metadata: Metadata = { title: "New cycle" };
@@ -19,9 +20,10 @@ export const dynamic = "force-dynamic";
  */
 export default async function NewCyclePage() {
   const user = await requirePageUser();
-  const [firstCycle, status] = await Promise.all([
+  const [firstCycle, status, running] = await Promise.all([
     isFirstCycle(db, user.id, { previousCycleId: null }),
     findOnboardingStatus(user.id),
+    findActiveCycle(user.id),
   ]);
 
   // Loads are typed in the unit the profile chose; imperial with no profile
@@ -31,6 +33,17 @@ export default async function NewCyclePage() {
       firstCycle={firstCycle}
       unitSystem={status?.unitSystem ?? "imperial"}
       timeZone={status?.timezone ?? null}
+      // A new plan cannot start while another runs; it can still be saved.
+      runningPlan={
+        running === undefined
+          ? null
+          : {
+              id: running.id,
+              startsOn: running.startsOn,
+              endsOn: running.endsOn,
+              goal: running.goal,
+            }
+      }
     />
   );
 }
