@@ -486,7 +486,7 @@ describe("signing out", () => {
       stubLogout("ended");
       await renderSignedIn();
       writeOnboardingDraft(
-        { step: 1, values: { primaryGoal: "Private draft goal" } },
+        { step: 1, basis: "saved", values: { primaryGoal: "Private draft goal" } },
         owner,
       );
       expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).not.toBeNull();

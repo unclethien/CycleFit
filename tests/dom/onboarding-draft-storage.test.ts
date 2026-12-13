@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import {
   ONBOARDING_DRAFT_KEY,
+  answersFingerprint,
   clearOnboardingDraft,
   readOnboardingDraft,
   writeOnboardingDraft,
@@ -27,6 +28,7 @@ describe("onboarding draft storage", () => {
     writeOnboardingDraft({
       step: 2,
       startsOn: "2026-12-14",
+      basis: "saved",
       values: { primaryGoal: "Deadlift 200 kg", equipmentSlugs: ["barbell"] },
     });
 
@@ -36,6 +38,7 @@ describe("onboarding draft storage", () => {
     expect(readOnboardingDraft()).toEqual({
       step: 2,
       startsOn: "2026-12-14",
+      basis: "saved",
       values: { primaryGoal: "Deadlift 200 kg", equipmentSlugs: ["barbell"] },
     });
   });
@@ -44,6 +47,7 @@ describe("onboarding draft storage", () => {
     setUserCookie("user-a");
     writeOnboardingDraft({
       step: 1,
+      basis: "saved",
       values: { primaryGoal: "Ann's private goal" },
     });
 
@@ -52,7 +56,11 @@ describe("onboarding draft storage", () => {
   });
 
   it("does not write or read when no account cookie is present", () => {
-    writeOnboardingDraft({ step: 1, values: { primaryGoal: "Untagged" } });
+    writeOnboardingDraft({
+      step: 1,
+      basis: "saved",
+      values: { primaryGoal: "Untagged" },
+    });
     expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).toBeNull();
     expect(readOnboardingDraft()).toBeNull();
   });
@@ -69,9 +77,65 @@ describe("onboarding draft storage", () => {
     expect(readOnboardingDraft()).toBeNull();
   });
 
+  it("keeps only the answers whose stored type is still right", () => {
+    setUserCookie("user-a");
+    writeOnboardingDraft({
+      step: 2,
+      basis: "saved",
+      values: { primaryGoal: "Keep moving" },
+    });
+    const stored = JSON.parse(
+      window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY) ?? "{}",
+    ) as { values: Record<string, unknown> };
+    stored.values = {
+      primaryGoal: "Keep moving",
+      equipmentSlugs: null,
+      availableDays: "mon",
+      restrictions: "old",
+      unitSystem: "furlongs",
+      heightCm: 180,
+      unknownField: true,
+    };
+    window.sessionStorage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify(stored));
+
+    expect(readOnboardingDraft()?.values).toEqual({
+      primaryGoal: "Keep moving",
+      heightCm: 180,
+    });
+  });
+
+  it("ignores a draft that does not say which saved answers it started from", () => {
+    setUserCookie("user-a");
+    writeOnboardingDraft({
+      step: 1,
+      basis: "saved",
+      values: { primaryGoal: "Keep moving" },
+    });
+    const stored = JSON.parse(
+      window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY) ?? "{}",
+    ) as Record<string, unknown>;
+    delete stored.basis;
+    window.sessionStorage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify(stored));
+
+    expect(readOnboardingDraft()).toBeNull();
+  });
+
+  it("fingerprints the same answers the same way whatever their key order", () => {
+    expect(answersFingerprint({ primaryGoal: "a", heightCm: 180 })).toBe(
+      answersFingerprint({ heightCm: 180, primaryGoal: "a" }),
+    );
+    expect(answersFingerprint({ primaryGoal: "a" })).not.toBe(
+      answersFingerprint({ primaryGoal: "b" }),
+    );
+  });
+
   it("clears the stored draft", () => {
     setUserCookie("user-a");
-    writeOnboardingDraft({ step: 1, values: { primaryGoal: "Keep moving" } });
+    writeOnboardingDraft({
+      step: 1,
+      basis: "saved",
+      values: { primaryGoal: "Keep moving" },
+    });
     clearOnboardingDraft();
     expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).toBeNull();
     expect(readOnboardingDraft()).toBeNull();
