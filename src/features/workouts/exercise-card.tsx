@@ -28,6 +28,7 @@ import { useExerciseCardWrites } from "@/features/workouts/use-exercise-card-wri
 import {
   capturedTargetFor,
   previousSummaryCopy,
+  substituteRepRange,
   targetLine,
   targetSnapshotForDisplay,
 } from "@/lib/workouts/target-copy";
@@ -309,7 +310,7 @@ export const ExerciseCard = memo(function ExerciseCard({
 
   const tempo = variantHasField(variant, "reps") ? sharedTempo(planned) : null;
   const headTarget = [
-    targetLine(snapshot, unit),
+    targetLine(snapshot, unit, substituteRepRange(log, slotPlanned)),
     tempo && `Tempo ${tempo}`,
     sides.length === 2 && "each side",
   ]

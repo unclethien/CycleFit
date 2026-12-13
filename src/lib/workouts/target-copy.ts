@@ -176,6 +176,31 @@ function withPlannedFigures(
   };
 }
 
+/** A plan's rep range with two different ends. */
+export type RepRange = { min: number; max: number };
+
+/**
+ * The slot's planned rep range, for the header of an exercise swapped in
+ * after the workout started: its stored target belongs to the exercise it
+ * replaced, so its reps come from the plan (`withPlannedFigures`). Null for an
+ * exercise that was not swapped, which says what it always has, and for a
+ * range with an open end or with equal ends, which is one number.
+ */
+export function substituteRepRange(
+  log: {
+    exerciseId: string;
+    targetSnapshot?: Pick<ExerciseTargetSnapshot, "exerciseId"> | null | undefined;
+  },
+  planned: Pick<SlotPlan, "repMin" | "repMax"> | null | undefined,
+): RepRange | null {
+  const snapshot = log.targetSnapshot;
+  if (!snapshot || snapshot.exerciseId === log.exerciseId) return null;
+  const min = planned?.repMin ?? null;
+  const max = planned?.repMax ?? null;
+  if (min === null || max === null || min === max) return null;
+  return { min, max };
+}
+
 export function capturedTargetFor(
   snapshot: ExerciseTargetSnapshot | null | undefined,
   set: { setNumber: number; side: string },
@@ -193,10 +218,17 @@ export function capturedTargetFor(
  * pyramid's loads, say) is left out rather than shown for one set only, and
  * null means there is nothing all the sets share. How a set should feel is not
  * part of the line: it is rated after the set, never read off as a target.
+ *
+ * `repRange` is the plan's range for a swapped exercise (`substituteRepRange`).
+ * When every working set's reps are the range's low end taken from the plan,
+ * the line states the range itself, "3 × 8–12"; a set with reps of its own
+ * keeps the line as it is. Only the words change: the sets still hold the low
+ * end, which is what the reps cell starts on.
  */
 export function targetLine(
   snapshot: Pick<ExerciseTargetSnapshot, "sets"> | null | undefined,
   unit: EntryUnit,
+  repRange: RepRange | null = null,
 ): string | null {
   const working = (snapshot?.sets ?? []).filter(
     (set) => !set.isWarmup && set.side !== "right",
@@ -218,9 +250,16 @@ export function targetLine(
   const addedKg = shared("addedLoadKg");
   const assistedKg = shared("assistedLoadKg");
 
+  const fromRange =
+    repRange !== null &&
+    reps === repRange.min &&
+    working.every((set) => set.sources.reps === "plan");
+
   const each =
     reps !== null
-      ? String(reps)
+      ? fromRange
+        ? `${String(repRange.min)}–${String(repRange.max)}`
+        : String(reps)
       : seconds !== null
         ? `${seconds} s`
         : metres !== null
