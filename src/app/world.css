@@ -5558,13 +5558,16 @@
   .nx-restriction-more {
     padding: 0 8px 8px;
   }
-  .nx-pattern-pick {
+  /* A pattern pill can carry two lines, the plain name over the catalog's
+     term, so it is drawn as one rounded box rather than a capsule. */
+  .nx-pattern-pick > span {
     display: inline-grid;
     justify-items: start;
     gap: 1px;
     padding-top: 6px;
     padding-bottom: 6px;
     text-align: left;
+    border-radius: var(--nx-r-overlay);
   }
   .nx-pattern-pick-primary {
     line-height: 1.25;
@@ -5575,7 +5578,7 @@
     line-height: 1.2;
     color: var(--nx-muted);
   }
-  .nx-pattern-pick[aria-pressed="true"] > .nx-pattern-pick-secondary {
+  .nx-pattern-pick[aria-pressed="true"] .nx-pattern-pick-secondary {
     color: var(--nx-ok-fg);
   }
   .nx-restriction {

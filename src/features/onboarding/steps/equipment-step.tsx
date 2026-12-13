@@ -207,12 +207,14 @@ export function EquipmentStep({
                   onClick={() => togglePattern(pattern.slug)}
                   data-testid={`pick-restriction-pattern-${pattern.slug}`}
                 >
-                  <span className="nx-pattern-pick-primary">{formatted.primary}</span>
-                  {formatted.secondary ? (
-                    <span className="nx-pattern-pick-secondary">
-                      {formatted.secondary}
-                    </span>
-                  ) : null}
+                  <span>
+                    <span className="nx-pattern-pick-primary">{formatted.primary}</span>
+                    {formatted.secondary ? (
+                      <span className="nx-pattern-pick-secondary">
+                        {formatted.secondary}
+                      </span>
+                    ) : null}
+                  </span>
                 </button>
               );
             })}
