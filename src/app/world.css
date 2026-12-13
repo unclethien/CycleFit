@@ -3874,6 +3874,10 @@
     background: var(--nx-surface);
     border-bottom: 1px solid var(--nx-border);
   }
+  /* The conversation's menu sits among the header's buttons. */
+  .nx-coach-menu {
+    display: contents;
+  }
   .nx-coach-name {
     flex: 1;
     min-width: 0;
@@ -3939,6 +3943,42 @@
   }
   .nx-coach-foot > .nx-box {
     flex: none;
+  }
+  /* A change waiting for a decision: the box you type in gives the room to
+     the proposal, down to one line. */
+  .nx-coach-foot[data-reviewing] .nx-coach-composer > textarea.nx-input {
+    height: 52px;
+  }
+  /* Phone landscape: the composer goes on one row and the transcript keeps
+     at least half the frame, so a proposal and its decision stay readable.
+     The floor gives way to the keyboard, as the transcript always has. */
+  @media (max-height: 480px) {
+    .nx-coach-scroll {
+      min-height: max(0px, 35dvh - var(--kb, 0px));
+    }
+    #coach-panel[data-presentation="full"] .nx-coach-scroll {
+      min-height: max(0px, 50dvh - var(--bottom-nav-height) / 2 - var(--kb, 0px));
+    }
+    .nx-coach-composer {
+      flex-direction: row;
+      align-items: flex-end;
+    }
+    .nx-coach-composer > .nx-field-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .nx-coach-composer > textarea.nx-input,
+    .nx-coach-foot[data-reviewing] .nx-coach-composer > textarea.nx-input {
+      flex: 1 1 auto;
+      height: 52px;
+    }
+    .nx-coach-composer > .nx-coach-acts {
+      flex-wrap: nowrap;
+    }
   }
   .nx-coach-acts {
     display: flex;
