@@ -35,7 +35,7 @@ import { chipOf, isCapturedReason, renderWhy } from "@/lib/progression/why-copy"
 import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
 import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modality";
 import { plannedForDisplay } from "@/lib/workouts/planned-exercise";
-import { isMeasured } from "@/lib/workouts/set-entry";
+import { carryAfterFor, isMeasured } from "@/lib/workouts/set-entry";
 import { feelOfSet, summarizeWorkingSets } from "@/lib/workouts/set-summary";
 import { recordThresholdKg } from "@/lib/workouts/workout-summary";
 import type { DemoVideo } from "@/lib/exercises/youtube-links";
@@ -187,6 +187,8 @@ export const ExerciseCard = memo(function ExerciseCard({
     [slotPlanned, exerciseId],
   );
   const snapshot = targetSnapshotForDisplay(log);
+  // A weight ticked on the exercise swapped out never carries onto this one.
+  const carryAfterMs = carryAfterFor(log);
   /**
    * What the lifter chose for a finished exercise with the fold button: true to
    * hide its sets, false to show them, null to let the card decide.
@@ -465,6 +467,8 @@ export const ExerciseCard = memo(function ExerciseCard({
                 siblings={sets}
                 target={capturedTargetFor(snapshot, set)}
                 siblingTargets={snapshot?.sets}
+                carryAfterMs={carryAfterMs}
+                exerciseId={exerciseId}
                 planned={planned}
                 variant={variant}
                 compact={compact}
