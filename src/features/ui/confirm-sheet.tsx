@@ -25,41 +25,58 @@ export function openConfirm(input: {
   testId: string;
   /** The act destroys or discards something, so the confirm button is the red one. */
   danger?: boolean;
+  /**
+   * Which answer is the filled button, first in the sheet. `confirm` unless
+   * the question exists because the input is probably wrong, where going back
+   * is the answer expected and the one a hurried tap should land on.
+   */
+  primary?: "confirm" | "cancel";
   onConfirm: () => void;
 }): SheetHandle {
+  const cancelFirst = input.primary === "cancel";
+
   return openSheet(
-    (close) => (
-      <div className="grid gap-4" data-testid={input.testId}>
-        <div>
-          <h3>{input.title}</h3>
-          <p className="text-[length:var(--nx-fs-secondary)] leading-normal text-nx-muted">
-            {input.body}
-          </p>
+    (close) => {
+      const confirm = (
+        <Button
+          variant={cancelFirst ? "plain" : input.danger ? "danger" : "primary"}
+          className="w-full"
+          data-testid={`${input.testId}-confirm`}
+          onClick={() => {
+            close();
+            input.onConfirm();
+          }}
+        >
+          {input.confirmLabel}
+        </Button>
+      );
+      const cancel = (
+        <Button
+          variant={cancelFirst ? "primary" : "ghost"}
+          className="w-full"
+          data-autofocus
+          data-testid={`${input.testId}-cancel`}
+          onClick={close}
+        >
+          {input.cancelLabel}
+        </Button>
+      );
+
+      return (
+        <div className="grid gap-4" data-testid={input.testId}>
+          <div>
+            <h3>{input.title}</h3>
+            <p className="text-[length:var(--nx-fs-secondary)] leading-normal text-nx-muted">
+              {input.body}
+            </p>
+          </div>
+          <div className="grid gap-2">
+            {cancelFirst ? cancel : confirm}
+            {cancelFirst ? confirm : cancel}
+          </div>
         </div>
-        <div className="grid gap-2">
-          <Button
-            variant={input.danger ? "danger" : "primary"}
-            className="w-full"
-            data-testid={`${input.testId}-confirm`}
-            onClick={() => {
-              close();
-              input.onConfirm();
-            }}
-          >
-            {input.confirmLabel}
-          </Button>
-          <Button
-            variant="ghost"
-            className="w-full"
-            data-autofocus
-            data-testid={`${input.testId}-cancel`}
-            onClick={close}
-          >
-            {input.cancelLabel}
-          </Button>
-        </div>
-      </div>
-    ),
+      );
+    },
     { kind: "center" },
   );
 }
