@@ -3228,12 +3228,14 @@
   /* The way to any day of a long plan. On a phone, a "Jump to day" bar that
      stays at the top while the plan scrolls; from 1000 px, an index of days
      to the left of the centred column instead, clear of it at every width. */
+  /* Below the page header, not over it: at rest it sits under the header,
+     and once scrolled it sticks just under the status bar. */
   .nx-dayjump {
     position: sticky;
-    top: 0;
+    top: var(--sat);
     z-index: 4;
-    margin: calc(-1 * var(--sat)) -16px 0;
-    padding: calc(var(--sat) + 6px) 16px 8px;
+    margin: 0 -16px;
+    padding: 6px 16px 8px;
     background: var(--nx-bg);
     border-bottom: 1px solid var(--nx-border);
   }
