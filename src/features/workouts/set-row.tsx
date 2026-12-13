@@ -33,6 +33,7 @@ import {
 } from "@/features/workouts/set-operations";
 import { SetStepperDrawer } from "@/features/workouts/set-row-drawer";
 import {
+  blankCells,
   choseRepsOnly,
   columnFor,
   FIELD_LABELS,
@@ -45,6 +46,7 @@ import {
   steppedFields,
   toDraft,
   toEntry,
+  unreadableCells,
   type Draft,
   type StoppedWork,
 } from "@/features/workouts/set-row-fields";
@@ -144,6 +146,8 @@ export const SetRow = memo(function SetRow({
   siblings,
   target,
   siblingTargets,
+  carryAfterMs = null,
+  exerciseId,
   planned,
   variant,
   compact,
@@ -170,6 +174,14 @@ export const SetRow = memo(function SetRow({
   target?: TargetSet | null | undefined;
   /** The targets captured for every set of this exercise, for the carry rule. */
   siblingTargets?: readonly TargetSet[] | undefined;
+  /** Only a set checked after this moment carries its weight; see `carryAfterFor`. */
+  carryAfterMs?: number | null;
+  /**
+   * The exercise now performed in this slot, so a swap clears a number typed or
+   * stepped on a set not yet ticked (it was meant for the other exercise) and
+   * asks the weightless-set question again.
+   */
+  exerciseId: string;
   planned: PlannedExercise | null;
   /** Which cells this modality poses — see `modality.ts`. */
   variant: SetVariant;
@@ -227,6 +239,7 @@ export const SetRow = memo(function SetRow({
     set,
     siblings,
     siblingTargets,
+    carryAfterMs,
     planned,
     unit,
     target,
@@ -267,8 +280,12 @@ export const SetRow = memo(function SetRow({
    * server truth and replaces every cell. What it is seeded from changing is
    * only a better guess, and a cell the user has typed in or stepped is theirs:
    * checking the set above must not wipe the weight already entered here.
+   * A swap is the exception: a number typed for the old exercise is not the
+   * new one's, so the exercise is part of what an unticked set holds. A ticked
+   * set keeps a correction in progress, which is still about its own numbers.
    */
   const storedKey = [
+    set.completed ? "" : exerciseId,
     set.loadKg,
     set.addedLoadKg,
     set.assistedLoadKg,
@@ -409,6 +426,8 @@ export const SetRow = memo(function SetRow({
       setLogId: set.id,
       entry: recorded,
       stored: set,
+      // Only a cell left blank clears what the set holds.
+      blank: blankCells(draft, variant.fields.filter(isMeasured)),
       unit,
       variant,
       bodyweightKg,
@@ -420,6 +439,21 @@ export const SetRow = memo(function SetRow({
         if (!set.completed) announceRecord(recorded);
       },
     );
+  }
+
+  /**
+   * Refuses a save while a cell holds text that is not a number ("60..5",
+   * "60 kg"), saying so on the line. Stored as nothing it would erase the
+   * value the set holds, or record a set without the number the lifter meant.
+   * True when it refused.
+   */
+  function refusedUnreadable(): boolean {
+    const [field] = unreadableCells(draft, variant.fields.filter(isMeasured));
+    if (field === undefined) return false;
+    setError(
+      `${FIELD_LABELS[field](unit)} holds “${draft[field].trim()}”, which is not a number. Correct it to save this set.`,
+    );
+    return true;
   }
 
   /**
@@ -476,6 +510,8 @@ export const SetRow = memo(function SetRow({
       return;
     }
 
+    if (refusedUnreadable()) return;
+
     if (!set.completed && entryIsBlank(entry, variant)) {
       openConfirm({
         title: "Complete with nothing logged?",
@@ -509,7 +545,7 @@ export const SetRow = memo(function SetRow({
       variantHasField(variant, "load") &&
       recorded.load === null &&
       (recorded.reps !== null || recorded.duration !== null) &&
-      !choseRepsOnly(sessionId, set.exerciseLogId)
+      !choseRepsOnly(sessionId, set.exerciseLogId, exerciseId)
     );
   }
 
@@ -552,7 +588,7 @@ export const SetRow = memo(function SetRow({
               data-testid={`no-weight-${set.id}-reps-only`}
               onClick={() => {
                 close();
-                rememberRepsOnly(sessionId, set.exerciseLogId);
+                rememberRepsOnly(sessionId, set.exerciseLogId, exerciseId);
                 void store(recorded);
               }}
             >
@@ -571,6 +607,7 @@ export const SetRow = memo(function SetRow({
    * "Change it" or closed, which is what a caller waiting on it needs to know.
    */
   function checkThenStore(recorded: SetEntry): Promise<boolean> {
+    if (refusedUnreadable()) return Promise.resolve(false);
     const question = loadToConfirm({
       entry: recorded,
       variant,
@@ -623,8 +660,16 @@ export const SetRow = memo(function SetRow({
         setNumber: set.setNumber,
         side: set.side,
       }),
-      apply: () => checkThenStore(entry),
+      // Off the list as soon as it is settled, not once the row re-renders
+      // with the stored values: a queue re-read that fails leaves the row
+      // looking edited, and the exit must not ask about it again.
+      apply: () =>
+        checkThenStore(entry).then((stored) => {
+          if (stored) clearPendingSetEdit(set.id);
+          return stored;
+        }),
       discard: () => {
+        clearPendingSetEdit(set.id);
         touched.current.clear();
         setDraft(toDraft(prefilled));
       },
@@ -681,6 +726,7 @@ export const SetRow = memo(function SetRow({
         : `Add ${unit}`
       : null;
   const fields = variant.fields.filter(isMeasured);
+  const unreadable = unreadableCells(draft, fields);
   /*
    * How the set felt is asked only where the modality records an effort, and
    * only once a working set is ticked: the engine ignores warm-ups, so they
@@ -755,6 +801,9 @@ export const SetRow = memo(function SetRow({
                 placeholder={emptyHint(field) ?? "—"}
                 data-hint={emptyHint(field) === null ? undefined : "true"}
                 data-testid={testIdFor(field)}
+                aria-invalid={
+                  error !== null && unreadable.includes(field) ? true : undefined
+                }
                 disabled={busy}
                 value={draft[field]}
                 onChange={(event) => update(field, event.target.value)}

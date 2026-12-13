@@ -64,6 +64,7 @@ describe("a cleared cell on a stored set", () => {
       setLogId: newOperationId(),
       entry: entry({ reps: 8 }),
       stored: { ...NOTHING_STORED, loadKg: "60.00", reps: 8 },
+      blank: ["load"],
       unit: "kg",
       variant: strength,
       bodyweightKg: null,
@@ -80,6 +81,7 @@ describe("a cleared cell on a stored set", () => {
       setLogId: newOperationId(),
       entry: entry({ reps: 8 }),
       stored: { ...NOTHING_STORED, loadKg: "60.00", reps: 8 },
+      blank: ["load"],
       unit: "lb",
       variant: strength,
       bodyweightKg: null,
@@ -134,6 +136,40 @@ describe("a cleared cell on a stored set", () => {
     });
   });
 
+  it("never clears a value whose cell is not blank, whatever the entry says", async () => {
+    const database = freshDb();
+
+    // The load cell held "60..5": no number, but not emptied by the lifter.
+    await editSet(database, {
+      sessionId: newOperationId(),
+      setLogId: newOperationId(),
+      entry: entry({ reps: 9 }),
+      stored: { ...NOTHING_STORED, loadKg: "60.00", reps: 8 },
+      blank: [],
+      unit: "kg",
+      variant: strength,
+      bodyweightKg: null,
+    });
+
+    expect(await onlyPayload(database)).toEqual({ reps: 9 });
+  });
+
+  it("clears nothing for a caller that does not say which cells are blank", async () => {
+    const database = freshDb();
+
+    const filed = await editSet(database, {
+      sessionId: newOperationId(),
+      setLogId: newOperationId(),
+      entry: entry({}),
+      stored: { ...NOTHING_STORED, loadKg: "60.00", reps: 8 },
+      unit: "kg",
+      variant: strength,
+      bodyweightKg: null,
+    });
+
+    expect(filed).toBe(false);
+  });
+
   it("files an edit that only clears, which is a real correction", async () => {
     const database = freshDb();
 
@@ -142,6 +178,7 @@ describe("a cleared cell on a stored set", () => {
       setLogId: newOperationId(),
       entry: entry({}),
       stored: { ...NOTHING_STORED, reps: 8 },
+      blank: ["load", "reps"],
       unit: "kg",
       variant: strength,
       bodyweightKg: null,

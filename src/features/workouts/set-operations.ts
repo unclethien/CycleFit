@@ -7,7 +7,11 @@ import { toKilograms, type EntryUnit } from "@/lib/workouts/load-units";
 import { sessionQueueGroup } from "@/features/workouts/start-workout";
 import type { OfflineDb } from "@/lib/offline/db";
 import type { SetVariant } from "@/lib/workouts/modality";
-import { isMeasured, type SetEntry } from "@/lib/workouts/set-entry";
+import {
+  isMeasured,
+  type MeasuredField,
+  type SetEntry,
+} from "@/lib/workouts/set-entry";
 import type { SET_SIDES } from "@/lib/workouts/operations";
 import type { SnapshotActiveSessionPayload } from "@/lib/workouts/snapshot";
 
@@ -34,6 +38,13 @@ type SetContext = {
   bodyweightKg: number | null;
   /** What the set holds now, so an emptied cell can clear it. */
   stored: StoredMeasurements;
+  /**
+   * The cells the row shows blank. Only these may clear a stored value: a
+   * cell holding text that is not a number has no value either, but the lifter
+   * did not empty it, so it must never erase what the set holds. Absent means
+   * none, so a caller that cannot say clears nothing.
+   */
+  blank?: readonly MeasuredField[];
 };
 
 type SetSide = (typeof SET_SIDES)[number];
@@ -82,9 +93,10 @@ const WIRE_KEYS = {
  *
  * A field the user left blank is never sent as zero: a zero would record
  * "lifted nothing" where the lifter said nothing. Where the set already holds a
- * value for it, the blank is sent as `null`, which clears that value (the
- * lifter emptied the cell and saved). Where it holds none, the field is left
- * out: an operation is a partial update, and there is nothing to clear.
+ * value for it and the row shows the cell blank, the blank is sent as `null`,
+ * which clears that value (the lifter emptied the cell and saved). Otherwise
+ * the field is left out: an operation is a partial update, and there is
+ * nothing to clear, or nothing the lifter asked to clear.
  */
 function measurementsFrom(
   entry: SetEntry,
@@ -93,7 +105,8 @@ function measurementsFrom(
     variant,
     bodyweightKg,
     stored,
-  }: Pick<SetContext, "unit" | "variant" | "bodyweightKg" | "stored">,
+    blank = [],
+  }: Pick<SetContext, "unit" | "variant" | "bodyweightKg" | "stored" | "blank">,
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
 
@@ -102,7 +115,7 @@ function measurementsFrom(
     const value = entry[field];
     if (value === null) {
       const key = WIRE_KEYS[field];
-      if (stored[key] !== null) payload[key] = null;
+      if (stored[key] !== null && blank.includes(field)) payload[key] = null;
       continue;
     }
 

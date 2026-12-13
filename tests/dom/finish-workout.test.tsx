@@ -400,6 +400,34 @@ describe("what Finish says on the way out", () => {
   });
 });
 
+describe("what a workout remembers on this tab", () => {
+  const key = () => `cyclefit:reps-only:${sessionId}`;
+
+  it('forgets "Log reps only" once the workout is finished', async () => {
+    await cache(snapshot({ completedSets: 3 }));
+    sessionStorage.setItem(key(), JSON.stringify([`${logId}:exercise`]));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("finish-workout"));
+    await userEvent.click(await screen.findByTestId("finish-session"));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/today"));
+    expect(sessionStorage.getItem(key())).toBeNull();
+  });
+
+  it("forgets it once the workout is abandoned", async () => {
+    await cache(snapshot({ completedSets: 2 }));
+    sessionStorage.setItem(key(), JSON.stringify([`${logId}:exercise`]));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await userEvent.click(await screen.findByTestId("abandon-session"));
+
+    await waitFor(async () => expect(await endOperations()).toHaveLength(1));
+    await waitFor(() => expect(sessionStorage.getItem(key())).toBeNull());
+  });
+});
+
 describe("an Undo still on screen when the workout ends", () => {
   it("is taken down by a finish, so it cannot queue a set behind it", async () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
