@@ -82,8 +82,10 @@ export function SemanticSearch() {
           <Button
             variant="ghost"
             size="sm"
-            disabled={search.isPending}
-            onClick={() => search.mutate(search.variables)}
+            // What the field holds now: an edit made after the failure is
+            // what the lifter means to search for.
+            disabled={search.isPending || query.trim().length === 0}
+            onClick={run}
             data-testid="semantic-retry"
           >
             Retry

@@ -488,6 +488,74 @@ describe("library server-side operations", () => {
     expect(searches).toHaveLength(2);
     expect(searches[1]).toContain("q=core%2C%20no%20kit");
   });
+
+  it("retries with what the field holds now, not the query that failed", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        requested.push(input);
+        const body = input.includes("/api/exercises/search")
+          ? { error: { code: "internal", message: "down" } }
+          : { rows: [], totalCount: 0, pageIndex: 0, pageSize: 25 };
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status: input.includes("/api/exercises/search") ? 500 : 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }),
+    );
+    renderLibrary({}, true);
+    await waitForRequestAfter(0);
+
+    await user.click(screen.getByTestId("pick-search-mode-meaning"));
+    const input = screen.getByTestId("semantic-input");
+    await user.type(input, "core, no kit");
+    await user.click(screen.getByTestId("semantic-submit"));
+    await screen.findByTestId("semantic-error");
+
+    await user.clear(input);
+    await user.type(input, "hip hinge");
+    await user.click(screen.getByTestId("semantic-retry"));
+
+    await waitFor(() => {
+      const searches = requested.filter((url) => url.includes("/api/exercises/search"));
+      expect(searches).toHaveLength(2);
+      expect(searches[1]).toContain("q=hip%20hinge");
+    });
+  });
+
+  it("offers no Retry for a field emptied after a failed search", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        requested.push(input);
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ error: { code: "internal", message: "down" } }),
+            {
+              status: 500,
+              headers: { "content-type": "application/json" },
+            },
+          ),
+        );
+      }),
+    );
+    renderLibrary({}, true);
+
+    await user.click(screen.getByTestId("pick-search-mode-meaning"));
+    const input = screen.getByTestId("semantic-input");
+    await user.type(input, "core");
+    await user.click(screen.getByTestId("semantic-submit"));
+    await screen.findByTestId("semantic-error");
+
+    await user.clear(input);
+    expect((screen.getByTestId("semantic-retry") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
 });
 
 describe("the address bar", () => {
