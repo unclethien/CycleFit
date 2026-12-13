@@ -126,7 +126,19 @@ test.describe("forced colours", () => {
       const otherTab = document.querySelector<HTMLElement>(
         '.nx-tab:not([aria-current="page"])',
       );
+      // A label on a Highlight fill must opt out of the browser's Canvas text
+      // plate, or it is drawn as a blank box.
+      const plate = (selector: string) => {
+        const label = document.querySelector(selector);
+        return label
+          ? getComputedStyle(label).getPropertyValue("forced-color-adjust")
+          : "";
+      };
       return {
+        currentTabLabelPlate: plate(
+          '.nx-tab[aria-current="page"] > span:not(.nx-tab-pending)',
+        ),
+        primaryLabelPlate: plate('.nx-page .nx-btn[data-variant="primary"] > span'),
         cellCount: cells.length,
         borderedCount: cellBorders.length,
         currentTabBg: currentTab ? getComputedStyle(currentTab).backgroundColor : "",
@@ -136,6 +148,8 @@ test.describe("forced colours", () => {
     expect(todayCheck.cellCount).toBeGreaterThan(20);
     expect(todayCheck.borderedCount).toBe(todayCheck.cellCount);
     expect(todayCheck.currentTabBg).not.toBe(todayCheck.otherTabBg);
+    expect(todayCheck.currentTabLabelPlate).toBe("none");
+    expect(todayCheck.primaryLabelPlate).toBe("none");
 
     // On Settings, selected weekdays have a distinct background from unselected ones.
     await page.goto("/settings");
