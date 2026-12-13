@@ -331,3 +331,233 @@ test.describe("carrying the weight to the next set", () => {
     }
   });
 });
+
+/**
+ * A ticked set shows what was recorded, and only that.
+ *
+ * The plan names 55 kg, so every set opens on it. Clearing the weight and
+ * ticking records reps alone, and the row, the Finish sheet and History must
+ * all agree on that: the green check never vouches for a weight that is not in
+ * the log. Taking the tick back and typing a weight records it everywhere.
+ */
+test.describe("a ticked set shows its stored values", () => {
+  test.describe.configure({ mode: "serial" });
+  test.use({
+    timezoneId: "America/Chicago",
+    extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.workoutWeightCarry),
+  });
+
+  test.beforeAll(async () => {
+    const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+    try {
+      await resetIdentity(pool);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  const CAPTURE_DIR = process.env.CAPTURE_DIR;
+  async function capture(page: Page, name: string): Promise<void> {
+    if (!CAPTURE_DIR) return;
+    // Taken at phone size, the width the logger is designed for.
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.screenshot({ path: `${CAPTURE_DIR}/${name}.png` });
+    if (size) await page.setViewportSize(size);
+  }
+
+  /** Three sets of ten at a planned 55 kg, on manual progression. */
+  async function buildAndActivateCycle(page: Page): Promise<void> {
+    await page.goto("/plan/new");
+    await expect(page.getByTestId("cycle-form")).toBeVisible();
+
+    await page.getByTestId("cycle-goal-input").fill("Log what was lifted");
+    await page.getByTestId("day-name-0").fill("Bench day");
+
+    await page.getByTestId("add-exercise-0").click();
+    await page.getByTestId("exercise-search-input").fill("Bench Variation 00");
+    const match = page.getByRole("button", { name: /Bench Variation 00/ });
+    await expect(match).toBeVisible({ timeout: 10_000 });
+    await match.click();
+
+    await expect(page.getByTestId("exercise-row-0-0")).toBeVisible();
+    await page.getByTestId("exercise-row-0-0").click();
+    await page.getByTestId("sets-0-0-value").fill("3");
+    await page.getByTestId("rep-min-0-0-value").fill("10");
+    await page.getByTestId("rep-max-0-0-value").fill("10");
+    await page.getByTestId("load-0-0-value").fill("55");
+    await page.getByTestId("progression-0-0").click();
+    await page.getByTestId("pick-progression-0-0-manual").click();
+    await page.getByTestId("exercise-settings-done-0-0").click();
+
+    await page.getByTestId("save-cycle").click();
+    await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+    await page.getByTestId("activate-cycle").click();
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+  }
+
+  function field(row: Locator, name: "load" | "reps"): Locator {
+    return row.getByTestId(new RegExp(`^set-${name}-[0-9a-f-]{36}$`));
+  }
+
+  function check(row: Locator): Locator {
+    return row.getByTestId(/^complete-set-/);
+  }
+
+  async function setIdOf(row: Locator): Promise<string> {
+    const testId = await row.getAttribute("data-testid");
+    return testId!.replace(/^set-row-/, "");
+  }
+
+  async function storedSets(): Promise<{ load: string | null; reps: number | null }[]> {
+    const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+    try {
+      const result = await pool.query<{ load: string | null; reps: number | null }>(
+        `select load_kg::text as load, reps from set_logs
+          where completed order by set_number`,
+      );
+      return result.rows;
+    } finally {
+      await pool.end();
+    }
+  }
+
+  test("a cleared weight stays cleared on the row, the Finish sheet and History, and a typed one shows on all three", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Recorder");
+      await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+      await fillAboutYou(page);
+      await fillYourWeek(page, { weekdays: [1, 3] });
+      await fillEquipment(page);
+      await submitOnboarding(page);
+      await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
+      await buildAndActivateCycle(page);
+
+      await expect(page.getByTestId("today-workout")).toBeVisible({ timeout: 20_000 });
+      await page.getByTestId("start-workout").click();
+      await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
+
+      const rows = page.getByTestId(/^set-row-/);
+      await expect(rows).toHaveCount(3, { timeout: 20_000 });
+      await expect(
+        rows.first().getByRole("textbox", { name: "Load (kg)" }),
+      ).toBeVisible({
+        timeout: 20_000,
+      });
+      const first = rows.nth(0);
+      const second = rows.nth(1);
+      const firstId = await setIdOf(first);
+      const secondId = await setIdOf(second);
+
+      // The plan's weight is in the box: a suggestion on an unchecked row.
+      await expect(field(first, "load")).toHaveValue("55");
+      await expect(field(first, "reps")).toHaveValue("10");
+
+      // Clear the weight, keep the reps, tick.
+      await field(first, "load").fill("");
+      await check(first).click();
+      await expect(check(first)).toHaveText("Done", { timeout: 20_000 });
+      await expect(field(first, "load")).toHaveValue("");
+      await expect
+        .poll(storedSets, { timeout: 20_000 })
+        .toEqual([{ load: null, reps: 10 }]);
+
+      // A reload reads the stored set back: still no weight under the check.
+      await page.reload();
+      await expect(rows).toHaveCount(3, { timeout: 20_000 });
+      await expect(first.getByRole("textbox", { name: "Load (kg)" })).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(check(first)).toHaveText("Done", { timeout: 20_000 });
+      await expect(field(first, "load")).toHaveValue("");
+      await expect(field(first, "reps")).toHaveValue("10");
+      await capture(page, "ticked-set-without-weight");
+
+      // The Finish sheet counts the set and no volume.
+      await page.getByTestId("finish-workout").click();
+      await expect(page.getByTestId("finish-set-count")).toContainText("1 set logged");
+      await expect(page.getByTestId("finish-volume")).toHaveText("—");
+      await page.getByTestId("finish-cancel").click();
+      await expect(page.getByTestId("finish-form")).toHaveCount(0);
+
+      // Take the tick back: the row suggests the plan's weight again.
+      await page.waitForTimeout(1_100);
+      await check(first).click();
+      await expect(check(first)).toHaveText("Complete", { timeout: 20_000 });
+      await expect(field(first, "load")).toHaveValue("55");
+
+      // Type a weight and tick again: it is recorded and shown.
+      await field(first, "load").fill("57.5");
+      await check(first).click();
+      await expect(check(first)).toHaveText("Done", { timeout: 20_000 });
+      await expect
+        .poll(storedSets, { timeout: 20_000 })
+        .toEqual([{ load: "57.50", reps: 10 }]);
+
+      // The second set is ticked with its weight cleared and left that way, so
+      // History has one of each to show.
+      await field(second, "load").fill("");
+      await check(second).click();
+      await expect(check(second)).toHaveText("Done", { timeout: 20_000 });
+      await expect.poll(storedSets, { timeout: 20_000 }).toEqual([
+        { load: "57.50", reps: 10 },
+        { load: null, reps: 10 },
+      ]);
+
+      await page.reload();
+      await expect(rows).toHaveCount(3, { timeout: 20_000 });
+      await expect(first.getByRole("textbox", { name: "Load (kg)" })).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(field(first, "load")).toHaveValue("57.5");
+      await expect(field(second, "load")).toHaveValue("");
+      await expect(page.getByTestId("workout-sync-label")).toHaveCount(0, {
+        timeout: 20_000,
+      });
+      await capture(page, "ticked-sets-after-correction");
+
+      await page.getByTestId("finish-workout").click();
+      await expect(page.getByTestId("finish-set-count")).toContainText("2 sets logged");
+      await expect(page.getByTestId("finish-volume")).toHaveText("575 kg");
+      await capture(page, "finish-sheet-recorded-volume");
+      await page.getByTestId("finish-energy-2").click();
+      await page.getByTestId("finish-session").click();
+      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+
+      // History reads the server, so the finish has to have reached it.
+      const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+      let sessionId = "";
+      try {
+        await expect
+          .poll(
+            async () => {
+              const result = await pool.query<{ id: string; status: string }>(
+                `select id, status from workout_sessions order by started_at desc limit 1`,
+              );
+              sessionId = result.rows[0]?.id ?? "";
+              return result.rows[0]?.status;
+            },
+            { timeout: 20_000 },
+          )
+          .toBe("completed");
+      } finally {
+        await pool.end();
+      }
+
+      await page.goto(`/history/${sessionId}`);
+      await expect(page.getByTestId(`detail-set-${firstId}`)).toContainText(
+        "10 reps · 57.5 kg",
+        { timeout: 20_000 },
+      );
+      await expect(page.getByTestId(`detail-set-${secondId}`)).toContainText("10 reps");
+      await expect(page.getByTestId(`detail-set-${secondId}`)).not.toContainText("kg");
+      await capture(page, "history-recorded-values");
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+});

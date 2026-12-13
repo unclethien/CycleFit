@@ -84,7 +84,7 @@ async function onboard(page: Page): Promise<void> {
  * stays silent, and a changed default would otherwise turn it into a second,
  * weaker copy of journey 15 rather than failing.
  */
-async function buildAndActivateCycle(page: Page): Promise<void> {
+async function buildAndActivateCycle(page: Page, sets = 3): Promise<void> {
   await page.goto("/plan/new");
   await expect(page.getByTestId("cycle-form")).toBeVisible();
 
@@ -100,7 +100,7 @@ async function buildAndActivateCycle(page: Page): Promise<void> {
 
   await expect(page.getByTestId("exercise-row-0-0")).toBeVisible();
   await page.getByTestId("exercise-row-0-0").click();
-  await page.getByTestId("sets-0-0-value").fill("3");
+  await page.getByTestId("sets-0-0-value").fill(String(sets));
   await page.getByTestId("rep-min-0-0-value").fill("5");
   await page.getByTestId("rep-max-0-0-value").fill("8");
   await page.getByTestId("progression-0-0").click();
@@ -246,6 +246,162 @@ test.describe("prefilling a set from the previous session", () => {
       await expect(page.getByTestId(/^prescription-/)).toHaveCount(0);
       await expect(field(secondRow, "load")).toHaveValue(LOAD);
       await expect(field(secondRow, "reps")).toHaveValue(REPS);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+});
+
+/**
+ * A ladder logged last time, and a substitute that starts clean.
+ *
+ * Last time's four sets were 60, 62.5, 67.5 and 67.5 kg, so this time each set
+ * opens on its own rung. Ticking the first at 60 must leave the others on
+ * theirs: a set's own target wins when it differs from the target of the set
+ * just ticked.
+ *
+ * Then a later workout swaps the exercise for one never done before. The slot
+ * keeps its four sets and reps, and the card shows none of the replaced lift's
+ * weights, last time or verdict; a heavy first set on the new exercise is not
+ * announced as a record against the old one.
+ */
+test.describe("a ladder from last time, and a substitute that starts clean", () => {
+  // Its own user: the journey above already registered this file's first one.
+  test.beforeAll(async () => {
+    const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+    try {
+      await resetIdentity(pool);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  const LADDER = ["60", "62.5", "67.5", "67.5"];
+  const CAPTURE_DIR = process.env.CAPTURE_DIR;
+  async function capture(page: Page, name: string): Promise<void> {
+    if (!CAPTURE_DIR) return;
+    // Taken at phone size, the width the logger is designed for.
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.screenshot({ path: `${CAPTURE_DIR}/${name}.png` });
+    if (size) await page.setViewportSize(size);
+  }
+
+  async function finish(page: Page, logged: string): Promise<void> {
+    await expect(page.getByTestId("workout-sync-label")).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    await page.getByTestId("finish-workout").click();
+    await expect(page.getByTestId("finish-set-count")).toContainText(logged);
+    await page.getByTestId("finish-energy-2").click();
+    await page.getByTestId("finish-session").click();
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+    await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.url().includes("/api/workouts/snapshot") && response.ok(),
+      ),
+      page.goto("/today"),
+    ]);
+  }
+
+  test("ticking a ladder's first set keeps the later sets on their own weights, and a substitute borrows nothing", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Laddered");
+      await onboard(page);
+      await buildAndActivateCycle(page, LADDER.length);
+
+      // --- first workout: log the ladder ---------------------------------
+      await startWorkout(page);
+      const rows = page.getByTestId(/^set-row-/);
+      await expect(rows).toHaveCount(LADDER.length, { timeout: 20_000 });
+      for (const [index, load] of LADDER.entries()) {
+        const row = rows.nth(index);
+        await field(row, "load").fill(load);
+        await field(row, "reps").fill(REPS);
+        await row.getByTestId(/^complete-set-/).click();
+        await expect(row.getByTestId(/^complete-set-/)).toHaveText("Done", {
+          timeout: 20_000,
+        });
+      }
+      await finish(page, "4 sets logged");
+
+      // --- second workout: each set opens on its own rung ----------------
+      await startWorkout(page, true);
+      await expect(rows).toHaveCount(LADDER.length, { timeout: 20_000 });
+      for (const [index, load] of LADDER.entries()) {
+        await expect(field(rows.nth(index), "load")).toHaveValue(load, {
+          timeout: 20_000,
+        });
+      }
+
+      const first = rows.first();
+      await first.getByTestId(/^complete-set-/).click();
+      await expect(first.getByTestId(/^complete-set-/)).toHaveText("Done", {
+        timeout: 20_000,
+      });
+      await expect(field(first, "load")).toHaveValue("60");
+      // The rest of the ladder is untouched by the tick.
+      for (const [index, load] of LADDER.entries()) {
+        if (index === 0) continue;
+        await expect(field(rows.nth(index), "load")).toHaveValue(load);
+      }
+      await capture(page, "ladder-after-first-tick");
+      await finish(page, "1 set logged");
+
+      // --- third workout: swap the exercise before lifting ---------------
+      await startWorkout(page, true);
+      await expect(rows).toHaveCount(LADDER.length, { timeout: 20_000 });
+      // Last time was one set at 60, which every set now opens on.
+      await expect(field(rows.first(), "load")).toHaveValue("60", { timeout: 20_000 });
+      await expect(rows.first().getByTestId(/^set-last-/)).toHaveText(`60×${REPS}`);
+      await expect(page.getByTestId(/^exercise-target-/)).toContainText("kg");
+
+      const menu = page.getByTestId(/^menu-[0-9a-f-]{36}$/).first();
+      await menu.click();
+      await page.getByTestId(/^substitute-[0-9a-f-]{36}$/).click();
+      await expect(page.getByTestId(/^substitute-picker-/)).toBeVisible({
+        timeout: 20_000,
+      });
+      const candidate = page.getByTestId(/^substitute-with-/).first();
+      const candidateName = (await candidate.textContent())?.trim() ?? "";
+      await candidate.click();
+      await expect(page.getByTestId(/^substituted-/)).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByTestId(/^exercise-name-/)).not.toContainText(
+        "Bench Variation 00",
+      );
+      expect(candidateName).not.toBe("");
+
+      // The slot keeps its four sets and reps; the old lift's numbers are gone.
+      await expect(rows).toHaveCount(LADDER.length);
+      for (let index = 0; index < LADDER.length; index += 1) {
+        const row = rows.nth(index);
+        await expect(field(row, "load")).toHaveValue("", { timeout: 20_000 });
+        await expect(field(row, "reps")).toHaveValue(REPS);
+        await expect(row.getByTestId(/^set-last-/)).toHaveText("—");
+      }
+      await expect(page.getByTestId(/^exercise-target-/)).not.toContainText("kg");
+      await expect(page.getByTestId(/^prescription-/)).toHaveCount(0);
+      await capture(page, "substitute-starts-clean");
+
+      // Heavier than anything the old lift logged: no record against it.
+      const firstRow = rows.first();
+      await field(firstRow, "load").fill("70");
+      await firstRow.getByTestId(/^complete-set-/).click();
+      await expect(firstRow.getByTestId(/^complete-set-/)).toHaveText("Done", {
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId("toast")).not.toContainText("New PR");
+      await expect(page.getByTestId("workout-sync-label")).toHaveCount(0, {
+        timeout: 20_000,
+      });
+      await page.getByTestId("finish-workout").click();
+      await expect(page.getByTestId("finish-pr-count")).toHaveText("—");
+      await capture(page, "substitute-finish-no-record");
     } finally {
       await authenticator.dispose();
     }
