@@ -299,7 +299,7 @@ describe("preferences screen", () => {
     renderScreen({ availableDays: null, workoutsPerWeek: null });
     expect(
       (await screen.findByTestId("training-setup-link")).getAttribute("href"),
-    ).toBe("/onboarding");
+    ).toBe("/onboarding?from=settings");
     expect(screen.queryByTestId("preferences-workouts-per-week")).toBeNull();
     expect(screen.queryByTestId("preferences-pick-day-1")).toBeNull();
     await user.click(screen.getByTestId("save-preferences"));
@@ -601,12 +601,231 @@ describe("preferences screen", () => {
     // Blank is an omission, which the Route Handler reads as "leave it alone";
     // sending "" would fail validation and lock the whole screen for a profile
     // that never answered the question.
-    await user.clear(await screen.findByTestId("preferences-goal"));
+    const goal = await screen.findByTestId<HTMLTextAreaElement>("preferences-goal");
+    expect(goal.tagName).toBe("TEXTAREA");
+    await user.clear(goal);
+    expect(screen.getByTestId("primary-goal-note").textContent).toContain(
+      "keeps your saved goal",
+    );
+    expect(screen.getByTestId("primary-goal-note").textContent).toContain(
+      "Get stronger",
+    );
     await user.click(screen.getByTestId("save-preferences"));
 
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]?.body).not.toHaveProperty("primaryGoal");
     expect(screen.queryByTestId("goal-error")).toBeNull();
+  });
+
+  it("links the goal validation error by id only while the error is shown", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    const goal = await screen.findByTestId<HTMLTextAreaElement>("preferences-goal");
+    expect(goal.getAttribute("aria-describedby")).not.toContain("goal-error");
+    for (const id of (goal.getAttribute("aria-describedby") ?? "")
+      .split(/\s+/)
+      .filter(Boolean)) {
+      expect(document.getElementById(id)).not.toBeNull();
+    }
+
+    fireEvent.change(goal, { target: { value: "a".repeat(201) } });
+    await user.click(screen.getByTestId("save-preferences"));
+
+    const error = await screen.findByTestId("goal-error");
+    expect(error.id).toBe("goal-error");
+    expect(goal.getAttribute("aria-invalid")).toBe("true");
+    expect(goal.getAttribute("aria-describedby")?.split(/\s+/)).toContain("goal-error");
+    expect(document.getElementById("goal-error")).toBe(error);
+    expect(sent).toHaveLength(0);
+
+    fireEvent.change(goal, { target: { value: "Squat 405" } });
+    await waitFor(() => expect(screen.queryByTestId("goal-error")).toBeNull());
+    expect(goal.getAttribute("aria-describedby")).not.toContain("goal-error");
+  });
+
+  it("shows a docked save bar on the first change, saves or discards, and updates dock clearance", async () => {
+    const user = userEvent.setup();
+    renderScreen({ heightCm: 178 });
+
+    await screen.findByTestId("preferences-form");
+    expect(screen.queryByTestId("settings-save-bar")).toBeNull();
+    expect(screen.getByTestId("settings-dirty-status").textContent).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--nx-dock-clearance")).toBe(
+      "",
+    );
+
+    // First edit brings up the bar, announces it, and publishes dock clearance.
+    await user.click(screen.getByTestId("pick-theme-light"));
+    await user.click(screen.getByTestId("pick-accent-sky"));
+    await user.clear(screen.getByTestId("preferences-height-feet"));
+    await user.type(screen.getByTestId("preferences-height-feet"), "6");
+
+    const bar = await screen.findByTestId("settings-save-bar");
+    expect(bar.className).toContain("nx-startdock");
+    expect(screen.getByTestId("settings-dirty-status").getAttribute("role")).toBe(
+      "status",
+    );
+    expect(screen.getByTestId("settings-dirty-status").textContent).toContain(
+      "Unsaved changes",
+    );
+    expect(
+      document.documentElement.style.getPropertyValue("--nx-dock-clearance"),
+    ).toMatch(/^\d+px$/);
+    expect(document.documentElement.dataset.theme).toBe("light");
+
+    // Discard restores fields, appearance preview, and height inputs without saving.
+    await user.click(screen.getByTestId("settings-discard-changes"));
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(sent).toHaveLength(0);
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.dataset.accent).toBe("lime");
+    expect(screen.getByTestId<HTMLInputElement>("preferences-height-feet").value).toBe(
+      "5",
+    );
+    expect(document.documentElement.style.getPropertyValue("--nx-dock-clearance")).toBe(
+      "",
+    );
+
+    // Editing again and saving from the bar submits and dismisses the bar.
+    await user.click(screen.getByTestId("pick-preferences-unit-system-metric"));
+    await screen.findByTestId("settings-save-bar");
+    await user.click(screen.getByTestId("settings-save-changes"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toMatchObject({ unitSystem: "metric" });
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(document.documentElement.style.getPropertyValue("--nx-dock-clearance")).toBe(
+      "",
+    );
+  });
+
+  it("hands focus to the form's Save button when the bar goes, scrolling only after a key press", async () => {
+    const user = userEvent.setup();
+    renderScreen({ heightCm: 178 });
+    await screen.findByTestId("preferences-form");
+
+    // Discard from the keyboard: the bar leaves and focus lands on Save.
+    await user.click(screen.getByTestId("pick-theme-light"));
+    const discard = await screen.findByTestId("settings-discard-changes");
+    discard.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("save-preferences"));
+
+    // Save from the keyboard does the same once the save lands.
+    await user.click(screen.getByTestId("pick-theme-light"));
+    (await screen.findByTestId("settings-save-changes")).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("save-preferences"));
+
+    // A click that focused the bar's button keeps focus too, without scrolling.
+    const focus = vi.spyOn(screen.getByTestId("save-preferences"), "focus");
+    await user.click(screen.getByTestId("pick-accent-sky"));
+    await user.click(await screen.findByTestId("settings-discard-changes"));
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+
+    // A tap that never focused the bar (a phone) moves nothing.
+    focus.mockClear();
+    await user.click(screen.getByTestId("pick-accent-sky"));
+    const discardAgain = await screen.findByTestId("settings-discard-changes");
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.click(discardAgain);
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  it("discards cleanly on an account with no saved goal", async () => {
+    const user = userEvent.setup();
+    renderScreen({ primaryGoal: undefined });
+    await screen.findByTestId("preferences-form");
+
+    await user.click(screen.getByTestId("pick-theme-light"));
+    await user.click(await screen.findByTestId("settings-discard-changes"));
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+
+    await user.type(screen.getByTestId("preferences-goal"), "Run a 5k");
+    await user.click(await screen.findByTestId("settings-discard-changes"));
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(screen.getByTestId<HTMLTextAreaElement>("preferences-goal").value).toBe("");
+  });
+
+  it("keeps focus on the bar through a failed save and does not pull it away later", async () => {
+    const user = userEvent.setup();
+    putStatus = 500;
+    renderScreen();
+    await screen.findByTestId("preferences-form");
+
+    await user.click(screen.getByTestId("pick-theme-light"));
+    const saveChanges = await screen.findByTestId("settings-save-changes");
+    saveChanges.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByTestId("settings-save-bar-error");
+    // Still a real, focused button: a disabled one would have dropped focus.
+    expect(document.activeElement).toBe(screen.getByTestId("settings-save-changes"));
+    expect(screen.getByTestId("settings-save-changes").hasAttribute("disabled")).toBe(
+      false,
+    );
+
+    // Putting the change back by hand cleans the form; focus stays put.
+    const dark = screen.getByTestId("pick-theme-dark");
+    await user.click(dark);
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(document.activeElement).not.toBe(screen.getByTestId("save-preferences"));
+  });
+
+  it("takes a save the form refuses to the first message, wherever the bar was pressed", async () => {
+    const user = userEvent.setup();
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      renderScreen();
+      const rest = await screen.findByTestId("preferences-rest-seconds-value");
+      await user.clear(rest);
+      await user.type(rest, "0");
+      await user.click(await screen.findByTestId("settings-save-changes"));
+
+      const message = await screen.findByTestId("rest-seconds-error");
+      await waitFor(() => expect(scrolled).toHaveBeenCalled());
+      expect(scrolled.mock.contexts[0]).toBe(message);
+      expect(sent).toHaveLength(0);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("clears dock clearance when unmounting with unsaved changes", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click(await screen.findByTestId("pick-preferences-unit-system-metric"));
+    await screen.findByTestId("settings-save-bar");
+    expect(
+      document.documentElement.style.getPropertyValue("--nx-dock-clearance"),
+    ).toMatch(/^\d+px$/);
+
+    cleanup();
+    expect(document.documentElement.style.getPropertyValue("--nx-dock-clearance")).toBe(
+      "",
+    );
+  });
+
+  it("keeps the save bar visible with the failure message when a dirty save fails", async () => {
+    const user = userEvent.setup();
+    putStatus = 500;
+    renderScreen();
+
+    await user.click(await screen.findByTestId("pick-preferences-unit-system-metric"));
+    await user.click(await screen.findByTestId("settings-save-changes"));
+
+    expect(
+      (await screen.findByTestId("settings-save-bar-error")).textContent,
+    ).toContain("Database unavailable.");
+    expect(screen.getByTestId("settings-save-bar")).toBeDefined();
   });
 
   it("offers the stored zone even when the canonical list omits it", async () => {
@@ -739,7 +958,7 @@ describe("preferences screen", () => {
     renderScreen({ availableDays: [1, 3, 5], workoutsPerWeek: 3 });
 
     const link = await screen.findByTestId("training-setup-link");
-    expect(link.getAttribute("href")).toBe("/onboarding");
+    expect(link.getAttribute("href")).toBe("/onboarding?from=settings");
     // The schedule fields stay where they were; the link is an addition.
     expect(screen.getByTestId("preferences-workouts-per-week")).toBeDefined();
     expect(screen.queryByTestId("training-setup-unsaved")).toBeNull();
@@ -755,7 +974,7 @@ describe("preferences screen", () => {
     expect(await screen.findByTestId("training-setup-unsaved")).toBeDefined();
     // The link is still there: the warning explains, it does not block.
     expect(screen.getByTestId("training-setup-link").getAttribute("href")).toBe(
-      "/onboarding",
+      "/onboarding?from=settings",
     );
   });
 
@@ -925,7 +1144,7 @@ describe("leaving the settings page", () => {
 
     expect(clickHeld(screen.getByTestId("training-setup-link"))).toBe(true);
     await user.click(await screen.findByTestId("unsaved-guard-confirm"));
-    expect(router.push).toHaveBeenCalledWith("/onboarding");
+    expect(router.push).toHaveBeenCalledWith("/onboarding?from=settings");
   });
 
   it("counts a changed equipment pick as a change", async () => {

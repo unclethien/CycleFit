@@ -269,6 +269,44 @@ test.describe("password and passkey authentication", () => {
       await authenticator.dispose();
     }
   });
+
+  test("empty sign-in fields report errors at each field and focus the first", async ({
+    page,
+  }) => {
+    await page.goto("/login");
+    await page.getByTestId("signin-button").click();
+
+    const username = page.getByTestId("username-input");
+    const password = page.getByTestId("password-input");
+    await expect(page.getByTestId("username-error")).toBeVisible();
+    await expect(page.getByTestId("password-error")).toBeVisible();
+    await expect(username).toHaveAttribute("aria-invalid", "true");
+    await expect(password).toHaveAttribute("aria-invalid", "true");
+    await expect(username).toBeFocused();
+    await expect(page.getByTestId("auth-error")).toHaveCount(0);
+
+    await username.fill(FIRST_USER.username);
+    await page.getByTestId("signin-button").click();
+    await expect(page.getByTestId("username-error")).toHaveCount(0);
+    await expect(page.getByTestId("password-error")).toBeVisible();
+    await expect(password).toBeFocused();
+  });
+
+  test("invalid registration fields report all errors at once and focus the first", async ({
+    page,
+  }) => {
+    await page.goto("/register");
+    await expect(page.getByTestId("register-button")).toBeEnabled({
+      timeout: 20_000,
+    });
+    await page.getByTestId("register-button").click();
+
+    await expect(page.getByTestId("username-error")).toBeVisible();
+    await expect(page.getByTestId("display-name-error")).toBeVisible();
+    await expect(page.getByTestId("password-error")).toBeVisible();
+    await expect(page.getByTestId("username-input")).toBeFocused();
+    await expect(page.getByTestId("auth-error")).toHaveCount(0);
+  });
 });
 
 test.describe("api surface", () => {

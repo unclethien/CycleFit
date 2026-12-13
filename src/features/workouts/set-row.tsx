@@ -10,13 +10,21 @@ import {
 } from "@/domain/workouts/load-plausibility";
 
 import { memo, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { Icon } from "@/components/icon";
+import { Button } from "@/components/nx";
 import { useSyncHandles } from "@/features/offline/sync-engine-provider";
 import { NO_DEVICE_STORAGE_MESSAGE } from "@/features/today/use-start-today";
 import { openConfirm } from "@/features/ui/confirm-sheet";
-import { dismissToastKey, toast } from "@/features/ui/sheet-store";
+import { dismissToastKey, openSheet, toast } from "@/features/ui/sheet-store";
 import { FeelTaps, FeelWord } from "@/features/workouts/feel-taps";
+import {
+  clearPendingSetEdit,
+  OnSheetClosed,
+  pendingEditLabel,
+  setPendingSetEdit,
+} from "@/features/workouts/pending-set-edits";
 import {
   completeSet,
   editSet,
@@ -25,9 +33,12 @@ import {
 } from "@/features/workouts/set-operations";
 import { SetStepperDrawer } from "@/features/workouts/set-row-drawer";
 import {
+  blankCells,
+  choseRepsOnly,
   columnFor,
   FIELD_LABELS,
   fieldTestId,
+  rememberRepsOnly,
   SIDE_MARKS,
   SIDE_WORDS,
   stepped,
@@ -35,6 +46,7 @@ import {
   steppedFields,
   toDraft,
   toEntry,
+  unreadableCells,
   type Draft,
   type StoppedWork,
 } from "@/features/workouts/set-row-fields";
@@ -133,6 +145,9 @@ export const SetRow = memo(function SetRow({
   set,
   siblings,
   target,
+  siblingTargets,
+  carryAfterMs = null,
+  exerciseId,
   planned,
   variant,
   compact,
@@ -141,6 +156,7 @@ export const SetRow = memo(function SetRow({
   unitSystem,
   unit,
   bodyweightKg,
+  takesLoad = false,
   recordThresholdKg,
   loadHistoryKg,
   timing,
@@ -156,6 +172,16 @@ export const SetRow = memo(function SetRow({
   /** Every set of this exercise, so an empty set can carry the weight of the one before it. */
   siblings: readonly SetLog[];
   target?: TargetSet | null | undefined;
+  /** The targets captured for every set of this exercise, for the carry rule. */
+  siblingTargets?: readonly TargetSet[] | undefined;
+  /** Only a set checked after this moment carries its weight; see `carryAfterFor`. */
+  carryAfterMs?: number | null;
+  /**
+   * The exercise now performed in this slot, so a swap clears a number typed or
+   * stepped on a set not yet ticked (it was meant for the other exercise) and
+   * asks the weightless-set question again.
+   */
+  exerciseId: string;
   planned: PlannedExercise | null;
   /** Which cells this modality poses — see `modality.ts`. */
   variant: SetVariant;
@@ -170,6 +196,13 @@ export const SetRow = memo(function SetRow({
   unitSystem: UnitSystem;
   unit: EntryUnit;
   bodyweightKg: number | null;
+  /**
+   * The exercise is moved against an external load (the snapshot's
+   * `takesLoad`), so a set of it with reps and no weight asks first and an
+   * empty weight cell says what it is waiting for. False when the snapshot
+   * cannot say, which asks nothing.
+   */
+  takesLoad?: boolean;
   /** The load to beat for a PR, in kilograms; null when there is no record to break. */
   recordThresholdKg: number | null;
   /**
@@ -202,7 +235,15 @@ export const SetRow = memo(function SetRow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const prefilled = setEntryFor({ set, siblings, planned, unit, target });
+  const prefilled = setEntryFor({
+    set,
+    siblings,
+    siblingTargets,
+    carryAfterMs,
+    planned,
+    unit,
+    target,
+  });
   /*
    * Last time's matching set, from the complete history only: an aggregated
    * one holds representatives, which the card says in words instead of a
@@ -239,8 +280,12 @@ export const SetRow = memo(function SetRow({
    * server truth and replaces every cell. What it is seeded from changing is
    * only a better guess, and a cell the user has typed in or stepped is theirs:
    * checking the set above must not wipe the weight already entered here.
+   * A swap is the exception: a number typed for the old exercise is not the
+   * new one's, so the exercise is part of what an unticked set holds. A ticked
+   * set keeps a correction in progress, which is still about its own numbers.
    */
   const storedKey = [
+    set.completed ? "" : exerciseId,
     set.loadKg,
     set.addedLoadKg,
     set.assistedLoadKg,
@@ -255,6 +300,8 @@ export const SetRow = memo(function SetRow({
   ].join("|");
   const prefilledKey = MEASURED_FIELDS.map((field) => prefilled[field]).join("|");
   const seeded = useRef({ storedKey, prefilledKey });
+  /** The weight cell, which "Add weight" opens with the number pad. */
+  const loadInput = useRef<HTMLInputElement>(null);
   const touched = useRef(new Set<MeasuredField>());
 
   useEffect(() => {
@@ -302,8 +349,8 @@ export const SetRow = memo(function SetRow({
   async function write(
     action: (database: NonNullable<typeof db>) => Promise<unknown>,
     onStored?: () => void,
-  ): Promise<void> {
-    if (busy) return;
+  ): Promise<boolean> {
+    if (busy) return false;
 
     // From the tap itself, before any await: the browser lets a page make
     // sound later only if the page made some noise of its own on a tap.
@@ -311,7 +358,7 @@ export const SetRow = memo(function SetRow({
 
     if (db === null) {
       setError(NO_DEVICE_STORAGE_MESSAGE);
-      return;
+      return false;
     }
 
     const account = activeAccount();
@@ -324,12 +371,12 @@ export const SetRow = memo(function SetRow({
       if ((await action(db)) === false) {
         setError("A set can be corrected, but not cleared.");
         setBusy(false);
-        return;
+        return false;
       }
     } catch {
       setError("This device could not store that set. Nothing was recorded.");
       setBusy(false);
-      return;
+      return false;
     }
 
     // Re-read the queue before releasing the check, so the status shown next
@@ -343,10 +390,11 @@ export const SetRow = memo(function SetRow({
     } finally {
       setBusy(false);
     }
-    if (!accountStillCurrent(account)) return;
+    if (!accountStillCurrent(account)) return true;
     onStored?.();
 
     void engine?.triggerDrain();
+    return true;
   }
 
   /*
@@ -369,7 +417,7 @@ export const SetRow = memo(function SetRow({
     toast(`New PR: ${exerciseName} · ${formatLoad(recorded.load)} ${unit}`);
   }
 
-  function store(recorded: SetEntry): void {
+  function store(recorded: SetEntry): Promise<boolean> {
     // A tick by hand leaves nothing for an earlier "Tick again" to put back,
     // and it could be waiting its turn behind other toasts.
     if (!set.completed) dismissToastKey(untickToastKey);
@@ -377,17 +425,35 @@ export const SetRow = memo(function SetRow({
       sessionId,
       setLogId: set.id,
       entry: recorded,
+      stored: set,
+      // Only a cell left blank clears what the set holds.
+      blank: blankCells(draft, variant.fields.filter(isMeasured)),
       unit,
       variant,
       bodyweightKg,
     };
-    void write(
+    return write(
       (database) =>
         set.completed ? editSet(database, payload) : completeSet(database, payload),
       () => {
         if (!set.completed) announceRecord(recorded);
       },
     );
+  }
+
+  /**
+   * Refuses a save while a cell holds text that is not a number ("60..5",
+   * "60 kg"), saying so on the line. Stored as nothing it would erase the
+   * value the set holds, or record a set without the number the lifter meant.
+   * True when it refused.
+   */
+  function refusedUnreadable(): boolean {
+    const [field] = unreadableCells(draft, variant.fields.filter(isMeasured));
+    if (field === undefined) return false;
+    setError(
+      `${FIELD_LABELS[field](unit)} holds “${draft[field].trim()}”, which is not a number. Correct it to save this set.`,
+    );
+    return true;
   }
 
   /**
@@ -400,6 +466,7 @@ export const SetRow = memo(function SetRow({
         sessionId,
         setLogId: set.id,
         entry: recorded,
+        stored: set,
         unit,
         variant,
         bodyweightKg,
@@ -443,6 +510,8 @@ export const SetRow = memo(function SetRow({
       return;
     }
 
+    if (refusedUnreadable()) return;
+
     if (!set.completed && entryIsBlank(entry, variant)) {
       openConfirm({
         title: "Complete with nothing logged?",
@@ -450,30 +519,163 @@ export const SetRow = memo(function SetRow({
         confirmLabel: "Complete anyway",
         cancelLabel: "Go back",
         testId: `empty-set-${set.id}`,
-        onConfirm: () => store(entry),
+        onConfirm: () => void store(entry),
       });
       return;
     }
 
+    if (!set.completed && missingWeight(entry)) {
+      askForWeight(entry);
+      return;
+    }
+
+    void checkThenStore(entry);
+  }
+
+  /**
+   * A loaded lift with reps (or a time) and no weight: worth a question before
+   * it is saved, because the progression engine builds the next targets from
+   * it. Never for an assisted or bodyweight row, which has no weight cell, and
+   * not again for an exercise whose lifter already chose to log reps only.
+   */
+  function missingWeight(recorded: SetEntry): boolean {
+    return (
+      takesLoad &&
+      variant.kind !== "assisted" &&
+      variantHasField(variant, "load") &&
+      recorded.load === null &&
+      (recorded.reps !== null || recorded.duration !== null) &&
+      !choseRepsOnly(sessionId, set.exerciseLogId, exerciseId)
+    );
+  }
+
+  /**
+   * "Log this set with no weight?" Adding the weight is the filled, focused
+   * answer and opens the weight cell with the number pad; nothing is guessed
+   * for it. Logging reps only saves the set as typed and is remembered for
+   * this exercise for the rest of the workout.
+   */
+  function askForWeight(recorded: SetEntry): void {
+    openSheet(
+      (close) => (
+        <div className="grid gap-4" data-testid={`no-weight-${set.id}`}>
+          <div>
+            <h3>Log this set with no weight?</h3>
+            <p className="text-[length:var(--nx-fs-secondary)] leading-normal text-nx-muted">
+              {exerciseName} is done with a weight. Without one, this set gives your
+              next targets nothing to build on.
+            </p>
+          </div>
+          <div className="grid gap-2">
+            <Button
+              variant="primary"
+              className="w-full"
+              data-autofocus
+              data-testid={`no-weight-${set.id}-add`}
+              onClick={() => {
+                // Closed first and at once, so the sheet's own focus return
+                // lands before the weight cell takes the focus: called inside
+                // the tap, the phone opens its number pad for it.
+                flushSync(close);
+                loadInput.current?.focus();
+              }}
+            >
+              Add weight
+            </Button>
+            <Button
+              variant="ghost"
+              className="w-full"
+              data-testid={`no-weight-${set.id}-reps-only`}
+              onClick={() => {
+                close();
+                rememberRepsOnly(sessionId, set.exerciseLogId, exerciseId);
+                void store(recorded);
+              }}
+            >
+              Log reps only
+            </Button>
+          </div>
+        </div>
+      ),
+      { kind: "center" },
+    );
+  }
+
+  /**
+   * Saves the line, asking first when the load looks like a slipped digit.
+   * Resolves whether it was stored: false when the question was answered
+   * "Change it" or closed, which is what a caller waiting on it needs to know.
+   */
+  function checkThenStore(recorded: SetEntry): Promise<boolean> {
+    if (refusedUnreadable()) return Promise.resolve(false);
     const question = loadToConfirm({
-      entry,
+      entry: recorded,
       variant,
       unit,
       historyKg: loadHistoryKg,
       todayBestKg: todayBestKg(siblings, set.id, variant),
     });
-    if (question !== null) {
+    if (question === null) return store(recorded);
+
+    return new Promise((resolve) => {
+      let confirmed = false;
+      const copy = loadQuestionCopy(question, unit);
       openConfirm({
-        ...loadQuestionCopy(question, unit),
+        ...copy,
+        body: (
+          <>
+            {copy.body}
+            <OnSheetClosed
+              onClosed={() => {
+                if (!confirmed) resolve(false);
+              }}
+            />
+          </>
+        ),
         cancelLabel: "Change it",
         testId: `load-check-${set.id}`,
-        onConfirm: () => store(entry),
+        onConfirm: () => {
+          confirmed = true;
+          void store(recorded).then(resolve);
+        },
       });
+    });
+  }
+
+  /*
+   * A correction typed into a done set and not yet applied, offered to the
+   * exits that would otherwise drop it (`pending-set-edits.ts`). Kept up to
+   * date every render while it is pending, so applying it later uses the
+   * cells as they are then; a clean line only makes sure it is not listed.
+   * No state, so registering never re-renders the card.
+   */
+  useEffect(() => {
+    if (!dirty) {
+      clearPendingSetEdit(set.id);
       return;
     }
-
-    store(entry);
-  }
+    setPendingSetEdit(set.id, {
+      label: pendingEditLabel({
+        exerciseName,
+        setNumber: set.setNumber,
+        side: set.side,
+      }),
+      // Off the list as soon as it is settled, not once the row re-renders
+      // with the stored values: a queue re-read that fails leaves the row
+      // looking edited, and the exit must not ask about it again.
+      apply: () =>
+        checkThenStore(entry).then((stored) => {
+          if (stored) clearPendingSetEdit(set.id);
+          return stored;
+        }),
+      discard: () => {
+        clearPendingSetEdit(set.id);
+        touched.current.clear();
+        setDraft(toDraft(prefilled));
+      },
+    });
+  });
+  useEffect(() => () => clearPendingSetEdit(set.id), [set.id]);
 
   /*
    * "Stop and complete set" on the work timer: the duration is already in the
@@ -490,7 +692,7 @@ export const SetRow = memo(function SetRow({
     if (stoppedWork === null || !stoppedWork.complete || set.completed) return;
     if (completedStop.current === stopKey) return;
     completedStop.current = stopKey;
-    store(entry);
+    void store(entry);
     // `store` and `entry` are of the render that carried the stop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stopKey]);
@@ -512,7 +714,19 @@ export const SetRow = memo(function SetRow({
     update(field, stepped(draft[field], STEP_SIZES[field](loadStep), direction));
 
   const steppers = steppedFields(variant);
+  /*
+   * What an empty weight cell of a loaded lift says instead of a dash: what it
+   * is waiting for while the set is ahead, and plainly that none was logged
+   * once it is done. Not a warning either way; the tick asks if it matters.
+   */
+  const emptyHint = (field: MeasuredField): string | null =>
+    field === "load" && takesLoad && variant.kind !== "assisted"
+      ? set.completed
+        ? "No weight"
+        : `Add ${unit}`
+      : null;
   const fields = variant.fields.filter(isMeasured);
+  const unreadable = unreadableCells(draft, fields);
   /*
    * How the set felt is asked only where the modality records an effort, and
    * only once a working set is ticked: the engine ignores warm-ups, so they
@@ -578,13 +792,18 @@ export const SetRow = memo(function SetRow({
                 </span>
               )}
               <input
+                ref={field === "load" ? loadInput : undefined}
                 className="nx-set-input tabular-nums"
                 type="text"
                 inputMode="decimal"
                 aria-label={labelFor(field)}
                 aria-describedby={aboutId}
-                placeholder="—"
+                placeholder={emptyHint(field) ?? "—"}
+                data-hint={emptyHint(field) === null ? undefined : "true"}
                 data-testid={testIdFor(field)}
+                aria-invalid={
+                  error !== null && unreadable.includes(field) ? true : undefined
+                }
                 disabled={busy}
                 value={draft[field]}
                 onChange={(event) => update(field, event.target.value)}
@@ -657,6 +876,8 @@ export const SetRow = memo(function SetRow({
         labelFor={labelFor}
         testIdFor={testIdFor}
         onMove={move}
+        addLabelFor={(field) => (field === "load" ? emptyHint(field) : null)}
+        onAdd={() => loadInput.current?.focus()}
       />
 
       {asksFeel && feelOpen ? (

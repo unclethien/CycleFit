@@ -438,6 +438,16 @@
     overscroll-behavior: none;
     overflow-x: clip;
     -webkit-text-size-adjust: 100%;
+    --nx-tabbar-clearance: calc(var(--bottom-nav-height) + var(--sab));
+    --nx-dock-clearance: 0px;
+    --nx-bubble-clearance: 0px;
+    scroll-padding-bottom: calc(
+      var(--nx-tabbar-clearance, 0px) + max(var(--nx-dock-clearance, 0px), 8px) +
+        var(--nx-bubble-clearance, 0px)
+    );
+  }
+  html:not(:has(.nx-tabbar)) {
+    --nx-tabbar-clearance: var(--sab);
   }
   body {
     background: var(--nx-bg);
@@ -560,6 +570,7 @@
   }
   .nx-tab {
     display: grid;
+    grid-template-rows: 30px auto;
     place-items: center;
     align-content: center;
     gap: 3px;
@@ -851,11 +862,15 @@
   .nx-check-box .icn {
     font-size: var(--nx-icon-md);
     --icon-stroke: 2.4;
+    visibility: hidden;
   }
   .nx-check[aria-checked="true"] .nx-check-box {
     background: var(--nx-ok);
     color: var(--nx-on-ok);
     box-shadow: none;
+  }
+  .nx-check[aria-checked="true"] .nx-check-box .icn {
+    visibility: visible;
   }
   .nx-check:disabled {
     opacity: 0.5;
@@ -872,7 +887,7 @@
     font-size: var(--nx-fs-input);
     color: var(--nx-fg);
     background: var(--nx-bg);
-    border: 1px solid var(--nx-border);
+    border: 1px solid var(--nx-faint);
     border-radius: var(--nx-r);
     transition: border-color var(--nx-fast) var(--nx-ease);
   }
@@ -1271,7 +1286,7 @@
   .nx-page {
     max-width: 560px;
     margin: 0 auto;
-    padding: calc(var(--sat) + 8px) 16px 24px;
+    padding: calc(var(--sat) + 8px) 16px calc(24px + var(--nx-bubble-clearance));
   }
   /* The body sets tabular figures for the chrome. Mona Sans draws
      its tabular zero dotted, which reads as code in a sentence or a name, so
@@ -1379,6 +1394,12 @@
     padding: calc(var(--sat) + 8px) 12px 10px;
     background: var(--nx-bg);
     border-bottom: 1px solid var(--nx-border);
+  }
+  /* A field reached by keyboard comes to rest under the stuck header. 108px
+     covers the title row, time note and status line (the plain header is about
+     79px). A header that grows past that publishes its own height. */
+  html:has(.nx-workhdr) {
+    scroll-padding-top: calc(var(--sat) + var(--nx-workhdr-height, 108px));
   }
   .nx-workhdr-bar {
     display: flex;
@@ -1888,6 +1909,11 @@
   .nx-set-input::placeholder {
     color: var(--nx-muted);
   }
+  /* An empty weight on a loaded lift says "Add kg" or "No weight", not a dash. */
+  .nx-set-input[data-hint="true"]::placeholder {
+    font-size: var(--nx-fs-input);
+    font-weight: 600;
+  }
   .nx-set-input:focus-visible {
     outline: none;
     background: var(--nx-bg);
@@ -1978,6 +2004,10 @@
     color: var(--nx-on-ok);
     box-shadow: none;
   }
+  .nx-set-check[data-state="edit"] .nx-check-box .icn,
+  .nx-set-check[data-state="done"] .nx-check-box .icn {
+    visibility: visible;
+  }
   /* Done is a state, not an unavailable control. */
   .nx-set-check[data-state="done"]:disabled {
     opacity: 1;
@@ -2019,6 +2049,27 @@
     font-size: var(--nx-icon-xl);
   }
   .nx-set-drawer .nx-stepper > button:disabled {
+    opacity: 0.5;
+  }
+  /* Where an empty weight's stepper would be: the way to type one. */
+  .nx-set-add {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 48px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 600;
+    color: var(--nx-now);
+    background: var(--nx-surface);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+  }
+  .nx-set-add:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--nx-now);
+  }
+  .nx-set-add:disabled {
     opacity: 0.5;
   }
   /* Which measurement a stepper moves, between its two buttons. */
@@ -2669,22 +2720,22 @@
      it sits in, every exercise, and Start docked on the tab bar. The page pads
      itself by the dock's height so the last row scrolls clear of it. */
   .nx-page.nx-brief {
-    padding-bottom: calc(24px + 72px + var(--sab));
+    padding-bottom: calc(24px + 72px + var(--sab) + var(--nx-bubble-clearance));
   }
   /* A set's field reached by keyboard or scrolled to by the browser comes to
      rest above the rest dock and the bar, as the briefing's does. */
   html:has(.nx-workout) {
-    scroll-padding-bottom: calc(var(--bottom-nav-height) + var(--sab) + 96px);
+    --nx-dock-clearance: 96px;
   }
   /* With the rest dock up it is taller, and taller still with its actions open
      (about 107px), so the scroll clears the same 128px the page itself pads
      for the dock (`body.resting .app-shell`). */
   html:has(body.resting .nx-workout) {
-    scroll-padding-bottom: calc(var(--bottom-nav-height) + var(--sab) + 128px);
+    --nx-dock-clearance: 128px;
   }
   /* A row or field reached by keyboard scrolls clear of the dock and bar. */
   html:has(.nx-brief) {
-    scroll-padding-bottom: calc(var(--bottom-nav-height) + var(--sab) + 72px);
+    --nx-dock-clearance: 72px;
   }
   .nx-brief-hdr {
     align-items: flex-start;
@@ -3173,7 +3224,7 @@
     align-items: center;
     gap: 6px;
     width: 100%;
-    min-height: 36px;
+    min-height: 44px;
     padding: 6px 12px;
     font-size: var(--nx-fs-label);
     font-weight: 600;
@@ -3959,10 +4010,15 @@
      from inside the panel still stacks over it and a running rest timer is
      never hidden by a conversation. The frame is keyed on its id and its
      presentation, which the tests and the safe-area check rely on. */
+  /* A dock on the bar (Settings' save bar) publishes its height as
+     `--nx-dock-clearance`, and the bubble rides above it. The docks on the
+     workout route set it too, where the bubble is hidden. */
   #coach-bubble {
     position: fixed;
     right: 16px;
-    bottom: calc(var(--bottom-nav-height) + 16px + var(--sab));
+    bottom: calc(
+      var(--bottom-nav-height) + 16px + var(--sab) + var(--nx-dock-clearance, 0px)
+    );
     z-index: 55;
     display: grid;
     place-items: center;
@@ -3991,6 +4047,11 @@
   }
   #coach-bubble[hidden] {
     display: none;
+  }
+  /* Where the bubble shows, a page's last control can scroll clear of it:
+     its 16px lift off the bar, its 52px and a 16px gap. */
+  html:has(#coach-bubble:not([hidden])) {
+    --nx-bubble-clearance: 84px;
   }
   /* A change waiting to be settled is something to do now: the "now" blue. */
   #coach-bubble[data-waiting]::after {
@@ -4045,6 +4106,10 @@
     padding: 4px 4px 4px 12px;
     background: var(--nx-surface);
     border-bottom: 1px solid var(--nx-border);
+  }
+  /* The conversation's menu sits among the header's buttons. */
+  .nx-coach-menu {
+    display: contents;
   }
   .nx-coach-name {
     flex: 1;
@@ -4111,6 +4176,42 @@
   }
   .nx-coach-foot > .nx-box {
     flex: none;
+  }
+  /* A change waiting for a decision: the box you type in gives the room to
+     the proposal, down to one line. */
+  .nx-coach-foot[data-reviewing] .nx-coach-composer > textarea.nx-input {
+    height: 52px;
+  }
+  /* Phone landscape: the composer goes on one row and the transcript keeps
+     at least half the frame, so a proposal and its decision stay readable.
+     The floor gives way to the keyboard, as the transcript always has. */
+  @media (max-height: 480px) {
+    .nx-coach-scroll {
+      min-height: max(0px, 35dvh - var(--kb, 0px));
+    }
+    #coach-panel[data-presentation="full"] .nx-coach-scroll {
+      min-height: max(0px, 50dvh - var(--bottom-nav-height) / 2 - var(--kb, 0px));
+    }
+    .nx-coach-composer {
+      flex-direction: row;
+      align-items: flex-end;
+    }
+    .nx-coach-composer > .nx-field-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .nx-coach-composer > textarea.nx-input,
+    .nx-coach-foot[data-reviewing] .nx-coach-composer > textarea.nx-input {
+      flex: 1 1 auto;
+      height: 52px;
+    }
+    .nx-coach-composer > .nx-coach-acts {
+      flex-wrap: nowrap;
+    }
   }
   .nx-coach-acts {
     display: flex;
@@ -4347,7 +4448,7 @@
   }
 
   /* Wide enough to read the plan beside the conversation, not under it. */
-  @media (min-width: 48rem) {
+  @media (min-width: 768px) {
     #coach-panel[data-presentation="panel"] {
       left: auto;
       right: 16px;
@@ -4414,8 +4515,10 @@
   .nx-facet {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
     flex: none;
+    min-width: 44px;
     min-height: 44px;
     padding: 0 10px 0 12px;
     font-size: var(--nx-fs-secondary);
@@ -4458,6 +4561,9 @@
     background: var(--nx-ok);
     color: var(--nx-on-ok);
     box-shadow: none;
+  }
+  .nx-tickrow[aria-checked="true"] .nx-check-box .icn {
+    visibility: visible;
   }
   .nx-exhdr h1 {
     text-wrap: balance;
@@ -5330,6 +5436,62 @@
   }
 
   /* ------------------------------------------------- settings, set-up -- */
+  /* A full-width stacked row inside a box (such as the Settings goal field)
+     so longer text wraps across lines instead of clipping in a narrow cell. */
+  .nx-row-stack {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-row-stack:last-child {
+    border-bottom: 0;
+  }
+  .nx-row-stack > label {
+    font-size: var(--nx-fs-row-title);
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--nx-fg);
+  }
+  .nx-row-stack > textarea.nx-input {
+    min-height: 72px;
+  }
+  .nx-row-stack > .nx-field-error {
+    margin-top: 0;
+  }
+  /* Docked save bar while Settings has unsaved changes. Publishes its height
+     on `html` through `--nx-dock-clearance` so the shared fixed-furniture rule
+     keeps focused fields clear of it, and pads the page bottom so the last
+     control can scroll above the bar. */
+  html:has(.nx-savedock) {
+    --nx-dock-clearance: 64px;
+  }
+  .nx-page:has(.nx-savedock) {
+    padding-bottom: calc(
+      24px + var(--nx-dock-clearance, 64px) + var(--sab) +
+        var(--nx-bubble-clearance, 0px)
+    );
+  }
+  /* Under Kai's bubble and panel (55), which stay usable while Settings has
+     unsaved changes; the start dock it is built on never shares a page with
+     them. */
+  .nx-savedock {
+    z-index: 54;
+  }
+  .nx-savedock .nx-btn[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .nx-savedock-in {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+  .nx-savedock-error {
+    grid-column: 1 / -1;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    color: var(--nx-danger);
+  }
   /* An error inside a box sits on the box's inset, not on its border. */
   .nx-box > .nx-field-error {
     margin: 0;
@@ -5389,8 +5551,16 @@
   .nx-weekpick {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 4px;
-    padding: 8px;
+    gap: 3px;
+    padding: 8px 4px;
+  }
+  /* Seven days share the row, so on a narrow phone the row gives its side
+     padding and part of its gaps to the days to keep each one 44px wide. */
+  @media (max-width: 367px) {
+    .nx-weekpick {
+      gap: 2px;
+      padding-inline: 0;
+    }
   }
   .nx-weekpick-day {
     display: grid;
@@ -5423,6 +5593,9 @@
     gap: 8px;
     padding: 12px;
     border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-gymtypes > .nx-gymtype:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
   .nx-gymtype {
     display: grid;
@@ -5621,9 +5794,48 @@
   .nx-setup-prog li[data-state="now"] {
     box-shadow: inset 0 0 0 2px var(--nx-now);
   }
-  .nx-setup-prog > p {
+  .nx-setup-prog > p,
+  .nx-setup-prog > h2 {
     font-size: var(--nx-fs-secondary);
+    font-weight: 500;
     color: var(--nx-muted);
+    outline-offset: 4px;
+    border-radius: 4px;
+  }
+  .nx-setup-edit-head {
+    display: grid;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .nx-setup-sections {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .nx-setup-section-btn {
+    min-height: 44px;
+    padding: 8px 12px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 500;
+    text-align: left;
+    color: var(--nx-muted);
+    background: var(--nx-surface);
+    border-radius: var(--nx-r);
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-setup-section-btn[aria-current="step"] {
+    font-weight: 600;
+    color: var(--nx-fg);
+    background: var(--nx-add-bg);
+    box-shadow: inset 0 0 0 1px var(--nx-now);
+  }
+  .nx-setup-step-heading {
+    font-size: var(--nx-fs-box-head);
+    font-weight: 600;
+    color: var(--nx-fg);
+    outline-offset: 4px;
+    border-radius: 4px;
   }
   /* Back and Continue: Continue takes the larger share, and the whole row
      when it stands alone on the first step. */
@@ -5657,9 +5869,65 @@
   .nx-setup-answers .nx-row-sub {
     overflow-wrap: anywhere;
   }
+  .nx-setup-answers-detail {
+    display: block;
+    margin-top: 2px;
+  }
+  .nx-setup-answers-detail > strong {
+    font-weight: 600;
+    color: var(--nx-fg);
+  }
+  .nx-planning-error {
+    display: grid;
+    gap: 10px;
+  }
+  .nx-planning-error-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    color: var(--nx-muted);
+  }
 
-  /* One restriction: its words, the pattern it rules out, and its removal,
-     ruled off from the next as a group. */
+  /* Restrictions: plain examples and movement pattern picker, separated from
+     free-text notes. */
+  .nx-restriction-group + .nx-restriction-group {
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-restriction-group > .nx-picks {
+    padding-bottom: 10px;
+  }
+  .nx-restriction-selected {
+    border-top: 1px solid var(--nx-border);
+    color: var(--nx-ok-fg);
+    background: var(--nx-add-bg);
+  }
+  .nx-restriction-more {
+    padding: 0 8px 8px;
+  }
+  /* A pattern pill can carry two lines, the plain name over the catalog's
+     term, so it is drawn as one rounded box rather than a capsule. */
+  .nx-pattern-pick > span {
+    display: inline-grid;
+    justify-items: start;
+    gap: 1px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    text-align: left;
+    border-radius: var(--nx-r-overlay);
+  }
+  .nx-pattern-pick-primary {
+    line-height: 1.25;
+  }
+  .nx-pattern-pick-secondary {
+    font-size: var(--nx-fs-caption);
+    font-weight: 400;
+    line-height: 1.2;
+    color: var(--nx-muted);
+  }
+  .nx-pattern-pick[aria-pressed="true"] .nx-pattern-pick-secondary {
+    color: var(--nx-ok-fg);
+  }
   .nx-restriction {
     border-bottom: 1px solid var(--nx-border);
   }
@@ -5667,10 +5935,13 @@
     border-bottom: 0;
   }
   .nx-restriction-text {
-    padding: 10px 12px 2px;
+    padding: 10px 12px 6px;
   }
   .nx-restriction-text + .nx-row {
     border-top: 0;
+  }
+  .nx-draft-restrictions-list > li + li {
+    border-top: 1px solid var(--nx-border);
   }
 
   /* The first week being written: seven graph days filling in turn, each
@@ -6014,6 +6285,266 @@
   #coach-bubble {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* Windows high contrast strips fills and inset shadows, so done, selected,
+   trained and focused states carry real borders and system colours instead. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+  }
+  .nx-input:focus-visible {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+  .nx-set-input:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .nx-btn {
+    border: 1px solid ButtonText;
+  }
+  .nx-btn[data-variant="ghost"] {
+    border-color: transparent;
+  }
+  .nx-btn[data-variant="primary"]:not(:disabled, [aria-disabled="true"]) {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  /* An unavailable button is grey text on the page ground, never a dimmed
+     fill: opacity would fade the label past reading. */
+  .nx-btn:is(:disabled, [aria-disabled="true"]) {
+    background: Canvas;
+    border-color: GrayText;
+    color: GrayText;
+    opacity: 1;
+  }
+  .nx-label {
+    border: 1px solid CanvasText;
+  }
+  .nx-label > i {
+    border: 2px solid currentColor;
+  }
+  .nx-label[data-tone="sending"] > i {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .nx-check-box {
+    border: 1.5px solid ButtonText;
+  }
+  .nx-check[aria-checked="true"] .nx-check-box,
+  .nx-set-check[data-state="done"] .nx-check-box,
+  .nx-tickrow[aria-checked="true"] .nx-check-box {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .nx-set-check[data-state="edit"] .nx-check-box {
+    border: 2px solid Highlight;
+    color: Highlight;
+  }
+  .nx-set[data-open="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .nx-graph-grid > i,
+  .nx-graph-legend > i {
+    border: 1px solid GrayText;
+    background: Canvas;
+  }
+  .nx-graph-grid > i[data-level="1"],
+  .nx-graph-grid > i[data-level="2"],
+  .nx-graph-grid > i[data-level="3"],
+  .nx-graph-grid > i[data-level="4"],
+  .nx-graph-legend > i[data-level="1"],
+  .nx-graph-legend > i[data-level="2"],
+  .nx-graph-legend > i[data-level="3"],
+  .nx-graph-legend > i[data-level="4"] {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .nx-graph-grid > i[data-cycle="true"] {
+    border: 1.5px solid CanvasText;
+  }
+  .nx-graph-grid > i[data-future="true"] {
+    background: transparent;
+    border-color: transparent;
+  }
+  .nx-graph-grid > i[data-future="true"][data-cycle="true"] {
+    border: 1px dashed CanvasText;
+  }
+  .nx-graph-grid > i[data-today="true"] {
+    outline: 2px solid CanvasText;
+    outline-offset: 1px;
+  }
+  .nx-days > i {
+    border: 1px solid GrayText;
+  }
+  .nx-days > i[data-day="past"] {
+    background: CanvasText;
+    border-color: CanvasText;
+  }
+  .nx-days > i[data-day="now"] {
+    border: 2px solid Highlight;
+    outline: 1px solid Highlight;
+  }
+  .nx-weekpick-day > span {
+    border: 1px solid ButtonText;
+  }
+  .nx-weekpick-day[aria-pressed="true"] > span {
+    background: Highlight;
+    color: HighlightText;
+    border: 2px solid Highlight;
+  }
+  .nx-swatch {
+    border: 1px solid ButtonText;
+  }
+  .nx-swatch[aria-checked="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border: 2px solid Highlight;
+  }
+  .nx-swatch[aria-checked="true"] > .nx-swatch-name {
+    color: HighlightText;
+  }
+  /* The ramp cannot show its accent here, so every swatch draws four empty
+     squares and the name carries the choice. */
+  .nx-swatch-ramp > i {
+    border: 1px solid ButtonText;
+    background: transparent;
+  }
+  .nx-swatch[aria-checked="true"] .nx-swatch-ramp > i {
+    border-color: HighlightText;
+  }
+  .nx-gymtype,
+  .nx-pick > span,
+  .nx-facet,
+  .nx-scale-cells > button {
+    border: 1px solid ButtonText;
+  }
+  .nx-gymtype[aria-pressed="true"],
+  .nx-pick[aria-pressed="true"] > span,
+  .nx-facet[aria-pressed="true"],
+  .nx-scale-cells > button[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .nx-gymtype[aria-pressed="true"] > .nx-gymtype-name,
+  .nx-gymtype[aria-pressed="true"] > .nx-gymtype-hint {
+    color: HighlightText;
+  }
+  .nx-tab-pill {
+    background: Highlight;
+    color: HighlightText;
+    border: 1.5px solid Highlight;
+  }
+  .nx-tab[data-recording="true"] .nx-tab-pill {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+  .nx-tab[aria-current="page"] {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .nx-tab[aria-current="page"] .nx-tab-pill {
+    background: HighlightText;
+    color: Highlight;
+    border-color: HighlightText;
+  }
+  .nx-tab-pending {
+    background: Highlight;
+  }
+  .nx-tab[aria-current="page"] .nx-tab-pending {
+    background: HighlightText;
+  }
+  /* A ring drawn inside a Highlight fill has to be the colour paired with
+     it, or it cannot be told from the fill. */
+  :is(
+    .nx-tab[aria-current="page"],
+    .nx-seg > button[aria-pressed="true"],
+    .nx-facet[aria-pressed="true"]
+  ):focus-visible {
+    outline: 2px solid HighlightText;
+    outline-offset: -2px;
+  }
+  .nx-switch-track {
+    background: Canvas;
+    border: 1.5px solid ButtonText;
+  }
+  .nx-switch-knob {
+    background: ButtonText;
+  }
+  .nx-switch[aria-checked="true"] .nx-switch-track {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .nx-switch[aria-checked="true"] .nx-switch-knob {
+    background: HighlightText;
+  }
+  .nx-seg {
+    border: 1px solid ButtonText;
+  }
+  .nx-seg > button[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border: 1px solid Highlight;
+  }
+  .nx-slider-track {
+    border: 1px solid ButtonText;
+  }
+  .nx-slider-fill {
+    background: Highlight;
+  }
+  .nx-slider-knob {
+    background: Highlight;
+    border: 2px solid HighlightText;
+  }
+  .nx-restbar-track,
+  .nx-drafting-track {
+    border: 1px solid CanvasText;
+  }
+  .nx-restbar-track > i,
+  .nx-drafting-fill {
+    background: Highlight;
+  }
+  .nx-restbar-track[data-over="true"] {
+    border: 2px solid Highlight;
+  }
+  .nx-lifts > button[aria-pressed="true"] {
+    border-inline-start: 3px solid Highlight;
+  }
+  /* The browser paints a Canvas plate behind forced text, which would blank
+     out HighlightText on a Highlight fill; these fills keep their own colours. */
+  :is(
+    .nx-btn[data-variant="primary"]:not(:disabled, [aria-disabled="true"]),
+    .nx-tab[aria-current="page"],
+    .nx-tab-pill,
+    .nx-weekpick-day[aria-pressed="true"] > span,
+    .nx-swatch[aria-checked="true"],
+    .nx-gymtype[aria-pressed="true"],
+    .nx-pick[aria-pressed="true"] > span,
+    .nx-facet[aria-pressed="true"],
+    .nx-scale-cells > button[aria-pressed="true"],
+    .nx-seg > button[aria-pressed="true"]
+  ),
+  :is(
+      .nx-btn[data-variant="primary"]:not(:disabled, [aria-disabled="true"]),
+      .nx-tab[aria-current="page"],
+      .nx-tab-pill,
+      .nx-weekpick-day[aria-pressed="true"] > span,
+      .nx-swatch[aria-checked="true"],
+      .nx-gymtype[aria-pressed="true"],
+      .nx-pick[aria-pressed="true"] > span,
+      .nx-facet[aria-pressed="true"],
+      .nx-scale-cells > button[aria-pressed="true"],
+      .nx-seg > button[aria-pressed="true"]
+    )
+    * {
+    forced-color-adjust: none;
   }
 }
 

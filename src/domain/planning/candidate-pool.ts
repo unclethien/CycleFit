@@ -74,7 +74,10 @@ export function restrictedPatternSlugsOf(profile: {
   );
 }
 
-function withinCeiling(candidate: PlanCandidate, ceiling: Difficulty): boolean {
+export function isCandidateWithinCeiling(
+  candidate: PlanCandidate,
+  ceiling: Difficulty,
+): boolean {
   // An unrated exercise is admitted at every ceiling. The custom-exercise form
   // does not ask for a difficulty, so the alternative is a user's own movements
   // never appearing in their own plan.
@@ -92,7 +95,7 @@ function withinCeiling(candidate: PlanCandidate, ceiling: Difficulty): boolean {
  * same pool — two exercises can share a name across sources, and a pool that
  * reordered between two calls would make the template non-reproducible.
  */
-function compareCandidates(a: PlanCandidate, b: PlanCandidate): number {
+export function compareCandidates(a: PlanCandidate, b: PlanCandidate): number {
   const rankA =
     a.difficulty === null ? -1 : (DIFFICULTY_RANK[a.difficulty as Difficulty] ?? -1);
   const rankB =
@@ -120,7 +123,7 @@ export function selectCandidates(
     .filter((row) => filters.equipmentSlugs.has(row.equipmentSlug))
     .filter((row) => !filters.restrictedPatternSlugs.has(row.patternSlug))
     .filter((row) => !filters.restrictedExerciseIds.has(row.exerciseId))
-    .filter((row) => withinCeiling(row, ceiling))
+    .filter((row) => isCandidateWithinCeiling(row, ceiling))
     .sort(compareCandidates);
 
   const seen = new Set<string>();

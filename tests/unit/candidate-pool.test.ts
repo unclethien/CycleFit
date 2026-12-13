@@ -429,6 +429,33 @@ describe("restrictedPatternSlugsOf", () => {
 
     expect([...restrictedPatternSlugsOf(profile)]).toEqual(["vertical-push"]);
   });
+
+  it("filters nothing in selectCandidates when only free-text notes are present", () => {
+    const profile = {
+      restrictions: [
+        { description: "No bench press", movementPatternSlug: null },
+        { description: "No overhead pressing", movementPatternSlug: null },
+      ],
+    } as PlannerProfile;
+
+    const pool = selectCandidates(
+      [
+        candidate({
+          exerciseId: "bench",
+          name: "Barbell Bench Press",
+          patternSlug: "horizontal-push",
+        }),
+        candidate({
+          exerciseId: "ohp",
+          name: "Barbell Overhead Press",
+          patternSlug: "vertical-push",
+        }),
+      ],
+      filters({ restrictedPatternSlugs: restrictedPatternSlugsOf(profile) }),
+    );
+
+    expect(ids(pool)).toEqual(["bench", "ohp"]);
+  });
 });
 
 describe("the bucket map", () => {

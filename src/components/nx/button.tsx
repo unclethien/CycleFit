@@ -1,6 +1,6 @@
 "use client";
 
-import type { ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, Ref } from "react";
 
 import { Icon, type IconName } from "@/components/icon";
 
@@ -8,6 +8,7 @@ export type ButtonVariant = "plain" | "primary" | "tinted" | "danger" | "ghost";
 export type ButtonSize = "sm" | "xs";
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: Ref<HTMLButtonElement>;
   variant?: ButtonVariant;
   /** Smaller type; the target stays 44px tall. */
   size?: ButtonSize;

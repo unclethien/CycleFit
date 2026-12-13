@@ -135,6 +135,47 @@ const setMeasurements = z.object({
 
 export type SetMeasurements = z.infer<typeof setMeasurements>;
 
+/**
+ * The measurements a correction to a stored set may carry, where `null` means
+ * "clear the stored value" and absence keeps its meaning: leave it alone.
+ *
+ * Only `complete_set` and `edit_set` take it, because only they update a row
+ * that already holds numbers: a lifter who empties a weight and saves has said
+ * the set had none, and the record must say so. Effort and unit are not
+ * clearable here; they keep their own rules (a scale switch clears the other
+ * scale, a unit rides with a load). A client that predates this never sends a
+ * null, so its queued operations parse and apply exactly as before.
+ */
+const clearableSetMeasurements = setMeasurements.extend({
+  loadKg: nonNegative(MAX_NUMERIC_6_2).nullable().optional(),
+  addedLoadKg: nonNegative(MAX_NUMERIC_6_2).nullable().optional(),
+  assistedLoadKg: nonNegative(MAX_NUMERIC_6_2).nullable().optional(),
+  bodyweightKg: nonNegative(MAX_NUMERIC_5_2).nullable().optional(),
+  reps: z.int().min(0).max(10_000).nullable().optional(),
+  durationSeconds: z.int().min(0).max(86_400).nullable().optional(),
+  distanceM: nonNegative(MAX_NUMERIC_8_2).nullable().optional(),
+  speedKmh: nonNegative(MAX_NUMERIC_5_2).nullable().optional(),
+  inclinePct: z
+    .number()
+    .min(-MAX_NUMERIC_4_1)
+    .max(MAX_NUMERIC_4_1)
+    .nullable()
+    .optional(),
+});
+
+export type SetMeasurementCorrection = z.infer<typeof clearableSetMeasurements>;
+
+/**
+ * Whether a correction leaves the set with no load: it clears a load and names
+ * none. The unit a load was typed in then describes nothing and goes with it,
+ * so no export shows "kg" beside an empty weight. A row has one load column
+ * for its variant, so clearing the one named clears the set's load.
+ */
+export function clearsLoad(payload: SetMeasurementCorrection): boolean {
+  const loads = [payload.loadKg, payload.addedLoadKg, payload.assistedLoadKg];
+  return loads.includes(null) && loads.every((value) => value == null);
+}
+
 /** A set row as the client materializes it when the workout begins. */
 const plannedSetLog = setMeasurements.extend({
   id: uuid,
@@ -240,7 +281,7 @@ const startSessionPayload = z
       });
   });
 
-const completeSetPayload = setMeasurements.extend({
+const completeSetPayload = clearableSetMeasurements.extend({
   completedAt: instant,
   isWarmup: z.boolean().optional(),
   side: z.enum(SET_SIDES).optional(),
@@ -256,12 +297,15 @@ const completeSetPayload = setMeasurements.extend({
  * `remove_set` is for. The field is additive: a client that predates it never
  * sends it, and a server that predates it strips it as an unknown key.
  *
+ * A measurement may be `null`, which clears what the set holds; see
+ * `clearableSetMeasurements`.
+ *
  * An edit naming no field at all is rejected rather than applied as a no-op:
  * the ledger would record a write that did nothing, and `UPDATE ... SET` with
  * no assignments is not a statement. An untick that also names a completion
  * time contradicts itself and is rejected for the same reason.
  */
-const editSetPayload = setMeasurements
+const editSetPayload = clearableSetMeasurements
   .extend({
     isWarmup: z.boolean().optional(),
     side: z.enum(SET_SIDES).optional(),
@@ -299,6 +343,15 @@ const substituteExercisePayload = z.object({
   /** What is actually being performed instead. */
   exerciseId: uuid,
   reason: shortNote.optional(),
+  /**
+   * When the lifter swapped, stamped on the device at the tap like a set's
+   * `completedAt`, so the two are read off one clock and a set ticked before
+   * the swap can be told from one ticked after it. The server pulls a time
+   * ahead of its own back to now, as it does a tick's. Additive: a client that
+   * predates it never sends it and the server stamps its own now, and a server
+   * that predates it strips it as an unknown key.
+   */
+  substitutedAt: instant.optional(),
 });
 
 const finishSessionPayload = z.object({

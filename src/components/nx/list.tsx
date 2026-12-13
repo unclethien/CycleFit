@@ -45,6 +45,11 @@ export type RowProps = {
   disabled?: boolean | undefined;
   /** A button row that toggles: whether it is on, read aloud as pressed. */
   pressed?: boolean | undefined;
+  /** A button row that opens a dialog or sheet picker. */
+  "aria-haspopup"?:
+    "dialog" | "listbox" | "menu" | "grid" | "tree" | boolean | undefined;
+  /** Whether the dialog or picker this row opens is currently open. */
+  "aria-expanded"?: boolean | undefined;
   children?: ReactNode;
   className?: string;
   testId?: string | undefined;
@@ -71,6 +76,8 @@ export function Row({
   danger,
   disabled,
   pressed,
+  "aria-haspopup": ariaHasPopup,
+  "aria-expanded": ariaExpanded,
   children,
   className,
   testId,
@@ -122,6 +129,8 @@ export function Row({
         onClick={onClick}
         disabled={disabled}
         aria-pressed={pressed}
+        aria-haspopup={ariaHasPopup}
+        aria-expanded={ariaExpanded}
         {...shared}
       >
         {content}

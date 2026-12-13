@@ -5,6 +5,7 @@ import { CoachEntry } from "@/features/coach/coach-entry";
 import { CycleEditor } from "@/features/cycles/cycle-editor";
 import { PlanChangeMenu } from "@/features/cycles/plan-change-menu";
 import { PlanExitControls } from "@/features/cycles/plan-exit-controls";
+import { DraftRestrictionsNote } from "@/features/onboarding/draft-restrictions-note";
 import { withCoachDefaults } from "@/lib/coach/preferences";
 import { requirePageUser } from "@/server/auth/middleware";
 import { env } from "@/server/env";
@@ -76,6 +77,9 @@ export default async function CyclePage({
   return (
     <CycleEditor
       cycle={cycle}
+      restrictionsNote={
+        cycle.status === "draft" ? <DraftRestrictionsNote userId={user.id} /> : null
+      }
       aiEnabled={env.ENABLE_AI}
       // Loads on the change panel are stored in kilograms and read in the
       // unit the profile chose; imperial with no profile row, as the column.

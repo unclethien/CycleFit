@@ -128,6 +128,13 @@ const snapshotExerciseLog = z.object({
   position: z.int(),
   substituted: z.boolean(),
   substitutionReason: z.string().nullable(),
+  /**
+   * When the latest swap was made, so a set ticked before it carries no weight
+   * onto the substitute. Optional, per §2's rule for adding a field: a snapshot
+   * cached by an earlier build has none, and a substituted log without one is
+   * read as swapped before every tick, which carries nothing it should not.
+   */
+  substitutedAt: instant.nullable().optional(),
   painFlag: z.boolean(),
   notes: z.string().nullable(),
   setLogs: z.array(snapshotSetLog),
@@ -350,6 +357,35 @@ const snapshotExerciseName = z.object({
    * cached before it existed simply offers no video button until it refreshes.
    */
   demoVideos: z.array(z.object({ url: z.string(), position: z.int() })).optional(),
+  /**
+   * The exercise is moved against an external load (a barbell, a dumbbell, a
+   * cable…), so a set of it saved with reps and no weight is worth a question.
+   * Decided on the server from the exercise's equipment through one closed list
+   * (`workout-snapshot.ts`), never from its name or its modality alone: the
+   * catalogue files many bench, box and band moves as strength.
+   *
+   * Optional, per §2's rule for adding a field: a snapshot cached by an earlier
+   * build has none, and absence means "do not ask", which is what it always did.
+   */
+  takesLoad: z.boolean().optional(),
+  /**
+   * What the catalogue says about the exercise in words, so a details sheet can
+   * open with no network. Text only, never media: the animation and the videos
+   * are carried above as addresses. `description` is empty for imported rows,
+   * which is why the muscles and equipment ride along.
+   *
+   * Sent only for the exercises the workout references, not for the
+   * substitution shortlist. Optional for the usual reason: absence on an older
+   * cache means "no details", and the sheet then says nothing it cannot back.
+   */
+  details: z
+    .object({
+      description: z.string().nullable(),
+      primaryMuscles: z.array(z.string()),
+      secondaryMuscles: z.array(z.string()),
+      equipment: z.array(z.string()),
+    })
+    .optional(),
 });
 
 /**

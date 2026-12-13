@@ -24,8 +24,14 @@ export const OFFER_LEGEND_START = "Offered actions, as one object.";
 /** The line the prompt writes when there is nothing to offer. */
 const NO_OFFERS = "Offered actions: none.";
 
-/** The first target-option id the prompt offered; throws when there is none. */
-export function offeredTargetOptionId(prompt) {
+/**
+ * The first target-option id the prompt offered; throws when there is none.
+ *
+ * `mode` narrows it to options of that mode ("keep" or "prescribed"), for a
+ * journey that needs a real change rather than an option that keeps every
+ * value; it throws when no option of that mode was offered.
+ */
+export function offeredTargetOptionId(prompt, mode) {
   const rows = offeredRows(prompt);
 
   for (const row of rows) {
@@ -44,11 +50,15 @@ export function offeredTargetOptionId(prompt) {
         throw new Error(
           `coach offers: row ${String(row.p)} has a malformed target option: ${JSON.stringify(option)}`,
         );
-      return option[0];
+      if (mode === undefined || option[1] === mode) return option[0];
     }
   }
 
-  throw new Error("coach offers: the prompt offered no target option to propose");
+  throw new Error(
+    mode === undefined
+      ? "coach offers: the prompt offered no target option to propose"
+      : `coach offers: the prompt offered no ${String(mode)} target option to propose`,
+  );
 }
 
 /**

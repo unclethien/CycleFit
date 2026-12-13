@@ -113,25 +113,127 @@ export function toDraft(entry: SetEntry): Draft {
 }
 
 /**
- * The typed text as an entry. `nullableNumber` answers null for an empty cell
- * and for a half-typed number such as `135.`, so neither can be recorded as a
- * value the user did not mean.
+ * A cell's text as a number, or null when it holds none.
+ *
+ * A comma reads as the decimal point, as it does in every other number box of
+ * the app (`cleanNumberText`): many locales' decimal keypads offer only a
+ * comma, and "60,5" is a weight, not a typo. Anything else `Number` cannot
+ * read is null here too, and `unreadableCells` says which those are, so a row
+ * can refuse them rather than store them as nothing.
  */
+export function cellNumber(text: string): number | null {
+  const trimmed = text.trim();
+  const point = /^[^.,]*,[^.,]*$/.test(trimmed) ? trimmed.replace(",", ".") : trimmed;
+  return nullableNumber(point);
+}
+
+/** The typed text as an entry; an empty or unreadable cell holds no value. */
 export function toEntry(draft: Draft): SetEntry {
   const entry = emptyEntry();
   for (const field of MEASURED_FIELDS) {
-    entry[field] = nullableNumber(draft[field]);
+    entry[field] = cellNumber(draft[field]);
   }
   return entry;
 }
 
+/** The cells among `fields` with nothing typed in them. */
+export function blankCells(
+  draft: Draft,
+  fields: readonly MeasuredField[],
+): MeasuredField[] {
+  return fields.filter((field) => draft[field].trim() === "");
+}
+
+/** The cells among `fields` holding text that is not a number. */
+export function unreadableCells(
+  draft: Draft,
+  fields: readonly MeasuredField[],
+): MeasuredField[] {
+  return fields.filter(
+    (field) => draft[field].trim() !== "" && cellNumber(draft[field]) === null,
+  );
+}
+
 /** A measurement one step up or down, never below zero. Only offered once the cell has a value. */
 export function stepped(text: string, size: number, direction: 1 | -1): string {
-  const from = nullableNumber(text) ?? 0;
+  const from = cellNumber(text) ?? 0;
   return formatLoad(Math.max(0, Math.round((from + direction * size) * 100) / 100));
 }
 
 /** `addedLoad` reads as `added-load` in a test id, as it does across the app. */
 export function fieldTestId(field: MeasuredField): string {
   return field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+}
+
+/**
+ * The exercises of one workout whose lifter chose "Log reps only", so the
+ * weightless-set question is asked once per exercise and not on every set.
+ *
+ * Kept per exercise log AND the exercise performed in it: a swap puts another
+ * exercise in the slot, and the choice made for the old one says nothing about
+ * the new one, so the question asks again.
+ *
+ * `sessionStorage`, keyed by the workout's id, for the reason the walk order
+ * is kept there (`walk-order-storage.ts`): it is a preference for this
+ * workout, not a record of it. A reload keeps it; ending the workout removes
+ * it (`clearRepsOnly`), and the next workout asks again.
+ */
+const repsOnlyKey = (sessionId: string): string => `cyclefit:reps-only:${sessionId}`;
+const repsOnlyEntry = (exerciseLogId: string, exerciseId: string): string =>
+  `${exerciseLogId}:${exerciseId}`;
+
+function repsOnlyStore(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readRepsOnly(sessionId: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(
+      repsOnlyStore()?.getItem(repsOnlyKey(sessionId)) ?? "[]",
+    );
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function choseRepsOnly(
+  sessionId: string,
+  exerciseLogId: string,
+  exerciseId: string,
+): boolean {
+  return readRepsOnly(sessionId).includes(repsOnlyEntry(exerciseLogId, exerciseId));
+}
+
+export function rememberRepsOnly(
+  sessionId: string,
+  exerciseLogId: string,
+  exerciseId: string,
+): void {
+  const chosen = readRepsOnly(sessionId);
+  const entry = repsOnlyEntry(exerciseLogId, exerciseId);
+  if (chosen.includes(entry)) return;
+  try {
+    repsOnlyStore()?.setItem(
+      repsOnlyKey(sessionId),
+      JSON.stringify([...chosen, entry]),
+    );
+  } catch {
+    // Full or blocked storage only means the question is asked again.
+  }
+}
+
+/** Forgets the workout's choices once it has ended. */
+export function clearRepsOnly(sessionId: string): void {
+  try {
+    repsOnlyStore()?.removeItem(repsOnlyKey(sessionId));
+  } catch {
+    // Nothing stored can outlive the tab anyway.
+  }
 }

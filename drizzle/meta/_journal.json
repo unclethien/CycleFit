@@ -253,6 +253,13 @@
       "when": 1792634874564,
       "tag": "0035_rest-preference",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797174788016,
+      "tag": "0036_exercise-substitution-time",
+      "breakpoints": true
     }
   ]
 }

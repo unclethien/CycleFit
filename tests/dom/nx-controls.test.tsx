@@ -105,10 +105,12 @@ describe("Check and Switch", () => {
     const check = screen.getByRole("checkbox", { name: "Set 1 done" });
     const toggle = screen.getByRole("switch", { name: "Sounds" });
     expect(check.getAttribute("aria-checked")).toBe("false");
+    expect(check.querySelector("svg")).toBeNull();
     expect(toggle.getAttribute("aria-checked")).toBe("true");
 
     await userEvent.click(check);
     expect(check.getAttribute("aria-checked")).toBe("true");
+    expect(check.querySelector("svg")).not.toBeNull();
 
     toggle.focus();
     await userEvent.keyboard(" ");
@@ -224,22 +226,30 @@ describe("Stepper", () => {
     );
   }
 
-  it("steps by its increment, never below zero, and names its field", async () => {
+  it("steps by its increment, never below zero, and names its field and buttons", async () => {
     render(<Reps />);
     const value = () => (screen.getByTestId("load-value") as HTMLInputElement).value;
     expect(screen.getByRole("textbox", { name: "Load" })).toBeTruthy();
 
-    await userEvent.click(screen.getByRole("button", { name: "Increase" }));
+    await userEvent.click(screen.getByRole("button", { name: "Increase load" }));
     expect(value()).toBe("10.5");
     for (let i = 0; i < 6; i += 1) {
-      await userEvent.click(screen.getByRole("button", { name: "Decrease" }));
+      await userEvent.click(screen.getByRole("button", { name: "Decrease load" }));
     }
     expect(value()).toBe("0");
   });
 
-  it("names the field after its visible caption", () => {
+  it("names the field and buttons after its visible caption", () => {
     render(<Reps label="Reps" />);
     expect(screen.getByRole("textbox", { name: "Reps" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Decrease reps" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Increase reps" })).toBeTruthy();
+  });
+
+  it("falls back to generic button names when neither label nor ariaLabel is given", () => {
+    render(<Stepper value={1} onChange={() => {}} />);
+    expect(screen.getByRole("button", { name: "Decrease" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Increase" })).toBeTruthy();
   });
 });
 
@@ -270,6 +280,10 @@ describe("Slider", () => {
     expect(slider.getAttribute("aria-valuenow")).toBe("6");
     await userEvent.keyboard("{ArrowLeft}".repeat(20));
     expect(slider.getAttribute("aria-valuenow")).toBe("0");
+    await userEvent.keyboard("{End}");
+    expect(slider.getAttribute("aria-valuenow")).toBe("10");
+    await userEvent.keyboard("{Home}");
+    expect(slider.getAttribute("aria-valuenow")).toBe("0");
   });
 });
 
@@ -285,6 +299,13 @@ describe("Section and Row", () => {
           testId="to-profile"
         />
         <Row title="Sign out" onClick={onClick} danger testId="sign-out" />
+        <Row
+          title="Picker"
+          onClick={onClick}
+          aria-haspopup="dialog"
+          aria-expanded={false}
+          testId="picker-row"
+        />
         <Row title="Version" value="1.0" testId="version" />
       </Section>,
     );
@@ -297,6 +318,12 @@ describe("Section and Row", () => {
     );
     expect(screen.getByTestId("sign-out").tagName).toBe("BUTTON");
     expect(screen.getByTestId("sign-out").getAttribute("data-danger")).toBe("true");
+    expect(screen.getByTestId("picker-row").getAttribute("aria-haspopup")).toBe(
+      "dialog",
+    );
+    expect(screen.getByTestId("picker-row").getAttribute("aria-expanded")).toBe(
+      "false",
+    );
     expect(screen.getByTestId("version").tagName).toBe("DIV");
     expect(screen.getByTestId("version").getAttribute("data-tappable")).toBe("false");
 
@@ -327,18 +354,23 @@ describe("SelectRow", () => {
 
   it("shows the current choice and changes it from a sheet of options", async () => {
     render(<Units />);
-    expect(screen.getByTestId("units").textContent).toContain("Kilograms");
+    const trigger = screen.getByTestId("units");
+    expect(trigger.textContent).toContain("Kilograms");
+    expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
 
-    await userEvent.click(screen.getByTestId("units"));
+    await userEvent.click(trigger);
     const dialog = screen.getByRole("dialog", { name: "Units" });
     expect(dialog).toBeTruthy();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByTestId("pick-units-kg").getAttribute("aria-pressed")).toBe(
       "true",
     );
 
     await userEvent.click(screen.getByTestId("pick-units-lb"));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByTestId("units").textContent).toContain("Pounds");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.textContent).toContain("Pounds");
   });
 });
 

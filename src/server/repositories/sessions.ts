@@ -310,6 +310,12 @@ export async function substituteExercise(
       exerciseId: payload.exerciseId,
       substituted: true,
       substitutionReason: payload.reason,
+      // The tap's own time, bounded like a tick's, so a second swap moves it
+      // forward and sets ticked since compare on the same clock.
+      substitutedAt:
+        payload.substitutedAt === undefined
+          ? new Date()
+          : notAfter(new Date(payload.substitutedAt)),
       exerciseNameSnapshot: candidate.name,
       exerciseSlugSnapshot: candidate.slug,
       exerciseModalitySnapshot: candidate.modality,
