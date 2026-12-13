@@ -630,6 +630,14 @@ and the editor's week groups all read these weeks.
     in kilograms at stored precision, and a missing target is not a target of
     zero. A value the lifter typed or recorded is never overwritten
     ([`set-entry.ts`](../src/lib/workouts/set-entry.ts) owns the order).
+  - **A swap starts the exercise afresh.** Substituting an exercise carries no
+    weight from sets ticked before the swap, only from sets ticked on the
+    substitute after it; a set unticked and ticked again after the swap counts
+    as ticked after it, and a second swap starts afresh again. A number typed
+    into a set still to do does not survive the swap. The substitute shows the
+    slot's planned reps (the low end of a rep range), never reps earned on the
+    exercise it replaced. The server stores the moment of each swap; a swap
+    recorded before the app kept that moment counts as made before every tick.
   - **A ticked set shows what was recorded.** A completed set shows its stored
     values only; a cell left empty when it was ticked stays empty rather than
     showing a target or a carried weight.
@@ -637,10 +645,13 @@ and the editor's week groups all read these weeks.
     lift that takes a load (the server decides from its equipment) with reps
     and no weight asks "Log this set with no weight?". Add weight opens the
     weight cell; Log reps only stores the set and is not asked again for that
-    exercise in this workout on this tab. No bar weight is guessed. The empty
+    exercise in this workout on this tab. A substitute is asked about afresh,
+    and the answer is forgotten when the workout is finished or abandoned. No bar weight is guessed. The empty
     weight of a set still to do reads "Add kg" or "Add lb"; a done set's reads
     "No weight". Emptying a stored cell of a done set and applying it clears
-    the stored value. A correction typed into a done set and not applied is
+    the stored value (and, for a weight, the unit it was entered in). A cell
+    holding text that is not a number is refused with a word on the row, never
+    read as empty; a decimal comma ("60,5") is read as a decimal point. A correction typed into a done set and not applied is
     asked about before Finish, Abandon and Back to Today: Apply stores it the
     way the set's own update would, slipped-digit check included, and Discard
     puts the stored values back. Nothing is saved on blur, and a reload or
