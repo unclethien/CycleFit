@@ -136,6 +136,11 @@ export function setCoachProposalPending(pending: boolean): void {
 /**
  * `/coach` announcing itself, with the facts only the server render had.
  *
+ * Arriving there closes the panel, in memory and in storage. The page is the
+ * conversation now, so a panel left marked open would spring back over the
+ * next screen the moment the route is left, and over every reload after it.
+ * The conversation itself is untouched: it is the same subtree either way.
+ *
  * Idempotent by value: the route re-registers on every one of its own renders,
  * and a store write per render is a loop rather than an update.
  */
@@ -149,7 +154,9 @@ export function enterCoachRoute(entry: CoachRouteEntry): void {
   ) {
     return;
   }
-  setState({ route: entry });
+  restored = true;
+  writeStoredOpen(false);
+  setState({ route: entry, open: false });
 }
 
 /** Leaving `/coach`. The conversation is not touched; only its framing. */
