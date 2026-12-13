@@ -140,6 +140,37 @@ async function waitForUnits(row: Locator): Promise<void> {
 }
 
 /**
+ * Waits until the server has closed every workout, then loads Today and waits
+ * for its snapshot. Waiting on a snapshot response alone is not enough: the
+ * finish can still be on its way to the server when one is read, and a start
+ * made from that copy would capture the workout before last as "last time".
+ */
+async function reloadTodayOnceFinished(page: Page): Promise<void> {
+  const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+  try {
+    await expect
+      .poll(
+        async () =>
+          (
+            await pool.query<{ open: string }>(
+              `select count(*)::text as open from workout_sessions where status = 'active'`,
+            )
+          ).rows[0]?.open,
+        { timeout: 20_000 },
+      )
+      .toBe("0");
+  } finally {
+    await pool.end();
+  }
+  await Promise.all([
+    page.waitForResponse(
+      (response) => response.url().includes("/api/workouts/snapshot") && response.ok(),
+    ),
+    page.goto("/today"),
+  ]);
+}
+
+/**
  * Today's workout, opened on the logger. `again` is the second go at a day
  * already finished, which Today offers as "Start another" instead of Start.
  */
@@ -224,13 +255,7 @@ test.describe("prefilling a set from the previous session", () => {
        * performance rides in the snapshot, and the cached copy still describes
        * the world before the first session was finished.
        */
-      await Promise.all([
-        page.waitForResponse(
-          (response) =>
-            response.url().includes("/api/workouts/snapshot") && response.ok(),
-        ),
-        page.goto("/today"),
-      ]);
+      await reloadTodayOnceFinished(page);
 
       const secondRow = await startWorkout(page, true);
 
@@ -296,13 +321,7 @@ test.describe("a ladder from last time, and a substitute that starts clean", () 
     await page.getByTestId("finish-energy-2").click();
     await page.getByTestId("finish-session").click();
     await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
-    await Promise.all([
-      page.waitForResponse(
-        (response) =>
-          response.url().includes("/api/workouts/snapshot") && response.ok(),
-      ),
-      page.goto("/today"),
-    ]);
+    await reloadTodayOnceFinished(page);
   }
 
   test("ticking a ladder's first set keeps the later sets on their own weights, and a substitute borrows nothing", async ({
