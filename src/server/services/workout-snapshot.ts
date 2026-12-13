@@ -1,12 +1,16 @@
 import type { SessionStartContext } from "@/domain/workouts/session-start-context";
 import { readExerciseTargetSnapshot } from "@/domain/workouts/exercise-target-snapshot";
 import "server-only";
-import { and, desc, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 
 import { db, type Database, type TransactionRunner } from "@/server/db/client";
 import {
   bodyweightEntries,
+  equipment,
+  exerciseEquipment,
+  exerciseMuscles,
   exercises,
+  muscles,
   userProfiles,
   workoutDays,
   workoutSessions,
@@ -169,6 +173,18 @@ export type SnapshotExerciseName = {
   demoVideos: { url: string; position: number }[];
   /** Present, and true, only for an exercise the library has retired. */
   retired?: true;
+  /** Moved against an external load, from its equipment; see `LOADED_EQUIPMENT`. */
+  takesLoad: boolean;
+  /** The catalogue's words about it, for the exercises the workout references only. */
+  details?: SnapshotExerciseDetails;
+};
+
+/** Text only; see `details` in snapshot.ts. */
+export type SnapshotExerciseDetails = {
+  description: string | null;
+  primaryMuscles: string[];
+  secondaryMuscles: string[];
+  equipment: string[];
 };
 
 /**
@@ -369,11 +385,16 @@ async function buildWorkoutSnapshot(
     tx,
   );
 
+  const details = await findExerciseDetails([...referenced], userId, tx);
+
   return {
     activeSession,
     todayPlan: withoutAssistedLoadTargets(todayPlan, anchors),
     exerciseNames: withSubstitutionCandidates(
-      anchors,
+      anchors.map((row) => {
+        const text = details.get(row.id);
+        return text === undefined ? row : { ...row, details: text };
+      }),
       await findSubstitutionCandidates(userId, [...referenced], tx),
     ),
     preferences: settings
@@ -816,6 +837,132 @@ function demoVideos(exerciseId: SQL): SQL<{ url: string; position: number }[]> {
 }
 
 /**
+ * The equipment that puts an external load on a movement, by catalogue slug.
+ *
+ * One closed list, because nothing else on the device can say whether a set
+ * with reps and no weight is a slip: the catalogue files many bench, box, band
+ * and bar moves as strength, and an exercise's name is no evidence. A value not
+ * listed here (bodyweight, bands, benches, boxes, bars, rings, sliders, balls to
+ * lean on, cardio machines, and anything the catalogue adds later) means "not
+ * loaded", so the logger asks nothing rather than asking wrongly. An exercise
+ * takes a load when any of its equipment, primary or secondary, is listed: a
+ * slider lunge holding a kettlebell is loaded by the kettlebell.
+ *
+ * Doubtful values are left out on purpose: a tyre and a sledgehammer have a
+ * fixed weight the lifter rarely knows, and battle ropes carry none.
+ */
+export const LOADED_EQUIPMENT: readonly string[] = [
+  "barbell",
+  "bulgarian-bag",
+  "cable",
+  "clubbell",
+  "dumbbell",
+  "ez-bar",
+  "heavy-sandbag",
+  "indian-club",
+  "kettlebell",
+  "landmine",
+  "macebell",
+  "medicine-ball",
+  "sandbag",
+  "slam-ball",
+  "sled",
+  "trap-bar",
+  "wall-ball",
+  "weight-plate",
+];
+
+/**
+ * Whether the exercise named by `exerciseId` takes a load. Raw SQL naming the
+ * outer row, for the reason `demoVideos` gives.
+ */
+function takesLoad(exerciseId: SQL): SQL<boolean> {
+  return sql<boolean>`exists (
+    select 1
+    from exercise_equipment xe
+    join equipment q on q.id = xe.equipment_id
+    where xe.exercise_id = ${exerciseId}
+      and q.slug in (${sql.join(
+        LOADED_EQUIPMENT.map((slug) => sql`${slug}`),
+        sql`, `,
+      )})
+  )`;
+}
+
+/**
+ * The text details of the exercises the workout references, so a details sheet
+ * can open offline, keyed by exercise id. Muscles are named in the catalogue's
+ * order of importance: the broad group and the specific muscle first, then the
+ * secondary and tertiary ones. Equipment is primary first, then by name.
+ */
+async function findExerciseDetails(
+  ids: string[],
+  userId: string,
+  tx: SnapshotReader,
+): Promise<Map<string, SnapshotExerciseDetails>> {
+  if (ids.length === 0) return new Map();
+
+  const [rows, muscleRows, equipmentRows] = await Promise.all([
+    tx
+      .select({ id: exercises.id, description: exercises.description })
+      .from(exercises)
+      .where(and(inArray(exercises.id, ids), visibleExercisesFor(userId))),
+    tx
+      .select({
+        exerciseId: exerciseMuscles.exerciseId,
+        name: muscles.name,
+        role: exerciseMuscles.role,
+      })
+      .from(exerciseMuscles)
+      .innerJoin(muscles, eq(muscles.id, exerciseMuscles.muscleId))
+      .where(inArray(exerciseMuscles.exerciseId, ids))
+      .orderBy(
+        sql`case ${exerciseMuscles.role}
+          when 'target' then 0 when 'primary' then 1
+          when 'secondary' then 2 else 3 end`,
+        asc(muscles.name),
+      ),
+    tx
+      .select({ exerciseId: exerciseEquipment.exerciseId, name: equipment.name })
+      .from(exerciseEquipment)
+      .innerJoin(equipment, eq(equipment.id, exerciseEquipment.equipmentId))
+      .where(inArray(exerciseEquipment.exerciseId, ids))
+      .orderBy(asc(exerciseEquipment.role), asc(equipment.name)),
+  ]);
+
+  const details = new Map<string, SnapshotExerciseDetails>(
+    rows.map((row) => [
+      row.id,
+      {
+        description: row.description?.trim() ? row.description.trim() : null,
+        primaryMuscles: [],
+        secondaryMuscles: [],
+        equipment: [],
+      },
+    ]),
+  );
+  const addOnce = (list: string[], name: string) => {
+    if (!list.includes(name)) list.push(name);
+  };
+  for (const row of muscleRows) {
+    const entry = details.get(row.exerciseId);
+    if (entry === undefined) continue;
+    addOnce(
+      row.role === "target" || row.role === "primary"
+        ? entry.primaryMuscles
+        : entry.secondaryMuscles,
+      row.name,
+    );
+  }
+  for (const row of equipmentRows) {
+    const entry = details.get(row.exerciseId);
+    if (entry !== undefined) addOnce(entry.equipment, row.name);
+  }
+
+  return details;
+}
+
+/**
  * Today's plan with the load target of every assisted exercise left out.
  *
  * A set of an assisted exercise records assistance and never a load, so the
@@ -887,6 +1034,7 @@ async function findExerciseNames(
       mediaGifPath: mediaPath("gif"),
       mediaImagePath: mediaPath("image"),
       demoVideos: demoVideos(sql`exercises.id`),
+      takesLoad: takesLoad(sql`exercises.id`),
     })
     .from(exercises)
     .where(and(inArray(exercises.id, ids), visibleExercisesFor(userId)))
@@ -1108,6 +1256,7 @@ async function queryShortlists(
     media_image_path: string | null;
     slug: string;
     demo_videos: { url: string; position: number }[];
+    takes_load: boolean;
   }>(sql`
     with anchor as (
       select
@@ -1264,7 +1413,8 @@ async function queryShortlists(
         select x.slug from exercises x
         where x.id = ranked.id and ${visibleExerciseSql("x", userId)}
       ) as slug,
-      ${demoVideos(sql`ranked.id`)} as demo_videos
+      ${demoVideos(sql`ranked.id`)} as demo_videos,
+      ${takesLoad(sql`ranked.id`)} as takes_load
     from ranked
     where rn <= ${SUBSTITUTION_CANDIDATES_PER_EXERCISE}
     order by anchor_id, rn
@@ -1283,6 +1433,7 @@ async function queryShortlists(
       mediaImagePath: row.media_image_path,
       slug: row.slug,
       demoVideos: row.demo_videos,
+      takesLoad: row.takes_load,
     },
   }));
 }
