@@ -3815,6 +3815,11 @@
   #coach-bubble[hidden] {
     display: none;
   }
+  /* Where the bubble shows, a page's last control can scroll clear of it:
+     its 16px lift off the bar, its 52px and a 16px gap. */
+  html:has(#coach-bubble:not([hidden])) {
+    --nx-bubble-clearance: 84px;
+  }
   /* A change waiting to be settled is something to do now: the "now" blue. */
   #coach-bubble[data-waiting]::after {
     content: "";
@@ -4170,7 +4175,7 @@
   }
 
   /* Wide enough to read the plan beside the conversation, not under it. */
-  @media (min-width: 48rem) {
+  @media (min-width: 768px) {
     #coach-panel[data-presentation="panel"] {
       left: auto;
       right: 16px;

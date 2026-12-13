@@ -166,10 +166,16 @@ and group settings, confirmations); detail pages (`/history/[sessionId]`,
 `/library/[slug]`) stay routes.
 
 The one exception to the modal grammar is the coach panel
-(`src/features/coach/coach-dock.tsx`): a non-modal floating layer,
-`role="dialog"` with `aria-modal="false"`, no focus trap, no scroll lock, and
-Escape minimizes rather than closes. The screen under it staying readable is
-what it is for. The stacking order is the tab bar (50), the coach panel and
+(`src/features/coach/coach-dock.tsx`) at 768px and wider: a non-modal floating
+layer, `role="dialog"` with `aria-modal="false"`, no focus trap and no scroll
+lock. The screen under it staying readable is what it is for. Below 768px the
+panel already covers most of the screen, so there it follows the modal
+grammar: `aria-modal="true"`, Tab wraps inside it, and `.app-shell` and the tab
+bar are `inert` and held still with the sheets' page hold (the sheet host, the
+toast and the coach host stay live). At any width Escape minimizes it from
+wherever focus is, unless a sheet is open, which takes the key first; focus
+returns to the bubble. Expanding to `/coach` closes the panel, so leaving the
+page shows the bubble. The stacking order is the tab bar (50), the coach panel and
 bubble (55), the timer bar (60), sheets (100), then the toast (200), so a
 confirmation opened from the panel behaves like any other sheet.
 

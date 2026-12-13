@@ -1,11 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import {
+  createContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 
 import { Icon } from "@/components/icon";
 import { minimizeCoach, openCoach } from "@/features/coach/coach-panel-store";
+import { getUiState } from "@/features/ui/sheet-store";
+import { usePageHeld } from "@/features/ui/sheets";
 import { useKeyboardInset } from "@/features/ui/use-keyboard-inset";
 
 /**
@@ -19,11 +27,13 @@ import { useKeyboardInset } from "@/features/ui/use-keyboard-inset";
  * expanding to the route and coming back is an attribute change rather than a
  * remount.
  *
- * As a panel it is non-modal on purpose (DESIGN_SYSTEM.md §4):
- * `aria-modal="false"`, no Tab trap and no body scroll lock, because the screen
- * behind it is exactly what the panel exists to let the user read. Focus still
- * moves in on open and back to the opener on minimize, and Escape from inside
- * minimizes.
+ * As a panel on a wide screen it is non-modal on purpose (DESIGN_SYSTEM.md
+ * §4): `aria-modal="false"`, no Tab trap and no body scroll lock, because the
+ * screen behind it is exactly what the panel exists to let the user read.
+ * Below 768px it already covers most of the screen, so there it is modal:
+ * focus stays inside, the page behind is inert and held still. Either way
+ * focus moves in on open and back out on minimize, and Escape minimizes from
+ * wherever focus is, once no sheet is open to take it first.
  *
  * As the route it is the page: the bubble is out of the way, the dialog
  * semantics are gone, and the frame carries the screen's only main landmark and
@@ -32,6 +42,44 @@ import { useKeyboardInset } from "@/features/ui/use-keyboard-inset";
 
 /** Panel over the screen, or the whole of `/coach`. */
 export type CoachView = "panel" | "route";
+
+/**
+ * Where the conversation puts its menu: a place in the frame's header, handed
+ * down because the conversation is the frame's child and owns what the menu
+ * does. Null outside a frame.
+ */
+export const CoachHeaderSlot = createContext<HTMLElement | null>(null);
+
+/** The panel's wide layout starts here; the stylesheet says the same. */
+const WIDE = "(min-width: 768px)";
+
+/** The page behind a modal panel: the shell and the tab bar, nothing else. */
+const BEHIND = [".app-shell", "#tabbar"] as const;
+
+const TABBABLE = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
+
+function subscribeWide(onChange: () => void): () => void {
+  if (typeof window.matchMedia !== "function") return () => {};
+  const query = window.matchMedia(WIDE);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+// An engine with no `matchMedia` gets the documented wide behaviour.
+const readWide = (): boolean =>
+  typeof window.matchMedia !== "function" || window.matchMedia(WIDE).matches;
+
+/** Whether the screen is wide enough for the non-modal panel. */
+function useWideScreen(): boolean {
+  return useSyncExternalStore(subscribeWide, readWide, () => true);
+}
 
 export function CoachDock({
   view,
@@ -51,8 +99,15 @@ export function CoachDock({
 }) {
   const frame = useRef<HTMLElement>(null);
   const minimize = useRef<HTMLButtonElement>(null);
+  const bubble = useRef<HTMLButtonElement>(null);
+  // Set by Escape, so the panel hands focus to the bubble rather than to
+  // wherever focus had wandered to underneath.
+  const escaped = useRef(false);
+  const [menuSlot, setMenuSlot] = useState<HTMLElement | null>(null);
   const asPanel = view === "panel";
   const panelOpen = asPanel && !frameHidden;
+  const wide = useWideScreen();
+  const modal = panelOpen && !wide;
 
   /*
    * How much of the screen the on-screen keyboard is covering, published to
@@ -78,6 +133,7 @@ export function CoachDock({
   useEffect(() => {
     if (!panelOpen) return undefined;
     const opener = document.activeElement;
+    const home = bubble.current;
     const el = frame.current;
     if (el) {
       const composer = el.querySelector<HTMLTextAreaElement>(
@@ -88,17 +144,67 @@ export function CoachDock({
       target?.focus({ preventScroll: true });
     }
     return () => {
-      if (opener instanceof HTMLElement && document.contains(opener))
-        opener.focus({ preventScroll: true });
+      const back = escaped.current && home !== null && !home.hidden ? home : opener;
+      escaped.current = false;
+      if (back instanceof HTMLElement && document.contains(back))
+        back.focus({ preventScroll: true });
     };
   }, [panelOpen]);
 
-  // Escape only while focus is inside: the panel is not modal, so it has no
-  // claim on the key from anywhere else on the screen.
+  /*
+   * Escape minimizes from wherever focus is, even after it has wandered into
+   * the page behind a wide panel. A sheet takes the key first: the stack
+   * listens on the window too, and a sheet that is open (closed by this same
+   * press, or locked and refusing it) means this press was not for the panel.
+   */
+  useEffect(() => {
+    if (!panelOpen) return undefined;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (getUiState().sheets.length > 0) return;
+      event.preventDefault();
+      escaped.current = true;
+      minimizeCoach();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [panelOpen]);
+
+  /*
+   * Modal at phone width: the page behind cannot be reached or scrolled. Only
+   * the shell and the tab bar go inert — the sheet stack, the toast and this
+   * frame are their siblings and stay live, so a sheet opened from the panel
+   * still works. Every way out (minimize, Escape, expanding, a route that
+   * hides the panel, unmounting, a resize past 768px) ends `modal`, and the
+   * cleanup undoes it all.
+   */
+  usePageHeld(modal);
+  useEffect(() => {
+    if (!modal) return undefined;
+    const behind = BEHIND.map((selector) => document.querySelector(selector)).filter(
+      (element): element is Element =>
+        element !== null && !element.hasAttribute("inert"),
+    );
+    for (const element of behind) element.setAttribute("inert", "");
+    return () => {
+      for (const element of behind) element.removeAttribute("inert");
+    };
+  }, [modal]);
+
+  // Tab and Shift+Tab wrap inside a modal panel.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    minimizeCoach();
+    if (!modal || event.key !== "Tab" || frame.current === null) return;
+    const stops = Array.from(
+      frame.current.querySelectorAll<HTMLElement>(TABBABLE),
+    ).filter((element) => !element.closest("[hidden]"));
+    const first = stops[0];
+    const last = stops.at(-1);
+    if (first === undefined || last === undefined) return;
+    const active = document.activeElement;
+    if (event.shiftKey ? active === first : active === last) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
   };
 
   return (
@@ -107,6 +213,7 @@ export function CoachDock({
           panel covers it, so minimizing has somewhere to put focus back. */}
       <button
         id="coach-bubble"
+        ref={bubble}
         type="button"
         data-tucked={panelOpen || undefined}
         data-waiting={pendingProposal || undefined}
@@ -127,11 +234,11 @@ export function CoachDock({
         ref={frame}
         data-presentation={asPanel ? "panel" : "full"}
         role={asPanel ? "dialog" : "main"}
-        aria-modal={asPanel ? "false" : undefined}
+        aria-modal={asPanel ? (modal ? "true" : "false") : undefined}
         aria-label={asPanel ? coachName : undefined}
         hidden={frameHidden}
         style={{ "--kb": `${String(keyboard)}px` } as CSSProperties}
-        onKeyDown={asPanel ? onKeyDown : undefined}
+        onKeyDown={modal ? onKeyDown : undefined}
         data-testid="coach-panel"
       >
         <header>
@@ -145,6 +252,9 @@ export function CoachDock({
               </p>
             </div>
           )}
+
+          {/* The conversation's menu lands here (Delete conversation). */}
+          <div className="nx-coach-menu" ref={setMenuSlot} />
 
           {asPanel ? (
             <>
@@ -179,7 +289,9 @@ export function CoachDock({
           )}
         </header>
 
-        <div className="nx-coach-body">{children}</div>
+        <div className="nx-coach-body">
+          <CoachHeaderSlot value={menuSlot}>{children}</CoachHeaderSlot>
+        </div>
       </section>
     </>
   );
