@@ -570,6 +570,8 @@ test.describe("asking the coach in a browser", () => {
       const activated = (await planState(cycleId)).revision;
       await useScenario({
         kind: "propose_option",
+        // The progression, not the option that keeps every value as it is.
+        mode: "prescribed",
         reply: "Your logged sets support a small step up on the next session.",
       });
 
@@ -609,6 +611,8 @@ test.describe("asking the coach in a browser", () => {
       const activated = (await planState(cycleId)).revision;
       await useScenario({
         kind: "propose_option",
+        // The progression, not the option that keeps every value as it is.
+        mode: "prescribed",
         reply: "Your logged sets support a small step up on the next session.",
       });
 
@@ -686,6 +690,8 @@ test.describe("asking the coach in a browser", () => {
       const activated = (await planState(cycleId)).revision;
       await useScenario({
         kind: "propose_option",
+        // The progression, not the option that keeps every value as it is.
+        mode: "prescribed",
         reply: "Your logged sets support a small step up on the next session.",
       });
 
@@ -700,6 +706,43 @@ test.describe("asking the coach in a browser", () => {
       await expect(page.getByTestId("coach-proposal-review")).toHaveCount(0, {
         timeout: 30_000,
       });
+      const after = await planState(cycleId);
+      expect(after.revision).toBe(activated);
+      expect(after.requests).toEqual([{ status: "cancelled", kind: "edit" }]);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("an option that keeps every value asks for nothing, and Dismiss withdraws it", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Keeping");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      await logAndFinishToday(page);
+      const activated = (await planState(cycleId)).revision;
+      await useScenario({
+        kind: "propose_option",
+        mode: "keep",
+        reply: "Stay where you are for one more session.",
+      });
+
+      await askFromPlan(page, "Should I change anything?");
+
+      const proposal = page.getByTestId("coach-proposal");
+      await expect(proposal).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId("coach-proposal-keep")).toContainText(/^Keep /);
+      await expect(proposal).not.toContainText("The exercise changes");
+      await expect(page.getByTestId("coach-proposal-approve")).toHaveCount(0);
+      // Nothing to approve, so the bubble has no change waiting to report.
+      await expect(page.getByTestId("coach-review-jump")).toHaveCount(0);
+
+      await page.getByTestId("coach-proposal-dismiss").click();
+      await expect(proposal).toHaveCount(0, { timeout: 30_000 });
+
       const after = await planState(cycleId);
       expect(after.revision).toBe(activated);
       expect(after.requests).toEqual([{ status: "cancelled", kind: "edit" }]);
