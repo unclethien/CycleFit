@@ -5,6 +5,7 @@ import { db, pool } from "@/server/db/client";
 import { planDrafts, trainingCycles, users } from "@/server/db/schema";
 import {
   cycleBelongsTo,
+  findCycleWindow,
   findOlderCyclesCursor,
   listCycles,
   listOlderCycles,
@@ -170,6 +171,17 @@ describe("cycleBelongsTo", () => {
     expect(await cycleBelongsTo(userId, old)).toBe(true);
     expect(await cycleBelongsTo(userId, theirs)).toBe(false);
     expect(await cycleBelongsTo(userId, uuidv7())).toBe(false);
+  });
+});
+
+describe("findCycleWindow", () => {
+  it("gives a cycle's dates to its owner, and nothing to anyone else", async () => {
+    const mine = await insertCycle(3, "active");
+    const theirs = await insertCycle(3, "active", otherUserId);
+
+    expect(await findCycleWindow(userId, mine)).toEqual(fortnight(3));
+    expect(await findCycleWindow(userId, theirs)).toBeNull();
+    expect(await findCycleWindow(userId, uuidv7())).toBeNull();
   });
 });
 
