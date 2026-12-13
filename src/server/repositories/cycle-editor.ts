@@ -19,6 +19,11 @@ import { db, type TransactionRunner } from "@/server/db/client";
 import { visibleExercisesFor } from "@/server/repositories/exercises";
 import { findPatternSlugs } from "@/server/repositories/movement-patterns";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
+import {
+  describePlanProblem,
+  plannedTargetProblem,
+  type PlanProblem,
+} from "@/domain/workouts/planned-targets";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import { bucketForSlug } from "@/domain/planning/pattern-slugs";
 import { readPercentOfMax } from "@/domain/progression/from-cyclefit";
@@ -627,6 +632,22 @@ export class IncompatibleRuleError extends Error {
   }
 }
 
+/**
+ * A hand-written plan gives an exercise a target its set row cannot record: a
+ * time on a plank logged by reps, a weight on a bodyweight move. Activation
+ * would refuse the plan, so the save does first, row by row.
+ */
+export class PlanTargetsError extends Error {
+  constructor(readonly problems: PlanProblem[]) {
+    super(
+      problems[0] === undefined
+        ? "Check the plan's targets."
+        : describePlanProblem(problems[0]),
+    );
+    this.name = "PlanTargetsError";
+  }
+}
+
 export class InvalidPlanEstimateError extends Error {
   constructor() {
     super(
@@ -782,7 +803,10 @@ export async function createCycle(
     // Only what a person writes by hand is refused here. A generated plan has
     // been through the planning gates, which ask the same question of the same
     // flag and say why in the words a rewrite or a retry can act on.
-    if (origin.source === "manual") await assertRulesFit(tx, userId, plan);
+    if (origin.source === "manual") {
+      await assertRulesFit(tx, userId, plan);
+      await assertTargetsFit(tx, userId, plan);
+    }
 
     await tx.insert(trainingCycles).values({
       id: cycleId,
@@ -870,6 +894,7 @@ export async function replaceCyclePlan(
     await assertCycleLength(tx, userId, plan, cycle.previousCycleId, cycle);
     await assertExercisesExist(tx, userId, plan);
     await assertRulesFit(tx, userId, plan);
+    await assertTargetsFit(tx, userId, plan);
 
     await captureCycleRevision(tx, userId, cycleId);
     // Ownership is repeated in the statement rather than left to the read
@@ -1007,6 +1032,65 @@ async function assertRulesFit(
       assisted.map((row) => row.id),
       assisted.map((row) => row.name),
     );
+}
+
+/**
+ * Refuses a target an exercise's set row cannot record, by the rule activation
+ * applies (`@/domain/workouts/planned-targets`), so a plan that saves can start.
+ * Every row is judged, and all of them are reported.
+ */
+async function assertTargetsFit(
+  tx: TransactionRunner,
+  userId: string,
+  plan: Pick<CyclePlan, "days">,
+): Promise<void> {
+  const ids = [
+    ...new Set(plan.days.flatMap((day) => day.exercises.map((e) => e.exerciseId))),
+  ];
+  if (ids.length === 0) return;
+
+  const canonical = await tx
+    .select({
+      id: exercises.id,
+      name: exercises.name,
+      modality: exercises.modality,
+      laterality: exercises.laterality,
+      assisted: exercises.assisted,
+    })
+    .from(exercises)
+    .where(and(inArray(exercises.id, ids), visibleExercisesFor(userId)));
+  const byId = new Map(canonical.map((row) => [row.id, row]));
+
+  const problems = plan.days.flatMap((day, dayIndex) =>
+    day.exercises.flatMap((exercise): PlanProblem[] => {
+      const known = byId.get(exercise.exerciseId);
+      // An exercise this user cannot see was refused as unknown before this.
+      if (!known) return [];
+      const problem = plannedTargetProblem(known, {
+        plannedSets: exercise.plannedSets,
+        repMin: exercise.repMin,
+        repMax: exercise.repMax,
+        targetLoadKg: exercise.targetLoadKg,
+        targetAssistedLoadKg: exercise.targetAssistedLoadKg,
+        targetRir: exercise.targetRir,
+        targetRpe: exercise.targetRpe,
+        targetDurationSeconds: exercise.targetDurationSeconds,
+        targetDistanceM: exercise.targetDistanceM,
+      });
+      return problem
+        ? [
+            {
+              dayIndex,
+              dayName: day.name ?? null,
+              plannedExerciseId: exercise.id,
+              exerciseName: known.name,
+              reason: problem.reason,
+            },
+          ]
+        : [];
+    }),
+  );
+  if (problems.length > 0) throw new PlanTargetsError(problems);
 }
 
 /**
