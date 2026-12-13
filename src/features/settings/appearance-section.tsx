@@ -28,6 +28,11 @@ const THEME_OPTIONS: readonly SegmentedOption<Theme>[] = [
 
 const SHADES = [1, 2, 3, 4] as const;
 
+/** Stepping past either end of the accents comes round to the other. */
+function wrap(index: number): number {
+  return (index + ACCENTS.length) % ACCENTS.length;
+}
+
 export function AppearanceSection({
   theme,
   accent,
@@ -42,15 +47,18 @@ export function AppearanceSection({
   const selectedIndex = Math.max(0, ACCENTS.indexOf(accent));
 
   const onSwatchKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = {
-      ArrowRight: 1,
-      ArrowDown: 1,
-      ArrowLeft: -1,
-      ArrowUp: -1,
+    // Left and right follow the reading direction; up and down never do.
+    const forward = getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
+    const nextIndex = {
+      ArrowRight: wrap(selectedIndex + forward),
+      ArrowLeft: wrap(selectedIndex - forward),
+      ArrowDown: wrap(selectedIndex + 1),
+      ArrowUp: wrap(selectedIndex - 1),
+      Home: 0,
+      End: ACCENTS.length - 1,
     }[event.key];
-    if (step === undefined) return;
+    if (nextIndex === undefined) return;
     event.preventDefault();
-    const nextIndex = (selectedIndex + step + ACCENTS.length) % ACCENTS.length;
     onAccentChange(ACCENTS[nextIndex]!);
     event.currentTarget
       .querySelectorAll<HTMLButtonElement>('[role="radio"]')

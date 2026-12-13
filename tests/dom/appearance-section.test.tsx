@@ -77,4 +77,45 @@ describe("AppearanceSection accent picker", () => {
     expect(document.activeElement).toBe(first);
     expect(first.getAttribute("aria-checked")).toBe("true");
   });
+
+  it("jumps to the first and last accent with Home and End", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialAccent="sky" />);
+
+    const first = screen.getByRole("radio", { name: ACCENT_LABELS[ACCENTS[0]!] });
+    const last = screen.getByRole("radio", { name: ACCENT_LABELS[ACCENTS.at(-1)!] });
+    screen.getByRole("radio", { name: "Sky" }).focus();
+
+    await user.keyboard("{End}");
+    expect(document.activeElement).toBe(last);
+    expect(last.getAttribute("aria-checked")).toBe("true");
+
+    await user.keyboard("{Home}");
+    expect(document.activeElement).toBe(first);
+    expect(first.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("turns left and right around when the page reads right to left", async () => {
+    const user = userEvent.setup();
+    document.documentElement.dir = "rtl";
+    try {
+      render(<Harness initialAccent="lime" />);
+      const first = screen.getByRole("radio", { name: "Lime" });
+      const second = screen.getByRole("radio", { name: "Sky" });
+      first.focus();
+
+      await user.keyboard("{ArrowLeft}");
+      expect(document.activeElement).toBe(second);
+      expect(second.getAttribute("aria-checked")).toBe("true");
+
+      await user.keyboard("{ArrowRight}");
+      expect(document.activeElement).toBe(first);
+
+      // Down still means the next accent.
+      await user.keyboard("{ArrowDown}");
+      expect(document.activeElement).toBe(second);
+    } finally {
+      document.documentElement.removeAttribute("dir");
+    }
+  });
 });
