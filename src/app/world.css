@@ -6264,9 +6264,12 @@
     color: HighlightText;
     border-color: Highlight;
   }
+  /* The open row takes a bar on its start edge, not an outline, so the
+     keyboard ring stays its own mark and a row can carry both. The padding
+     gives back the bar's width, so the row does not shift. */
   .nx-rank[aria-pressed="true"] {
-    outline: 2px solid Highlight;
-    outline-offset: -2px;
+    border-inline-start: 6px solid Highlight;
+    padding-inline-start: 6px;
   }
   .nx-bodymap g[data-selected] path {
     stroke: Highlight;
