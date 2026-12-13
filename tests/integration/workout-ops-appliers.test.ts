@@ -1035,11 +1035,13 @@ describe("set operations", () => {
         completed: setLogs.completed,
         reps: setLogs.reps,
         loadKg: setLogs.loadKg,
+        entryUnit: setLogs.entryUnit,
       })
       .from(setLogs)
       .where(eq(setLogs.id, setLogId));
 
-    expect(row).toEqual({ completed: true, reps: 8, loadKg: null });
+    // The unit the load was typed in goes with it: nothing is left to describe.
+    expect(row).toEqual({ completed: true, reps: 8, loadKg: null, entryUnit: null });
   });
 
   it("clears stored reps when edit_set says null for them", async () => {
@@ -1051,7 +1053,12 @@ describe("set operations", () => {
       operationId: uuidv7(),
       kind: "complete_set",
       entityId: setLogId,
-      payload: { completedAt: "2026-08-25T17:12:00Z", loadKg: 60, reps: 8 },
+      payload: {
+        completedAt: "2026-08-25T17:12:00Z",
+        loadKg: 60,
+        entryUnit: "kg",
+        reps: 8,
+      },
     });
     await apply({
       operationId: uuidv7(),
@@ -1061,11 +1068,16 @@ describe("set operations", () => {
     });
 
     const [row] = await db
-      .select({ reps: setLogs.reps, loadKg: setLogs.loadKg })
+      .select({
+        reps: setLogs.reps,
+        loadKg: setLogs.loadKg,
+        entryUnit: setLogs.entryUnit,
+      })
       .from(setLogs)
       .where(eq(setLogs.id, setLogId));
 
-    expect(row).toEqual({ reps: null, loadKg: "60.00" });
+    // The load stands, and so does the unit it was typed in.
+    expect(row).toEqual({ reps: null, loadKg: "60.00", entryUnit: "kg" });
   });
 
   it("clears a load emptied between an untick and a re-tick on complete_set", async () => {
