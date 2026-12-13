@@ -38,16 +38,34 @@ describe("the exercise animation", () => {
 });
 
 describe("what the logger scrolls clear of", () => {
-  it("leaves room under a scrolled-to field for the rest dock and the bar", () => {
-    const rule = declarations("html:has(.nx-workout)");
-    expect(rule).toMatch(
-      /scroll-padding-bottom:\s*calc\(var\(--bottom-nav-height\) \+ var\(--sab\) \+ \d+px\)/,
+  it("computes scroll padding on html from the shared bottom furniture properties", () => {
+    const root = declarations("html");
+    expect(root).toMatch(
+      /--nx-tabbar-clearance:\s*calc\(var\(--bottom-nav-height\) \+ var\(--sab\)\)/,
     );
+    expect(root).toMatch(/--nx-dock-clearance:\s*0px/);
+    expect(root).toMatch(/--nx-bubble-clearance:\s*0px/);
+    expect(root).toMatch(
+      /scroll-padding-bottom:\s*calc\(\s*var\(--nx-tabbar-clearance\) \+ max\(var\(--nx-dock-clearance\), 8px\)\s*\)/,
+    );
+    expect(declarations("html:not(:has(.nx-tabbar))")).toMatch(
+      /--nx-tabbar-clearance:\s*var\(--sab\)/,
+    );
+    expect(declarations("html:has(.nx-workhdr)")).toMatch(
+      /scroll-padding-top:\s*calc\(var\(--sat\) \+ \d+px\)/,
+    );
+  });
+
+  it("leaves room under a scrolled-to field for the rest dock and the start dock", () => {
+    expect(declarations("html:has(.nx-workout)")).toMatch(
+      /--nx-dock-clearance:\s*\d+px/,
+    );
+    expect(declarations("html:has(.nx-brief)")).toMatch(/--nx-dock-clearance:\s*\d+px/);
   });
 
   it("clears the taller rest dock while it is up, whose open actions are about 107px", () => {
     const rule = declarations("html:has(body.resting .nx-workout)");
-    const padding = /\+ (\d+)px\)/.exec(rule);
+    const padding = /--nx-dock-clearance:\s*(\d+)px/.exec(rule);
     expect(padding).not.toBeNull();
     expect(Number(padding![1])).toBeGreaterThanOrEqual(107);
     // The same reserve the page pads for the dock with.
