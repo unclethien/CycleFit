@@ -34,9 +34,6 @@ const RANGES = [
   { value: "28", label: "28d" },
 ];
 
-/** How many ranked bars sit under the figure. */
-const TOP_ROWS = 5;
-
 /** Cells in a ranked bar: the hardest-worked region fills all ten. */
 const BAR_CELLS = 10;
 
@@ -119,7 +116,9 @@ export function BodySegment({ unit }: { unit: EntryUnit }) {
               </p>
             ) : (
               <div className="nx-ranks">
-                {worked.slice(0, TOP_ROWS).map((region) => {
+                {/* Every worked region, not a top few: the row is the
+                    full-size way in to a region the figure draws small. */}
+                {worked.map((region) => {
                   const sets = load[region] ?? 0;
                   // At least one cell: a region in the ranking was worked.
                   const filled = Math.max(1, Math.round((sets / hardest) * BAR_CELLS));

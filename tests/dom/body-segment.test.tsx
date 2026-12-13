@@ -218,6 +218,33 @@ describe("<BodySegment />", () => {
     );
   });
 
+  it("gives every worked region a row to open it by, however many there are", async () => {
+    // Some regions are a few pixels tall on the figure, so a region left
+    // without a row could only be opened by a precise tap on the drawing.
+    const load: RegionLoad = {
+      chest: 12,
+      "upper-back": 10,
+      quadriceps: 9,
+      hamstring: 8,
+      gluteal: 7,
+      biceps: 6,
+      triceps: 5,
+      calves: 1,
+    };
+    stubMuscles(jsonBody(load));
+
+    renderBodySegment();
+
+    await screen.findByTestId("body-row-chest");
+    for (const region of Object.keys(load) as BodyRegion[]) {
+      const row = screen.getByTestId(`body-row-${region}`);
+      expect(row.tagName).toBe("BUTTON");
+    }
+
+    await userEvent.click(screen.getByTestId("body-row-calves"));
+    expect(vi.mocked(openSheet)).toHaveBeenCalledTimes(1);
+  });
+
   it("says so when the window holds no completed sets", async () => {
     stubMuscles(jsonBody({}));
 
