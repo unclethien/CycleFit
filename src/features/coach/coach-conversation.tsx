@@ -156,6 +156,9 @@ export function CoachConversation({
   // Set when Stop ended a send, so focus goes to the composer once it is
   // enabled again instead of falling to the page with the button that had it.
   const refocusComposer = useRef(false);
+  // Set when a deleted conversation takes its header menu with it, so focus
+  // lands in the box to start the next one instead of falling to the page.
+  const focusAfterRemove = useRef<string | null>(null);
 
   const threads = useQuery({
     queryKey: coachKeys.lists(userId),
@@ -191,12 +194,7 @@ export function CoachConversation({
    * whatever it is holding and the bubble decides whether it is on screen to
    * say so.
    */
-  // An unknown kind has nothing to approve, and an option that keeps every
-  // value asks for nothing, so neither is a change waiting to be reviewed.
-  const reviewing =
-    proposal !== null &&
-    isKnownCoachProposal(proposal) &&
-    !(proposal.preview?.kind === "edit" && isUnchangedEdit(proposal.preview));
+  const reviewing = proposal !== null && awaitsDecision(proposal);
   useEffect(() => {
     setCoachProposalPending(reviewing);
   }, [reviewing]);
@@ -212,6 +210,14 @@ export function CoachConversation({
     sending !== null && !messages.some((m) => m.requestId === sending.requestId)
       ? sending
       : null;
+
+  useEffect(() => {
+    const removed = focusAfterRemove.current;
+    if (removed === null || threadId === removed) return;
+    focusAfterRemove.current = null;
+    if (composer.current !== null && !composer.current.disabled)
+      composer.current.focus({ preventScroll: true });
+  }, [threadId]);
 
   useEffect(() => {
     if (sending !== null || !refocusComposer.current) return;
@@ -265,7 +271,11 @@ export function CoachConversation({
       void queryClient.invalidateQueries({ queryKey: coachKeys.thread(userId, id) });
       const outcome = await reply;
       setProposal(outcome.proposal);
-      setAnswered(outcome.proposal === null ? "reply" : "proposal");
+      setAnswered(
+        outcome.proposal !== null && awaitsDecision(outcome.proposal)
+          ? "proposal"
+          : "reply",
+      );
       setDraft("");
       await queryClient.invalidateQueries({
         queryKey: coachKeys.thread(userId, id),
@@ -405,6 +415,7 @@ export function CoachConversation({
       });
       return;
     }
+    focusAfterRemove.current = threadId;
     queryClient.removeQueries({ queryKey: coachKeys.thread(userId, threadId) });
     setSelected(null);
     setProposal(null);
@@ -428,6 +439,7 @@ export function CoachConversation({
   /**
    * The jump to a waiting decision: the proposal's first action, scrolled to
    * and focused, so Approve is one press away however the transcript lies.
+   * When Approve waits on a box to tick first, the box is the first action.
    */
   function reviewProposal(): void {
     const card = transcript.current?.querySelector<HTMLElement>(
@@ -436,8 +448,12 @@ export function CoachConversation({
     if (!card) return;
     const action =
       card.querySelector<HTMLElement>(
+        '[data-testid="coach-proposal-acknowledge"][aria-checked="false"]',
+      ) ??
+      card.querySelector<HTMLElement>(
         ".nx-coach-acts button:not(:disabled), .nx-coach-acts a[href]",
-      ) ?? card;
+      ) ??
+      card;
     follow.current = false;
     action.scrollIntoView?.({ block: "center" });
     if (action === card) card.tabIndex = -1;
@@ -854,6 +870,20 @@ function Bubble({ message, coachName }: { message: CoachMessage; coachName: stri
     >
       {message.text}
     </Comment>
+  );
+}
+
+/**
+ * Whether a proposal leaves a decision with the person. An unknown kind has
+ * nothing to approve, a replayed turn has no before and after to approve
+ * from, and an option that keeps every value asks for nothing — each of those
+ * is an answer, not a change waiting.
+ */
+function awaitsDecision(proposal: CoachProposal): boolean {
+  return (
+    isKnownCoachProposal(proposal) &&
+    proposal.preview !== null &&
+    !(proposal.preview.kind === "edit" && isUnchangedEdit(proposal.preview))
   );
 }
 
