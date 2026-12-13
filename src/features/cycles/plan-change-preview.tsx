@@ -421,6 +421,45 @@ export function EditPreviewDetails({
   );
 }
 
+/**
+ * An edit that changes nothing, said as what stays: "Keep Lateral Raise at
+ * 3 × 8–12, 45 kg". The caller decides it is one; this only words it.
+ */
+export function UnchangedEditDetails({
+  preview,
+  testId,
+}: {
+  preview: EditPreview;
+  testId?: string;
+}) {
+  return (
+    <ul className="nx-moves" data-testid={testId}>
+      {preview.changes.map((change) => (
+        <li key={change.plannedExerciseId}>
+          Keep {change.exerciseName} at {keepText(change.after, preview.unit)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** "3 × 8–12, 45 kg": a bundle as the target it keeps. */
+function keepText(bundle: PlanEditChange["after"], unit: EditPreview["unit"]): string {
+  const amount =
+    bundle.targetDurationSeconds !== null
+      ? duration(bundle.targetDurationSeconds)
+      : reps(bundle);
+  const shape =
+    bundle.sets === null
+      ? amount
+      : amount === NONE
+        ? `${String(bundle.sets)} sets`
+        : `${String(bundle.sets)} × ${amount}`;
+  return bundle.targetLoad === null
+    ? shape
+    : `${shape}, ${load(bundle.targetLoad, unit)}`;
+}
+
 const COACH_LINE_MODES = ["coach_targets", "add_exercise", "remove_exercise"];
 const isCoachLineMode = (mode: string): boolean => COACH_LINE_MODES.includes(mode);
 
@@ -474,7 +513,9 @@ function ChangeRows({
   if (rows.length === 0)
     return (
       <p className="nx-change-why">
-        The exercise changes; its sets, reps and rest stay as they are.
+        {change.before.exerciseId === change.after.exerciseId
+          ? "Its sets, reps and load stay as they are."
+          : "The exercise changes; its sets, reps and rest stay as they are."}
       </p>
     );
 

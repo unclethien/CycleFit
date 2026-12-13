@@ -119,6 +119,7 @@ function useSwipeToClose(
 ): {
   onTouchStart: (event: ReactTouchEvent) => void;
   onTouchEnd: (event: ReactTouchEvent<HTMLDivElement>) => void;
+  onTouchCancel: (event: ReactTouchEvent<HTMLDivElement>) => void;
 } {
   const gesture = useRef<{ from: number; travel: number } | null>(null);
   const locked = useRef(sheet.locked);
@@ -173,7 +174,16 @@ function useSwipeToClose(
     }
   };
 
-  return { onTouchStart, onTouchEnd };
+  const onTouchCancel = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const node = event.currentTarget;
+    const g = gesture.current;
+    gesture.current = null;
+    if (!g) return;
+    node.style.transition = "transform 180ms cubic-bezier(0.25, 1, 0.5, 1)";
+    node.style.transform = "";
+  };
+
+  return { onTouchStart, onTouchEnd, onTouchCancel };
 }
 
 /**
@@ -197,7 +207,11 @@ function trapKeys(event: KeyboardEvent<HTMLDivElement>) {
     return;
   }
   const active = document.activeElement;
-  if (event.shiftKey ? active === first : active === last) {
+  const outsideOrFrame =
+    active === event.currentTarget ||
+    !(active instanceof Node) ||
+    !event.currentTarget.contains(active);
+  if (outsideOrFrame || (event.shiftKey ? active === first : active === last)) {
     event.preventDefault();
     (event.shiftKey ? last : first).focus();
   }
@@ -239,28 +253,46 @@ function Frame({ sheet, isTop }: { sheet: SheetEntry; isTop: boolean }) {
   );
 }
 
+/** How many overlays are holding the page, and where it was when the first did. */
+let pageHolds = 0;
+let heldOffset = 0;
+
 /**
- * Holds the page still behind an open sheet.
+ * Holds the page still behind an open sheet, or any other modal layer.
  *
  * `overflow: hidden` on the body is not enough on iOS, which scrolls the page
  * under a fixed overlay anyway; pinning the body at its current offset and
  * restoring the offset afterwards is.
+ *
+ * Counted, because two layers can hold it at once (a sheet opened from the
+ * coach's modal panel): only the first pins the body, so the offset it saves
+ * is the page's and not the pinned body's zero, and only the last lets go.
  */
-function usePageHeld(held: boolean) {
+export function usePageHeld(held: boolean) {
   useEffect(() => {
     if (!held) return;
-    const offset = window.scrollY || 0;
-    const body = document.body.style;
-    Object.assign(body, {
-      position: "fixed",
-      top: `${-offset}px`,
-      left: "0",
-      right: "0",
-      width: "100%",
-    });
+    if (pageHolds === 0) {
+      heldOffset = window.scrollY || 0;
+      Object.assign(document.body.style, {
+        position: "fixed",
+        top: `${-heldOffset}px`,
+        left: "0",
+        right: "0",
+        width: "100%",
+      });
+    }
+    pageHolds += 1;
     return () => {
-      Object.assign(body, { position: "", top: "", left: "", right: "", width: "" });
-      window.scrollTo(0, offset);
+      pageHolds -= 1;
+      if (pageHolds > 0) return;
+      Object.assign(document.body.style, {
+        position: "",
+        top: "",
+        left: "",
+        right: "",
+        width: "",
+      });
+      window.scrollTo(0, heldOffset);
     };
   }, [held]);
 }

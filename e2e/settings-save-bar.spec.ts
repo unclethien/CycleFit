@@ -39,22 +39,6 @@ async function onboardWithLongGoal(page: Page): Promise<void> {
 }
 
 /**
- * The page-wide rule that turns the fixed-furniture clearances into scroll
- * padding belongs to the app shell. Where this build does not carry it yet,
- * the walk mirrors it, so what is checked is the clearance this bar publishes.
- */
-async function ensureFurnitureScrollPadding(page: Page): Promise<void> {
-  const current = await page.evaluate(
-    () => getComputedStyle(document.documentElement).scrollPaddingBottom,
-  );
-  if (current !== "auto" && current !== "0px") return;
-  await page.addStyleTag({
-    content:
-      "html { scroll-padding-bottom: calc(var(--bottom-nav-height) + var(--sab) + max(var(--nx-dock-clearance, 0px), 8px)); }",
-  });
-}
-
-/**
  * Tabs from the goal field to the form's own Save button and records every
  * focused control whose box ends below the top of the save bar. Controls
  * inside the bar or the tab bar are the furniture itself and are skipped.
@@ -152,7 +136,6 @@ test.describe("settings save bar and goal field", () => {
     expect(dirtyClearance).toBeGreaterThanOrEqual(Math.floor(barBox!.height));
 
     // Tabbing through the dirty form never leaves focus under the bar.
-    await ensureFurnitureScrollPadding(page);
     expect(await tabToEndAndFindCovered(page)).toEqual([]);
 
     // At 320 px both buttons share one short row, and the walk still holds.

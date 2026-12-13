@@ -45,10 +45,19 @@ export type RowProps = {
   disabled?: boolean | undefined;
   /** A button row that toggles: whether it is on, read aloud as pressed. */
   pressed?: boolean | undefined;
+  /** A button row that opens a dialog or sheet picker. */
+  "aria-haspopup"?:
+    "dialog" | "listbox" | "menu" | "grid" | "tree" | boolean | undefined;
+  /** Whether the dialog or picker this row opens is currently open. */
+  "aria-expanded"?: boolean | undefined;
   children?: ReactNode;
   className?: string;
   testId?: string | undefined;
   "aria-label"?: string;
+  /** The message that says what is wrong with this row, read out with it. */
+  "aria-describedby"?: string | undefined;
+  /** Whether that message is an error the row must be put right for. */
+  "aria-invalid"?: boolean | undefined;
 };
 
 /**
@@ -67,10 +76,14 @@ export function Row({
   danger,
   disabled,
   pressed,
+  "aria-haspopup": ariaHasPopup,
+  "aria-expanded": ariaExpanded,
   children,
   className,
   testId,
   "aria-label": ariaLabel,
+  "aria-describedby": ariaDescribedBy,
+  "aria-invalid": ariaInvalid,
 }: RowProps) {
   const shared = {
     className: className ? `nx-row ${className}` : "nx-row",
@@ -78,6 +91,8 @@ export function Row({
     "data-danger": danger || undefined,
     "data-testid": testId,
     "aria-label": ariaLabel,
+    "aria-describedby": ariaDescribedBy,
+    "aria-invalid": ariaInvalid,
   };
   const content = (
     <>
@@ -114,6 +129,8 @@ export function Row({
         onClick={onClick}
         disabled={disabled}
         aria-pressed={pressed}
+        aria-haspopup={ariaHasPopup}
+        aria-expanded={ariaExpanded}
         {...shared}
       >
         {content}

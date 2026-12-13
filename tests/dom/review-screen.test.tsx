@@ -150,6 +150,8 @@ function renderScreen(
     aiConflict?: string;
     /** The `ai-plan` request never answers, as while the model is still planning. */
     aiPending?: boolean;
+    cycleWindow?: { startsOn: string; endsOn: string };
+    today?: string;
     /** The preference route's refusal message, when it refuses. */
     preferenceError?: string;
     aiResult?: Partial<{
@@ -274,6 +276,8 @@ function renderScreen(
         unitSystem={options.unitSystem ?? "metric"}
         aiEnabled={options.aiEnabled ?? false}
         measureOnArrival={options.measureOnArrival ?? false}
+        cycleWindow={options.cycleWindow ?? null}
+        today={options.today ?? null}
       />
     </QueryClientProvider>,
   );
@@ -334,6 +338,41 @@ describe("review screen", () => {
     expect(card.textContent).toContain("window closes");
     expect(screen.queryByTestId("compute-review")).toBeNull();
     expect(screen.queryByTestId("use-deterministic-plan")).toBeNull();
+  });
+
+  it("names the plan by its dates, and says when it is still running", async () => {
+    renderScreen(
+      {
+        eligibility: { status: "open", endsOn: "2026-09-20", today: "2026-09-08" },
+        review: null,
+      },
+      {
+        cycleWindow: { startsOn: "2026-09-07", endsOn: "2026-09-20" },
+        today: "2026-09-08",
+      },
+    );
+
+    await screen.findByTestId("review-window-open");
+    const subtitle = document.querySelector(".nx-pagehdr-sub")?.textContent;
+    expect(subtitle).toContain("Sep 7");
+    expect(subtitle).toContain("in progress");
+    expect(subtitle).not.toContain("just ended");
+  });
+
+  it("drops in progress once the plan has ended", async () => {
+    renderScreen(
+      { eligibility: { status: "ended" }, review: null },
+      {
+        cycleWindow: { startsOn: "2026-09-07", endsOn: "2026-09-20" },
+        today: "2026-09-21",
+      },
+    );
+
+    await screen.findByTestId("compute-review");
+    const subtitle = document.querySelector(".nx-pagehdr-sub")?.textContent;
+    expect(subtitle).toContain("Sep 7");
+    expect(subtitle).not.toContain("in progress");
+    expect(subtitle).not.toContain("just ended");
   });
 
   it("refuses a reset cycle a review", async () => {
@@ -843,10 +882,13 @@ describe("review screen", () => {
     expect(deload.textContent).toContain("Deload");
     expect(deload.textContent).toContain("You reported pain here.");
 
-    // The one ready move stays a row of the box, with its status, outside the fold.
+    // The one ready move stays a row of the box, outside the fold. Nothing ranks
+    // the moves, so it carries no badge claiming to be the one to pick.
     const ready = within(box).getByTestId(`review-action-increase_weight-${BENCH_ID}`);
     expect(ready.closest("details")).toBeNull();
-    expect(ready.textContent).toContain("Ready");
+    expect(ready.getAttribute("data-state")).toBe("ready");
+    expect(ready.textContent).not.toContain("Ready");
+    expect(ready.textContent).not.toContain("Recommended");
   });
 
   it("leaves a scope with nothing blocked without a disclosure", async () => {

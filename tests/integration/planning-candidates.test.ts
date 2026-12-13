@@ -19,6 +19,7 @@ import {
 import {
   findPlanningCandidates,
   findPlanningCandidatesByIds,
+  findRestrictionImpact,
 } from "@/server/repositories/planning-candidates";
 import {
   CATALOG,
@@ -43,6 +44,7 @@ import {
 
 const BARBELL = EQUIPMENT_ITEMS[0];
 const DUMBBELL = EQUIPMENT_ITEMS[1];
+const BODYWEIGHT = EQUIPMENT_ITEMS[2];
 const PUSH = MOVEMENT_PATTERNS[0];
 
 let catalog: SeededCatalog;
@@ -87,14 +89,38 @@ afterAll(async () => {
 });
 
 describe("findPlanningCandidates", () => {
-  it("returns nothing at all for a user who owns no equipment", async () => {
+  it("falls back to bodyweight exercises when a user owns no equipment", async () => {
     const { candidates, equipmentSlugs } = await findPlanningCandidates(
       userId,
       "advanced",
     );
 
-    expect(candidates).toEqual([]);
-    expect(equipmentSlugs).toEqual([]);
+    const eligible = expectedIds(
+      (spec) => spec.equipmentSlug === BODYWEIGHT.slug && spec.difficulty !== "expert",
+    );
+
+    expect(equipmentSlugs).toEqual([BODYWEIGHT.slug]);
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates.every((row) => row.equipmentSlug === BODYWEIGHT.slug)).toBe(true);
+    for (const row of candidates) expect(eligible.has(row.exerciseId)).toBe(true);
+  });
+
+  it("offers bodyweight exercises when a user selects bodyweight only", async () => {
+    await equip(BODYWEIGHT.slug);
+
+    const { candidates, equipmentSlugs } = await findPlanningCandidates(
+      userId,
+      "advanced",
+    );
+
+    const eligible = expectedIds(
+      (spec) => spec.equipmentSlug === BODYWEIGHT.slug && spec.difficulty !== "expert",
+    );
+
+    expect(equipmentSlugs).toEqual([BODYWEIGHT.slug]);
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates.every((row) => row.equipmentSlug === BODYWEIGHT.slug)).toBe(true);
+    for (const row of candidates) expect(eligible.has(row.exerciseId)).toBe(true);
   });
 
   it("offers only exercises whose primary equipment the user owns", async () => {
@@ -358,5 +384,63 @@ describe("candidate muscles", () => {
 
     const [row] = await findPlanningCandidatesByIds(userId, [id]);
     expect(row?.targetMuscles).toEqual([]);
+  });
+});
+
+describe("findRestrictionImpact", () => {
+  it("counts exercises kept out by each restricted pattern and ignores free-text notes", async () => {
+    await equip(BARBELL.slug, DUMBBELL.slug);
+
+    const [pattern] = await db
+      .select({ id: movementPatterns.id })
+      .from(movementPatterns)
+      .where(eq(movementPatterns.slug, PUSH.slug));
+
+    await db.insert(movementRestrictions).values([
+      {
+        id: uuidv7(),
+        userId,
+        description: "No bench pressing",
+        movementPatternId: pattern?.id ?? null,
+        active: true,
+      },
+      {
+        id: uuidv7(),
+        userId,
+        description: "Left wrist feels tender",
+        movementPatternId: null,
+        active: true,
+      },
+    ]);
+
+    const expectedExcluded = expectedIds(
+      (spec) =>
+        (spec.equipmentSlug === BARBELL.slug || spec.equipmentSlug === DUMBBELL.slug) &&
+        spec.patternSlug === PUSH.slug &&
+        spec.difficulty !== "expert",
+    );
+
+    const impact = await findRestrictionImpact(userId, "advanced");
+
+    expect(impact).toHaveLength(1);
+    expect(impact[0]?.patternSlug).toBe(PUSH.slug);
+    expect(impact[0]?.label).toBe("No bench pressing");
+    expect(impact[0]?.excludedCount).toBe(expectedExcluded.size);
+    expect(impact[0]?.exampleNames.length).toBeGreaterThan(0);
+    expect(impact[0]?.exampleNames.length).toBeLessThanOrEqual(2);
+  });
+
+  it("returns nothing when the lifter has only free-text notes", async () => {
+    await equip(BARBELL.slug);
+
+    await db.insert(movementRestrictions).values({
+      id: uuidv7(),
+      userId,
+      description: "No jumping",
+      movementPatternId: null,
+      active: true,
+    });
+
+    expect(await findRestrictionImpact(userId, "advanced")).toEqual([]);
   });
 });

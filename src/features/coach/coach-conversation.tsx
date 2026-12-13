@@ -1,14 +1,19 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Button, TextArea } from "@/components/nx";
 import { Icon } from "@/components/icon";
+import { ItemMenu } from "@/components/ui/item-menu";
+import { CoachHeaderSlot } from "@/features/coach/coach-dock";
 import { setCoachProposalPending } from "@/features/coach/coach-panel-store";
 import { CoachProposalReview } from "@/features/coach/coach-proposal-review";
+import { isUnchangedEdit } from "@/features/coach/unchanged-edit";
 import { visibleCoachMessages } from "@/features/coach/visible-messages";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { openConfirm } from "@/features/ui/confirm-sheet";
 import {
   cancelCoachReply,
   CoachError,
@@ -135,8 +140,10 @@ export function CoachConversation({
   );
   const [failure, setFailure] = useState<Failure | null>(null);
   const [proposal, setProposal] = useState<CoachProposal | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  // How the last turn ended, for the live status line to say once.
+  const [answered, setAnswered] = useState<"reply" | "proposal" | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const menuSlot = useContext(CoachHeaderSlot);
   // Aborts the request in flight, so Stop works before the server has named a row.
   const sendAbort = useRef<AbortController | null>(null);
   const [stopping, setStopping] = useState(false);
@@ -149,6 +156,9 @@ export function CoachConversation({
   // Set when Stop ended a send, so focus goes to the composer once it is
   // enabled again instead of falling to the page with the button that had it.
   const refocusComposer = useRef(false);
+  // Set when a deleted conversation takes its header menu with it, so focus
+  // lands in the box to start the next one instead of falling to the page.
+  const focusAfterRemove = useRef<string | null>(null);
 
   const threads = useQuery({
     queryKey: coachKeys.lists(userId),
@@ -184,10 +194,10 @@ export function CoachConversation({
    * whatever it is holding and the bubble decides whether it is on screen to
    * say so.
    */
+  const reviewing = proposal !== null && awaitsDecision(proposal);
   useEffect(() => {
-    // An unknown kind has nothing to approve, so there is no review to bring back.
-    setCoachProposalPending(proposal !== null && isKnownCoachProposal(proposal));
-  }, [proposal]);
+    setCoachProposalPending(reviewing);
+  }, [reviewing]);
   useEffect(() => () => setCoachProposalPending(false), []);
 
   const messages = visibleCoachMessages(conversation.data?.messages ?? []);
@@ -200,6 +210,14 @@ export function CoachConversation({
     sending !== null && !messages.some((m) => m.requestId === sending.requestId)
       ? sending
       : null;
+
+  useEffect(() => {
+    const removed = focusAfterRemove.current;
+    if (removed === null || threadId === removed) return;
+    focusAfterRemove.current = null;
+    if (composer.current !== null && !composer.current.disabled)
+      composer.current.focus({ preventScroll: true });
+  }, [threadId]);
 
   useEffect(() => {
     if (sending !== null || !refocusComposer.current) return;
@@ -225,6 +243,7 @@ export function CoachConversation({
     if (trimmed.length === 0 || busy || cancelling || listPending || listFailed) return;
     setFailure(null);
     setProposal(null);
+    setAnswered(null);
     follow.current = true;
     const requestId = newOperationId();
     const controller = new AbortController();
@@ -252,6 +271,11 @@ export function CoachConversation({
       void queryClient.invalidateQueries({ queryKey: coachKeys.thread(userId, id) });
       const outcome = await reply;
       setProposal(outcome.proposal);
+      setAnswered(
+        outcome.proposal !== null && awaitsDecision(outcome.proposal)
+          ? "proposal"
+          : "reply",
+      );
       setDraft("");
       await queryClient.invalidateQueries({
         queryKey: coachKeys.thread(userId, id),
@@ -391,12 +415,49 @@ export function CoachConversation({
       });
       return;
     }
+    focusAfterRemove.current = threadId;
     queryClient.removeQueries({ queryKey: coachKeys.thread(userId, threadId) });
     setSelected(null);
     setProposal(null);
     setFailure(null);
-    setConfirmDelete(false);
+    setAnswered(null);
     await queryClient.invalidateQueries({ queryKey: coachKeys.lists(userId) });
+  }
+
+  function confirmRemove(): void {
+    openConfirm({
+      title: "Delete this conversation?",
+      body: "Every message in it goes. Your plan, your workouts and any change you already approved stay exactly as they are.",
+      confirmLabel: "Delete",
+      cancelLabel: "Keep it",
+      testId: "coach-delete-confirm",
+      danger: true,
+      onConfirm: () => void remove(),
+    });
+  }
+
+  /**
+   * The jump to a waiting decision: the proposal's first action, scrolled to
+   * and focused, so Approve is one press away however the transcript lies.
+   * When Approve waits on a box to tick first, the box is the first action.
+   */
+  function reviewProposal(): void {
+    const card = transcript.current?.querySelector<HTMLElement>(
+      '[data-testid="coach-proposal"]',
+    );
+    if (!card) return;
+    const action =
+      card.querySelector<HTMLElement>(
+        '[data-testid="coach-proposal-acknowledge"][aria-checked="false"]',
+      ) ??
+      card.querySelector<HTMLElement>(
+        ".nx-coach-acts button:not(:disabled), .nx-coach-acts a[href]",
+      ) ??
+      card;
+    follow.current = false;
+    action.scrollIntoView?.({ block: "center" });
+    if (action === card) card.tabIndex = -1;
+    action.focus({ preventScroll: true });
   }
 
   function applyStarter(text: string): void {
@@ -411,6 +472,8 @@ export function CoachConversation({
     offline,
     aiEnabled,
     stopping: stopping || cancelling,
+    failure: failure?.message ?? null,
+    answered,
   });
   const readFailed =
     aiEnabled &&
@@ -451,7 +514,22 @@ export function CoachConversation({
       scroller.getBoundingClientRect().top +
       scroller.scrollTop -
       QUESTION_MARGIN;
-    const next = Math.min(scroller.scrollHeight - scroller.clientHeight, top);
+    const card = scroller.querySelector('[data-testid="coach-proposal"]');
+    // A proposal reads from its start: when the question at the top would
+    // leave the card's head below the fold, the card's head goes to the top
+    // instead, and the decision follows the comparison down from there.
+    const cardTop =
+      card === null
+        ? null
+        : card.getBoundingClientRect().top -
+          scroller.getBoundingClientRect().top +
+          scroller.scrollTop -
+          QUESTION_MARGIN;
+    const wanted =
+      cardTop !== null && cardTop > top + scroller.clientHeight - FOLLOW_DISTANCE
+        ? cardTop
+        : top;
+    const next = Math.min(scroller.scrollHeight - scroller.clientHeight, wanted);
     if (next <= scroller.scrollTop) return;
     scroller.scrollTop = next;
     placed.current = scroller.scrollTop;
@@ -603,11 +681,11 @@ export function CoachConversation({
 
             {/* A failed turn and a proposal arrive on the line, as the merge
                 box does at the foot of a pull request's thread. */}
+            {/* Announced by the status line below, so it is said once. */}
             {failure !== null ? (
               <div
                 className="nx-box nx-coach-failure"
                 data-state={failure.reason === "cancelled" ? undefined : "error"}
-                role={failure.reason === "cancelled" ? "status" : "alert"}
                 data-testid="coach-failure"
               >
                 <div
@@ -647,7 +725,8 @@ export function CoachConversation({
 
         {/*
         Announced, not focused: a reply arriving must not take the caret out of
-        the box someone is typing the next question into.
+        the box someone is typing the next question into. It says when a turn
+        starts and, once, how it ended.
       */}
         <p
           role="status"
@@ -669,7 +748,33 @@ export function CoachConversation({
         ) : null}
       </div>
 
-      <div className="nx-coach-foot" data-testid="coach-footer">
+      {menuSlot !== null && aiEnabled && threadId !== null
+        ? createPortal(
+            <ItemMenu
+              item="This conversation"
+              label="Conversation actions"
+              disabled={busy}
+              testId="coach-menu"
+              actions={[
+                {
+                  key: "delete",
+                  label: "Delete conversation",
+                  icon: "trash",
+                  danger: true,
+                  onSelect: confirmRemove,
+                  testId: "coach-delete",
+                },
+              ]}
+            />,
+            menuSlot,
+          )
+        : null}
+
+      <div
+        className="nx-coach-foot"
+        data-reviewing={reviewing || undefined}
+        data-testid="coach-footer"
+      >
         <form
           className="nx-coach-composer"
           onSubmit={(event) => {
@@ -683,7 +788,7 @@ export function CoachConversation({
           <TextArea
             id="coach-message"
             ref={composer}
-            rows={3}
+            rows={reviewing ? 1 : 3}
             value={draft}
             maxLength={COACH_USER_MESSAGE_LIMIT}
             disabled={!aiEnabled || offline || busy}
@@ -702,46 +807,18 @@ export function CoachConversation({
             >
               {busy ? "Asking…" : "Ask"}
             </Button>
-            {threadId !== null && !confirmDelete ? (
+            {reviewing ? (
               <Button
-                variant="ghost"
                 size="sm"
-                icon="trash"
-                disabled={busy}
-                onClick={() => setConfirmDelete(true)}
-                data-testid="coach-delete"
+                icon="arrowDown"
+                onClick={reviewProposal}
+                data-testid="coach-review-jump"
               >
-                Delete conversation
+                Review change
               </Button>
             ) : null}
           </div>
         </form>
-
-        {confirmDelete ? (
-          <section className="nx-box" data-testid="coach-delete-confirm">
-            <p className="nx-coach-boxbody">
-              Delete this conversation and every message in it? Your plan, your workouts
-              and any change you already approved stay exactly as they are.
-            </p>
-            <div className="nx-coach-acts">
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={() => void remove()}
-                data-testid="coach-delete-confirm-button"
-              >
-                Delete
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => setConfirmDelete(false)}
-                data-testid="coach-delete-keep"
-              >
-                Keep it
-              </Button>
-            </div>
-          </section>
-        ) : null}
       </div>
     </>
   );
@@ -796,6 +873,20 @@ function Bubble({ message, coachName }: { message: CoachMessage; coachName: stri
   );
 }
 
+/**
+ * Whether a proposal leaves a decision with the person. An unknown kind has
+ * nothing to approve, a replayed turn has no before and after to approve
+ * from, and an option that keeps every value asks for nothing — each of those
+ * is an answer, not a change waiting.
+ */
+function awaitsDecision(proposal: CoachProposal): boolean {
+  return (
+    isKnownCoachProposal(proposal) &&
+    proposal.preview !== null &&
+    !(proposal.preview.kind === "edit" && isUnchangedEdit(proposal.preview))
+  );
+}
+
 function statusLine({
   coachName,
   sending,
@@ -803,6 +894,8 @@ function statusLine({
   offline,
   aiEnabled,
   stopping,
+  failure,
+  answered,
 }: {
   coachName: string;
   stopping: boolean;
@@ -810,11 +903,17 @@ function statusLine({
   pending: CoachMessage | null;
   offline: boolean;
   aiEnabled: boolean;
+  /** The failure box's own words, when the last turn failed. */
+  failure: string | null;
+  answered: "reply" | "proposal" | null;
 }): string {
   if (!aiEnabled) return "The coach is off on this deployment.";
   if (offline) return "Offline. The coach cannot be reached.";
   if (stopping) return `Stopping ${coachName}’s reply…`;
   if (pending !== null || sending !== null)
     return `${coachName} is working on an answer. You can stop waiting at any time.`;
+  if (failure !== null) return failure;
+  if (answered === "proposal") return `${coachName} proposed a change.`;
+  if (answered === "reply") return `${coachName} answered.`;
   return "";
 }
