@@ -711,12 +711,12 @@ describe("cycle editor", () => {
     await user.type(screen.getByTestId("group-label-0-0"), "A");
     await user.click(
       within(screen.getByTestId("group-rounds-0-0")).getByRole("button", {
-        name: "Increase",
+        name: "Increase rounds",
       }),
     );
     await user.click(
       within(screen.getByTestId("group-rest-0-0")).getByRole("button", {
-        name: "Increase",
+        name: "Increase rest after (s)",
       }),
     );
     await user.click(screen.getByTestId("group-done-0-0"));

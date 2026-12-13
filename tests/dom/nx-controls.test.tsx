@@ -226,22 +226,30 @@ describe("Stepper", () => {
     );
   }
 
-  it("steps by its increment, never below zero, and names its field", async () => {
+  it("steps by its increment, never below zero, and names its field and buttons", async () => {
     render(<Reps />);
     const value = () => (screen.getByTestId("load-value") as HTMLInputElement).value;
     expect(screen.getByRole("textbox", { name: "Load" })).toBeTruthy();
 
-    await userEvent.click(screen.getByRole("button", { name: "Increase" }));
+    await userEvent.click(screen.getByRole("button", { name: "Increase load" }));
     expect(value()).toBe("10.5");
     for (let i = 0; i < 6; i += 1) {
-      await userEvent.click(screen.getByRole("button", { name: "Decrease" }));
+      await userEvent.click(screen.getByRole("button", { name: "Decrease load" }));
     }
     expect(value()).toBe("0");
   });
 
-  it("names the field after its visible caption", () => {
+  it("names the field and buttons after its visible caption", () => {
     render(<Reps label="Reps" />);
     expect(screen.getByRole("textbox", { name: "Reps" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Decrease reps" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Increase reps" })).toBeTruthy();
+  });
+
+  it("falls back to generic button names when neither label nor ariaLabel is given", () => {
+    render(<Stepper value={1} onChange={() => {}} />);
+    expect(screen.getByRole("button", { name: "Decrease" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Increase" })).toBeTruthy();
   });
 });
 
@@ -271,6 +279,10 @@ describe("Slider", () => {
     await userEvent.keyboard("{ArrowUp}{ArrowRight}");
     expect(slider.getAttribute("aria-valuenow")).toBe("6");
     await userEvent.keyboard("{ArrowLeft}".repeat(20));
+    expect(slider.getAttribute("aria-valuenow")).toBe("0");
+    await userEvent.keyboard("{End}");
+    expect(slider.getAttribute("aria-valuenow")).toBe("10");
+    await userEvent.keyboard("{Home}");
     expect(slider.getAttribute("aria-valuenow")).toBe("0");
   });
 });
