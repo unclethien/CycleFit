@@ -17,7 +17,7 @@ import {
   filledChunks,
   formDataBody,
   multipartChunks,
-  silentParserBodies,
+  refusedFramingBodies,
   type PartSpec,
 } from "../fixtures/multipart-body";
 
@@ -595,7 +595,7 @@ describe("the upload endpoint before and around the parser", () => {
     }
   });
 
-  it.each(Object.entries(silentParserBodies(imagePart(10))))(
+  it.each(Object.entries(refusedFramingBodies(imagePart(10))))(
     "answers %s with a 400 and never stores it",
     async (_label, chunks) => {
       const { request } = uploadRequest(chunks);

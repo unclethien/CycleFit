@@ -19,6 +19,23 @@ minimumReleaseAgeExclude:
 #   source-map-js (via postcss): event-loop denial of service in indexed
 #     source-map section parsing, fixed in 1.2.2.
 #   browserslist (peer of serwist, build-time only): fixed in 4.28.7.
+# The rest back the linter, the test runner and the service-worker bundler, and
+# never run in the deployed app. Each is scoped to the affected range, so a
+# parent that moves to another major line is left alone:
+#   cross-spawn (via eslint): command injection on Windows, fixed in 7.1.1.
+#   js-yaml (via eslint): CPU exhaustion on merge keys, fixed in 4.3.2.
+#   brace-expansion (via minimatch): stack exhaustion on nested braces, fixed
+#     in 1.1.21 and 5.0.12.
+#   undici (via jsdom): TLS validation and denial-of-service fixes, the last
+#     of them in 8.12.2.
+#   zod (via serwist): memory exhaustion on oversized collections, fixed in
+#     4.6.6.
 overrides:
   source-map-js: "^1.2.2"
   browserslist: "^4.28.7"
+  "cross-spawn@>=7.0.0 <7.1.1": "^7.1.1"
+  "js-yaml@>=4.0.0 <4.3.2": "^4.3.2"
+  "brace-expansion@<1.1.21": "^1.1.21"
+  "brace-expansion@>=4.0.0 <5.0.12": "^5.0.12"
+  "undici@>=8.0.0 <8.12.2": "^8.12.2"
+  "zod@<4.6.6": "^4.6.6"
