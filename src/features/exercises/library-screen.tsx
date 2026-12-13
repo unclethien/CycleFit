@@ -183,13 +183,14 @@ export function LibraryScreen({
         {/* The two ways in for an exercise the catalog lacks: from a saved
             clip, or typed in by hand. */}
         <div className="nx-pagehdr-acts">
-          {/* Named in words: a sparkle alone says nothing about saved clips. */}
+          {/* Named in words: a sparkle alone says nothing about saved clips.
+              The spoken name starts with the visible word, so saying it works. */}
           <Link
             href="/inspiration"
             className="nx-btn"
             data-variant="ghost"
             data-size="sm"
-            aria-label="Inspiration inbox"
+            aria-label="Inbox of saved clips"
             data-testid="inspiration-link"
           >
             <Icon name="sparkles" />
