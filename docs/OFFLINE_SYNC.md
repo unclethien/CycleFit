@@ -388,7 +388,8 @@ resolves "done" from the queue and the snapshot together
 `finish_session` whose day is today's plan day is the newest statement and wins,
 so a workout finished offline reads as done before any server has heard of it
 (and links nowhere, since History is a server render); otherwise
-`todayPlan.completedToday` speaks. "Start another" sends an additive
+`todayPlan.completedToday` speaks. The done card's repeat button ("Repeat Push",
+named after the day) sends an additive
 `repeat: true` on `start_session`; the server refuses a second start of a
 day finished for the same plan date that does not carry it, however many plan
 edits came after the finish, and a client that predates the flag never sends it.

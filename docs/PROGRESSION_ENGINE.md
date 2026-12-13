@@ -232,10 +232,10 @@ max there and read "needs a reference" until one is passed. The week must stay
 the first argument of every wave template; `tests/unit/progression/wave-weeks.test.ts`
 pins the four literal strings so a reword fails there.
 
-A same-day "Start another" counts as its own session: each performed session that
-went well advances the wave by what was shown, so two good sessions in a day move
-it two weeks. The fold that merges same-day sessions elsewhere does not touch the
-wave.
+A same-day repeat (Today's "Repeat Push" button) counts as its own session:
+each performed session that went well advances the wave by what was shown, so
+two good sessions in a day move it two weeks. The fold that merges same-day
+sessions elsewhere does not touch the wave.
 
 `workout-prescriptions.ts` reads both references for the day's rows; the review
 attaches them to every planned row once (`withReferenceMaxes` in
