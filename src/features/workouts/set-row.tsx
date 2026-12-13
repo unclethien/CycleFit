@@ -679,6 +679,7 @@ export const SetRow = memo(function SetRow({
       discard: () => {
         clearPendingSetEdit(set.id);
         touched.current.clear();
+        setError(null);
         setDraft(toDraft(prefilled));
       },
     });
@@ -711,6 +712,8 @@ export const SetRow = memo(function SetRow({
     // Typing into an unticked set is working on it by hand: "Tick again" would
     // file what the line held when it was unticked over what is typed now.
     if (!set.completed) dismissToastKey(untickToastKey);
+    // What the line said was about the cells as they were; a change answers it.
+    if (error !== null) setError(null);
     touched.current.add(field);
     setDraft((current) => ({ ...current, [field]: value }));
   };

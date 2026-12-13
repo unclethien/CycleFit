@@ -410,6 +410,40 @@ describe("a cell holding text that is not a number", () => {
     expect(await opKinds()).toEqual([]);
   });
 
+  it("takes the refusal away once the cell holds the stored weight again", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60 kg");
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+    await screen.findByTestId(`set-error-${first}`);
+
+    await retype(`set-load-${first}`, "60");
+
+    expect(screen.queryByTestId(`set-error-${first}`)).toBeNull();
+    expect(input(`set-load-${first}`).getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("takes the refusal away when Finish discards the correction", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60 kg");
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+    await screen.findByTestId(`set-error-${first}`);
+
+    await userEvent.click(screen.getByTestId("finish-workout"));
+    await userEvent.click(await screen.findByTestId("pending-edits-discard"));
+
+    await screen.findByTestId("finish-form");
+    expect(input(`set-load-${first}`).value).toBe("60");
+    expect(screen.queryByTestId(`set-error-${first}`)).toBeNull();
+  });
+
   it("reads a decimal comma as the decimal point", async () => {
     await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
     renderLogger();
