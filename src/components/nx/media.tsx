@@ -157,13 +157,16 @@ export function Media({
   /*
    * Pressing Retry unmounts it, so focus is handed on rather than dropped: to
    * the play control while the file is asked for again, which is also where it
-   * stays if the file arrives, and back to Retry if it fails once more.
+   * stays if the file arrives, and back to Retry if it fails once more. A
+   * lifter who has gone on to a set field by then keeps it: only focus the
+   * play control dropped as it unmounted is picked up.
    */
   useEffect(() => {
     if (!returnFocus.current) return;
     if (unavailable) {
       returnFocus.current = false;
-      retryButton.current?.focus();
+      const active = document.activeElement;
+      if (active === null || active === document.body) retryButton.current?.focus();
     } else {
       playButton.current?.focus();
     }
