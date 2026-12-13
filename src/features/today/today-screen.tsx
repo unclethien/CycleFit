@@ -20,7 +20,7 @@ import {
 import { CheckinSection } from "@/features/today/checkin-form";
 import { TodayGraph } from "@/features/today/today-graph";
 import { TodayStatusRow } from "@/features/today/today-status-row";
-import { WorkoutCard } from "@/features/today/workout-card";
+import { DayTitledByPage, WorkoutCard } from "@/features/today/workout-card";
 import { FreestyleStart } from "@/features/workouts/freestyle-picker";
 import { useProfileNow } from "@/features/today/use-profile-day";
 import { useActiveSession } from "@/features/workouts/use-active-session";
@@ -34,6 +34,7 @@ import { greetingFor, greetingParts } from "@/lib/today/greeting";
 import { todayTitleFor } from "@/lib/today/title";
 import { sessionPlanFor } from "@/lib/workouts/planned-exercise";
 import { todayCardFor } from "@/lib/workouts/today-card";
+import { isForgotten } from "@/lib/workouts/workout-summary";
 
 /**
  * How long Today waits for the onboarding status before treating the read as
@@ -147,10 +148,15 @@ export function TodayScreen() {
   // it does not read as "no workout". Asks the server only once the card does.
   const active = useActiveSession({ live: showWorkout, waitForLive: false });
   const workoutOpen = active.session !== null;
-  const title = useTodayTitle(
-    active,
-    showWorkout && !(endedCycle !== null && !workoutOpen),
-  );
+
+  // Whether the ended cycle's review takes the workout's place, decided once
+  // for both the slot and the title so they always switch together. Waits for
+  // the live read: a session started elsewhere is only known once it answers,
+  // and the review must not cover that workout meanwhile. Only the first read
+  // is waited for; a later refetch does not flip it.
+  const live = useActiveSession({ live: showWorkout });
+  const reviewShown = endedCycle !== null && !live.isPending && live.session === null;
+  const title = useTodayTitle(active, showWorkout && !reviewShown);
   useEffect(() => {
     if (needsOnboarding) router.replace("/onboarding");
   }, [needsOnboarding, router]);
@@ -240,7 +246,11 @@ export function TodayScreen() {
           </section>
         ) : null}
 
-        {showWorkout ? <WorkoutSlot ended={endedCycle} /> : null}
+        {showWorkout ? (
+          <DayTitledByPage.Provider value={title}>
+            <WorkoutSlot review={reviewShown ? endedCycle : null} />
+          </DayTitledByPage.Provider>
+        ) : null}
 
         {showCards ? (
           <>
@@ -270,20 +280,15 @@ export function TodayScreen() {
  * The first block: today's workout. A finished cycle takes its place, because
  * there is no workout until the cycle is reviewed — unless a session is already
  * under way, which keeps the slot so the way back into it is never put behind
- * a review.
+ * a review. `TodayScreen` decides which; while it waits for the live read,
+ * `WorkoutCard` draws the saved copy, so nothing here reads "Loading…" over a
+ * cached workout.
  */
-function WorkoutSlot({ ended }: { ended: ListedCycle | null }) {
-  // Waits for the live read (the default), unlike the card inside it: a session
-  // started elsewhere is only known once it answers, and the review card must
-  // not cover that workout meanwhile. While it waits, `WorkoutCard` draws the
-  // saved copy, so nothing here reads "Loading…" over a cached workout. Only
-  // the first read is waited for; a later refetch does not flip the slot.
-  const { session, isPending } = useActiveSession();
-
-  if (ended !== null && !isPending && session === null) {
+function WorkoutSlot({ review }: { review: ListedCycle | null }) {
+  if (review !== null) {
     return (
       <div className="grid gap-2">
-        <EndedCycleCard cycle={ended} />
+        <EndedCycleCard cycle={review} />
         <FreestyleStart />
       </div>
     );
@@ -324,13 +329,21 @@ function useTodayTitle(
   shown: boolean,
 ): string {
   const { session, snapshot, completion, isPending, liveFailed } = active;
-  const now = useProfileNow(readProfileTimeZone(snapshot));
+  // Ticks each minute while a workout is open, as its card does, so both turn
+  // it into an unfinished one at the same twelve-hour mark.
+  const now = useProfileNow(
+    readProfileTimeZone(snapshot),
+    session === null ? {} : { everyMs: 60_000 },
+  );
   if (!shown || isPending || (snapshot === null && liveFailed)) return "Today";
   return todayTitleFor({
     card: todayCardFor({ snapshot, completion, now }),
     session:
       session === null
         ? null
-        : { name: sessionPlanFor(session, snapshot?.todayPlan ?? null)?.name ?? null },
+        : {
+            name: sessionPlanFor(session, snapshot?.todayPlan ?? null)?.name ?? null,
+            forgotten: isForgotten(session.startedAt, now.getTime()),
+          },
   });
 }

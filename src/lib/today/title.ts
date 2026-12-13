@@ -14,10 +14,19 @@ export function todayTitleFor({
   session,
 }: {
   card: TodayCard;
-  /** The workout under way, by the name of the plan day it follows; null when none is. */
-  session: { name: string | null } | null;
+  /**
+   * The workout under way, by the name of the plan day it follows, and whether
+   * it has been open long enough to call it unfinished; null when none is.
+   */
+  session: { name: string | null; forgotten: boolean } | null;
 }): string {
-  if (session !== null) return session.name ?? "Workout in progress";
+  if (session !== null) {
+    // Left open overnight it is not "in progress", as its card says too.
+    return (
+      named(session.name) ??
+      (session.forgotten ? "Unfinished workout" : "Workout in progress")
+    );
+  }
 
   switch (card.kind) {
     case "start":
@@ -46,5 +55,11 @@ export function upcomingTitle(card: Extract<TodayCard, { kind: "upcoming" }>): s
 }
 
 function workoutName(name: string | null): string {
-  return name ?? "Today’s workout";
+  return named(name) ?? "Today’s workout";
+}
+
+/** A name worth showing: a blank one would leave the title empty. */
+function named(name: string | null): string | null {
+  const trimmed = name?.trim() ?? "";
+  return trimmed === "" ? null : trimmed;
 }

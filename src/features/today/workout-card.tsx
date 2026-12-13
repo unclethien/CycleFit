@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
@@ -835,8 +835,28 @@ export function openExercisePreview({
   ));
 }
 
-/** A day box's header: what the day is, and its size or place in the cycle. */
+/**
+ * The page title the card sits under, when that title already names the day.
+ *
+ * Today leads with the day's workout as its `h1`, so a card heading saying the
+ * same words straight below it is said twice. Today provides its title here;
+ * the logger, which draws the same card under its own title, does not.
+ */
+export const DayTitledByPage = createContext<string | null>(null);
+
+/**
+ * A day box's header: what the day is, and its size or place in the cycle.
+ * Under a page title that already says what the day is, only the size line is
+ * left, and nothing at all when there is none.
+ */
 function DayHead({ title, meta }: { title: string; meta?: string }) {
+  if (useContext(DayTitledByPage) === title) {
+    return meta === undefined ? null : (
+      <p className="nx-box-head nx-day-head">
+        <span className="nx-day-meta">{meta}</span>
+      </p>
+    );
+  }
   return (
     <h2 className="nx-box-head nx-day-head">
       <span className="nx-day-name">{title}</span>

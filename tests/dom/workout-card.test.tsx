@@ -160,7 +160,9 @@ describe("today's workout card", () => {
     renderCard(snapshot());
 
     expect(await screen.findByTestId("today-workout")).toBeDefined();
-    expect(screen.getByText("Lower A")).toBeDefined();
+    // Under no page title that names the day (the logger's Start tab), the
+    // card keeps its own heading.
+    expect(screen.getByRole("heading", { level: 2, name: /Lower A/ })).toBeDefined();
     expect(screen.getByText("Back Squat")).toBeDefined();
     expect(screen.getByText("3 × 5-8")).toBeDefined();
   });
