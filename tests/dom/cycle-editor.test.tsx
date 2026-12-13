@@ -280,6 +280,34 @@ describe("cycle editor", () => {
     expect(screen.queryByTestId("stub-coach")).toBeNull();
   });
 
+  it("shows the restrictions note inside the page, after its heading, on a draft only", () => {
+    const note = <aside data-testid="stub-restrictions-note">Kept out</aside>;
+
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CycleEditor
+          cycle={{ ...activeCycle(), status: "draft" }}
+          restrictionsNote={note}
+        />
+      </QueryClientProvider>,
+    );
+    const shown = screen.getByTestId("stub-restrictions-note");
+    expect(shown.closest("main")).not.toBeNull();
+    const heading = screen.getByRole("heading", { level: 1 });
+    // The note follows the page heading in reading order.
+    expect(
+      heading.compareDocumentPosition(shown) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    unmount();
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CycleEditor cycle={activeCycle()} restrictionsNote={note} />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId("stub-restrictions-note")).toBeNull();
+  });
+
   it("puts a live plan's changes in the header's one menu, and an ended plan's in its body", () => {
     const menu = <button data-testid="stub-change-menu">More actions</button>;
     const exit = <section data-testid="stub-exit">Delete plan</section>;

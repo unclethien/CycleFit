@@ -70,80 +70,80 @@ export default async function CyclePage({
   // Whether a second opinion is available is a server fact; the banner only
   // offers Regenerate when there is a model behind it to ask.
   return (
-    <>
-      {cycle.status === "draft" ? <DraftRestrictionsNote userId={user.id} /> : null}
-      <CycleEditor
-        cycle={cycle}
-        aiEnabled={env.ENABLE_AI}
-        // Loads on the change panel are stored in kilograms and read in the
-        // unit the profile chose; imperial with no profile row, as the column.
-        unitSystem={status?.unitSystem ?? "imperial"}
-        coachEntry={
-          env.ENABLE_AI ? (
-            <CoachEntry
-              coachName={withCoachDefaults({ coachName: status?.coachName }).coachName}
-              subtitle="Questions about this plan"
-              testId="cycle-coach-entry"
-              cycleId={cycle.id}
-            />
-          ) : null
-        }
-        changeMenu={
-          // Every change to a live plan, each flow in a sheet of its own. The
-          // flows wait for the device's queue to drain first; they read that
-          // queue through the provider the `(app)` layout mounts.
-          cycle.status === "active" ? (
-            <PlanChangeMenu
-              cycleId={cycle.id}
-              // Absent rather than empty when the plan cannot offer a swap at
-              // all: no profile availability, or a schedule the server will not
-              // index.
-              swap={
-                swap?.ok
-                  ? {
-                      revision: swap.expectedRevision,
-                      startsOn: cycle.startsOn,
-                      days: swap.options.map((option) => ({
-                        date: option.date,
-                        dayOffset: option.dayOffset,
-                        name: option.name,
-                        isRest: option.isRest,
-                        trained: option.trained,
-                        inPast: option.inPast,
-                      })),
-                    }
-                  : null
-              }
-              catchUp={
-                catchUp?.ok && catchUp.missed.length > 0
-                  ? {
-                      revision: catchUp.expectedRevision,
-                      missed: catchUp.missed.map(({ date, name }) => ({ date, name })),
-                    }
-                  : null
-              }
-              rewrite={
-                rewrite?.ok
-                  ? {
-                      revision: rewrite.expectedRevision,
-                      today: rewrite.today,
-                      unitSystem: status?.unitSystem ?? "imperial",
-                    }
-                  : null
-              }
-              reset={{ revision: cycle.revision, aiEnabled: env.ENABLE_AI }}
-              canEnd
-              canDelete={canDelete}
-            />
-          ) : null
-        }
-        exitControl={
-          // An ended plan can still be deleted if nobody trained on it.
-          cycle.status === "archived" ? (
-            <PlanExitControls cycleId={cycle.id} canEnd={false} canDelete={canDelete} />
-          ) : null
-        }
-      />
-    </>
+    <CycleEditor
+      cycle={cycle}
+      restrictionsNote={
+        cycle.status === "draft" ? <DraftRestrictionsNote userId={user.id} /> : null
+      }
+      aiEnabled={env.ENABLE_AI}
+      // Loads on the change panel are stored in kilograms and read in the
+      // unit the profile chose; imperial with no profile row, as the column.
+      unitSystem={status?.unitSystem ?? "imperial"}
+      coachEntry={
+        env.ENABLE_AI ? (
+          <CoachEntry
+            coachName={withCoachDefaults({ coachName: status?.coachName }).coachName}
+            subtitle="Questions about this plan"
+            testId="cycle-coach-entry"
+            cycleId={cycle.id}
+          />
+        ) : null
+      }
+      changeMenu={
+        // Every change to a live plan, each flow in a sheet of its own. The
+        // flows wait for the device's queue to drain first; they read that
+        // queue through the provider the `(app)` layout mounts.
+        cycle.status === "active" ? (
+          <PlanChangeMenu
+            cycleId={cycle.id}
+            // Absent rather than empty when the plan cannot offer a swap at
+            // all: no profile availability, or a schedule the server will not
+            // index.
+            swap={
+              swap?.ok
+                ? {
+                    revision: swap.expectedRevision,
+                    startsOn: cycle.startsOn,
+                    days: swap.options.map((option) => ({
+                      date: option.date,
+                      dayOffset: option.dayOffset,
+                      name: option.name,
+                      isRest: option.isRest,
+                      trained: option.trained,
+                      inPast: option.inPast,
+                    })),
+                  }
+                : null
+            }
+            catchUp={
+              catchUp?.ok && catchUp.missed.length > 0
+                ? {
+                    revision: catchUp.expectedRevision,
+                    missed: catchUp.missed.map(({ date, name }) => ({ date, name })),
+                  }
+                : null
+            }
+            rewrite={
+              rewrite?.ok
+                ? {
+                    revision: rewrite.expectedRevision,
+                    today: rewrite.today,
+                    unitSystem: status?.unitSystem ?? "imperial",
+                  }
+                : null
+            }
+            reset={{ revision: cycle.revision, aiEnabled: env.ENABLE_AI }}
+            canEnd
+            canDelete={canDelete}
+          />
+        ) : null
+      }
+      exitControl={
+        // An ended plan can still be deleted if nobody trained on it.
+        cycle.status === "archived" ? (
+          <PlanExitControls cycleId={cycle.id} canEnd={false} canDelete={canDelete} />
+        ) : null
+      }
+    />
   );
 }

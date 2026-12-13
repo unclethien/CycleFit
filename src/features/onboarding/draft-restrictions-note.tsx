@@ -3,7 +3,7 @@ import { findRestrictionImpact } from "@/server/repositories/planning-candidates
 
 /**
  * Summarises what each active movement-pattern restriction keeps out of a
- * lifter's plans, rendered above the editor for draft cycles only.
+ * lifter's plans, shown at the top of a draft cycle's page.
  *
  * Counts are computed on load from the lifter's current equipment, visible
  * exercises and restricted patterns so every sentence speaks in the present
