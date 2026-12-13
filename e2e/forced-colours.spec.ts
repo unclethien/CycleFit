@@ -323,4 +323,41 @@ test.describe("forced colours", () => {
     expect(states.draftingFill).toBe(states.highlight);
     expect(states.selectedLift).toBeGreaterThan(states.otherLift);
   });
+  test("says a link needs a connection in the colour of the button it sits in", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ forcedColors: "active" });
+    await page.goto("/~offline");
+
+    const colours = await page.evaluate(() => {
+      const host = document.createElement("main");
+      host.className = "nx-page";
+      host.innerHTML = ["primary", "tinted"]
+        .map(
+          (variant) =>
+            `<a class="nx-btn" href="#" data-variant="${variant}">Review this cycle <span class="nx-needs-connection">Needs connection</span></a>`,
+        )
+        .join("");
+      document.body.append(host);
+      const result = [...host.querySelectorAll<HTMLElement>(".nx-btn")].map(
+        (button) => {
+          button.style.transition = "none";
+          const style = getComputedStyle(button);
+          return {
+            variant: button.dataset.variant,
+            button: style.color,
+            fill: style.backgroundColor,
+            mark: getComputedStyle(button.querySelector(".nx-needs-connection")!).color,
+          };
+        },
+      );
+      host.remove();
+      return result;
+    });
+
+    for (const { button, fill, mark } of colours) {
+      expect(mark).toBe(button);
+      expect(mark).not.toBe(fill);
+    }
+  });
 });

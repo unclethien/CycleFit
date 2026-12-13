@@ -433,6 +433,86 @@ test.describe("world stylesheet", () => {
     ).toEqual([]);
   });
 
+  test("the words saying a link needs a connection read at 4.5:1 on the page and inside every kind of button, in every theme", async ({
+    page,
+  }) => {
+    const VARIANTS = ["", "primary", "tinted", "danger", "ghost"];
+    const low = await page.evaluate(
+      ({ themes, accents, variants }) => {
+        const host = document.createElement("main");
+        host.className = "nx-page";
+        host.innerHTML = [
+          `<p><a href="#">Plan <span class="nx-needs-connection">Needs connection</span></a></p>`,
+          ...variants.map(
+            (variant) =>
+              `<a class="nx-btn" href="#"${variant === "" ? "" : ` data-variant="${variant}"`}>Review this cycle <span class="nx-needs-connection">Needs connection</span></a>`,
+          ),
+        ].join("");
+        document.body.append(host);
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+        const paint = (layers: string[]) => {
+          ctx.clearRect(0, 0, 1, 1);
+          for (const layer of layers) {
+            ctx.fillStyle = layer;
+            ctx.fillRect(0, 0, 1, 1);
+          }
+          return [...ctx.getImageData(0, 0, 1, 1).data];
+        };
+        const channel = (c: number) => {
+          const v = c / 255;
+          return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        };
+        const luminance = ([r, g, b]: number[]) =>
+          0.2126 * channel(r!) + 0.7152 * channel(g!) + 0.0722 * channel(b!);
+        // Every fill from the page up to the mark, painted in order, so a
+        // translucent tint is read over what it sits on.
+        const grounds = (el: Element) => {
+          const layers: string[] = [];
+          for (let at: Element | null = el; at !== null; at = at.parentElement) {
+            layers.unshift(getComputedStyle(at).backgroundColor);
+          }
+          return ["#fff", ...layers];
+        };
+        const ratio = (mark: Element) => {
+          const under = grounds(mark.parentElement!);
+          const back = paint(under);
+          const front = paint([...under, getComputedStyle(mark).color]);
+          const [hi, lo] = [luminance(front), luminance(back)].sort((x, y) => y - x);
+          return (hi! + 0.05) / (lo! + 0.05);
+        };
+
+        const root = document.documentElement;
+        const marks = [...host.querySelectorAll(".nx-needs-connection")];
+        for (const link of host.querySelectorAll<HTMLElement>("a")) {
+          link.style.transition = "none";
+        }
+        const where = ["page", ...variants.map((variant) => variant || "plain")];
+        const result: string[] = [];
+        for (const theme of themes) {
+          for (const accent of accents) {
+            root.dataset.theme = theme;
+            root.dataset.accent = accent;
+            marks.forEach((mark, index) => {
+              const measured = ratio(mark);
+              if (measured < 4.5) {
+                result.push(
+                  `${theme}/${accent} ${where[index] ?? ""}: ${measured.toFixed(2)}`,
+                );
+              }
+            });
+          }
+        }
+        host.remove();
+        return result;
+      },
+      { themes: [...THEMES], accents: [...ACCENTS], variants: VARIANTS },
+    );
+
+    expect(low).toEqual([]);
+  });
+
   test("a ring inside a clipping container is drawn inside its control", async ({
     page,
   }) => {
@@ -485,8 +565,11 @@ test.describe("world stylesheet", () => {
           "Dec",
         ];
         const COLUMNS = 26;
-        // Today leaves the last two columns unlabelled; every other column
-        // can open a month, and months open four or five columns apart.
+        // A label reads on to the right from any column up to three from the
+        // end, and months open four or five columns apart. In the last two
+        // columns a label ends at its column instead, and the one before it
+        // gives way where they would crowd: the narrow-phone journey on
+        // Today checks that, as it is measured in the page.
         const LAST_LABELLED = COLUMNS - 3;
         const holder = document.createElement("div");
         holder.className = "nx-page";
