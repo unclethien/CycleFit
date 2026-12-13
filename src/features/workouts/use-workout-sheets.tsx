@@ -499,7 +499,7 @@ function PendingEditsQuestion({
             data-testid="pending-edits-list"
           >
             {edits.map((edit) => (
-              <li key={edit.label}>
+              <li key={edit.setId}>
                 {edit.label.charAt(0).toUpperCase() + edit.label.slice(1)}
               </li>
             ))}
