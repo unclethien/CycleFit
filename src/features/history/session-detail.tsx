@@ -290,7 +290,8 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
  * be split at all, so its sets stay one list that names no exercise.
  *
  * A done set always carries its tick time. One without it is read as before
- * the swap, so a doubt never credits a set to the substitute.
+ * the swap, and so is one ticked at the swap's very moment, as the logger
+ * reads it (`tickedSinceSwap`): a doubt never credits a set to the substitute.
  *
  * Unticked rows are left out throughout: they were made for the plan when the
  * workout started, and a swap is not a miss.
@@ -316,7 +317,7 @@ function SwapSets({ exercise, unit }: { exercise: Exercise; unit: Unit }) {
 
   const isAfter = (set: LoggedSet): boolean =>
     moment === null ||
-    (set.completedAt !== null && set.completedAt.getTime() >= moment.getTime());
+    (set.completedAt !== null && set.completedAt.getTime() > moment.getTime());
   const before = done.filter((set) => !isAfter(set));
   const after = done.filter(isAfter);
 
