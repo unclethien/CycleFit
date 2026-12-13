@@ -43,19 +43,22 @@ type Extends<A, B> = A extends B ? true : false;
 const serverFitsClient: Extends<WorkoutSnapshot, WorkoutSnapshotPayload> = true;
 // Legacy caches may omit provenance, the cycle's length, the zone the copy was
 // built for, the day a waiting cycle begins, and an exercise's slug and demo
-// videos, and whether an exercise is assisted. Every new server snapshot
-// supplies all of them. The retired flag is sent only when true, so it is
-// optional on both sides.
+// videos, whether an exercise is assisted, whether it takes a load, and its
+// text details. Every new server snapshot supplies all of them but the details,
+// which are sent only for the workout's own exercises. The retired flag is sent
+// only when true, so it is optional on both sides.
 type LegacyCompatibleSnapshot = Omit<
   WorkoutSnapshot,
   "todayPlan" | "preferences" | "exerciseNames"
 > & {
   exerciseNames: (Omit<
     WorkoutSnapshot["exerciseNames"][number],
-    "slug" | "demoVideos" | "retired" | "assisted"
+    "slug" | "demoVideos" | "retired" | "assisted" | "takesLoad" | "details"
   > & {
     retired?: true | undefined;
     assisted?: boolean | undefined;
+    takesLoad?: boolean | undefined;
+    details?: WorkoutSnapshot["exerciseNames"][number]["details"] | undefined;
     slug?: string | undefined;
     demoVideos?: WorkoutSnapshot["exerciseNames"][number]["demoVideos"] | undefined;
   })[];
@@ -234,6 +237,13 @@ const populated: WorkoutSnapshot = {
       mediaImagePath: null,
       slug: "back-squat",
       demoVideos: [{ url: "https://youtu.be/5jDEulwWs04", position: 1 }],
+      takesLoad: true,
+      details: {
+        description: null,
+        primaryMuscles: ["Quadriceps", "Gluteus Maximus"],
+        secondaryMuscles: ["Adductor Magnus"],
+        equipment: ["Barbell"],
+      },
     },
   ],
   preferences: {
@@ -551,6 +561,56 @@ describe("the snapshot wire contract", () => {
     // Absent, not false: an old cache cannot say, and the plan target still
     // decides the row's variant for it.
     expect(parsed.data?.exerciseNames[0]?.assisted).toBeUndefined();
+  });
+
+  it("carries whether an exercise takes a load and its text details", () => {
+    const parsed = workoutSnapshotSchema.parse(JSON.parse(JSON.stringify(populated)));
+
+    expect(parsed.exerciseNames[0]?.takesLoad).toBe(true);
+    expect(parsed.exerciseNames[0]?.details).toEqual({
+      description: null,
+      primaryMuscles: ["Quadriceps", "Gluteus Maximus"],
+      secondaryMuscles: ["Adductor Magnus"],
+      equipment: ["Barbell"],
+    });
+  });
+
+  it("reads a snapshot cached before the load flag and details as no question and no details", () => {
+    const [name] = populated.exerciseNames;
+    if (!name) throw new Error("fixture has no exercise name");
+    const { takesLoad: _load, details: _details, ...nameWithout } = name;
+    const cached: unknown = { ...populated, exerciseNames: [nameWithout] };
+
+    const parsed = workoutSnapshotSchema.safeParse(cached);
+
+    expect(parsed.success).toBe(true);
+    // Absent, never false or empty: an old cache cannot say, and the logger
+    // reads absence as "do not ask" and the details sheet as "nothing to show".
+    expect(parsed.data?.exerciseNames[0]?.takesLoad).toBeUndefined();
+    expect(parsed.data?.exerciseNames[0]?.details).toBeUndefined();
+  });
+
+  it("keeps the details to text, dropping anything else a newer server adds", () => {
+    const [name] = populated.exerciseNames;
+    if (!name) throw new Error("fixture has no exercise name");
+    const cached: unknown = {
+      ...populated,
+      exerciseNames: [
+        {
+          ...name,
+          details: { ...name.details, mediaUrl: "https://example.test/clip.mp4" },
+        },
+      ],
+    };
+
+    const parsed = workoutSnapshotSchema.parse(cached);
+
+    expect(Object.keys(parsed.exerciseNames[0]?.details ?? {}).sort()).toEqual([
+      "description",
+      "equipment",
+      "primaryMuscles",
+      "secondaryMuscles",
+    ]);
   });
 
   it("rejects a numeric sent as a number rather than as Postgres text", () => {

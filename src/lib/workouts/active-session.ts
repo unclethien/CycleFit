@@ -23,7 +23,11 @@
  */
 import { sessionSnapshotFrom } from "@/lib/workouts/materialize-session";
 import type { PendingOp } from "@/lib/offline/db";
-import type { OperationOf, SetMeasurements } from "@/lib/workouts/operations";
+import type {
+  OperationOf,
+  SetMeasurementCorrection,
+  SetMeasurements,
+} from "@/lib/workouts/operations";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
 type ActiveSession = NonNullable<WorkoutSnapshotPayload["activeSession"]>;
@@ -491,23 +495,26 @@ function findSet(exerciseLogs: ExerciseLog[], setLogId: string): SetLog | null {
  * Only fields the payload actually names are returned. An operation is a
  * partial update, and an absent field means "leave this alone", not "clear it".
  */
-function measurementPatch(payload: SetMeasurements): Partial<SetLog> {
+function measurementPatch(payload: SetMeasurementCorrection): Partial<SetLog> {
   const patch: Partial<SetLog> = {};
+  // A null clears the stored value, as the server does; absence keeps it.
+  const fixed = (value: number | null, digits: number): string | null =>
+    value === null ? null : value.toFixed(digits);
 
-  if (payload.loadKg !== undefined) patch.loadKg = payload.loadKg.toFixed(2);
+  if (payload.loadKg !== undefined) patch.loadKg = fixed(payload.loadKg, 2);
   if (payload.addedLoadKg !== undefined) {
-    patch.addedLoadKg = payload.addedLoadKg.toFixed(2);
+    patch.addedLoadKg = fixed(payload.addedLoadKg, 2);
   }
   if (payload.assistedLoadKg !== undefined) {
-    patch.assistedLoadKg = payload.assistedLoadKg.toFixed(2);
+    patch.assistedLoadKg = fixed(payload.assistedLoadKg, 2);
   }
   if (payload.bodyweightKg !== undefined) {
-    patch.bodyweightKg = payload.bodyweightKg.toFixed(2);
+    patch.bodyweightKg = fixed(payload.bodyweightKg, 2);
   }
-  if (payload.distanceM !== undefined) patch.distanceM = payload.distanceM.toFixed(2);
-  if (payload.speedKmh !== undefined) patch.speedKmh = payload.speedKmh.toFixed(2);
+  if (payload.distanceM !== undefined) patch.distanceM = fixed(payload.distanceM, 2);
+  if (payload.speedKmh !== undefined) patch.speedKmh = fixed(payload.speedKmh, 2);
   if (payload.inclinePct !== undefined) {
-    patch.inclinePct = payload.inclinePct.toFixed(1);
+    patch.inclinePct = fixed(payload.inclinePct, 1);
   }
   if (payload.rpe !== undefined) patch.rpe = payload.rpe.toFixed(1);
   if (payload.reps !== undefined) patch.reps = payload.reps;

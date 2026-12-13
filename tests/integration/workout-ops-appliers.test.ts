@@ -1007,6 +1007,145 @@ describe("set operations", () => {
     expect(row?.completed).toBe(true);
   });
 
+  it("clears a stored load when edit_set says null for it, keeping what it leaves out", async () => {
+    const operation = await startToday();
+    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    if (!setLogId) throw new Error("fixture produced no set logs");
+
+    await apply({
+      operationId: uuidv7(),
+      kind: "complete_set",
+      entityId: setLogId,
+      payload: {
+        completedAt: "2026-08-25T17:12:00Z",
+        loadKg: 60,
+        entryUnit: "kg",
+        reps: 8,
+      },
+    });
+    await apply({
+      operationId: uuidv7(),
+      kind: "edit_set",
+      entityId: setLogId,
+      payload: { loadKg: null },
+    });
+
+    const [row] = await db
+      .select({
+        completed: setLogs.completed,
+        reps: setLogs.reps,
+        loadKg: setLogs.loadKg,
+      })
+      .from(setLogs)
+      .where(eq(setLogs.id, setLogId));
+
+    expect(row).toEqual({ completed: true, reps: 8, loadKg: null });
+  });
+
+  it("clears stored reps when edit_set says null for them", async () => {
+    const operation = await startToday();
+    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    if (!setLogId) throw new Error("fixture produced no set logs");
+
+    await apply({
+      operationId: uuidv7(),
+      kind: "complete_set",
+      entityId: setLogId,
+      payload: { completedAt: "2026-08-25T17:12:00Z", loadKg: 60, reps: 8 },
+    });
+    await apply({
+      operationId: uuidv7(),
+      kind: "edit_set",
+      entityId: setLogId,
+      payload: { reps: null },
+    });
+
+    const [row] = await db
+      .select({ reps: setLogs.reps, loadKg: setLogs.loadKg })
+      .from(setLogs)
+      .where(eq(setLogs.id, setLogId));
+
+    expect(row).toEqual({ reps: null, loadKg: "60.00" });
+  });
+
+  it("clears a load emptied between an untick and a re-tick on complete_set", async () => {
+    const operation = await startToday();
+    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    if (!setLogId) throw new Error("fixture produced no set logs");
+
+    await apply({
+      operationId: uuidv7(),
+      kind: "complete_set",
+      entityId: setLogId,
+      payload: { completedAt: "2026-08-25T17:12:00Z", loadKg: 60, reps: 8 },
+    });
+    await apply({
+      operationId: uuidv7(),
+      kind: "edit_set",
+      entityId: setLogId,
+      payload: { completed: false },
+    });
+    await apply({
+      operationId: uuidv7(),
+      kind: "complete_set",
+      entityId: setLogId,
+      payload: { completedAt: "2026-08-25T17:20:00Z", loadKg: null, reps: 8 },
+    });
+
+    const [row] = await db
+      .select({
+        completed: setLogs.completed,
+        reps: setLogs.reps,
+        loadKg: setLogs.loadKg,
+      })
+      .from(setLogs)
+      .where(eq(setLogs.id, setLogId));
+
+    expect(row).toEqual({ completed: true, reps: 8, loadKg: null });
+  });
+
+  it("refuses a clear of a cell the exercise never shows", async () => {
+    const planned = plannedForDay(plan, 0)[0];
+    if (!planned) throw new Error("fixture produced no planned exercise");
+    const operation = await startToday();
+    await db
+      .update(exercises)
+      .set({ modality: "strength", laterality: "bilateral" })
+      .where(eq(exercises.id, planned.exerciseId));
+    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    if (!setLogId) throw new Error("fixture produced no set logs");
+
+    const outcome = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "edit_set",
+        entityId: setLogId,
+        payload: { durationSeconds: null },
+      },
+    });
+
+    expect(outcome.status).toBe("rejected");
+  });
+
+  it("refuses a unit sent with a cleared load, since no load is left to describe", async () => {
+    const operation = await startToday();
+    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    if (!setLogId) throw new Error("fixture produced no set logs");
+
+    const outcome = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "edit_set",
+        entityId: setLogId,
+        payload: { loadKg: null, entryUnit: "kg" },
+      },
+    });
+
+    expect(outcome.status).toBe("rejected");
+  });
+
   it("adds a set the plan did not contain", async () => {
     const operation = await startToday();
     const exerciseLogId = operation.payload.exerciseLogs[0]?.id;

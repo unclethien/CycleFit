@@ -13,7 +13,7 @@ import {
 import {
   type REPEAT_NOT_CONFIRMED_CODE,
   type SESSION_ALREADY_ACTIVE_CODE,
-  type SetMeasurements,
+  type SetMeasurementCorrection,
 } from "@/lib/workouts/operations";
 import { cycleRevisions } from "@/server/db/schema/cycle-revisions";
 import { visibleExercisesFor } from "@/server/repositories/exercises";
@@ -66,8 +66,8 @@ export function notAfter(requested: Date, now: Date = new Date()): Date {
  * The bounds that keep these inside each column's precision are enforced by the
  * Zod schema at the boundary, so an overflow cannot reach this far.
  */
-function numeric(value: number | undefined): string | undefined {
-  return value === undefined ? undefined : String(value);
+function numeric(value: number | null | undefined): string | null | undefined {
+  return value === undefined || value === null ? value : String(value);
 }
 
 /**
@@ -76,8 +76,15 @@ function numeric(value: number | undefined): string | undefined {
  * Typed against the table's own insert type rather than a loose record, so a
  * mistyped column name fails the typecheck instead of silently dropping a
  * number the user actually logged.
+ *
+ * A `null` measurement survives into the update and clears the column: the
+ * lifter emptied that cell on a stored set. An absent one is dropped, so the
+ * stored value stands. Every measurement column is nullable, so a clear needs
+ * no migration.
  */
-export function measurementValues(payload: SetMeasurements): Partial<SetLogValues> {
+export function measurementValues(
+  payload: SetMeasurementCorrection,
+): Partial<SetLogValues> {
   return stripUndefined({
     loadKg: numeric(payload.loadKg),
     addedLoadKg: numeric(payload.addedLoadKg),
@@ -96,7 +103,9 @@ export function measurementValues(payload: SetMeasurements): Partial<SetLogValue
 }
 
 /** Switching effort scales replaces the prior scale rather than combining them. */
-export function opposingEffortValue(payload: SetMeasurements): Partial<SetLogValues> {
+export function opposingEffortValue(
+  payload: SetMeasurementCorrection,
+): Partial<SetLogValues> {
   if (payload.effortScale === "rir") return { rpe: null };
   if (payload.effortScale === "rpe") return { rir: null };
   return {};
