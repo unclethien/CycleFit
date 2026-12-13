@@ -46,7 +46,7 @@ describe("what the logger scrolls clear of", () => {
     expect(root).toMatch(/--nx-dock-clearance:\s*0px/);
     expect(root).toMatch(/--nx-bubble-clearance:\s*0px/);
     expect(root).toMatch(
-      /scroll-padding-bottom:\s*calc\(\s*var\(--nx-tabbar-clearance\) \+ max\(var\(--nx-dock-clearance\), 8px\)\s*\)/,
+      /scroll-padding-bottom:\s*calc\(\s*var\(--nx-tabbar-clearance\) \+ max\(var\(--nx-dock-clearance\), 8px\) \+\s*var\(--nx-bubble-clearance\)\s*\)/,
     );
     expect(declarations("html:not(:has(.nx-tabbar))")).toMatch(
       /--nx-tabbar-clearance:\s*var\(--sab\)/,
