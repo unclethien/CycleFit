@@ -355,6 +355,12 @@ function ActiveWorkout() {
   ).length;
   const allDone =
     active.exerciseLogs.length > 0 && exercisesDone === active.exerciseLogs.length;
+  /**
+   * The last unit's card holds Finish workout once it is done, which with
+   * every set in is whenever that unit is on screen. One loud Finish is
+   * enough, so the bottom one steps back while the card's shows.
+   */
+  const cardHoldsFinish = allDone && (!focused || focusIndex === walk.length - 1);
 
   /**
    * The exercise the most recently completed set belongs to, which is where the
@@ -473,13 +479,14 @@ function ActiveWorkout() {
 
       {/*
         Last on the screen, below the exercises, because that is the order the
-        workout happens in. Loud only once every exercise is done; before that
+        workout happens in. Loud only once every exercise is done, and only
+        while the last card is not already showing Finish workout; before that
         it is the quiet way out for a workout cut short. The screen's one other
         setting sits beside it, where it is found and then left alone.
       */}
       <div className="nx-workout-end">
         <Button
-          variant={allDone ? "primary" : "plain"}
+          variant={allDone && !cardHoldsFinish ? "primary" : "plain"}
           icon="flag"
           className="w-full"
           data-testid="finish-workout-bottom"
