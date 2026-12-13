@@ -2,7 +2,9 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  enterCoachRoute,
   getCoachPanel,
+  leaveCoachRoute,
   minimizeCoach,
   openCoach,
   resetCoachPanel,
@@ -89,3 +91,50 @@ describe("the coach panel's per-tab memory", () => {
     expect(screen.getByTestId("panel").textContent).toBe("minimized");
   });
 });
+
+describe("expanding to the full page", () => {
+  const route = { userId: "user-a", coachName: "Kai", aiEnabled: true };
+
+  it("closes the panel and forgets it was open, so leaving the page shows the bubble", () => {
+    setCookie("user-a");
+    act(() => {
+      openCoach("cycle-1");
+    });
+    expect(sessionStorage.getItem(STORAGE_KEY)).toBe("user-a");
+
+    act(() => {
+      enterCoachRoute(route);
+    });
+    expect(getCoachPanel().open).toBe(false);
+    expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+    // What the conversation was about is kept: it is the same conversation.
+    expect(getCoachPanel().cycleId).toBe("cycle-1");
+
+    act(() => {
+      leaveCoachRoute();
+    });
+    expect(getCoachPanel().open).toBe(false);
+  });
+
+  it("does not reopen on a full load after the page was visited", () => {
+    setCookie("user-a");
+    act(() => {
+      openCoach();
+      enterCoachRoute(route);
+      leaveCoachRoute();
+    });
+
+    // A reload starts from storage alone.
+    resetCoachPanelKeepingStorage();
+    render(<PanelProbe />);
+
+    expect(screen.getByTestId("panel").textContent).toBe("minimized");
+  });
+});
+
+/** A fresh module state with whatever the tab's storage holds now. */
+function resetCoachPanelKeepingStorage(): void {
+  const stored = sessionStorage.getItem(STORAGE_KEY);
+  resetCoachPanel();
+  if (stored !== null) sessionStorage.setItem(STORAGE_KEY, stored);
+}
