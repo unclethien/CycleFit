@@ -700,6 +700,34 @@ describe("preferences screen", () => {
     );
   });
 
+  it("hands focus to the form's Save button when the bar goes after a key press, and leaves a pointer press alone", async () => {
+    const user = userEvent.setup();
+    renderScreen({ heightCm: 178 });
+    await screen.findByTestId("preferences-form");
+
+    // Discard from the keyboard: the bar leaves and focus lands on Save.
+    await user.click(screen.getByTestId("pick-theme-light"));
+    const discard = await screen.findByTestId("settings-discard-changes");
+    discard.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("save-preferences"));
+
+    // Save from the keyboard does the same once the save lands.
+    await user.click(screen.getByTestId("pick-theme-light"));
+    (await screen.findByTestId("settings-save-changes")).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("save-preferences"));
+
+    // A pointer press on the bar does not pull focus (and the page) down.
+    await user.click(screen.getByTestId("pick-accent-sky"));
+    await user.click(await screen.findByTestId("settings-discard-changes"));
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(document.activeElement).not.toBe(screen.getByTestId("save-preferences"));
+  });
+
   it("clears dock clearance when unmounting with unsaved changes", async () => {
     const user = userEvent.setup();
     renderScreen();
