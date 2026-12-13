@@ -216,22 +216,29 @@ afterEach(() => {
 });
 
 describe("a number typed with a thousands mark", () => {
-  it("is refused in the distance cell, asking for the plain number", async () => {
-    await cache(snapshot({ modality: "cardio" }));
-    renderLogger();
+  it.each([
+    ["distance", "1,000", "Distance (m)", "1000 or 1"],
+    ["distance", "2.500", "Distance (m)", "2500 or 2.5"],
+    ["load", "1.000", "Load (kg)", "1000 or 1"],
+  ])(
+    "is refused in the %s cell as %j, saying how it could be meant",
+    async (name, text, label, readings) => {
+      await cache(snapshot({ modality: name === "load" ? "strength" : "cardio" }));
+      renderLogger();
 
-    await screen.findByTestId(`set-row-${setId}`);
-    await retype("distance", "1,000");
-    await tick();
+      await screen.findByTestId(`set-row-${setId}`);
+      await retype(name, text);
+      await tick();
 
-    expect((await screen.findByTestId(`set-error-${setId}`)).textContent).toBe(
-      "Distance (m) holds “1,000”, which is not a number. Correct it to save this set.",
-    );
-    expect(cell("distance").getAttribute("aria-invalid")).toBe("true");
-    expect(await opKinds()).toEqual([]);
-  });
+      expect((await screen.findByTestId(`set-error-${setId}`)).textContent).toBe(
+        `${label} holds “${text}”, which could mean ${readings}. Type the one you mean, with no thousands mark, to save this set.`,
+      );
+      expect(cell(name).getAttribute("aria-invalid")).toBe("true");
+      expect(await opKinds()).toEqual([]);
+    },
+  );
 
-  it("is refused in the weight cell when it mixes both marks", async () => {
+  it("is refused in the weight cell when it mixes both marks, saying how to type it", async () => {
     await cache(snapshot({ modality: "strength" }));
     renderLogger();
 
@@ -239,7 +246,9 @@ describe("a number typed with a thousands mark", () => {
     await retype("load", "1.000,5");
     await tick();
 
-    await screen.findByTestId(`set-error-${setId}`);
+    expect((await screen.findByTestId(`set-error-${setId}`)).textContent).toBe(
+      "Load (kg) holds “1.000,5”. Type it as 1000.5, with no thousands mark, to save this set.",
+    );
     expect(await opKinds()).toEqual([]);
   });
 

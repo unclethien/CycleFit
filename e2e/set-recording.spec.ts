@@ -23,6 +23,8 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
  *    which is still gone after a reload.
  * 3. A correction typed into a done set and not applied is asked about at
  *    Finish: once applied, once discarded.
+ * 4. A cell the row cannot store is refused at the cell, marked with a ring
+ *    that holds at 320 px and in forced colours, until the cell is right.
  *
  * Built on a workout the user assembles ("Log a workout"), so no plan target
  * or earlier session fills a cell the journey expects to read empty.
@@ -245,6 +247,65 @@ test.describe("recording a set", () => {
       await page.reload();
       const after = rows(await cardFor(page, SECOND_BARBELL)).first();
       await expect(field(after, "reps")).toHaveValue("7", { timeout: 30_000 });
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+  test("says at the cell what it cannot store, on a narrow phone and in forced colours", async ({
+    page,
+  }, testInfo) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    const capture = async (name: string): Promise<void> => {
+      await shoot(page, testInfo, name);
+      const dir = process.env.CAPTURE_DIR;
+      if (dir)
+        await page.screenshot({ path: `${dir}/${name}.png`, animations: "disabled" });
+    };
+    try {
+      await register(page, "Set Refuser");
+      await onboard(page);
+      await startFreestyle(page, [BARBELL]);
+      await page.setViewportSize({ width: 320, height: 720 });
+
+      const row = rows(await cardFor(page, BARBELL)).first();
+      const load = field(row, "load");
+      await expect(load).toBeVisible({ timeout: 20_000 });
+      await load.fill("1.000");
+      await field(row, "reps").fill("5");
+      await check(row).click();
+
+      const said = row.getByTestId(/^set-error-/);
+      await expect(said).toHaveText(
+        "Load (kg) holds “1.000”, which could mean 1000 or 1. Type the one you mean, with no thousands mark, to save this set.",
+      );
+      await expect(load).toHaveAttribute("aria-invalid", "true");
+      await expect(check(row)).not.toHaveText("Done");
+      // A dashed ring, not colour alone; nothing runs past a 320 px screen.
+      expect(await load.evaluate((node) => getComputedStyle(node).outlineStyle)).toBe(
+        "dashed",
+      );
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(320);
+      await capture("refused-cell-320");
+
+      await page.emulateMedia({ forcedColors: "active" });
+      expect(await load.evaluate((node) => getComputedStyle(node).outlineStyle)).toBe(
+        "dashed",
+      );
+      await capture("refused-cell-forced-colours");
+      await page.emulateMedia({ forcedColors: "none" });
+
+      // Still said while the cell is still wrong; gone once it is right.
+      await load.focus();
+      await load.press("End");
+      await load.pressSequentially("x");
+      await expect(said).toContainText("“1.000x”, which is not a number");
+      await load.fill("100");
+      await expect(said).toHaveCount(0);
+      await expect(load).not.toHaveAttribute("aria-invalid", "true");
+      await check(row).click();
+      await expect(check(row)).toHaveText("Done", { timeout: 20_000 });
     } finally {
       await authenticator.dispose();
     }
