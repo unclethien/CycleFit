@@ -73,6 +73,17 @@ describe("<VolumeTrend />", () => {
     });
   });
 
+  it("names the weeks its figures cover beside them", async () => {
+    stubVolume(body([]));
+
+    renderTrend();
+    expect(screen.getByTestId("volume-span").textContent).toContain("last 8 weeks");
+    await screen.findByTestId("volume-empty");
+    await userEvent.click(screen.getByTestId("pick-volume-window-12"));
+
+    expect(screen.getByTestId("volume-span").textContent).toContain("last 12 weeks");
+  });
+
   it("asks the server for the window that was picked", async () => {
     const asked = stubVolume(body([]));
 

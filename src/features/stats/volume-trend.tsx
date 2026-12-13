@@ -74,7 +74,10 @@ export function VolumeTrend({ unit }: { unit: EntryUnit }) {
   return (
     <section className="nx-box" data-testid="volume-trend">
       <h2 className="nx-box-head">
-        Volume trend <span className="nx-head-aside">· load × reps per week</span>
+        Volume trend{" "}
+        <span className="nx-head-aside" data-testid="volume-span">
+          · load × reps per week, last {weeks} weeks
+        </span>
       </h2>
 
       <Segmented

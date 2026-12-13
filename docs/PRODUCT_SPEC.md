@@ -247,7 +247,10 @@ zero load (supports BW, BW+load, BW−assistance).
 
 Volume and records read the external load only. **Volume** is the sum of (load +
 added load) × reps over completed working sets, everywhere it is shown: the
-Overview tile, the weekly body-region bars and the post-workout summary. A plain
+Overview tile, the weekly body-region bars and the post-workout summary. Only
+finished workouts count, including one ended early; an abandoned or still-open
+workout's sets stay in History and add no volume. Each figure names the span it
+covers, such as "Last 26 weeks". A plain
 bodyweight set and an assisted set add 0, and a weighted pull-up adds its plate.
 An assisted lift (band or machine help, flagged on the exercise) records the
 help in assisted_load and never in load, so it sets no heaviest-set or
