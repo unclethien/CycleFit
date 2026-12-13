@@ -67,6 +67,10 @@ test.describe("what a logged workout adds to Stats", () => {
       const timeline = page.getByTestId("records-timeline");
       await expect(timeline).toContainText("Bench Variation 00");
       await expect(timeline).toContainText("Heaviest set");
+      // The lift is named once, with every record it set listed under it.
+      await expect(timeline.getByRole("heading", { level: 3 })).toHaveText([
+        "Bench Variation 00",
+      ]);
       // The profile is metric and the set was logged in kilograms, so the
       // number on screen is the number that was typed.
       await expect(timeline).toContainText("60 kg");
@@ -85,6 +89,25 @@ test.describe("what a logged workout adds to Stats", () => {
       await expect(page.getByTestId("volume-legend-chest")).toContainText("kg");
       // The reading a screen reader gets, from the same numbers.
       await expect(page.getByTestId("volume-table")).toContainText("Chest");
+
+      // A muscle row opens its region as the figure does, and both mark it.
+      await page.getByTestId("body-row-chest").click();
+      const regionSheet = page.getByTestId("region-sheet-chest");
+      await expect(regionSheet).toContainText("Bench Variation 00");
+      await regionSheet.getByRole("button", { name: "Done" }).click();
+      await expect(page.getByTestId("body-row-chest")).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await expect(page.getByTestId("body-region-chest").first()).toHaveAttribute(
+        "data-selected",
+        "true",
+      );
+      // The hidden table no longer widens the page on a phone.
+      await page.setViewportSize({ width: 375, height: 812 });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(375);
       await expect(page.getByTestId("volume-chart")).toHaveAttribute(
         "aria-label",
         /1 of 8 weeks with load/,

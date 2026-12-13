@@ -144,9 +144,31 @@ describe("inspiration inbox", () => {
     await user.click(screen.getByTestId("inspiration-submit"));
 
     await waitFor(() => {
-      expect(api.postInspirationUrl).toHaveBeenCalledWith("https://example.test/a.mp4");
+      expect(api.postInspirationUrl).toHaveBeenCalledWith(
+        "https://example.test/a.mp4",
+        null,
+      );
     });
     expect(api.postInspirationUpload).not.toHaveBeenCalled();
+  });
+
+  it("sends a title typed for a link with the link", async () => {
+    const user = userEvent.setup();
+    renderInbox([]);
+
+    await user.type(
+      screen.getByTestId("inspiration-url"),
+      "https://example.test/b.mp4",
+    );
+    await user.type(screen.getByTestId("inspiration-title"), "  Banded pull-apart ");
+    await user.click(screen.getByTestId("inspiration-submit"));
+
+    await waitFor(() => {
+      expect(api.postInspirationUrl).toHaveBeenCalledWith(
+        "https://example.test/b.mp4",
+        "Banded pull-apart",
+      );
+    });
   });
 
   it("posts a chosen file with the optional title instead of a link", async () => {

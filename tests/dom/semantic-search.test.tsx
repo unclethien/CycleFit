@@ -1,22 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SemanticSearch } from "@/features/exercises/semantic-search";
 
 /**
- * Semantic search has to tell "this deployment does not offer it" from "it is
- * broken", because the backend went out of its way to make those different
- * status codes and the whole point was that a client could act on the
- * difference.
- *
- * `ENABLE_EMBEDDINGS` is false by default and pinned false for e2e, so 503 is
- * the ordinary path — a component that treated it as an error would show a
- * permanent red failure notice to every default deployment. And a component
- * that hid on any error would bury a genuine outage behind the same silence
- * used for "not offered here", which is exactly what the 503-vs-500 split was
- * introduced to prevent.
+ * Semantic search is offered only where the deployment can run it: the library
+ * page reads `ENABLE_EMBEDDINGS` and leaves the mode out otherwise. So a
+ * failed request here is a fault of that request, whatever its status: the
+ * query stays in the field and Retry asks again. A failure never takes the
+ * search away, or one dropped connection would remove it for the visit.
  */
 
 vi.mock("next/link", () => ({
@@ -26,7 +20,6 @@ vi.mock("next/link", () => ({
 }));
 
 let respondWith: () => Response;
-const onUnavailable = vi.fn();
 
 function renderSearch(): void {
   const queryClient = new QueryClient({
@@ -35,7 +28,7 @@ function renderSearch(): void {
 
   render(
     <QueryClientProvider client={queryClient}>
-      <SemanticSearch onUnavailable={onUnavailable} />
+      <SemanticSearch />
     </QueryClientProvider>,
   );
 }
@@ -68,7 +61,6 @@ async function submit(text: string): Promise<void> {
 }
 
 beforeEach(() => {
-  onUnavailable.mockClear();
   vi.stubGlobal(
     "fetch",
     vi.fn(() => Promise.resolve(respondWith())),
@@ -80,7 +72,7 @@ afterEach(() => {
 });
 
 describe("semantic search affordance", () => {
-  it("disappears when the deployment has the capability switched off", async () => {
+  it("keeps the query and offers Retry even when the endpoint answers 503", async () => {
     respondWith = () =>
       new Response(
         JSON.stringify({
@@ -96,15 +88,13 @@ describe("semantic search affordance", () => {
     renderSearch();
     await submit("core exercise with no equipment");
 
-    // The parent owns the mode and retires it; the library screen test covers
-    // the unmount. What this component owes is the signal, once.
-    await waitFor(() => {
-      expect(onUnavailable).toHaveBeenCalledTimes(1);
-    });
-
-    // Specifically NOT an error: the feature is not offered here, and saying
-    // "failed" would send the user looking for a fault that does not exist.
-    expect(screen.queryByTestId("semantic-error")).toBeNull();
+    // The page decides whether the mode is offered; a failed request does
+    // not retire it, and it does not erase what was typed.
+    expect(await screen.findByTestId("semantic-retry")).toBeDefined();
+    expect(screen.getByTestId("semantic-search")).toBeDefined();
+    expect((screen.getByTestId("semantic-input") as HTMLInputElement).value).toBe(
+      "core exercise with no equipment",
+    );
   });
 
   it("stays visible and reports a fault when the embedding endpoint is down", async () => {
@@ -123,11 +113,10 @@ describe("semantic search affordance", () => {
     renderSearch();
     await submit("explosive olympic lift");
 
-    // A real outage must remain visible. Hiding it would leave nothing on
-    // screen and nothing in the logs the user could report.
-    expect(await screen.findByTestId("semantic-error")).toBeDefined();
+    // A real outage must remain visible, in one line with a way to ask again.
+    const error = await screen.findByTestId("semantic-error");
+    expect(error.textContent).toBe("Search did not work.Retry");
     expect(screen.getByTestId("semantic-search")).toBeDefined();
-    expect(onUnavailable).not.toHaveBeenCalled();
   });
 
   it("lists ranked neighbours when the capability is on", async () => {

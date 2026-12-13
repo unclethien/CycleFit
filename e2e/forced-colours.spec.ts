@@ -260,6 +260,53 @@ test.describe("forced colours", () => {
     expect(ring.outlineColor).toBe(ring.highlightText);
     expect(ring.outlineColor).not.toBe(ring.background);
 
+    // A muscle row open on the figure and a row the keyboard is on are told
+    // apart: the open one carries a highlight bar on its start edge, the
+    // keyboard one the ring, and a row that is both carries both.
+    const rankRows = await page.evaluate(() => {
+      const probe = document.createElement("i");
+      probe.style.backgroundColor = "Highlight";
+      document.body.append(probe);
+      const highlight = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      const host = document.createElement("div");
+      host.className = "nx-ranks";
+      host.innerHTML = `
+        <button type="button" class="nx-rank" aria-pressed="true"><span>Chest</span></button>
+        <button type="button" class="nx-rank" aria-pressed="false"><span>Biceps</span></button>
+        <button type="button" class="nx-rank" aria-pressed="true"><span>Calves</span></button>`;
+      document.body.append(host);
+      const [open, focused, both] = Array.from(
+        host.querySelectorAll<HTMLButtonElement>(".nx-rank"),
+      );
+      const read = (row: HTMLButtonElement) => {
+        const style = getComputedStyle(row);
+        return {
+          focusVisible: row.matches(":focus-visible"),
+          outline: style.outlineStyle,
+          outlineColor: style.outlineColor,
+          bar: Number.parseFloat(style.borderInlineStartWidth),
+          barColor: style.borderInlineStartColor,
+        };
+      };
+      focused!.focus();
+      const focusedRow = read(focused!);
+      const openRow = read(open!);
+      both!.focus();
+      const bothRow = read(both!);
+      host.remove();
+      return { highlight, open: openRow, focused: focusedRow, both: bothRow };
+    });
+    expect(rankRows.focused.focusVisible).toBe(true);
+    expect(rankRows.open.outline).toBe("none");
+    expect(rankRows.open.bar).toBeGreaterThan(2);
+    expect(rankRows.open.barColor).toBe(rankRows.highlight);
+    expect(rankRows.focused.outline).toBe("solid");
+    expect(rankRows.focused.outlineColor).toBe(rankRows.highlight);
+    expect(rankRows.focused.bar).toBe(0);
+    expect(rankRows.both.outline).toBe("solid");
+    expect(rankRows.both.bar).toBe(rankRows.open.bar);
+
     // States no journey step reaches are read from the stylesheet itself: an
     // unavailable primary button, a drafting bar and the lift a chart draws.
     const states = await page.evaluate(() => {

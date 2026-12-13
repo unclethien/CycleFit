@@ -42,6 +42,49 @@ describe("<RecordsTimeline />", () => {
     expect(screen.getByTestId(`record-value-${entry.id}`).textContent).toBe("100 kg");
   });
 
+  it("lists each exercise once, with its records inside it", () => {
+    const squat = "22222222-2222-4222-8222-222222222222";
+    const bench = "33333333-3333-4333-8333-333333333333";
+    const entries = [
+      record({ id: "squat-load" }),
+      record({ id: "squat-e1rm", category: "highest_e1rm", value: 117 }),
+      record({
+        id: "bench-load",
+        exerciseId: bench,
+        exerciseName: "Bench Press",
+        value: 80,
+      }),
+      record({
+        id: "squat-reps",
+        category: "most_reps_at_load",
+        unit: "reps",
+        value: 5,
+      }),
+    ];
+
+    render(<RecordsTimeline records={entries} unit="kg" />);
+
+    const timeline = screen.getByTestId("records-timeline");
+    const headings = [...timeline.querySelectorAll("h3")].map((h) => h.textContent);
+    expect(headings).toEqual(["Barbell Back Squat", "Bench Press"]);
+
+    const squatGroup = screen.getByTestId(`record-group-${squat}`);
+    expect(
+      [...squatGroup.querySelectorAll("[data-testid^='record-value-']")].map((el) =>
+        el.getAttribute("data-testid"),
+      ),
+    ).toEqual([
+      "record-value-squat-load",
+      "record-value-squat-e1rm",
+      "record-value-squat-reps",
+    ]);
+    expect(screen.getByTestId(`record-group-${bench}`).textContent).toContain("80 kg");
+    // The lift is named once on screen, not once per record.
+    const seen = timeline.cloneNode(true) as HTMLElement;
+    for (const hidden of seen.querySelectorAll(".sr-only")) hidden.remove();
+    expect(seen.textContent.split("Barbell Back Squat")).toHaveLength(2);
+  });
+
   it("puts a load into the reader's own unit", () => {
     // 100 kg is 220.5 lb. The endpoint stores kilograms because the column
     // does; nothing may reach the screen still wearing them.

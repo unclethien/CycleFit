@@ -306,14 +306,12 @@ export function InboxScreen({
 
   const submit = useMutation({
     mutationFn: async () => {
+      const typedTitle = title.trim() === "" ? null : title.trim();
       if (file !== null) {
-        await postInspirationUpload({
-          file,
-          title: title.trim() === "" ? null : title.trim(),
-        });
+        await postInspirationUpload({ file, title: typedTitle });
         return;
       }
-      await postInspirationUrl(url.trim());
+      await postInspirationUrl(url.trim(), typedTitle);
     },
     onSuccess: () => {
       setUrl("");

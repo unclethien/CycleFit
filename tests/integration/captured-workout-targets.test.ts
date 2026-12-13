@@ -1,8 +1,10 @@
 import { afterAll, beforeEach, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { db, pool } from "@/server/db/client";
 import {
+  equipment,
+  exerciseEquipment,
   exerciseLogs,
   exercises,
   plannedExercises,
@@ -13,6 +15,7 @@ import {
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
 import { findSessionDetail } from "@/server/repositories/session-history";
+import { LOADED_EQUIPMENT } from "@/server/repositories/exercise-load";
 import {
   captureCycleRevision,
   advanceCycleRevision,
@@ -266,4 +269,174 @@ it("captures every accepted target and writes no row for the deferred slot", asy
   expect(
     context?.baseSlots.find((slot) => slot.id === deferred.id)?.exerciseLogId,
   ).toBeNull();
+});
+
+it("names the planned exercise a swap replaced, beside its captured goals, and nothing without a swap", async () => {
+  const start = await capturedStart();
+  await apply(start);
+  const log = start.payload.exerciseLogs[0]!;
+  const before = await findSessionDetail(userId, start.entityId);
+  const original = before?.exercises.find((exercise) => exercise.id === log.id);
+  expect(original?.plannedExerciseName).toBeNull();
+
+  const [planned] = await db
+    .select()
+    .from(exercises)
+    .where(eq(exercises.id, log.exerciseId));
+  const substitute = plan.planned.find((row) => row.exerciseId !== log.exerciseId)!;
+  await db
+    .update(exercises)
+    .set({
+      modality: planned!.modality,
+      laterality: planned!.laterality,
+      assisted: planned!.assisted,
+      active: true,
+    })
+    .where(eq(exercises.id, substitute.exerciseId));
+  await apply({
+    operationId: uuidv7(),
+    kind: "substitute_exercise",
+    entityId: log.id,
+    payload: { exerciseId: substitute.exerciseId },
+  });
+
+  const after = (await findSessionDetail(userId, start.entityId))?.exercises.find(
+    (exercise) => exercise.id === log.id,
+  );
+  expect(after?.exerciseId).toBe(substitute.exerciseId);
+  // The captured snapshot is kept whole: it still belongs to the planned one.
+  expect(after?.targetSnapshot).toEqual(log.targetSnapshot);
+  expect(after?.plannedExerciseName).toBe(planned!.name);
+});
+
+it("reads whether each exercise is assisted and takes a load, as the logger does", async () => {
+  const start = await capturedStart();
+  await apply(start);
+  const [first, second, third] = start.payload.exerciseLogs;
+  if (!first || !second || !third) throw new Error("the day has fewer than three logs");
+
+  // Every exercise the fixture day starts on is a barbell lift. Three are
+  // re-kitted with pieces that put no load on a lift (the body, a band, a
+  // club whose weight the lifter rarely knows) and one of those is assisted,
+  // so a read that called everything loaded, or nothing assisted, fails.
+  const kit = await db
+    .insert(equipment)
+    .values([
+      { name: "Resistance Band", slug: "resistance-band" },
+      { name: "Indian Club", slug: "indian-club" },
+    ])
+    .returning({ id: equipment.id, slug: equipment.slug });
+  const [bodyweight] = await db
+    .select({ id: equipment.id })
+    .from(equipment)
+    .where(eq(equipment.slug, "bodyweight"));
+  const rekit = async (exerciseId: string, equipmentId: string) => {
+    await db
+      .delete(exerciseEquipment)
+      .where(eq(exerciseEquipment.exerciseId, exerciseId));
+    await db
+      .insert(exerciseEquipment)
+      .values({ exerciseId, equipmentId, role: "primary", quantity: 1 });
+  };
+  await rekit(first.exerciseId, bodyweight!.id);
+  await rekit(second.exerciseId, kit.find((row) => row.slug === "resistance-band")!.id);
+  await rekit(third.exerciseId, kit.find((row) => row.slug === "indian-club")!.id);
+  await db
+    .update(exercises)
+    .set({ assisted: true })
+    .where(eq(exercises.id, second.exerciseId));
+
+  const rows = await db
+    .select({ exerciseId: exerciseEquipment.exerciseId, slug: equipment.slug })
+    .from(exerciseEquipment)
+    .innerJoin(equipment, eq(equipment.id, exerciseEquipment.equipmentId));
+  const loadedIds = new Set(
+    rows
+      .filter((row) => LOADED_EQUIPMENT.includes(row.slug))
+      .map((row) => row.exerciseId),
+  );
+
+  const read = await findSessionDetail(userId, start.entityId);
+  const byLog = new Map(read?.exercises.map((exercise) => [exercise.id, exercise]));
+  expect(byLog.get(first.id)).toMatchObject({ takesLoad: false, assisted: false });
+  expect(byLog.get(second.id)).toMatchObject({ takesLoad: false, assisted: true });
+  expect(byLog.get(third.id)).toMatchObject({ takesLoad: false, assisted: false });
+  for (const exercise of read?.exercises ?? []) {
+    expect(exercise.takesLoad).toBe(loadedIds.has(exercise.exerciseId));
+  }
+  // A loaded piece beside the club makes the lift loaded, so the answer is
+  // read per exercise rather than being a constant.
+  const [barbell] = await db
+    .select({ id: equipment.id })
+    .from(equipment)
+    .where(eq(equipment.slug, "barbell"));
+  await db.insert(exerciseEquipment).values({
+    exerciseId: third.exerciseId,
+    equipmentId: barbell!.id,
+    role: "secondary",
+    quantity: 1,
+  });
+  const reread = await findSessionDetail(userId, start.entityId);
+  expect(
+    reread?.exercises.find((exercise) => exercise.id === third.id)?.takesLoad,
+  ).toBe(true);
+});
+
+it("keeps only the latest swap's moment: a second swap and a swap back move it on and never clear it", async () => {
+  const start = await capturedStart();
+  await apply(start);
+  const log = start.payload.exerciseLogs[0]!;
+
+  const [planned] = await db
+    .select()
+    .from(exercises)
+    .where(eq(exercises.id, log.exerciseId));
+  const others = [
+    ...new Set(
+      plan.planned
+        .map((row) => row.exerciseId)
+        .filter((exerciseId) => exerciseId !== log.exerciseId),
+    ),
+  ].slice(0, 2);
+  expect(others).toHaveLength(2);
+  await db
+    .update(exercises)
+    .set({
+      modality: planned!.modality,
+      laterality: planned!.laterality,
+      assisted: planned!.assisted,
+      active: true,
+    })
+    .where(inArray(exercises.id, others));
+
+  // Past moments, so the server's bound to its own clock leaves them as sent.
+  const base = Date.now() - 60 * 60_000;
+  const moment = (minutes: number) => new Date(base + minutes * 60_000);
+  const swap = async (exerciseId: string, at: Date) => {
+    await apply({
+      operationId: uuidv7(),
+      kind: "substitute_exercise",
+      entityId: log.id,
+      payload: { exerciseId, substitutedAt: at.toISOString() },
+    });
+    return (await findSessionDetail(userId, start.entityId))?.exercises.find(
+      (exercise) => exercise.id === log.id,
+    );
+  };
+
+  const first = await swap(others[0]!, moment(5));
+  expect(first).toMatchObject({ substituted: true, exerciseId: others[0] });
+  expect(first?.substitutedAt?.toISOString()).toBe(moment(5).toISOString());
+
+  // A second substitute overwrites the moment: the first swap's is gone.
+  const second = await swap(others[1]!, moment(10));
+  expect(second).toMatchObject({ substituted: true, exerciseId: others[1] });
+  expect(second?.substitutedAt?.toISOString()).toBe(moment(10).toISOString());
+
+  // A swap back to the plan is a swap like any other: the flag stays set, and
+  // the moment is the swap back's, not cleared.
+  const back = await swap(log.exerciseId, moment(15));
+  expect(back).toMatchObject({ substituted: true, exerciseId: log.exerciseId });
+  expect(back?.substitutedAt?.toISOString()).toBe(moment(15).toISOString());
+  expect(back?.targetSnapshot?.exerciseId).toBe(log.exerciseId);
 });

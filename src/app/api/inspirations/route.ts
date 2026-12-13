@@ -48,7 +48,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     return apiError("bad_request", "That is not a link this endpoint accepts.");
   }
 
-  const outcome = await submitInspirationUrl(auth.user.id, body.data.url);
+  const outcome = await submitInspirationUrl(auth.user.id, body.data);
   if (!outcome.ok) return inspirationRefusal(outcome.reason);
 
   return NextResponse.json({ inspiration: outcome.inspiration }, { status: 201 });
