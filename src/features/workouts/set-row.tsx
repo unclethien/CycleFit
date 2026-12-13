@@ -33,6 +33,7 @@ import {
 } from "@/features/workouts/set-operations";
 import { SetStepperDrawer } from "@/features/workouts/set-row-drawer";
 import {
+  blankCells,
   choseRepsOnly,
   columnFor,
   FIELD_LABELS,
@@ -45,6 +46,7 @@ import {
   steppedFields,
   toDraft,
   toEntry,
+  unreadableCells,
   type Draft,
   type StoppedWork,
 } from "@/features/workouts/set-row-fields";
@@ -423,6 +425,8 @@ export const SetRow = memo(function SetRow({
       setLogId: set.id,
       entry: recorded,
       stored: set,
+      // Only a cell left blank clears what the set holds.
+      blank: blankCells(draft, variant.fields.filter(isMeasured)),
       unit,
       variant,
       bodyweightKg,
@@ -434,6 +438,21 @@ export const SetRow = memo(function SetRow({
         if (!set.completed) announceRecord(recorded);
       },
     );
+  }
+
+  /**
+   * Refuses a save while a cell holds text that is not a number ("60..5",
+   * "60 kg"), saying so on the line. Stored as nothing it would erase the
+   * value the set holds, or record a set without the number the lifter meant.
+   * True when it refused.
+   */
+  function refusedUnreadable(): boolean {
+    const [field] = unreadableCells(draft, variant.fields.filter(isMeasured));
+    if (field === undefined) return false;
+    setError(
+      `${FIELD_LABELS[field](unit)} holds “${draft[field].trim()}”, which is not a number. Correct it to save this set.`,
+    );
+    return true;
   }
 
   /**
@@ -489,6 +508,8 @@ export const SetRow = memo(function SetRow({
       );
       return;
     }
+
+    if (refusedUnreadable()) return;
 
     if (!set.completed && entryIsBlank(entry, variant)) {
       openConfirm({
@@ -585,6 +606,7 @@ export const SetRow = memo(function SetRow({
    * "Change it" or closed, which is what a caller waiting on it needs to know.
    */
   function checkThenStore(recorded: SetEntry): Promise<boolean> {
+    if (refusedUnreadable()) return Promise.resolve(false);
     const question = loadToConfirm({
       entry: recorded,
       variant,
@@ -695,6 +717,7 @@ export const SetRow = memo(function SetRow({
         : `Add ${unit}`
       : null;
   const fields = variant.fields.filter(isMeasured);
+  const unreadable = unreadableCells(draft, fields);
   /*
    * How the set felt is asked only where the modality records an effort, and
    * only once a working set is ticked: the engine ignores warm-ups, so they
@@ -769,6 +792,9 @@ export const SetRow = memo(function SetRow({
                 placeholder={emptyHint(field) ?? "—"}
                 data-hint={emptyHint(field) === null ? undefined : "true"}
                 data-testid={testIdFor(field)}
+                aria-invalid={
+                  error !== null && unreadable.includes(field) ? true : undefined
+                }
                 disabled={busy}
                 value={draft[field]}
                 onChange={(event) => update(field, event.target.value)}

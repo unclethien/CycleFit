@@ -343,6 +343,54 @@ describe("a loaded lift ticked with no weight", () => {
   });
 });
 
+describe("a cell holding text that is not a number", () => {
+  it("refuses the correction, says so, and keeps the stored weight", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60 kg");
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+
+    expect((await screen.findByTestId(`set-error-${first}`)).textContent).toBe(
+      "Load (kg) holds “60 kg”, which is not a number. Correct it to save this set.",
+    );
+    expect(input(`set-load-${first}`).getAttribute("aria-invalid")).toBe("true");
+    expect(await opKinds()).toEqual([]);
+  });
+
+  it("keeps the workout open when Finish applies a correction that is not a number", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60..5");
+    await userEvent.click(screen.getByTestId("finish-workout"));
+    await userEvent.click(await screen.findByTestId("pending-edits-apply"));
+
+    await screen.findByTestId(`set-error-${first}`);
+    expect(screen.queryByTestId("finish-form")).toBeNull();
+    expect(await opKinds()).toEqual([]);
+  });
+
+  it("reads a decimal comma as the decimal point", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60,5");
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+
+    await waitFor(async () => expect(await opKinds()).toEqual(["edit_set"]));
+    const [op] = await listAllOps(getOfflineDb(userId));
+    expect(op?.payload).toMatchObject({ loadKg: 60.5, entryUnit: "kg" });
+    expect(screen.queryByTestId(`set-error-${first}`)).toBeNull();
+  });
+});
+
 describe("a correction left unapplied when the workout is finished", () => {
   it("asks about one, and Apply stores it before the summary opens", async () => {
     await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
