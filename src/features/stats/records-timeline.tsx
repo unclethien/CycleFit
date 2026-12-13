@@ -8,7 +8,7 @@ import {
 import { fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
 
 /**
- * The records this lifter currently holds, newest first.
+ * The records this lifter currently holds, grouped by exercise, newest first.
  *
  * A list of standing bests rather than an event log, because that is what
  * `personal_records` holds: beating a record replaces the row. So each line is
@@ -38,36 +38,86 @@ export function RecordsTimeline({
     <div className="nx-table nx-records" data-testid="records-timeline">
       {/* For the eye: every row names its own kind, value and date. */}
       <div className="nx-tcols" aria-hidden="true">
-        <span>Lift</span>
+        <span>Record</span>
         <span className="nx-tnum">Value</span>
         <span className="nx-tnum">Date</span>
       </div>
-      {records.map((record) => {
-        // The headline already says the assistance and the reps, and the set's
-        // own load reads negative: there is nothing more to add.
-        const set =
-          record.category === "least_assistance"
-            ? null
-            : describeSet(record.setSummary, unit);
+      {groupByExercise(records).map((group) => {
+        const headingId = `record-group-head-${group.exerciseId}`;
 
         return (
-          <div className="nx-trow" key={record.id} data-testid={`record-${record.id}`}>
-            <span className="nx-tmain">
-              <b>{record.exerciseName}</b>
-              <span>
-                {RECORD_LABELS[record.category]}
-                {set === null ? null : ` · ${set}`}
-              </span>
-            </span>
-            <span className="nx-tnum" data-testid={`record-value-${record.id}`}>
-              {formatRecordValue(record, unit)}
-            </span>
-            <span className="nx-tnum nx-tsmall">{relativeDay(record.achievedAt)}</span>
-          </div>
+          <section
+            className="nx-recgroup"
+            key={group.exerciseId}
+            aria-labelledby={headingId}
+            data-testid={`record-group-${group.exerciseId}`}
+          >
+            <h3 className="nx-recgroup-head" id={headingId}>
+              {group.exerciseName}
+            </h3>
+            {group.records.map((record) => {
+              // The headline already says the assistance and the reps, and the
+              // set's own load reads negative: there is nothing more to add.
+              const set =
+                record.category === "least_assistance"
+                  ? null
+                  : describeSet(record.setSummary, unit);
+
+              return (
+                <div
+                  className="nx-trow"
+                  key={record.id}
+                  data-testid={`record-${record.id}`}
+                >
+                  <span className="nx-tmain">
+                    <b>
+                      {/* Each row still says whose record it is when read alone. */}
+                      <span className="sr-only">{record.exerciseName}: </span>
+                      {RECORD_LABELS[record.category]}
+                    </b>
+                    {set === null ? null : <span>{set}</span>}
+                  </span>
+                  <span className="nx-tnum" data-testid={`record-value-${record.id}`}>
+                    {formatRecordValue(record, unit)}
+                  </span>
+                  <span className="nx-tnum nx-tsmall">
+                    {relativeDay(record.achievedAt)}
+                  </span>
+                </div>
+              );
+            })}
+          </section>
         );
       })}
     </div>
   );
+}
+
+type RecordGroup = {
+  exerciseId: string;
+  exerciseName: string;
+  records: RecordEntry[];
+};
+
+/**
+ * One group per exercise, in the order the records arrived: the lift with the
+ * newest record first, and its records newest first inside it. A lift holds
+ * several kinds of best from the same set, and listing each under the lift's
+ * name again read as the same record three times.
+ */
+export function groupByExercise(records: readonly RecordEntry[]): RecordGroup[] {
+  const groups = new Map<string, RecordGroup>();
+  for (const record of records) {
+    const group = groups.get(record.exerciseId) ?? {
+      exerciseId: record.exerciseId,
+      exerciseName: record.exerciseName,
+      records: [],
+    };
+    group.records.push(record);
+    groups.set(record.exerciseId, group);
+  }
+
+  return [...groups.values()];
 }
 
 /** At most one decimal, and no trailing `.0`. */
