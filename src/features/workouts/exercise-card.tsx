@@ -453,6 +453,10 @@ export const ExerciseCard = memo(function ExerciseCard({
                 unitSystem={unitSystem}
                 unit={unit}
                 bodyweightKg={bodyweightKg}
+                takesLoad={
+                  exerciseNames.find((entry) => entry.id === log.exerciseId)
+                    ?.takesLoad === true
+                }
                 recordThresholdKg={threshold}
                 loadHistoryKg={loadHistoryKg}
                 timing={timingSetId === set.id}
