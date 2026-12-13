@@ -640,7 +640,8 @@ function OnboardingWizard({
           <div className="nx-planning-error-actions">
             <Button
               type="button"
-              variant="primary"
+              // Plain: the box already ends in one primary button, and Retry
+              // sits above it.
               size="sm"
               disabled={busy}
               onClick={() => void retryPlanning()}
