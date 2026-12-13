@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useForm, useWatch, type FieldErrors } from "react-hook-form";
 
 import { Icon } from "@/components/icon";
@@ -136,14 +136,26 @@ export function CustomExerciseForm({
   const errors = form.formState.errors;
   const muscleField = useRef<HTMLDivElement>(null);
 
+  const focusMuscles = useRef(false);
+
   // The name is a registered input, so the form focuses it itself. The muscle
   // picks are set by hand and cannot be: when they are the only thing wrong,
-  // focus moves to their field here, which brings its message into view.
+  // focus moves to their field, which brings its message into view.
   const onInvalid = (invalid: FieldErrors<CreateCustomExerciseInput>) => {
     if (invalid.name === undefined && invalid.muscleSlugs !== undefined) {
-      muscleField.current?.focus();
+      focusMuscles.current = true;
     }
   };
+
+  // Focus waits for the render that draws the message and ties it to the
+  // field, so a screen reader reads it as focus lands.
+  const muscleError = errors.muscleSlugs?.message;
+  useEffect(() => {
+    if (focusMuscles.current && muscleError !== undefined) {
+      focusMuscles.current = false;
+      muscleField.current?.focus();
+    }
+  });
 
   return (
     <main className="nx-page">
