@@ -174,11 +174,10 @@ test("one account's half-finished onboarding draft is not shown to the next acco
   await page.getByTestId("onboarding-back").click();
   await expect(page.getByTestId("goal-input")).toHaveValue(ANN.goal);
 
-  // Without completing onboarding, Bob signs in on the same browser.
-  await page.goto("/login");
-  await page.getByTestId("username-input").fill(usernameFor(BOB.displayName));
-  await page.getByTestId("password-input").fill(TEST_PASSWORD);
-  await page.getByTestId("signin-button").click();
+  // Ann never signs out: her session simply ends, the way an expired cookie
+  // does, and the tab keeps its session storage. Bob signs in on the same tab.
+  await page.context().clearCookies();
+  await signInWithPassword(page, { username: usernameFor(BOB.displayName) });
 
   await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
   await expect(page.getByTestId("onboarding-step")).toContainText("Step 1 of 4");
