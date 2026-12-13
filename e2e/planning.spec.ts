@@ -115,6 +115,41 @@ async function onboard(page: Page): Promise<Set<number>> {
   return days;
 }
 
+/** An iPhone status bar with a Dynamic Island, and a phone short enough to scroll. */
+const NOTCH = 59;
+const NOTCHED_PHONE = { width: 393, height: 620 };
+
+/** What `var(--sat)` resolves to on the page. */
+async function topInset(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.paddingTop = "var(--sat)";
+    document.body.append(probe);
+    const value = Number.parseFloat(getComputedStyle(probe).paddingTop);
+    probe.remove();
+    return value;
+  });
+}
+
+/**
+ * Gives the page a top inset, as e2e/safe-area.spec.ts does: Chromium's
+ * override feeds `env(safe-area-inset-top)` itself, and where a build ignores
+ * it `--sat`, which every top-inset rule reads, is declared instead.
+ */
+async function notchTheTop(page: Page): Promise<void> {
+  try {
+    const client = await page.context().newCDPSession(page);
+    await client.send("Emulation.setSafeAreaInsetsOverride", {
+      insets: { top: NOTCH, bottom: 34 },
+    });
+  } catch {
+    // Declared below instead.
+  }
+  if ((await topInset(page)) !== NOTCH) {
+    await page.addStyleTag({ content: `:root{--sat:${String(NOTCH)}px}` });
+  }
+}
+
 /** The weekday each of the cycle's offsets falls on. */
 function weekdayOf(startsOn: string, dayOffset: number): number {
   const start = new Date(`${startsOn}T00:00:00Z`);
@@ -671,6 +706,48 @@ test.describe("onboarding and planning", () => {
       await page.getByTestId(`pick-target-mode-${at}-reps`).click();
       await page.getByTestId(`exercise-settings-done-${at}`).click();
       await expect(page.getByTestId(`exercise-error-${at}`)).toHaveCount(0);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("on a notched phone the day bar sits under the header, then sticks under the status bar", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Notched");
+      await onboard(page);
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 30_000 });
+      await page.setViewportSize(NOTCHED_PHONE);
+      await notchTheTop(page);
+      expect(await topInset(page)).toBe(NOTCH);
+
+      const bar = page.getByTestId("day-jump");
+      const back = page.getByRole("link", { name: "Back to plan" });
+      await expect(bar).toBeVisible();
+      await expect(back).toBeVisible();
+
+      // At rest the bar starts below the header's Back control, never over it.
+      const backBox = await back.boundingBox();
+      const restingBar = await bar.boundingBox();
+      if (backBox === null || restingBar === null)
+        throw new Error("the header and the bar have to be laid out");
+      expect(restingBar.y).toBeGreaterThanOrEqual(backBox.y + backBox.height);
+      // Nothing else sits on top of the Back control either.
+      const atBack = await page.evaluate(
+        ({ x, y }) =>
+          document.elementFromPoint(x, y)?.closest("a")?.getAttribute("aria-label"),
+        { x: backBox.x + backBox.width / 2, y: backBox.y + backBox.height / 2 },
+      );
+      expect(atBack).toBe("Back to plan");
+
+      // Scrolled, it sticks just under the status bar, clear of the notch.
+      await page.evaluate(() => window.scrollTo(0, 1200));
+      await expect
+        .poll(async () => Math.round((await bar.boundingBox())?.y ?? -1))
+        .toBe(NOTCH);
     } finally {
       await authenticator.dispose();
     }
