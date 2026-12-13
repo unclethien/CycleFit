@@ -140,34 +140,15 @@ async function waitForUnits(row: Locator): Promise<void> {
 }
 
 /**
- * Waits until the server has closed every workout, then loads Today and waits
- * for its snapshot. Waiting on a snapshot response alone is not enough: the
- * finish can still be on its way to the server when one is read, and a start
- * made from that copy would capture the workout before last as "last time".
+ * Waits on Today for what the lifter sees once a finish has reached the
+ * server: "View workout", which links the saved session and is shown only
+ * when Today's snapshot from the server holds the finish. A start made before
+ * then could read a copy from before it, without the workout just finished as
+ * "last time".
  */
-async function reloadTodayOnceFinished(page: Page): Promise<void> {
-  const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
-  try {
-    await expect
-      .poll(
-        async () =>
-          (
-            await pool.query<{ open: string }>(
-              `select count(*)::text as open from workout_sessions where status = 'active'`,
-            )
-          ).rows[0]?.open,
-        { timeout: 20_000 },
-      )
-      .toBe("0");
-  } finally {
-    await pool.end();
-  }
-  await Promise.all([
-    page.waitForResponse(
-      (response) => response.url().includes("/api/workouts/snapshot") && response.ok(),
-    ),
-    page.goto("/today"),
-  ]);
+async function todayOnceFinished(page: Page): Promise<void> {
+  await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+  await expect(page.getByTestId("today-done-view")).toBeVisible({ timeout: 20_000 });
 }
 
 /**
@@ -249,13 +230,9 @@ test.describe("prefilling a set from the previous session", () => {
       await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
 
       // --- second session ------------------------------------------------
-      /*
-       * Waited on as delivery — the snapshot response itself — rather than as a
-       * screen state, for the reason journey 15 spells out: previous
-       * performance rides in the snapshot, and the cached copy still describes
-       * the world before the first session was finished.
-       */
-      await reloadTodayOnceFinished(page);
+      // Previous performance rides in Today's snapshot, so the next start
+      // waits for the one that holds the finish.
+      await todayOnceFinished(page);
 
       const secondRow = await startWorkout(page, true);
 
@@ -320,8 +297,7 @@ test.describe("a ladder from last time, and a substitute that starts clean", () 
     await expect(page.getByTestId("finish-set-count")).toContainText(logged);
     await page.getByTestId("finish-energy-2").click();
     await page.getByTestId("finish-session").click();
-    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
-    await reloadTodayOnceFinished(page);
+    await todayOnceFinished(page);
   }
 
   test("ticking a ladder's first set keeps the later sets on their own weights, and a substitute borrows nothing", async ({
@@ -502,6 +478,9 @@ test.describe("a swap carries nothing ticked before it", () => {
         .first()
         .click();
       await expect(page.getByTestId(/^substituted-/)).toBeVisible({ timeout: 20_000 });
+
+      // The card states the plan's rep range for the new exercise.
+      await expect(page.getByTestId(/^exercise-target-/)).toContainText("3 × 5–8");
 
       // Set 1 keeps what it recorded; the sets still to do borrow none of it.
       await expect(field(first, "load")).toHaveValue("60");

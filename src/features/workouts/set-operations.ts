@@ -67,7 +67,7 @@ export type StoredMeasurements = Pick<
 >;
 
 /** The wire key each measured cell writes, and the column it is stored in. */
-const WIRE_KEYS = {
+export const WIRE_KEYS = {
   load: "loadKg",
   addedLoad: "addedLoadKg",
   assistedLoad: "assistedLoadKg",
