@@ -6,7 +6,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppSyncProvider } from "@/features/offline/app-sync-provider";
-import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import {
+  getSyncEngine,
+  resetSyncEngine,
+} from "@/features/offline/sync-engine-provider";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { Toast } from "@/features/ui/toast";
@@ -589,6 +592,29 @@ describe("a correction left unapplied at the other exits", () => {
     await userEvent.click(screen.getByTestId("pending-edits-discard"));
     await waitFor(() => expect(navigation.followed).toHaveBeenCalledWith("/today"));
     expect(await opKinds()).toEqual([]);
+  });
+
+  it("leaves for Today once after Apply, even when the queue cannot be re-read", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-reps-${first}`, "8");
+
+    // The correction reaches the queue, but the row never hears it back.
+    vi.spyOn(getSyncEngine(userId)!, "refreshState").mockRejectedValue(
+      new Error("queue read failed"),
+    );
+
+    await userEvent.click(screen.getByTestId("leave-workout"));
+    await userEvent.click(await screen.findByTestId("pending-edits-apply"));
+
+    await waitFor(() => expect(navigation.followed).toHaveBeenCalledWith("/today"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(navigation.followed).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("pending-edits")).toBeNull();
+    expect(await opKinds()).toEqual(["edit_set"]);
   });
 
   it("stays put when the question is closed without an answer", async () => {
