@@ -264,25 +264,94 @@ test.describe("exercise library", () => {
       await page.setViewportSize({ width: 1280, height: 900 });
       await expect.poll(columns).toBeGreaterThanOrEqual(3);
 
-      // No row in the last line draws a line of its own at the box's bottom:
-      // the box's border is the only one there.
-      const lastLine = await list.evaluate((element) => {
+      // The chest exercises fill three whole lines, so the last line holds
+      // rows with a line of their own to hide, not only the list's final row.
+      await page.goto(`/library?muscle=chest`);
+      const chestRows = list.locator(":scope > .nx-row");
+      await expect(chestRows).toHaveCount(E2E_SEED_SUMMARY.chest);
+      expect(E2E_SEED_SUMMARY.chest % 3).toBe(0);
+      await expect.poll(columns).toBe(3);
+
+      // Between lines each row draws one; at the box's bottom only the box's
+      // own border shows: what a last-line row draws there the box clips.
+      const lines = await list.evaluate((element) => {
+        const boxStyle = getComputedStyle(element);
         const inner =
           element.getBoundingClientRect().bottom -
-          Number.parseFloat(getComputedStyle(element).borderBottomWidth);
-        const rows = Array.from(element.children).map((row) => ({
-          top: row.getBoundingClientRect().top,
-          bottom: row.getBoundingClientRect().bottom,
-          border: Number.parseFloat(getComputedStyle(row).borderBottomWidth),
-        }));
-        const lastTop = Math.max(...rows.map((row) => row.top));
-        return rows
-          .filter((row) => Math.abs(row.top - lastTop) < 0.5)
-          .map((row) => ({ visibleBorderTop: row.bottom - row.border, inner }));
+          Number.parseFloat(boxStyle.borderBottomWidth);
+        const drawn = Array.from(element.children).map((row) => {
+          const rect = row.getBoundingClientRect();
+          const own = Number.parseFloat(getComputedStyle(row).borderBottomWidth);
+          const hung = getComputedStyle(row, "::after");
+          const hungWidth =
+            hung.content === "none" ? 0 : Number.parseFloat(hung.borderTopWidth);
+          // Where the row's line starts, and how thick it is, whichever way
+          // it is drawn: its own border, or one hung below it.
+          return own > 0
+            ? { top: rect.bottom - own, width: own, rowTop: rect.top }
+            : { top: rect.bottom, width: hungWidth, rowTop: rect.top };
+        });
+        const lastTop = Math.max(...drawn.map((line) => line.rowTop));
+        return {
+          clips: boxStyle.overflow === "hidden",
+          inner,
+          lastLine: drawn.filter((line) => Math.abs(line.rowTop - lastTop) < 0.5),
+          earlier: drawn.filter((line) => Math.abs(line.rowTop - lastTop) >= 0.5),
+        };
       });
-      expect(lastLine.length).toBeGreaterThan(0);
-      for (const row of lastLine) {
-        expect(row.visibleBorderTop).toBeGreaterThanOrEqual(row.inner - 0.5);
+      expect(lines.clips).toBe(true);
+      expect(lines.lastLine).toHaveLength(3);
+      for (const line of lines.lastLine) {
+        expect(line.width === 0 || line.top >= lines.inner - 0.5).toBe(true);
+      }
+      for (const line of lines.earlier) {
+        expect(line.width).toBeGreaterThan(0);
+        expect(line.top).toBeLessThan(lines.inner - 0.5);
+      }
+
+      // A keyboard ring on the last line's first row shows whole, on all four
+      // sides: nothing of the row reaches past the box that clips.
+      const lastLineFirst = chestRows.nth(E2E_SEED_SUMMARY.chest - 3);
+      await page.keyboard.press("Shift");
+      await lastLineFirst.focus();
+      const ring = await lastLineFirst.evaluate((row) => {
+        const box = row.parentElement!;
+        const style = getComputedStyle(row);
+        const rect = row.getBoundingClientRect();
+        const boxRect = box.getBoundingClientRect();
+        const boxStyle = getComputedStyle(box);
+        const offset = Number.parseFloat(style.outlineOffset);
+        const width = Number.parseFloat(style.outlineWidth);
+        // An outline is drawn outward from the border edge moved by the offset.
+        const reach = offset + width;
+        return {
+          focusVisible: row.matches(":focus-visible"),
+          outline: style.outlineStyle,
+          width,
+          // How far the ring's outer edge passes the box's clip, per side.
+          bottom:
+            rect.bottom +
+            reach -
+            (boxRect.bottom - Number.parseFloat(boxStyle.borderBottomWidth)),
+          top:
+            boxRect.top +
+            Number.parseFloat(boxStyle.borderTopWidth) -
+            (rect.top - reach),
+          left:
+            boxRect.left +
+            Number.parseFloat(boxStyle.borderLeftWidth) -
+            (rect.left - reach),
+          right:
+            rect.right +
+            reach -
+            (boxRect.right - Number.parseFloat(boxStyle.borderRightWidth)),
+        };
+      });
+      expect(ring.focusVisible).toBe(true);
+      expect(ring.outline).toBe("solid");
+      expect(ring.width).toBeGreaterThanOrEqual(2);
+      for (const side of [ring.bottom, ring.top, ring.left, ring.right]) {
+        expect(side).toBeLessThanOrEqual(0.5);
       }
 
       // Nothing on the page reaches past the screen at either width.

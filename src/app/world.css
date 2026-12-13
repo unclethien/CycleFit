@@ -4507,11 +4507,23 @@
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
     }
-    /* Each row tucks its bottom border under the row below; the last line
-       of rows tucks it under the box's edge, which clips it, so the box's own
-       border is the only line at the bottom however many columns there are. */
+    /* Each row's line hangs one pixel below it, over the top edge of the row
+       beneath. Under the last line it falls on the box's own edge, which
+       clips it, so the box's border is the only line at the bottom however
+       many columns there are, while the row itself stays inside the box and
+       its keyboard ring shows whole. A border, not a fill, so forced colours
+       keep the line. */
     .nx-exgrid > .nx-row {
-      margin-bottom: -1px;
+      position: relative;
+      border-bottom: 0;
+    }
+    .nx-exgrid > .nx-row::after {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      bottom: -1px;
+      border-top: 1px solid var(--nx-border);
+      pointer-events: none;
     }
   }
   /* The facet buttons: bordered menu buttons, each with its caret, wrapping
