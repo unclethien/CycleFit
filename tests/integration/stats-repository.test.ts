@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { uuidv7 } from "uuidv7";
 
 import { MUSCLE_REGIONS, loadByRegion } from "@/domain/muscles/body-regions";
+import { volumeOfSets } from "@/domain/stats/volume";
 import { db, pool } from "@/server/db/client";
 import {
   exerciseLogs,
@@ -873,6 +874,51 @@ describe("readWeeklyVolume", () => {
     ]);
     const days = await readHeatmap(userId, dayAgo(21));
     expect(days.reduce((sum, day) => sum + day.volumeKg, 0)).toBe(550);
+  });
+
+  it("counts an unfinished workout's sets in no volume figure and a finished one's in all of them", async () => {
+    const exerciseId = catalog.idByIndex[0] as string;
+    const finished: SetSpec[] = [
+      { loadKg: "100.00", reps: 5 },
+      { bodyweightKg: "80.00", addedLoadKg: "10.00", reps: 5 },
+    ];
+    await logSession({ userId, exerciseId, startedAt: daysAgo(1), sets: finished });
+    await logSession({
+      userId,
+      exerciseId,
+      startedAt: daysAgo(1),
+      status: "active",
+      sets: [{ loadKg: "60.00", reps: 5 }],
+    });
+    await logSession({
+      userId,
+      exerciseId,
+      startedAt: daysAgo(1),
+      status: "abandoned",
+      sets: [{ loadKg: "40.00", reps: 10 }],
+    });
+
+    // The post-workout summary applies the rule to the finished workout's sets.
+    const summary = volumeOfSets(
+      finished.map((spec) => ({
+        completed: spec.completed ?? true,
+        isWarmup: spec.isWarmup ?? false,
+        reps: spec.reps ?? null,
+        loadKg: spec.loadKg ?? null,
+        addedLoadKg: spec.addedLoadKg ?? null,
+      })),
+    );
+    expect(summary).toBe(550);
+
+    const weekly = await readWeeklyVolume(userId, dayAgo(21));
+    expect(weekly.reduce((sum, row) => sum + row.volumeKg, 0)).toBe(summary);
+
+    // The grid still marks the day with all three workouts, because it shows
+    // activity; only the volume it reports follows the rule.
+    const days = await readHeatmap(userId, dayAgo(21));
+    expect(days).toEqual([
+      { date: dayAgo(1), sessions: 3, sets: 4, volumeKg: summary },
+    ]);
   });
 
   it("adds up the exercises of a week without counting one twice", async () => {

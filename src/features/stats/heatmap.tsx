@@ -6,6 +6,9 @@ import type { HeatmapColumn } from "@/lib/stats/heatmap-grid";
 
 type Cell = HeatmapColumn["cells"][number];
 
+/** Month labels in the last columns that end at their column, as on Today's graph. */
+const INWARD_MONTH_COLUMNS = 2;
+
 /** Mon, Wed and Fri label their rows, as on Today's graph. */
 const DAY_LABELS = ["Mon", "", "Wed", "", "Fri", "", ""];
 
@@ -35,10 +38,13 @@ export function Heatmap({ columns }: { columns: readonly HeatmapColumn[] }) {
             {label}
           </span>
         ))}
-        {columns.map((column) => [
+        {columns.map((column, index) => [
+          // The same mark Today's graph puts on its last two labels: there is
+          // no room to their right, so they end at their column instead.
           <span
             key={`m-${column.cells[0]?.date ?? ""}`}
             className="nx-graph-month"
+            data-end={index >= columns.length - INWARD_MONTH_COLUMNS || undefined}
             aria-hidden="true"
           >
             {column.monthLabel}

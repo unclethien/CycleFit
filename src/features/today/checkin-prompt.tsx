@@ -40,7 +40,7 @@ export function CheckinPrompt({
           Not today
         </Button>
       </div>
-      <p className="nx-checkin-why">Your coach and cycle review read your answers.</p>
+      <p className="nx-checkin-why">Your cycle review reads your answers.</p>
     </section>
   );
 }
