@@ -122,16 +122,18 @@ export function joinedChunks(chunks: readonly Uint8Array[]): Uint8Array<ArrayBuf
 }
 
 /**
- * Bodies the parser neither finishes nor rejects, each framed around `file`, a
- * part the form accepts, so only the framing is wrong.
+ * Bodies with broken framing, each built around `file`, a part the form
+ * accepts, so only the framing is wrong.
  *
- * Busboy goes silent — no 'finish', no 'error', and sometimes no write
- * callback — after a delimiter lookalike, a delimiter inside a part's header
- * block, or a delimiter followed by a single dash. Every one of these left the
- * reader waiting forever before it put a deadline on the parser; a request
- * built from any of them must now be refused.
+ * Busboy up to 3.2.2 went silent on every one of these — no 'finish', no
+ * 'error', and sometimes no write callback — after a delimiter lookalike, a
+ * delimiter inside a part's header block, or a delimiter followed by a single
+ * dash. They left the reader waiting forever before it put a deadline on the
+ * parser. Busboy 3.2.6 finishes on all of them: it ends a part at the first
+ * `CRLF--boundary` it meets, whatever follows, and skips a part whose header
+ * block is cut off. A request built from any of them must settle either way.
  */
-export function silentParserBodies(file: PartSpec): Record<string, Uint8Array[]> {
+export function malformedFramingBodies(file: PartSpec): Record<string, Uint8Array[]> {
   const open = joinedChunks(multipartChunks([file], { closed: false }));
   const close = `\r\n--${BOUNDARY}--`;
   const one = (...parts: (string | Uint8Array)[]) => [
@@ -176,6 +178,22 @@ export function silentParserBodies(file: PartSpec): Record<string, Uint8Array[]>
       ...one(open, `\r\n--${BOUNDARY}-\r\n--${BOUNDARY}-`),
       encoder.encode("x"),
     ],
+  };
+}
+
+/**
+ * Bodies with broken framing that the parser refuses rather than reads
+ * leniently, each built around `file`: what a route must answer with a 400
+ * and never hand to its service.
+ */
+export function refusedFramingBodies(file: PartSpec): Record<string, Uint8Array[]> {
+  return {
+    "a form that never closes": multipartChunks([file], { closed: false }),
+    "a body framed by another boundary": multipartChunks([file], {
+      boundary: "someOtherBoundary",
+    }),
+    "a header block that never ends, before any file":
+      malformedFramingBodies(file)["a header block that never ends, before any file"]!,
   };
 }
 
