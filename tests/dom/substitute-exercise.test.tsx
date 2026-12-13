@@ -508,11 +508,12 @@ describe("substituting an exercise", () => {
     await waitFor(async () => {
       expect(await load()).toBe("");
     });
-    expect(screen.getByTestId(`exercise-target-${logId}`).textContent).toBe("1 × 10");
+    // The 10 reps were earned on the replaced exercise; the slot plans 5 to 8.
+    expect(screen.getByTestId(`exercise-target-${logId}`).textContent).toBe("1 × 5");
     expect(screen.queryByTestId(`prescription-${logId}`)).toBeNull();
     expect(lastCell()).toBe("No previous set");
     expect((screen.getByTestId(`set-reps-${setId}`) as HTMLInputElement).value).toBe(
-      "10",
+      "5",
     );
   });
 

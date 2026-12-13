@@ -132,7 +132,9 @@ export function useWorkTimer({
           // name is not a reason to stop counting a set someone is holding.
           exerciseName: exercisesById.get(runningLog.exerciseId)?.name ?? "this set",
           targetSeconds: runningLog.targetSnapshot
-            ? (targetSnapshotForDisplay(runningLog)!.sets.find(
+            ? (targetSnapshotForDisplay(runningLog, {
+                planned: plannedExerciseFor(plan, runningLog),
+              })!.sets.find(
                 (set) =>
                   set.setNumber === timedSet.setNumber && set.side === timedSet.side,
               )?.values.durationSeconds ?? null)

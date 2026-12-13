@@ -1,9 +1,15 @@
 import type {
   ExerciseTargetSnapshot,
   TargetSet,
+  TargetSource,
   PreviousPerformanceSummary,
 } from "@/domain/workouts/exercise-target-snapshot";
+import { plannedSetFor } from "@/domain/workouts/planned-set-prescription";
+import { parseNumeric } from "@/lib/numeric";
 import { formatLoad, fromKilograms, type EntryUnit } from "./load-units";
+import type { SnapshotTodayPlanPayload } from "./snapshot";
+
+type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
 
 /**
  * The measurements a captured target took from the exercise it was set for: its
@@ -17,8 +23,34 @@ const BORROWED_VALUES = [
   "inclinePct",
 ] as const satisfies readonly (keyof TargetSet["values"])[];
 
+/**
+ * The measurements of a set a target may have taken from how the exercise it
+ * was set for went before: a rep count, a time or a distance it earned there.
+ */
+const EARNED_VALUES = [
+  "reps",
+  "durationSeconds",
+  "distanceM",
+] as const satisfies readonly (keyof TargetSet["values"])[];
+
+/** Where a figure came from the replaced exercise's own performance. */
+const EARNED_SOURCES: readonly TargetSource[] = ["previous", "progression"];
+
+/** What the slot's plan row says about a set's reps, time and distance. */
+export type SlotPlan = Pick<
+  PlannedExercise,
+  "repMin" | "repMax" | "targetDurationSeconds" | "targetDistanceM" | "plannedSets"
+>;
+
 /** One display copy per stored target, so a card's props keep their identity. */
 const forOtherExercise = new WeakMap<ExerciseTargetSnapshot, ExerciseTargetSnapshot>();
+/** The same, per plan row the copy took its reps from. */
+const forOtherExerciseInSlot = new WeakMap<
+  ExerciseTargetSnapshot,
+  WeakMap<object, ExerciseTargetSnapshot>
+>();
+/** Stands in for "the slot has no plan row" as a cache key. */
+const NO_PLAN_ROW = {};
 
 /**
  * The target captured for a log's slot, as it may be shown for the exercise
@@ -35,17 +67,50 @@ const forOtherExercise = new WeakMap<ExerciseTargetSnapshot, ExerciseTargetSnaps
  * set for the exercise in the slot (including one a swap was put back to) is
  * returned as it is.
  *
+ * Given the slot's plan row (`slot.planned`, null when the slot has none), a
+ * rep count, time or distance the target took from the replaced exercise's
+ * own performance (its last session, or the engine's step from it) gives way
+ * to the plan's figure for that set: the set's own planned reps or time, else
+ * the plan's rep range read as a set's target is everywhere (its lower end),
+ * the plan's time or distance, or nothing. A figure from the plan or the
+ * lifter's own edit stays. Without `slot`, as History calls it, those figures
+ * are kept: it has no plan row to offer instead.
+ *
  * The exercise ids decide; the log's `substituted` flag is not consulted,
  * because a swap that was put back keeps it set.
  */
 export function targetSnapshotForDisplay<
   T extends ExerciseTargetSnapshot | null | undefined,
->(log: { exerciseId: string; substituted?: boolean; targetSnapshot?: T }): T {
+>(
+  log: { exerciseId: string; substituted?: boolean; targetSnapshot?: T },
+  slot?: { planned: SlotPlan | null },
+): T {
   const snapshot = log.targetSnapshot as T;
   if (!snapshot || snapshot.exerciseId === log.exerciseId) return snapshot;
 
-  const known = forOtherExercise.get(snapshot);
+  const stripped = withoutBorrowedValues(snapshot);
+  if (slot === undefined) return stripped as T;
+
+  const key = slot.planned ?? NO_PLAN_ROW;
+  let byPlan = forOtherExerciseInSlot.get(snapshot);
+  if (byPlan === undefined) {
+    byPlan = new WeakMap();
+    forOtherExerciseInSlot.set(snapshot, byPlan);
+  }
+  const known = byPlan.get(key);
   if (known) return known as T;
+
+  const shown = withPlannedFigures(stripped, slot.planned);
+  byPlan.set(key, shown);
+  return shown as T;
+}
+
+/** The copy that keeps nothing measured on the other exercise but its reps. */
+function withoutBorrowedValues(
+  snapshot: ExerciseTargetSnapshot,
+): ExerciseTargetSnapshot {
+  const known = forOtherExercise.get(snapshot);
+  if (known) return known;
 
   const {
     displayPreviousSummary: _summary,
@@ -69,7 +134,46 @@ export function targetSnapshotForDisplay<
     }),
   };
   forOtherExercise.set(snapshot, shown);
-  return shown as T;
+  return shown;
+}
+
+/** Reps, time and distance earned on the other exercise, replaced by the plan's. */
+function withPlannedFigures(
+  snapshot: ExerciseTargetSnapshot,
+  planned: SlotPlan | null,
+): ExerciseTargetSnapshot {
+  return {
+    ...snapshot,
+    sets: snapshot.sets.map((set) => {
+      if (!EARNED_VALUES.some((field) => EARNED_SOURCES.includes(set.sources[field]))) {
+        return set;
+      }
+      const own = plannedSetFor(planned?.plannedSets, set.setNumber);
+      const figures: Record<
+        (typeof EARNED_VALUES)[number],
+        [number | null | undefined, TargetSource][]
+      > = {
+        reps: [
+          [own?.reps, "individual"],
+          [planned?.repMin ?? planned?.repMax, "plan"],
+        ],
+        durationSeconds: [
+          [own?.durationSeconds, "individual"],
+          [planned?.targetDurationSeconds, "plan"],
+        ],
+        distanceM: [[parseNumeric(planned?.targetDistanceM), "plan"]],
+      };
+      const values = { ...set.values };
+      const sources = { ...set.sources };
+      for (const field of EARNED_VALUES) {
+        if (!EARNED_SOURCES.includes(sources[field])) continue;
+        const match = figures[field].find(([value]) => value != null);
+        values[field] = match?.[0] ?? null;
+        sources[field] = match?.[1] ?? "unknown";
+      }
+      return { ...set, values, sources };
+    }),
+  };
 }
 
 export function capturedTargetFor(
