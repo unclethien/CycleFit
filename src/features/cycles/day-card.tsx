@@ -461,6 +461,23 @@ export function DayCard({
                       : (rowTargetReason(exercise, { modalities, assisteds }) ??
                         rowProblems?.get(exercise.id) ??
                         null);
+                  const rowError =
+                    firstExerciseError(
+                      dayErrors?.exercises?.[exerciseIndex] as
+                        ExerciseErrors | undefined,
+                    ) ??
+                    (targetReason === null
+                      ? undefined
+                      : describePlanProblem({
+                          dayIndex,
+                          exerciseName: name,
+                          reason: targetReason,
+                        }));
+                  /* The row a refusal moves focus to reads its reason out with it. */
+                  const rowErrorId =
+                    rowError === undefined
+                      ? undefined
+                      : `exercise-error-text-${dayIndex}-${exerciseIndex}`;
 
                   return (
                     <li key={field.id} data-grouped={group !== undefined || undefined}>
@@ -509,21 +526,12 @@ export function DayCard({
                           openExercise(exerciseIndex, name, modality, assisted)
                         }
                         testId={`exercise-row-${dayIndex}-${exerciseIndex}`}
+                        aria-describedby={rowErrorId}
+                        aria-invalid={rowError === undefined ? undefined : true}
                       />
                       <FieldError
-                        message={
-                          firstExerciseError(
-                            dayErrors?.exercises?.[exerciseIndex] as
-                              ExerciseErrors | undefined,
-                          ) ??
-                          (targetReason === null
-                            ? undefined
-                            : describePlanProblem({
-                                dayIndex,
-                                exerciseName: name,
-                                reason: targetReason,
-                              }))
-                        }
+                        id={rowErrorId}
+                        message={rowError}
                         testId={`exercise-error-${dayIndex}-${exerciseIndex}`}
                       />
                     </li>
