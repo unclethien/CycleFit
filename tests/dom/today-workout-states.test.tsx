@@ -278,7 +278,7 @@ describe("a day already trained", () => {
     endedAt: "2026-08-29T16:00:00.000Z",
   };
 
-  it("says done and links the workout, with Start another instead of Start", async () => {
+  it("says done and links the workout, offering to repeat it by name instead of Start", async () => {
     stubServer(snapshot(plan({ completedToday: finished })));
     renderCard();
 
@@ -288,11 +288,21 @@ describe("a day already trained", () => {
     expect(screen.getByTestId("today-done-view").getAttribute("href")).toBe(
       `/history/${finished.sessionId}`,
     );
-    expect(screen.getByTestId("start-another")).toBeDefined();
+    // One tap starts a whole second workout, so the button says exactly that.
+    expect(screen.getByTestId("start-another").textContent).toBe("Repeat Lower A");
     expect(screen.queryByTestId("start-workout")).toBeNull();
   });
 
-  it("starts the day again only through Start another, which says it is a repeat", async () => {
+  it("names the repeat plainly when the day has no name", async () => {
+    stubServer(snapshot(plan({ name: null, completedToday: finished })));
+    renderCard();
+
+    expect((await screen.findByTestId("start-another")).textContent).toBe(
+      "Repeat workout",
+    );
+  });
+
+  it("starts the day again only through the repeat button, which says it is a repeat", async () => {
     const today = plan({ completedToday: finished });
     stubServer(snapshot(today));
     renderCard();
@@ -434,7 +444,7 @@ describe("a copy cached before the server said whether the day was done", () => 
     expect(start.textContent).toBe("Start workout");
   });
 
-  it("does not hold back Start another, which already knows the day is done", async () => {
+  it("does not hold back the repeat button, which already knows the day is done", async () => {
     stubServer(snapshot(plan({ completedToday: finished })));
     renderCard();
 
