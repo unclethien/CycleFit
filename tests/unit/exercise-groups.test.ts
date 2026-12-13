@@ -148,6 +148,43 @@ describe("blocksFor", () => {
     expect(blocks[0]!.entries.map((entry) => entry.partnerLabel)).toEqual(["A1", "A2"]);
   });
 
+  it("letters the partners of a group named with a word, never gluing a number to the name", () => {
+    const rows = [
+      planned({ id: id(), position: 0, groupId: GROUP_A, groupPosition: 0 }),
+      planned({ id: id(), position: 1, groupId: GROUP_A, groupPosition: 1 }),
+    ];
+    const plan = planFor(rows, [group({ id: GROUP_A, position: 0, label: "Triceps" })]);
+
+    const [block] = blocksFor({ session: sessionFor(rows), plan });
+
+    expect(block!.label).toBe("Triceps");
+    expect(block!.entries.map((entry) => entry.partnerLabel)).toEqual(["A", "B"]);
+    expect(block!.entries.map((entry) => entry.partnerName)).toEqual([
+      "Superset Triceps, exercise 1 of 2",
+      "Superset Triceps, exercise 2 of 2",
+    ]);
+  });
+
+  it("keeps the usual A1, A2 for a group whose label is a single letter, and names it in full", () => {
+    const rows = [
+      planned({ id: id(), position: 0, groupId: GROUP_A, groupPosition: 0 }),
+      planned({ id: id(), position: 1, groupId: GROUP_A, groupPosition: 1 }),
+      planned({ id: id(), position: 2, groupId: GROUP_A, groupPosition: 2 }),
+    ];
+    const plan = planFor(rows, [
+      group({ id: GROUP_A, position: 0, kind: "circuit", label: "C" }),
+    ]);
+
+    const [block] = blocksFor({ session: sessionFor(rows), plan });
+
+    expect(block!.entries.map((entry) => entry.partnerLabel)).toEqual([
+      "C1",
+      "C2",
+      "C3",
+    ]);
+    expect(block!.entries[2]!.partnerName).toBe("Circuit C, exercise 3 of 3");
+  });
+
   it("gives each ungrouped exercise a block of its own", () => {
     const rows = [
       planned({ id: id(), position: 0 }),

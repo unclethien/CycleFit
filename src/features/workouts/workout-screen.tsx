@@ -37,11 +37,11 @@ import { restAnchorFor } from "@/lib/workouts/rest-timer";
 import {
   applyWalkOrder,
   currentEntryLogId,
-  focusPositionLabel,
+  focusPosition,
   resolveFocusIndex,
   type FocusChoice,
 } from "@/lib/workouts/workout-focus";
-import { completedSetCount } from "@/lib/workouts/workout-summary";
+import { setTally } from "@/lib/workouts/workout-summary";
 
 /**
  * The logger: the workout being performed, read entirely from this device.
@@ -349,8 +349,8 @@ function ActiveWorkout() {
   /** One unit at a time, which is meaningless with a single unit. */
   const focused = blocks.length > 1;
 
-  const totalSets = active.exerciseLogs.reduce((n, log) => n + log.setLogs.length, 0);
-  const doneSets = completedSetCount(active);
+  // Sets, not rows: a one-sided set's two sides are one set (`setTally`).
+  const { done: doneSets, total: totalSets } = setTally(active.exerciseLogs);
   const exercisesDone = active.exerciseLogs.filter(
     (log) => log.setLogs.length > 0 && log.setLogs.every((set) => set.completed),
   ).length;
@@ -452,7 +452,7 @@ function ActiveWorkout() {
       */}
       {focused ? (
         <WorkoutFocusControls
-          position={focusPositionLabel(walk[focusIndex]!, focusIndex, walk.length)}
+          position={focusPosition(walk[focusIndex]!, focusIndex, walk.length)}
           hasPrevious={focusIndex > 0}
           hasNext={focusIndex < walk.length - 1}
           onPrevious={() => focusUnit(focusIndex - 1)}
@@ -480,6 +480,7 @@ function ActiveWorkout() {
         stoppedWork={stopped}
         onStartWork={startWork}
         onStopWork={stopWork}
+        onFinish={openFinish}
         nameFor={nameFor}
       />
 
