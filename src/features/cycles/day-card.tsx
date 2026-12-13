@@ -24,6 +24,7 @@ import {
 import { openExercisePicker } from "./exercise-picker";
 import { openExerciseSettings } from "./exercise-settings-sheet";
 import { openGroupSettings } from "./group-settings-sheet";
+import { dayHeadingId } from "./day-navigation";
 import { canonicalOf, rowTargetReason } from "./plan-target-check";
 
 /**
@@ -384,7 +385,12 @@ export function DayCard({
         data-testid={`day-card-${dayIndex}`}
       >
         <div className="nx-dayedit-head">
-          <h3 className="nx-dayedit-title">
+          <h3
+            className="nx-dayedit-title"
+            id={dayHeadingId(dayIndex)}
+            tabIndex={-1}
+            data-plan-day={dayIndex}
+          >
             Day {dayIndex + 1}
             {date ? <span> · {date}</span> : null}
           </h3>

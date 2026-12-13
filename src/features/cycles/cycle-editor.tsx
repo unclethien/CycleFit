@@ -40,6 +40,7 @@ import {
   planFingerprint,
   toFormValues,
 } from "./cycle-editor-values";
+import { DayNavigation, EditorDayNavigation } from "./day-navigation";
 import { DiscardConfirm } from "./discard-confirm";
 import { GeneratedDraftBanner } from "./generated-draft-banner";
 import { PlanDiffPanel } from "./plan-diff-panel";
@@ -645,10 +646,11 @@ export function CycleEditor({
     focusPlanRow(problemRowTestId(problem, form.getValues("days")));
   const hasFormErrors = Object.keys(form.formState.errors).length > 0;
 
+  const today = profileToday(timeZone);
   const blockedBy = startBlockedBy(
     runningPlan,
     { id: cycleId, previousCycleId },
-    profileToday(timeZone),
+    today,
   );
   const gate: StartGate =
     blockedBy !== null
@@ -674,6 +676,26 @@ export function CycleEditor({
       />
 
       <div className="grid gap-4">
+        {record !== null ? (
+          <DayNavigation
+            startsOn={record.startsOn}
+            today={today}
+            days={[...record.days]
+              .sort((a, b) => a.dayOffset - b.dayOffset)
+              .map((day) => ({
+                dayIndex: day.dayOffset,
+                name: day.name,
+                isRest: day.isRest,
+              }))}
+          />
+        ) : startsOn && isLocalDate(startsOn) ? (
+          <EditorDayNavigation
+            control={form.control}
+            startsOn={startsOn}
+            today={today}
+          />
+        ) : null}
+
         {isDraft ? (
           <StartPlanBar
             errors={startFrom === "top" ? startErrors : noErrors}
