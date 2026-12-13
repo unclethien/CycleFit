@@ -170,6 +170,40 @@ test.describe("forced colours", () => {
     expect(todayCheck.currentTabLabelPlate).toBe("none");
     expect(todayCheck.primaryLabelPlate).toBe("none");
 
+    // With no connection, the tabs and the Settings button whose pages need
+    // one keep their quieter mark in the system's colour for unavailable.
+    // A computed colour shows a system colour only when the stylesheet sets
+    // it, so it is compared with a probe's resolved GrayText.
+    await page.context().setOffline(true);
+    await expect(page.getByTestId("nav-plan")).toHaveAttribute(
+      "data-needs-connection",
+      "true",
+      { timeout: 20_000 },
+    );
+    const marks = await page.evaluate(() => {
+      const probe = document.createElement("i");
+      probe.style.color = "GrayText";
+      document.body.append(probe);
+      const grayText = getComputedStyle(probe).color;
+      probe.remove();
+      const color = (selector: string) =>
+        getComputedStyle(document.querySelector(selector)!).color;
+      return {
+        grayText,
+        plan: color('[data-testid="nav-plan"] .icn'),
+        today: color('[data-testid="nav-today"] .icn'),
+        settings: color('[data-testid="settings-link"]'),
+      };
+    });
+    expect(marks.plan).toBe(marks.grayText);
+    expect(marks.settings).toBe(marks.grayText);
+    expect(marks.today).not.toBe(marks.grayText);
+    await page.context().setOffline(false);
+    await expect(page.getByTestId("nav-plan")).not.toHaveAttribute(
+      "data-needs-connection",
+      { timeout: 20_000 },
+    );
+
     // On Settings, selected weekdays have a distinct background from unselected ones.
     await page.goto("/settings");
     const sunday = page.getByTestId("preferences-pick-day-0");
@@ -288,5 +322,42 @@ test.describe("forced colours", () => {
     expect(states.draftingBorder).toBeGreaterThan(0);
     expect(states.draftingFill).toBe(states.highlight);
     expect(states.selectedLift).toBeGreaterThan(states.otherLift);
+  });
+  test("says a link needs a connection in the colour of the button it sits in", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ forcedColors: "active" });
+    await page.goto("/~offline");
+
+    const colours = await page.evaluate(() => {
+      const host = document.createElement("main");
+      host.className = "nx-page";
+      host.innerHTML = ["primary", "tinted"]
+        .map(
+          (variant) =>
+            `<a class="nx-btn" href="#" data-variant="${variant}">Review this cycle <span class="nx-needs-connection">Needs connection</span></a>`,
+        )
+        .join("");
+      document.body.append(host);
+      const result = [...host.querySelectorAll<HTMLElement>(".nx-btn")].map(
+        (button) => {
+          button.style.transition = "none";
+          const style = getComputedStyle(button);
+          return {
+            variant: button.dataset.variant,
+            button: style.color,
+            fill: style.backgroundColor,
+            mark: getComputedStyle(button.querySelector(".nx-needs-connection")!).color,
+          };
+        },
+      );
+      host.remove();
+      return result;
+    });
+
+    for (const { button, fill, mark } of colours) {
+      expect(mark).toBe(button);
+      expect(mark).not.toBe(fill);
+    }
   });
 });

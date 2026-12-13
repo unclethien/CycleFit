@@ -313,6 +313,19 @@ test.describe("logging a workout offline and reading it back", () => {
         { timeout: 20_000 },
       );
 
+      // The exercise's details open from the saved copy with no network.
+      await reopened
+        .getByTestId(/^menu-[0-9a-f-]{36}$/)
+        .filter({ visible: true })
+        .first()
+        .click();
+      await reopened.getByTestId(/^details-[0-9a-f-]{36}$/).click();
+      const detailsSheet = reopened.getByTestId("exercise-details-sheet");
+      await expect(detailsSheet).toContainText("Main muscles");
+      await expect(detailsSheet).toContainText("Equipment");
+      await detailsSheet.getByRole("button", { name: "Done" }).click();
+      await expect(detailsSheet).toHaveCount(0);
+
       // --- journey 13: finish the workout, still with no network ---------
       await reopened.getByTestId("finish-workout").click();
       await expect(reopened.getByTestId("finish-set-count")).toContainText(
@@ -327,6 +340,26 @@ test.describe("logging a workout offline and reading it back", () => {
       // of, and Today agrees the workout is over.
       await expect(reopened).toHaveURL(/\/today/, { timeout: 20_000 });
       await expect(reopened.getByTestId("today-workout-active")).toHaveCount(0);
+
+      // The tabs whose pages only load online say so, and stay links; Today
+      // and the workout, which open offline, carry no mark.
+      for (const tab of ["nav-plan", "nav-stats", "library-link"]) {
+        await expect(reopened.getByTestId(tab)).toHaveAttribute(
+          "data-needs-connection",
+          "true",
+        );
+        await expect(reopened.getByTestId(tab)).toHaveAttribute("href", /^\//);
+      }
+      await expect(
+        reopened.getByRole("link", { name: "Plan, needs connection" }),
+      ).toBeVisible();
+      await expect(reopened.getByTestId("nav-today")).not.toHaveAttribute(
+        "data-needs-connection",
+      );
+      await expect(reopened.getByTestId("settings-link")).toHaveAttribute(
+        "aria-label",
+        "Settings, needs connection",
+      );
 
       /*
        * NOT asserted here: the history screen opened while offline.

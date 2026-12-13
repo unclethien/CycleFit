@@ -271,6 +271,16 @@ test.describe("progressive web app shell", () => {
     await expect(page.getByRole("heading", { name: /you.re offline/i })).toBeVisible();
     // It has to point back at the logger, which does work offline.
     await expect(page.getByRole("link", { name: /go to today/i })).toBeVisible();
+    // One static page for every address, naming on the device where the
+    // lifter was going, and never the address itself.
+    await expect(page.getByTestId("offline-destination")).toHaveText(
+      "Stats needs a connection, but logging a workout does not.",
+    );
+    await page.goto("/library", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("offline-destination")).toHaveText(
+      "Library needs a connection, but logging a workout does not.",
+    );
+    expect(await page.locator("main").textContent()).not.toContain("/library");
   });
 
   test("still serves the precached shells from the cache when offline", async ({

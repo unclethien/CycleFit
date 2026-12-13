@@ -2,12 +2,15 @@
 
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 import { Icon, type IconName } from "@/components/icon";
 import { useAccount } from "@/features/auth/account-provider";
+import { NEEDS_CONNECTION, useServerUnreachable } from "@/features/offline/online-only";
 import { getOfflineDb, readSnapshot } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
+import { subscribeToSnapshotCommits } from "@/lib/offline/snapshot-refresh";
 import { workoutKeys } from "@/lib/query/keys";
 import { resolveActiveSession } from "@/lib/workouts/active-session";
 
@@ -34,11 +37,19 @@ type Tab = {
   testId: string;
   /** Routes outside `href` that still belong to this tab. */
   claims?: readonly string[];
+  /** The page lands on the offline page with no connection (PWA.md §2). */
+  onlineOnly?: true;
 };
 
 const TABS_BEFORE: readonly Tab[] = [
   { href: "/today", label: "Today", icon: "house", testId: "nav-today" },
-  { href: "/plan", label: "Plan", icon: "calendar", testId: "nav-plan" },
+  {
+    href: "/plan",
+    label: "Plan",
+    icon: "calendar",
+    testId: "nav-plan",
+    onlineOnly: true,
+  },
 ];
 
 const TABS_AFTER: readonly Tab[] = [
@@ -50,6 +61,7 @@ const TABS_AFTER: readonly Tab[] = [
     icon: "chart",
     testId: "nav-stats",
     claims: ["/history"],
+    onlineOnly: true,
   },
   // The inspiration inbox is reached from the library and approves into it.
   {
@@ -58,6 +70,7 @@ const TABS_AFTER: readonly Tab[] = [
     icon: "list",
     testId: "library-link",
     claims: ["/inspiration"],
+    onlineOnly: true,
   },
 ];
 
@@ -81,11 +94,25 @@ function owns(pathname: string, tab: Tab): boolean {
  * render and hydration have none, and say Start. The query keys are the
  * logger's, so a set logged on `/workout` reaches the bar through the shared
  * cache.
+ *
+ * The bar also outlives those screens. On Stats or Plan nothing else reads the
+ * saved copy, so the bar listens for a new copy committed itself: otherwise a
+ * finish delivered there leaves it holding the copy from before, with the
+ * workout still open, and the next read of the emptied queue says Resume.
  */
 function useWorkoutUnderWay(): boolean {
   const { ownerId } = useAccount();
   const db = ownerId === null ? null : getOfflineDb(ownerId);
   const key = ownerId ?? "unavailable";
+  const queryClient = useQueryClient();
+  const dbName = db?.name ?? null;
+
+  useEffect(() => {
+    if (dbName === null) return;
+    return subscribeToSnapshotCommits(dbName, () => {
+      void queryClient.invalidateQueries({ queryKey: workoutKeys.cachedSnapshot(key) });
+    });
+  }, [dbName, key, queryClient]);
 
   const snapshot = useQuery({
     queryKey: workoutKeys.cachedSnapshot(key),
@@ -119,13 +146,30 @@ function TabPending() {
   );
 }
 
-function TabLink({ tab, pathname }: { tab: Tab; pathname: string }) {
+/**
+ * One tab. While the server is out of reach, a tab whose page only loads online
+ * says so in its name and reads quieter; it stays a link, because the
+ * connection may be back before the signal says so.
+ */
+function TabLink({
+  tab,
+  pathname,
+  unreachable,
+}: {
+  tab: Tab;
+  pathname: string;
+  unreachable: boolean;
+}) {
   const current = owns(pathname, tab);
+  const marked = unreachable && tab.onlineOnly === true;
   return (
     <Link
       href={tab.href}
       className="nx-tab"
       aria-current={current ? "page" : undefined}
+      // The visible label leads the name, so a voice command by the label still lands.
+      aria-label={marked ? `${tab.label}, ${NEEDS_CONNECTION}` : undefined}
+      data-needs-connection={marked || undefined}
       data-testid={tab.testId}
     >
       <Icon name={tab.icon} />
@@ -139,6 +183,7 @@ export function BottomNav() {
   const pathname = usePathname();
   const underWay = useWorkoutUnderWay();
   const inLogger = underWay && within(pathname, "/workout");
+  const unreachable = useServerUnreachable();
 
   return (
     <nav
@@ -150,7 +195,12 @@ export function BottomNav() {
     >
       <div className="nx-tabbar-row">
         {TABS_BEFORE.map((tab) => (
-          <TabLink key={tab.href} tab={tab} pathname={pathname} />
+          <TabLink
+            key={tab.href}
+            tab={tab}
+            pathname={pathname}
+            unreachable={unreachable}
+          />
         ))}
         <Link
           href="/workout"
@@ -166,7 +216,12 @@ export function BottomNav() {
           <TabPending />
         </Link>
         {TABS_AFTER.map((tab) => (
-          <TabLink key={tab.href} tab={tab} pathname={pathname} />
+          <TabLink
+            key={tab.href}
+            tab={tab}
+            pathname={pathname}
+            unreachable={unreachable}
+          />
         ))}
       </div>
     </nav>

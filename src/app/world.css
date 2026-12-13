@@ -610,6 +610,12 @@
   .nx-tab[aria-current="page"] .icn {
     --icon-stroke: 2;
   }
+  /* A tab whose page only loads online, while the server is out of reach:
+     the icon goes faint and the label keeps its readable colour, so it reads
+     quieter and stays legible. Still a link: the signal can lag. */
+  .nx-tab[data-needs-connection] .icn {
+    color: var(--nx-faint);
+  }
   .nx-tab-pill {
     display: grid;
     place-items: center;
@@ -2536,6 +2542,16 @@
     letter-spacing: -0.01em;
     text-wrap: balance;
   }
+  /* The greeting is one quiet line above the day's workout. It keeps its line
+     while the static shell has no clock to fill it, so the title never moves. */
+  .nx-todayhdr-greeting {
+    min-height: 1.35em;
+    margin-bottom: 2px;
+    overflow-wrap: anywhere;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
   .nx-todayhdr-date {
     margin-top: 4px;
     font-size: var(--nx-fs-secondary);
@@ -2544,6 +2560,11 @@
   }
   .nx-todayhdr > .nx-iconbtn {
     margin: -4px -10px 0 0;
+  }
+  /* Settings only loads online: while the server is out of reach the gear
+     reads quieter, and its name says why. */
+  .nx-todayhdr > .nx-iconbtn[data-needs-connection] {
+    color: var(--nx-faint);
   }
   .nx-today {
     display: grid;
@@ -2618,8 +2639,11 @@
   .nx-graph-title-more {
     font-weight: 400;
     color: var(--nx-muted);
+    white-space: nowrap;
   }
+  /* Inline, so the flame sits on its streak's line instead of breaking it. */
   .nx-graph-title-more .icn {
+    display: inline-block;
     margin-right: 4px;
     vertical-align: -0.125em;
     font-size: var(--nx-icon-sm);
@@ -2684,6 +2708,17 @@
   }
   .nx-graph-month {
     padding-bottom: 3px;
+  }
+  /* The last columns have no room to their right: the label ends at its
+     column's edge and runs inward, never across the box's border. */
+  .nx-graph-month[data-end] {
+    display: flex;
+    justify-content: flex-end;
+  }
+  /* Measured, at the widths where the newest month's label would come too
+     close: the label before it gives way and keeps its place in the row. */
+  .nx-graph-month[data-crowded] {
+    visibility: hidden;
   }
   .nx-graph-day {
     display: flex;
@@ -6220,6 +6255,21 @@
   .nx-offline {
     min-height: 100dvh;
   }
+  /* A link to a page that only loads online, while the server is out of
+     reach: a quiet word after its text, outside the underline. */
+  .nx-needs-connection {
+    display: inline-block;
+    margin-left: 6px;
+    font-size: var(--nx-fs-caption);
+    font-weight: 500;
+    color: var(--nx-muted);
+  }
+  /* Grey on a filled button's colour cannot be read: there the word takes the
+     button's own text colour, and in forced colours the one paired with its
+     Highlight fill. Smaller and lighter is quiet enough. */
+  .nx-btn[data-variant="primary"] .nx-needs-connection {
+    color: inherit;
+  }
   a.nx-btn {
     text-decoration: none;
   }
@@ -6597,6 +6647,12 @@
   }
   .nx-tab[aria-current="page"] .nx-tab-pending {
     background: HighlightText;
+  }
+  /* A tab or the Settings button that needs a connection keeps its quieter
+     mark: the system's own colour for something not available right now. */
+  .nx-tab[data-needs-connection]:not([aria-current="page"]) .icn,
+  .nx-todayhdr > .nx-iconbtn[data-needs-connection] {
+    color: GrayText;
   }
   /* A ring drawn inside a Highlight fill has to be the colour paired with
      it, or it cannot be told from the fill. */

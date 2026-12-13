@@ -335,6 +335,184 @@ test.describe("world stylesheet", () => {
     }
   });
 
+  test("a tab or Settings button that needs a connection reads quieter, its label at 4.5:1 and its icon at 3:1 in every theme", async ({
+    page,
+  }) => {
+    const measured = await page.evaluate(
+      ({ themes, accents }) => {
+        const nav = document.createElement("nav");
+        nav.className = "nx-tabbar";
+        nav.innerHTML = `
+          <div class="nx-tabbar-row">
+            <a class="nx-tab" href="#"><svg class="icn" viewBox="0 0 24 24"></svg><span>Today</span></a>
+            <a class="nx-tab" href="#" data-needs-connection="true"><svg class="icn" viewBox="0 0 24 24"></svg><span>Plan</span></a>
+            <a class="nx-tab" href="#" aria-current="page" data-needs-connection="true"><svg class="icn" viewBox="0 0 24 24"></svg><span>Stats</span></a>
+          </div>`;
+        document.body.append(nav);
+        const header = document.createElement("header");
+        header.className = "nx-todayhdr";
+        header.innerHTML = `<a class="nx-iconbtn" href="#" data-needs-connection="true"><svg class="icn" viewBox="0 0 24 24"></svg></a>`;
+        document.body.append(header);
+        const gear = header.querySelector<HTMLElement>(".nx-iconbtn")!;
+        gear.style.transition = "none";
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+        const paint = (layers: string[]) => {
+          ctx.clearRect(0, 0, 1, 1);
+          for (const layer of layers) {
+            ctx.fillStyle = layer;
+            ctx.fillRect(0, 0, 1, 1);
+          }
+          return [...ctx.getImageData(0, 0, 1, 1).data];
+        };
+        const channel = (c: number) => {
+          const v = c / 255;
+          return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        };
+        const luminance = ([r, g, b]: number[]) =>
+          0.2126 * channel(r!) + 0.7152 * channel(g!) + 0.0722 * channel(b!);
+        const ratio = (fg: string, bg: string) => {
+          const back = paint([bg]);
+          const front = paint([bg, fg]);
+          const [hi, lo] = [luminance(front), luminance(back)].sort((x, y) => y - x);
+          return (hi! + 0.05) / (lo! + 0.05);
+        };
+
+        const root = document.documentElement;
+        const tabs = [...nav.querySelectorAll<HTMLElement>(".nx-tab")];
+        // A tab eases its colour; read the settled value, not one mid-change.
+        for (const tab of tabs) tab.style.transition = "none";
+        const result: { combo: string; label: string; ratio: number }[] = [];
+        const louder: string[] = [];
+        // Quieter, but still a mark that can be seen: WCAG's 3:1 for graphics.
+        const faint: string[] = [];
+        for (const theme of themes) {
+          for (const accent of accents) {
+            root.dataset.theme = theme;
+            root.dataset.accent = accent;
+            const ground = getComputedStyle(nav).backgroundColor;
+            for (const tab of tabs.slice(1)) {
+              const label = tab.querySelector("span")!;
+              result.push({
+                combo: `${theme}/${accent}`,
+                label: label.textContent ?? "",
+                ratio:
+                  Math.round(ratio(getComputedStyle(label).color, ground) * 100) / 100,
+              });
+            }
+            // Quieter: the marked tab's icon is drawn fainter than an unmarked one's.
+            const plain = getComputedStyle(tabs[0]!.querySelector("svg")!).color;
+            const marked = getComputedStyle(tabs[1]!.querySelector("svg")!).color;
+            if (ratio(marked, ground) >= ratio(plain, ground)) {
+              louder.push(`${theme}/${accent}: ${marked} vs ${plain} on ${ground}`);
+            }
+            if (ratio(marked, ground) < 3) {
+              faint.push(`${theme}/${accent} tab: ${marked} on ${ground}`);
+            }
+            const page = getComputedStyle(document.body).backgroundColor;
+            const gearColor = getComputedStyle(gear).color;
+            if (ratio(gearColor, page) < 3) {
+              faint.push(`${theme}/${accent} Settings: ${gearColor} on ${page}`);
+            }
+          }
+        }
+        nav.remove();
+        header.remove();
+        return { result, louder, faint };
+      },
+      { themes: [...THEMES], accents: [...ACCENTS] },
+    );
+
+    expect(measured.louder).toEqual([]);
+    expect(measured.faint).toEqual([]);
+    expect(
+      measured.result
+        .filter((m) => m.ratio < 4.5)
+        .map((m) => `${m.combo} ${m.label}: ${String(m.ratio)}`),
+    ).toEqual([]);
+  });
+
+  test("the words saying a link needs a connection read at 4.5:1 on the page and inside every kind of button, in every theme", async ({
+    page,
+  }) => {
+    const VARIANTS = ["", "primary", "tinted", "danger", "ghost"];
+    const low = await page.evaluate(
+      ({ themes, accents, variants }) => {
+        const host = document.createElement("main");
+        host.className = "nx-page";
+        host.innerHTML = [
+          `<p><a href="#">Plan <span class="nx-needs-connection">Needs connection</span></a></p>`,
+          ...variants.map(
+            (variant) =>
+              `<a class="nx-btn" href="#"${variant === "" ? "" : ` data-variant="${variant}"`}>Review this cycle <span class="nx-needs-connection">Needs connection</span></a>`,
+          ),
+        ].join("");
+        document.body.append(host);
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+        const paint = (layers: string[]) => {
+          ctx.clearRect(0, 0, 1, 1);
+          for (const layer of layers) {
+            ctx.fillStyle = layer;
+            ctx.fillRect(0, 0, 1, 1);
+          }
+          return [...ctx.getImageData(0, 0, 1, 1).data];
+        };
+        const channel = (c: number) => {
+          const v = c / 255;
+          return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        };
+        const luminance = ([r, g, b]: number[]) =>
+          0.2126 * channel(r!) + 0.7152 * channel(g!) + 0.0722 * channel(b!);
+        // Every fill from the page up to the mark, painted in order, so a
+        // translucent tint is read over what it sits on.
+        const grounds = (el: Element) => {
+          const layers: string[] = [];
+          for (let at: Element | null = el; at !== null; at = at.parentElement) {
+            layers.unshift(getComputedStyle(at).backgroundColor);
+          }
+          return ["#fff", ...layers];
+        };
+        const ratio = (mark: Element) => {
+          const under = grounds(mark.parentElement!);
+          const back = paint(under);
+          const front = paint([...under, getComputedStyle(mark).color]);
+          const [hi, lo] = [luminance(front), luminance(back)].sort((x, y) => y - x);
+          return (hi! + 0.05) / (lo! + 0.05);
+        };
+
+        const root = document.documentElement;
+        const marks = [...host.querySelectorAll(".nx-needs-connection")];
+        for (const link of host.querySelectorAll<HTMLElement>("a")) {
+          link.style.transition = "none";
+        }
+        const where = ["page", ...variants.map((variant) => variant || "plain")];
+        const result: string[] = [];
+        for (const theme of themes) {
+          for (const accent of accents) {
+            root.dataset.theme = theme;
+            root.dataset.accent = accent;
+            marks.forEach((mark, index) => {
+              const measured = ratio(mark);
+              if (measured < 4.5) {
+                result.push(
+                  `${theme}/${accent} ${where[index] ?? ""}: ${measured.toFixed(2)}`,
+                );
+              }
+            });
+          }
+        }
+        host.remove();
+        return result;
+      },
+      { themes: [...THEMES], accents: [...ACCENTS], variants: VARIANTS },
+    );
+
+    expect(low).toEqual([]);
+  });
+
   test("a ring inside a clipping container is drawn inside its control", async ({
     page,
   }) => {
@@ -364,6 +542,97 @@ test.describe("world stylesheet", () => {
     // Blue on the green fill is too faint, so a filled control rings outside.
     expect(await offsetOf("go")).toBe("2px");
     expect(await offsetOf("loose")).toBe("2px");
+  });
+
+  test("the graph's month labels stay clear of each other and inside the box at 320 and 375 px", async ({
+    page,
+  }) => {
+    for (const width of [320, 375]) {
+      await page.setViewportSize({ width, height: 812 });
+      const layout = await page.evaluate(() => {
+        const MONTHS = [
+          "Jan",
+          "Feb",
+          "Mar",
+          "Apr",
+          "May",
+          "Jun",
+          "Jul",
+          "Aug",
+          "Sep",
+          "Oct",
+          "Nov",
+          "Dec",
+        ];
+        const COLUMNS = 26;
+        // A label reads on to the right from any column up to three from the
+        // end, and months open four or five columns apart. In the last two
+        // columns a label ends at its column instead, and the one before it
+        // gives way where they would crowd: the narrow-phone journey on
+        // Today checks that, as it is measured in the page.
+        const LAST_LABELLED = COLUMNS - 3;
+        const holder = document.createElement("div");
+        holder.className = "nx-page";
+        const column = '<span class="nx-graph-month"></span>' + "<i></i>".repeat(7);
+        holder.innerHTML = `
+          <section class="nx-graph">
+            <div class="nx-graph-box">
+              <div class="nx-graph-grid">
+                <span></span>${'<span class="nx-graph-day"></span>'.repeat(7)}
+                ${column.repeat(COLUMNS)}
+              </div>
+            </div>
+          </section>`;
+        document.body.prepend(holder);
+        const labels = Array.from(
+          holder.querySelectorAll<HTMLElement>(".nx-graph-month"),
+        );
+        const box = holder.querySelector<HTMLElement>(".nx-graph-box")!;
+        const inside =
+          box.getBoundingClientRect().right -
+          Number.parseFloat(getComputedStyle(box).borderRightWidth);
+        const textBox = (el: HTMLElement) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getBoundingClientRect();
+        };
+        const widest = MONTHS.reduce(
+          (wide, month) => {
+            labels[0]!.textContent = month;
+            const w = textBox(labels[0]!).width;
+            labels[0]!.textContent = wide.month;
+            return w > textBox(labels[0]!).width ? { month } : wide;
+          },
+          { month: MONTHS[0]! },
+        ).month;
+
+        let tightest = Infinity;
+        let furthest = -Infinity;
+        for (let later = 4; later <= LAST_LABELLED; later++) {
+          for (const apart of [4, 5]) {
+            if (later - apart < 0) continue;
+            labels.forEach((el) => (el.textContent = ""));
+            labels[later - apart]!.textContent = widest;
+            labels[later]!.textContent = widest;
+            const earlier = textBox(labels[later - apart]!);
+            const next = textBox(labels[later]!);
+            tightest = Math.min(tightest, next.left - earlier.right);
+            furthest = Math.max(furthest, next.right);
+          }
+        }
+        holder.remove();
+        return { widest, tightest, roomAtEnd: inside - furthest };
+      });
+
+      expect(
+        layout.tightest,
+        `${layout.widest} beside ${layout.widest} at ${String(width)} px`,
+      ).toBeGreaterThanOrEqual(4);
+      expect(
+        layout.roomAtEnd,
+        `the last label's room inside the border at ${String(width)} px`,
+      ).toBeGreaterThanOrEqual(2);
+    }
   });
 
   test("ships one stylesheet", async ({ page }) => {
