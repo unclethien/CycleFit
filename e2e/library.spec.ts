@@ -247,8 +247,43 @@ test.describe("exercise library", () => {
       await expect.poll(columns).toBeLessThanOrEqual(1);
       await expect(page.getByTestId("inspiration-link")).toHaveText("Inbox");
 
+      // The filter row wraps on a phone: Region and More filters, with its
+      // count, are on the screen without a sideways scroll.
+      for (const width of [375, 320]) {
+        await page.setViewportSize({ width, height: 812 });
+        for (const testId of ["facet-bodyRegion", "facet-more"]) {
+          const facet = page.getByTestId(testId);
+          await expect(facet).toBeInViewport({ ratio: 1 });
+          const box = await facet.boundingBox();
+          expect(box, `${testId} at ${String(width)}px`).not.toBeNull();
+          expect(box!.x).toBeGreaterThanOrEqual(0);
+          expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+        }
+      }
+
       await page.setViewportSize({ width: 1280, height: 900 });
       await expect.poll(columns).toBeGreaterThanOrEqual(3);
+
+      // No row in the last line draws a line of its own at the box's bottom:
+      // the box's border is the only one there.
+      const lastLine = await list.evaluate((element) => {
+        const inner =
+          element.getBoundingClientRect().bottom -
+          Number.parseFloat(getComputedStyle(element).borderBottomWidth);
+        const rows = Array.from(element.children).map((row) => ({
+          top: row.getBoundingClientRect().top,
+          bottom: row.getBoundingClientRect().bottom,
+          border: Number.parseFloat(getComputedStyle(row).borderBottomWidth),
+        }));
+        const lastTop = Math.max(...rows.map((row) => row.top));
+        return rows
+          .filter((row) => Math.abs(row.top - lastTop) < 0.5)
+          .map((row) => ({ visibleBorderTop: row.bottom - row.border, inner }));
+      });
+      expect(lastLine.length).toBeGreaterThan(0);
+      for (const row of lastLine) {
+        expect(row.visibleBorderTop).toBeGreaterThanOrEqual(row.inner - 0.5);
+      }
 
       // Nothing on the page reaches past the screen at either width.
       for (const width of [375, 1280]) {

@@ -4330,30 +4330,21 @@
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
     }
+    /* Each row tucks its bottom border under the row below; the last line
+       of rows tucks it under the box's edge, which clips it, so the box's own
+       border is the only line at the bottom however many columns there are. */
+    .nx-exgrid > .nx-row {
+      margin-bottom: -1px;
+    }
   }
-  /* The facet buttons: one scrolling line of bordered menu buttons, each with
-     its caret. A button with values picked reads in full ink on the raised
-     ground; "All" is pressed when none is. */
+  /* The facet buttons: bordered menu buttons, each with its caret, wrapping
+     onto a second line rather than scrolling, so More filters and its count
+     are in sight on a phone. A button with values picked reads in full ink on
+     the raised ground; "All" is pressed when none is. */
   .nx-facets {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
-    margin: 0 -16px;
-    padding: 0 16px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    scroll-padding-inline: 16px;
-  }
-  .nx-facets::-webkit-scrollbar {
-    display: none;
-  }
-  /* With room for them, the buttons wrap rather than scroll off the column. */
-  @media (min-width: 600px) {
-    .nx-facets {
-      flex-wrap: wrap;
-      margin: 0;
-      padding: 0;
-      overflow: visible;
-    }
   }
   .nx-facet {
     display: inline-flex;
