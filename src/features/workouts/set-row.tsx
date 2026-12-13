@@ -70,6 +70,7 @@ import {
   MEASURED_FIELDS,
   previousSetFor,
   setEntryFor,
+  tickedSinceSwap,
   type MeasuredField,
   type SetEntry,
 } from "@/lib/workouts/set-entry";
@@ -621,7 +622,13 @@ export const SetRow = memo(function SetRow({
       variant,
       unit,
       historyKg: loadHistoryKg,
-      todayBestKg: todayBestKg(siblings, set.id, variant),
+      // Only what was ticked on this exercise: a set ticked before a swap
+      // was another lift's weight, and would raise the bar this one is held to.
+      todayBestKg: todayBestKg(
+        siblings.filter((other) => tickedSinceSwap(other, carryAfterMs)),
+        set.id,
+        variant,
+      ),
     });
     if (question === null) return store(recorded);
 
