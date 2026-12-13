@@ -7,6 +7,11 @@ import { workoutSessions } from "@/server/db/schema";
  * The completed sets a session holds, as a correlated subquery over the
  * `workout_sessions` row of the query it sits in.
  *
+ * Counted by the rule `setTally` applies in the browser (PRODUCT_SPEC
+ * "Counting sets"): a set is its exercise log and set number, so a one-sided
+ * set's two side rows are one set, and it counts once both are completed.
+ * History reads this, so it shows the number the finish sheet showed.
+ *
  * One definition for every server read that has to decide whether a session
  * counts as trained (`countsAsTrained`), so the plan controls, the coach's view
  * of the plan and the delete check cannot disagree about a discarded workout.
@@ -17,9 +22,13 @@ import { workoutSessions } from "@/server/db/schema";
  */
 export function completedSetCount(): SQL<number> {
   return sql<number>`(
-    select count(*)::int from "set_logs" sl
-    join "exercise_logs" el on el."id" = sl."exercise_log_id"
-    where el."session_id" = "workout_sessions"."id" and sl."completed"
+    select count(*)::int from (
+      select 1 from "set_logs" sl
+      join "exercise_logs" el on el."id" = sl."exercise_log_id"
+      where el."session_id" = "workout_sessions"."id"
+      group by sl."exercise_log_id", sl."set_number"
+      having bool_and(sl."completed")
+    ) done_sets
   )`;
 }
 

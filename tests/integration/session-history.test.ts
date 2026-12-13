@@ -5,6 +5,8 @@ import { uuidv7 } from "uuidv7";
 import { db, pool } from "@/server/db/client";
 import { exercises, trainingCycles, users, workoutDays } from "@/server/db/schema";
 import { findSessionDetail } from "@/server/repositories/session-history";
+import { findSessionSetLogs } from "@/server/repositories/session-reads";
+import { completedSetCount } from "@/lib/workouts/workout-summary";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import type { WorkoutOperation } from "@/lib/workouts/operations";
 import {
@@ -178,6 +180,37 @@ describe("listRecentSessions", () => {
 
     expect(session?.completedSetCount).toBe(2);
     expect(session?.exerciseCount).toBe(3);
+  });
+
+  it("counts a one-sided set once, when both sides are done, as the finish sheet does", async () => {
+    /*
+     * Day 0's second exercise is one-sided: its first set is two rows. Four
+     * rows done are the first exercise's three sets and one side of that set,
+     * which is three sets; the fifth row finishes the set and makes four.
+     */
+    const { sessionId, setIds } = await performWorkout({ completedSets: 4, end: null });
+    const clientCount = async () =>
+      completedSetCount({
+        exerciseLogs: Object.values(
+          Object.groupBy(
+            await findSessionSetLogs(sessionId),
+            (row) => row.exerciseLogId,
+          ),
+        ).map((rows) => ({ setLogs: rows ?? [] })),
+      });
+
+    expect((await listRecentSessions(userId))[0]?.completedSetCount).toBe(3);
+    expect(await clientCount()).toBe(3);
+
+    await apply({
+      operationId: uuidv7(),
+      kind: "complete_set",
+      entityId: setIds[4]!,
+      payload: { completedAt: "2026-08-25T17:31:00Z", reps: 5 },
+    });
+
+    expect((await listRecentSessions(userId))[0]?.completedSetCount).toBe(4);
+    expect(await clientCount()).toBe(4);
   });
 
   it("carries the status and the completion the finish recorded", async () => {
