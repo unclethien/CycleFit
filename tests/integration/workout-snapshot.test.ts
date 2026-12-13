@@ -985,7 +985,15 @@ describe("whether an exercise takes a load", () => {
     }
   });
 
-  it("reads equipment off the closed list as not loaded", async () => {
+  // A slug the catalogue does not have, and the catalogue's own pieces whose
+  // weight the lifter rarely knows or that carry none.
+  it.each([
+    ["Mystery Rig", "mystery-rig"],
+    ["Indian Club", "indian-club"],
+    ["Tire", "tire"],
+    ["Battle Ropes", "battle-ropes"],
+    ["Sledge Hammer", "sledge-hammer"],
+  ])("reads %s as not loaded", async (name, slug) => {
     const plan = await seedPlanStartingSoThat(0);
     const loaded = plannedForDay(plan, 0).find(
       (row) => specOf(row.exerciseId).equipmentSlug !== "bodyweight",
@@ -993,7 +1001,7 @@ describe("whether an exercise takes a load", () => {
     if (!loaded) throw new Error("fixture day has no loaded exercise");
     const [kit] = await db
       .insert(equipment)
-      .values({ name: "Mystery Rig", slug: "mystery-rig" })
+      .values({ name, slug })
       .returning({ id: equipment.id });
     const original = await db
       .select()
