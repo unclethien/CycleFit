@@ -62,6 +62,11 @@ export default defineConfig({
            * defined by its environment, not by whether JSX appears in the file.
            */
           environment: "jsdom",
+          // Node 25 and later define their own `localStorage` global, which
+          // stays undefined without a backing file and keeps jsdom's from
+          // being installed. Turning Node's off lets jsdom's through; Node 24
+          // accepts the flag and changes nothing.
+          execArgv: ["--no-experimental-webstorage"],
           include: ["tests/dom/**/*.test.ts", "tests/dom/**/*.test.tsx"],
           setupFiles: ["tests/dom/setup.ts"],
         },
