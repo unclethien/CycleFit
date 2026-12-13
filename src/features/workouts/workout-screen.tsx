@@ -19,7 +19,6 @@ import { useWakeLock } from "@/features/workouts/use-wake-lock";
 import { useWalkOrder } from "@/features/workouts/use-walk-order";
 import { useWorkTimer } from "@/features/workouts/use-work-timer";
 import {
-  openAbandonSheet,
   afterPendingSetEdits,
   useBodyweightPrompt,
   useDaySheet,
@@ -424,18 +423,6 @@ function ActiveWorkout() {
         ops={ops}
         doneSets={doneSets}
         totalSets={totalSets}
-        onAbandon={() => {
-          // Abandoning keeps every logged set, so a correction to one is
-          // settled first, as it is before Finish.
-          afterPendingSetEdits(() =>
-            openAbandonSheet({
-              session: active,
-              discard: doneSets === 0,
-              engine,
-              db,
-            }),
-          );
-        }}
         onFinish={openFinish}
       />
 

@@ -483,6 +483,8 @@ describe("a workout left open", () => {
     await userEvent.click(await screen.findByTestId("end-forgotten-workout"));
 
     expect(await screen.findByTestId("finish-session")).toBeDefined();
+    // The card keeps its own Discard beside End, so the sheet adds no second one.
+    expect(screen.queryByTestId("abandon-workout")).toBeNull();
   });
 
   it("names the lift a forgotten workout would miss when it is ended from Today", async () => {
