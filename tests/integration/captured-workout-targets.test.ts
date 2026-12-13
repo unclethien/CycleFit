@@ -312,31 +312,72 @@ it("names the planned exercise a swap replaced, beside its captured goals, and n
 it("reads whether each exercise is assisted and takes a load, as the logger does", async () => {
   const start = await capturedStart();
   await apply(start);
+  const [first, second, third] = start.payload.exerciseLogs;
+  if (!first || !second || !third) throw new Error("the day has fewer than three logs");
 
+  // Every exercise the fixture day starts on is a barbell lift. Three are
+  // re-kitted with pieces that put no load on a lift (the body, a band, a
+  // club whose weight the lifter rarely knows) and one of those is assisted,
+  // so a read that called everything loaded, or nothing assisted, fails.
   const kit = await db
+    .insert(equipment)
+    .values([
+      { name: "Resistance Band", slug: "resistance-band" },
+      { name: "Indian Club", slug: "indian-club" },
+    ])
+    .returning({ id: equipment.id, slug: equipment.slug });
+  const [bodyweight] = await db
+    .select({ id: equipment.id })
+    .from(equipment)
+    .where(eq(equipment.slug, "bodyweight"));
+  const rekit = async (exerciseId: string, equipmentId: string) => {
+    await db
+      .delete(exerciseEquipment)
+      .where(eq(exerciseEquipment.exerciseId, exerciseId));
+    await db
+      .insert(exerciseEquipment)
+      .values({ exerciseId, equipmentId, role: "primary", quantity: 1 });
+  };
+  await rekit(first.exerciseId, bodyweight!.id);
+  await rekit(second.exerciseId, kit.find((row) => row.slug === "resistance-band")!.id);
+  await rekit(third.exerciseId, kit.find((row) => row.slug === "indian-club")!.id);
+  await db
+    .update(exercises)
+    .set({ assisted: true })
+    .where(eq(exercises.id, second.exerciseId));
+
+  const rows = await db
     .select({ exerciseId: exerciseEquipment.exerciseId, slug: equipment.slug })
     .from(exerciseEquipment)
     .innerJoin(equipment, eq(equipment.id, exerciseEquipment.equipmentId));
   const loadedIds = new Set(
-    kit
+    rows
       .filter((row) => LOADED_EQUIPMENT.includes(row.slug))
       .map((row) => row.exerciseId),
   );
 
-  const before = await findSessionDetail(userId, start.entityId);
-  expect(before?.exercises.length).toBeGreaterThan(0);
-  for (const exercise of before?.exercises ?? []) {
+  const read = await findSessionDetail(userId, start.entityId);
+  const byLog = new Map(read?.exercises.map((exercise) => [exercise.id, exercise]));
+  expect(byLog.get(first.id)).toMatchObject({ takesLoad: false, assisted: false });
+  expect(byLog.get(second.id)).toMatchObject({ takesLoad: false, assisted: true });
+  expect(byLog.get(third.id)).toMatchObject({ takesLoad: false, assisted: false });
+  for (const exercise of read?.exercises ?? []) {
     expect(exercise.takesLoad).toBe(loadedIds.has(exercise.exerciseId));
-    expect(exercise.assisted).toBe(false);
   }
-
-  const first = before!.exercises[0]!;
-  await db
-    .update(exercises)
-    .set({ assisted: true })
-    .where(eq(exercises.id, first.exerciseId));
-  const after = await findSessionDetail(userId, start.entityId);
-  expect(after?.exercises.find((exercise) => exercise.id === first.id)?.assisted).toBe(
-    true,
-  );
+  // A loaded piece beside the club makes the lift loaded, so the answer is
+  // read per exercise rather than being a constant.
+  const [barbell] = await db
+    .select({ id: equipment.id })
+    .from(equipment)
+    .where(eq(equipment.slug, "barbell"));
+  await db.insert(exerciseEquipment).values({
+    exerciseId: third.exerciseId,
+    equipmentId: barbell!.id,
+    role: "secondary",
+    quantity: 1,
+  });
+  const reread = await findSessionDetail(userId, start.entityId);
+  expect(
+    reread?.exercises.find((exercise) => exercise.id === third.id)?.takesLoad,
+  ).toBe(true);
 });
