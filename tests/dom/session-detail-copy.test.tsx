@@ -414,14 +414,18 @@ describe("the history detail of a swap made part-way through", () => {
     expect(document.querySelector('[data-state="missed"]')).toBeNull();
   });
 
-  it("counts a set ticked at the very moment of the swap as the substitute's", () => {
-    renderSwapAt(at(10), squatSets());
+  it("counts a set ticked at the very moment of the swap as the replaced exercise's, as the logger does", () => {
+    renderSwapAt(at(10), [
+      ...squatSets(),
+      logged(3, { reps: 12, loadKg: "140", completedAt: at(20) }),
+    ]);
 
     expect(rowsOf(screen.getByTestId(`detail-before-${exerciseLogId}`))).toEqual([
       "Set 15 reps · 100 kg",
+      "Set 25 reps · 100 kg",
     ]);
     expect(rowsOf(screen.getByTestId(`detail-performed-${exerciseLogId}`))).toEqual([
-      "Set 25 reps · 100 kg",
+      "Set 312 reps · 140 kg",
     ]);
   });
 
