@@ -256,3 +256,67 @@ describe("a number typed with a thousands mark", () => {
     expect(op?.payload).toMatchObject({ distanceM: 1000 });
   });
 });
+
+describe("a number a set cannot hold", () => {
+  it.each([
+    ["load", "-5", "Load (kg) can't be negative. Correct it to save this set."],
+    ["reps", "8.5", "Reps takes a whole number. Correct it to save this set."],
+    [
+      "load",
+      "100000",
+      "Load (kg) must be 9999.99 or less. Correct it to save this set.",
+    ],
+  ])(
+    "says so at the %s cell for %j and stores nothing",
+    async (name, text, message) => {
+      await cache(snapshot({ modality: "strength" }));
+      renderLogger();
+
+      await screen.findByTestId(`set-row-${setId}`);
+      await retype("load", "60");
+      await retype(name, text);
+      await tick();
+
+      expect((await screen.findByTestId(`set-error-${setId}`)).textContent).toBe(
+        message,
+      );
+      expect(cell(name).getAttribute("aria-invalid")).toBe("true");
+      expect(await opKinds()).toEqual([]);
+    },
+  );
+
+  it("states the heaviest load in the lifter's own unit", async () => {
+    await cache(snapshot({ modality: "strength", unitSystem: "imperial" }));
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setId}`);
+    await retype("load", "30000");
+    await tick();
+
+    expect((await screen.findByTestId(`set-error-${setId}`)).textContent).toBe(
+      "Load (lb) must be 22046.2 or less. Correct it to save this set.",
+    );
+  });
+
+  it("takes a negative incline, and says how low one may go", async () => {
+    await cache(snapshot({ modality: "cardio" }));
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setId}`);
+    await retype("duration", "600");
+    await retype("incline", "-1000");
+    await tick();
+
+    expect((await screen.findByTestId(`set-error-${setId}`)).textContent).toBe(
+      "Incline (%) must be at least -999.9. Correct it to save this set.",
+    );
+    expect(await opKinds()).toEqual([]);
+
+    await retype("incline", "-2,5");
+    await tick();
+
+    await waitFor(async () => expect(await opKinds()).toEqual(["complete_set"]));
+    const [op] = await listAllOps(getOfflineDb(userId));
+    expect(op?.payload).toMatchObject({ durationSeconds: 600, inclinePct: -2.5 });
+  });
+});

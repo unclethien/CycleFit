@@ -46,7 +46,7 @@ import {
   steppedFields,
   toDraft,
   toEntry,
-  unreadableCells,
+  cellProblems,
   type Draft,
   type StoppedWork,
 } from "@/features/workouts/set-row-fields";
@@ -409,9 +409,9 @@ export const SetRow = memo(function SetRow({
    * typed. As a correction it reaches the refusal that says what to fix.
    */
   const fields = variant.fields.filter(isMeasured);
-  const unreadable = unreadableCells(draft, fields);
+  const problems = cellProblems(draft, fields, unit);
   const dirty =
-    set.completed && (entryDiffers(entry, prefilled, variant) || unreadable.length > 0);
+    set.completed && (entryDiffers(entry, prefilled, variant) || problems.length > 0);
   const loadStep = loadIncrement({ unitSystem });
   const timeable = variantHasField(variant, "duration");
   const checkState = set.completed ? (dirty ? "edit" : "done") : "todo";
@@ -450,17 +450,17 @@ export const SetRow = memo(function SetRow({
   }
 
   /**
-   * Refuses a save while a cell holds text that is not a number ("60..5",
-   * "60 kg"), saying so on the line. Stored as nothing it would erase the
-   * value the set holds, or record a set without the number the lifter meant.
+   * Refuses a save while a cell holds what a set cannot: text that is not a
+   * number ("60..5", "60 kg"), or a number outside the cell's limits (a
+   * negative weight, half a rep). Stored as nothing the text would erase the
+   * value the set holds, and a number out of range would fail in the queue as
+   * if the device were at fault; said on the line, it is the lifter's to fix.
    * True when it refused.
    */
-  function refusedUnreadable(): boolean {
-    const [field] = unreadable;
-    if (field === undefined) return false;
-    setError(
-      `${FIELD_LABELS[field](unit)} holds “${draft[field].trim()}”, which is not a number. Correct it to save this set.`,
-    );
+  function refusedProblem(): boolean {
+    const [first] = problems;
+    if (first === undefined) return false;
+    setError(`${first.problem} Correct it to save this set.`);
     return true;
   }
 
@@ -518,7 +518,7 @@ export const SetRow = memo(function SetRow({
       return;
     }
 
-    if (refusedUnreadable()) return;
+    if (refusedProblem()) return;
 
     if (!set.completed && entryIsBlank(entry, variant)) {
       openConfirm({
@@ -615,7 +615,7 @@ export const SetRow = memo(function SetRow({
    * "Change it" or closed, which is what a caller waiting on it needs to know.
    */
   function checkThenStore(recorded: SetEntry): Promise<boolean> {
-    if (refusedUnreadable()) return Promise.resolve(false);
+    if (refusedProblem()) return Promise.resolve(false);
     const question = loadToConfirm({
       entry: recorded,
       variant,
@@ -808,7 +808,9 @@ export const SetRow = memo(function SetRow({
                 data-hint={emptyHint(field) === null ? undefined : "true"}
                 data-testid={testIdFor(field)}
                 aria-invalid={
-                  error !== null && unreadable.includes(field) ? true : undefined
+                  error !== null && problems.some((cell) => cell.field === field)
+                    ? true
+                    : undefined
                 }
                 disabled={busy}
                 value={draft[field]}
