@@ -2217,6 +2217,13 @@
     line-height: 1.35;
     color: var(--nx-muted);
   }
+  /* The side held on a one-sided lift, in the text colour: both sides look
+     the same on the clock, so this line is what tells them apart. */
+  .nx-worktimer-side {
+    display: block;
+    font-size: var(--nx-fs-body);
+    color: var(--nx-fg);
+  }
   .nx-worktimer-clock {
     font-size: var(--nx-fs-display);
     font-weight: 700;

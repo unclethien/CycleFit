@@ -6,6 +6,20 @@ import { Button } from "@/components/nx";
 import { formatRest } from "@/lib/workouts/rest-timer";
 import { workStateAt } from "@/lib/workouts/work-timer";
 
+const SIDE_NAMES = { both: null, left: "Left", right: "Right" } as const;
+type SetSide = keyof typeof SIDE_NAMES;
+
+/**
+ * What the sheet is named: the exercise, and the side for a one-sided lift,
+ * which is timed a side at a time and looks the same on both.
+ */
+export function workTitle(exerciseName: string, side: SetSide): string {
+  const named = SIDE_NAMES[side];
+  return named === null
+    ? `Working on ${exerciseName}`
+    : `Working on ${exerciseName}, ${named.toLowerCase()} side`;
+}
+
 /**
  * A held set being performed: one large clock in a centre sheet, and three ways
  * out. Stop hands the duration back to the set that was being timed and leaves
@@ -23,6 +37,7 @@ import { workStateAt } from "@/lib/workouts/work-timer";
 export function WorkTimerSheet({
   startedAtMs,
   exerciseName,
+  side = "both",
   targetSeconds,
   onStop,
   onStopAndComplete,
@@ -30,6 +45,8 @@ export function WorkTimerSheet({
 }: {
   startedAtMs: number;
   exerciseName: string;
+  /** The side of a one-sided set being timed; `both` for the rest. */
+  side?: SetSide;
   /** The plan's `targetDurationSeconds`, when it set one. */
   targetSeconds: number | null;
   /** Fills the duration into the set; the lifter ticks it. */
@@ -63,6 +80,7 @@ export function WorkTimerSheet({
 
   const state = workStateAt({ startedAtMs, now, targetSeconds });
   const hasTarget = targetSeconds !== null && targetSeconds > 0;
+  const sideName = SIDE_NAMES[side];
   const filled =
     !hasTarget || state.isOver
       ? 100
@@ -80,9 +98,17 @@ export function WorkTimerSheet({
       {/*
         Announced, while the clock is not: the label changes once, when the
         target is reached, and that is the moment worth interrupting a set for.
+        Read whole, so the side being held is said with it.
       */}
-      <p className="nx-worktimer-label" aria-live="polite">
-        {hasTarget && state.isOver ? "Target reached" : `Working on ${exerciseName}`}
+      <p className="nx-worktimer-label" aria-live="polite" aria-atomic="true">
+        <span className="block">
+          {hasTarget && state.isOver ? "Target reached" : `Working on ${exerciseName}`}
+        </span>
+        {sideName === null ? null : (
+          <span className="nx-worktimer-side" data-testid="work-side">
+            {`${sideName} side${hasTarget ? ` · ${formatRest(targetSeconds)}` : ""}`}
+          </span>
+        )}
       </p>
       <p className="nx-worktimer-clock tabular-nums" data-testid="work-elapsed">
         {!hasTarget

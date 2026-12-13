@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 import type { StoppedWork } from "@/features/workouts/set-row-fields";
-import { WorkTimerSheet } from "@/features/workouts/work-timer";
+import { WorkTimerSheet, workTitle } from "@/features/workouts/work-timer";
 import { plannedExerciseFor } from "@/lib/workouts/planned-exercise";
 import { targetSnapshotForDisplay } from "@/lib/workouts/target-copy";
 import { unlockRestCue } from "@/lib/workouts/rest-cue";
@@ -131,6 +131,8 @@ export function useWorkTimer({
           // something is. Falls back rather than hiding the timer: a missing
           // name is not a reason to stop counting a set someone is holding.
           exerciseName: exercisesById.get(runningLog.exerciseId)?.name ?? "this set",
+          // A one-sided lift is timed a side at a time; the sheet says which.
+          side: timedSet.side,
           targetSeconds: runningLog.targetSnapshot
             ? (targetSnapshotForDisplay(runningLog, {
                 planned: plannedExerciseFor(plan, runningLog),
@@ -151,7 +153,8 @@ export function useWorkTimer({
    * opened one render ago cannot stop a timer that has since been replaced.
    */
   const workSheet = useRef<SheetHandle | null>(null);
-  const workKey = work === null ? null : `${work.startedAtMs}:${work.exerciseName}`;
+  const workKey =
+    work === null ? null : `${work.startedAtMs}:${work.exerciseName}:${work.side}`;
 
   useEffect(() => {
     if (work === null) {
@@ -166,6 +169,7 @@ export function useWorkTimer({
         <WorkTimerSheet
           startedAtMs={work.startedAtMs}
           exerciseName={work.exerciseName}
+          side={work.side}
           targetSeconds={work.targetSeconds}
           onStop={() => stopWork()}
           onStopAndComplete={() => stopWork(true)}
@@ -173,7 +177,7 @@ export function useWorkTimer({
         />
       ),
       // No heading to be named after: the label it opens with names it.
-      { kind: "center", locked: true, title: `Working on ${work.exerciseName}` },
+      { kind: "center", locked: true, title: workTitle(work.exerciseName, work.side) },
     );
     // `workKey` is the value identity of `work`, which is rebuilt every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
