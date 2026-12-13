@@ -71,6 +71,10 @@ export type RestTimerView = {
   showing: boolean;
   /** Names the rest on screen, so the dock can start afresh for the next one. */
   restKey: string | null;
+  /** The exercise whose set the rest is measured from. */
+  restLogId: string | null;
+  /** When that set was ticked, so a newer tick can be told from a fallback. */
+  restFromMs: number | null;
   state: RestState | null;
   /** The adjustment in force, so ±15 s moves from it rather than from zero. */
   addedSeconds: number;
@@ -169,6 +173,8 @@ export function useRestTimer({
   return {
     showing,
     restKey: anchor === null ? null : overrideKey(anchor),
+    restLogId: anchor?.exerciseLogId ?? null,
+    restFromMs: anchor?.completedAtMs ?? null,
     state,
     addedSeconds: applied?.addedSeconds ?? 0,
     change,
