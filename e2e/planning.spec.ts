@@ -8,6 +8,7 @@ import {
   buildAndActivate,
   editorDayCount,
   expectedFirstCycleDays,
+  withPool,
 } from "./support/cycle-journey";
 import {
   continueOnboarding,
@@ -587,6 +588,86 @@ test.describe("onboarding and planning", () => {
       // user as a conflict rather than a fault.
       await expect(page.getByTestId("activate-error")).toBeVisible();
       await expect(page.getByTestId("activate-error")).toContainText("active cycle");
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("a draft holding a hold on a bodyweight move says so at the row and will not start", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Holdcheck");
+      await onboard(page);
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 30_000 });
+      await expect(page.getByTestId("cycle-form")).toBeVisible();
+      const cycleId = /\/plan\/([0-9a-f-]{36})/.exec(page.url())?.[1];
+      expect(cycleId).toBeDefined();
+
+      // A draft written before the editor held this rule: a bodyweight move
+      // planned as a 45-second hold, which no set row of it can record.
+      const planted = await withPool(async (pool) => {
+        const { rows } = await pool.query<{
+          id: string;
+          day_offset: number;
+          row_index: number;
+          name: string;
+        }>(
+          `select pe.id, wd.day_offset, e.name,
+                  (select count(*)::int from planned_exercises earlier
+                    where earlier.workout_day_id = pe.workout_day_id
+                      and earlier.position < pe.position) as row_index
+             from planned_exercises pe
+             join workout_days wd on wd.id = pe.workout_day_id
+             join exercises e on e.id = pe.exercise_id
+            where wd.cycle_id = $1 and e.modality = 'bodyweight'
+            order by wd.day_offset, pe.position
+            limit 1`,
+          [cycleId],
+        );
+        const row = rows[0];
+        if (row === undefined)
+          throw new Error("the generated draft has no bodyweight row");
+        await pool.query(
+          `update planned_exercises
+              set rep_min = null, rep_max = null, planned_sets = null,
+                  target_load_kg = null, target_duration_seconds = 45,
+                  progression_strategy = 'manual', progression_config = null
+            where id = $1`,
+          [row.id],
+        );
+        return row;
+      });
+
+      await page.reload();
+      await expect(page.getByTestId("cycle-form")).toBeVisible();
+      const at = `${String(planted.day_offset)}-${String(planted.row_index)}`;
+      const message = `Day ${String(planted.day_offset + 1)}, ${planted.name}: this exercise is planned by reps, not time.`;
+
+      // It opens as it was stored, with the reason beside the row.
+      await expect(page.getByTestId(`exercise-error-${at}`)).toHaveText(message);
+      await expect(page.getByTestId(`exercise-row-${at}`)).toContainText("45 s");
+
+      // Start lists it and takes the person to it; nothing is sent.
+      await page.getByTestId("activate-cycle").click();
+      await expect(page.getByTestId("plan-problem-0")).toHaveText(message);
+      await expect(page.getByTestId(`exercise-row-${at}`)).toBeFocused();
+      const status = await withPool(async (pool) => {
+        const { rows } = await pool.query<{ status: string }>(
+          "select status from training_cycles where id = $1",
+          [cycleId],
+        );
+        return rows[0]?.status;
+      });
+      expect(status).toBe("draft");
+
+      // Switching the row to the kind it records clears the reason.
+      await page.getByTestId(`exercise-row-${at}`).click();
+      await page.getByTestId(`pick-target-mode-${at}-reps`).click();
+      await page.getByTestId(`exercise-settings-done-${at}`).click();
+      await expect(page.getByTestId(`exercise-error-${at}`)).toHaveCount(0);
     } finally {
       await authenticator.dispose();
     }
