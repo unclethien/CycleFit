@@ -128,6 +128,13 @@ const snapshotExerciseLog = z.object({
   position: z.int(),
   substituted: z.boolean(),
   substitutionReason: z.string().nullable(),
+  /**
+   * When the latest swap was made, so a set ticked before it carries no weight
+   * onto the substitute. Optional, per §2's rule for adding a field: a snapshot
+   * cached by an earlier build has none, and a substituted log without one is
+   * read as swapped before every tick, which carries nothing it should not.
+   */
+  substitutedAt: instant.nullable().optional(),
   painFlag: z.boolean(),
   notes: z.string().nullable(),
   setLogs: z.array(snapshotSetLog),

@@ -583,6 +583,8 @@ export type SessionExerciseLogRow = {
   position: number;
   substituted: boolean;
   substitutionReason: string | null;
+  /** When the latest swap was made; null when none was, or before it was kept. */
+  substitutedAt: Date | null;
   painFlag: boolean;
   notes: string | null;
 };
@@ -730,6 +732,7 @@ export async function findSessionExerciseLogs(
       position: exerciseLogs.position,
       substituted: exerciseLogs.substituted,
       substitutionReason: exerciseLogs.substitutionReason,
+      substitutedAt: exerciseLogs.substitutedAt,
       painFlag: exerciseLogs.painFlag,
       notes: exerciseLogs.notes,
     })
