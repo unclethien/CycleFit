@@ -6059,6 +6059,35 @@
     background: Highlight;
     border: 2px solid HighlightText;
   }
+  /* The browser paints a Canvas plate behind forced text, which would blank
+     out HighlightText on a Highlight fill; these fills keep their own colours. */
+  :is(
+    .nx-btn[data-variant="primary"],
+    .nx-tab[aria-current="page"],
+    .nx-tab-pill,
+    .nx-weekpick-day[aria-pressed="true"] > span,
+    .nx-swatch[aria-checked="true"],
+    .nx-gymtype[aria-pressed="true"],
+    .nx-pick[aria-pressed="true"] > span,
+    .nx-facet[aria-pressed="true"],
+    .nx-scale-cells > button[aria-pressed="true"],
+    .nx-seg > button[aria-pressed="true"]
+  ),
+  :is(
+      .nx-btn[data-variant="primary"],
+      .nx-tab[aria-current="page"],
+      .nx-tab-pill,
+      .nx-weekpick-day[aria-pressed="true"] > span,
+      .nx-swatch[aria-checked="true"],
+      .nx-gymtype[aria-pressed="true"],
+      .nx-pick[aria-pressed="true"] > span,
+      .nx-facet[aria-pressed="true"],
+      .nx-scale-cells > button[aria-pressed="true"],
+      .nx-seg > button[aria-pressed="true"]
+    )
+    * {
+    forced-color-adjust: none;
+  }
 }
 
 /* The coach bubble floats 68px above the tab bar; the page scrolls clear of
