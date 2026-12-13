@@ -9,7 +9,7 @@ import {
   formDataBody,
   joinedChunks,
   multipartChunks,
-  silentParserBodies,
+  malformedFramingBodies,
   type PartSpec,
 } from "../fixtures/multipart-body";
 
@@ -542,10 +542,30 @@ async function within<T>(pending: Promise<T>, ms = 1000): Promise<T | "unsettled
   }
 }
 
-describe("readMultipartUpload against a parser that goes silent", () => {
-  const bodies = Object.entries(silentParserBodies(png(10)));
+describe("readMultipartUpload on broken framing", () => {
+  const bodies = malformedFramingBodies(png(10));
+  const TEN = "a".repeat(10);
 
-  it.each(bodies)("refuses %s as malformed, and settles", async (_label, chunks) => {
+  // Busboy ends a part at the first `CRLF--boundary`, whatever follows it, and
+  // skips a part whose header block a delimiter cut off. So the file is the
+  // bytes before that delimiter, and a form whose only part was cut off has
+  // no file at all. Nothing past the framing is ever kept.
+  const outcomes: Record<string, { file: string } | { reason: string }> = {
+    "a delimiter lookalike after the file": { file: TEN },
+    "a delimiter followed by a bare CR": { file: TEN },
+    "a close delimiter inside the next part's header block": { file: TEN },
+    "the same, the second part in its own chunk": { file: TEN },
+    "a header block that never ends, before any file": { reason: "missing_file" },
+    "a header-less part ahead of the file": { file: TEN },
+    "a delimiter lookalike inside the file's data": { file: "aa" },
+    "a delimiter with one dash, twice, then more": { file: TEN },
+  };
+
+  it("covers every body", () => {
+    expect(Object.keys(outcomes).sort()).toEqual(Object.keys(bodies).sort());
+  });
+
+  it.each(Object.entries(bodies))("settles on %s", async (label, chunks) => {
     const counted = countingStream(chunks);
     const result = await within(
       readMultipartUpload(
@@ -556,18 +576,22 @@ describe("readMultipartUpload against a parser that goes silent", () => {
 
     expect(result).not.toBe("unsettled");
     if (result === "unsettled") return;
-    const refusal = refusalOf(result);
-    expect(refusal.reason).toBe("malformed");
-    // A body left unread is cancelled; one already read to its end has
-    // nothing left to stop.
+    const expected = outcomes[label]!;
+    if ("reason" in expected) {
+      expect(refusalOf(result).reason).toBe(expected.reason);
+    } else {
+      const upload = acceptedOf(result);
+      expect(new TextDecoder().decode(upload.file.bytes)).toBe(expected.file);
+      expect(upload.fields).toEqual({});
+    }
     await settle();
-    expect(counted.state.cancelled).toBe(refusal.unreadTail);
+    expect(counted.state.cancelled).toBe(false);
   });
 
-  it("cancels the rest of a body once a write goes unanswered", async () => {
+  it("still counts the bytes after a broken delimiter against the wire limit", async () => {
     const chunks = [
-      ...silentParserBodies(png(10))["a delimiter with one dash, twice, then more"]!,
-      ...filledChunks(64 * 1024, 1024),
+      ...bodies["a delimiter with one dash, twice, then more"]!,
+      ...filledChunks(128 * 1024, 1024),
     ];
     const counted = countingStream(chunks);
 
@@ -583,17 +607,15 @@ describe("readMultipartUpload against a parser that goes silent", () => {
     if (result === "unsettled") return;
     expect(refusalOf(result)).toEqual({
       ok: false,
-      reason: "malformed",
+      reason: "too_large",
       unreadTail: true,
     });
     expect(counted.state.cancelled).toBe(true);
     expect(counted.state.pulls).toBeLessThan(chunks.length);
   });
 
-  it("refuses a delimiter lookalike sent as one plain request body", async () => {
-    const whole = joinedChunks(
-      silentParserBodies(png(10))["a delimiter lookalike after the file"]!,
-    );
+  it("settles on a delimiter lookalike sent as one plain request body", async () => {
+    const whole = joinedChunks(bodies["a delimiter lookalike after the file"]!);
     const request = new Request("http://localhost/api/test", {
       method: "POST",
       headers: { "content-type": MULTIPART_TYPE },
@@ -604,7 +626,7 @@ describe("readMultipartUpload against a parser that goes silent", () => {
 
     expect(result).not.toBe("unsettled");
     if (result === "unsettled") return;
-    expect(refusalOf(result).reason).toBe("malformed");
+    expect(new TextDecoder().decode(acceptedOf(result).file.bytes)).toBe(TEN);
   });
 
   it("still accepts a large file whose writes all meet the parser's backpressure", async () => {
