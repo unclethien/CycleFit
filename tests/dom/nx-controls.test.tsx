@@ -299,6 +299,13 @@ describe("Section and Row", () => {
           testId="to-profile"
         />
         <Row title="Sign out" onClick={onClick} danger testId="sign-out" />
+        <Row
+          title="Picker"
+          onClick={onClick}
+          aria-haspopup="dialog"
+          aria-expanded={false}
+          testId="picker-row"
+        />
         <Row title="Version" value="1.0" testId="version" />
       </Section>,
     );
@@ -311,6 +318,12 @@ describe("Section and Row", () => {
     );
     expect(screen.getByTestId("sign-out").tagName).toBe("BUTTON");
     expect(screen.getByTestId("sign-out").getAttribute("data-danger")).toBe("true");
+    expect(screen.getByTestId("picker-row").getAttribute("aria-haspopup")).toBe(
+      "dialog",
+    );
+    expect(screen.getByTestId("picker-row").getAttribute("aria-expanded")).toBe(
+      "false",
+    );
     expect(screen.getByTestId("version").tagName).toBe("DIV");
     expect(screen.getByTestId("version").getAttribute("data-tappable")).toBe("false");
 
@@ -341,18 +354,23 @@ describe("SelectRow", () => {
 
   it("shows the current choice and changes it from a sheet of options", async () => {
     render(<Units />);
-    expect(screen.getByTestId("units").textContent).toContain("Kilograms");
+    const trigger = screen.getByTestId("units");
+    expect(trigger.textContent).toContain("Kilograms");
+    expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
 
-    await userEvent.click(screen.getByTestId("units"));
+    await userEvent.click(trigger);
     const dialog = screen.getByRole("dialog", { name: "Units" });
     expect(dialog).toBeTruthy();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByTestId("pick-units-kg").getAttribute("aria-pressed")).toBe(
       "true",
     );
 
     await userEvent.click(screen.getByTestId("pick-units-lb"));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByTestId("units").textContent).toContain("Pounds");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.textContent).toContain("Pounds");
   });
 });
 
