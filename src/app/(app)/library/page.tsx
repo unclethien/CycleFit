@@ -6,6 +6,7 @@ import {
   parseExerciseListParams,
 } from "@/lib/exercises/list-params";
 import { requirePageUser } from "@/server/auth/middleware";
+import { env } from "@/server/env";
 import { listExerciseTaxonomy } from "@/server/repositories/taxonomy";
 
 export const metadata: Metadata = { title: "Library" };
@@ -44,7 +45,13 @@ export default async function LibraryPage({
   // them the library. The API still rejects bad params on its own boundary.
   const initialParams = parsed.ok ? parsed.params : exerciseListParamsSchema.parse({});
 
-  return <LibraryScreen taxonomy={taxonomy} initialParams={initialParams} />;
+  return (
+    <LibraryScreen
+      taxonomy={taxonomy}
+      initialParams={initialParams}
+      meaningSearch={env.ENABLE_EMBEDDINGS}
+    />
+  );
 }
 
 /** Next hands search params as a record; the shared parser wants the real thing. */

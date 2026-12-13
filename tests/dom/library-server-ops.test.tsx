@@ -104,6 +104,7 @@ function lastRequest(): URLSearchParams {
 
 function renderLibrary(
   initial: Parameters<typeof exerciseListParamsSchema.parse>[0] = {},
+  meaningSearch = false,
 ): { queryClient: QueryClient } {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -114,6 +115,7 @@ function renderLibrary(
       <LibraryScreen
         taxonomy={TAXONOMY}
         initialParams={exerciseListParamsSchema.parse(initial)}
+        meaningSearch={meaningSearch}
       />
       <Sheets />
     </QueryClientProvider>,
@@ -345,18 +347,37 @@ describe("library server-side operations", () => {
     expect(queries).toHaveLength(1);
   });
 
-  it("retires the Meaning mode when the deployment answers 503", async () => {
+  it("never offers the Meaning mode when the deployment cannot run it", async () => {
+    renderLibrary();
+    await waitForRequestAfter(0);
+
+    expect(screen.queryByTestId("pick-search-mode-meaning")).toBeNull();
+    expect(screen.queryByTestId("semantic-search")).toBeNull();
+    expect(screen.getByTestId("library-search")).toBeDefined();
+    expect(requested.some((url) => url.includes("/api/exercises/search"))).toBe(false);
+  });
+
+  it("keeps the query and offers Retry when a Meaning search fails", async () => {
     const user = userEvent.setup();
+    let searchFails = true;
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string) => {
         requested.push(input);
         if (input.includes("/api/exercises/search")) {
           return Promise.resolve(
-            new Response(
-              JSON.stringify({ error: { code: "unavailable", message: "off" } }),
-              { status: 503, headers: { "content-type": "application/json" } },
-            ),
+            searchFails
+              ? new Response(
+                  JSON.stringify({ error: { code: "internal", message: "down" } }),
+                  { status: 500, headers: { "content-type": "application/json" } },
+                )
+              : new Response(
+                  JSON.stringify({
+                    rows: [{ ...row(7), score: 0.91 }],
+                    model: "test",
+                  }),
+                  { status: 200, headers: { "content-type": "application/json" } },
+                ),
           );
         }
         return Promise.resolve(
@@ -367,21 +388,27 @@ describe("library server-side operations", () => {
         );
       }),
     );
-    renderLibrary();
+    renderLibrary({}, true);
     await waitForRequestAfter(0);
 
     await user.click(screen.getByTestId("pick-search-mode-meaning"));
     await user.type(screen.getByTestId("semantic-input"), "core, no kit");
     await user.click(screen.getByTestId("semantic-submit"));
 
-    // Back on the keyword search, with no way to ask again and no error shown:
-    // a switched-off capability is not a fault.
-    await waitFor(() => {
-      expect(screen.queryByTestId("semantic-search")).toBeNull();
-    });
-    expect(screen.queryByTestId("pick-search-mode-meaning")).toBeNull();
+    const error = await screen.findByTestId("semantic-error");
+    expect(error.textContent).toBe("Search did not work.Retry");
+    expect((screen.getByTestId("semantic-input") as HTMLInputElement).value).toBe(
+      "core, no kit",
+    );
+    expect(screen.getByTestId("pick-search-mode-meaning")).toBeDefined();
+
+    searchFails = false;
+    await user.click(screen.getByTestId("semantic-retry"));
+    await screen.findByTestId("semantic-results");
     expect(screen.queryByTestId("semantic-error")).toBeNull();
-    expect(screen.getByTestId("library-search")).toBeDefined();
+    const searches = requested.filter((url) => url.includes("/api/exercises/search"));
+    expect(searches).toHaveLength(2);
+    expect(searches[1]).toContain("q=core%2C%20no%20kit");
   });
 });
 

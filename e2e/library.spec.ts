@@ -209,17 +209,11 @@ test.describe("exercise library", () => {
       await page.goto("/library");
 
       // ENABLE_EMBEDDINGS is pinned false for e2e (playwright.config.ts), so
-      // the endpoint answers 503 `unavailable` and the Meaning mode retires
-      // itself rather than offering a search this deployment cannot run.
-      await page.getByTestId("pick-search-mode-meaning").click();
-      await page.getByTestId("semantic-input").fill("core exercise, no equipment");
-      await page.getByTestId("semantic-submit").click();
-
-      await expect(page.getByTestId("semantic-search")).toHaveCount(0);
-      await expect(page.getByTestId("pick-search-mode-meaning")).toHaveCount(0);
-      await expect(page.getByTestId("semantic-error")).toHaveCount(0);
-      // The keyword search is what remains.
+      // the Meaning mode is never offered: no switch, no search box for it.
       await expect(page.getByTestId("library-search")).toBeVisible();
+      await expect(page.getByTestId("pick-search-mode-meaning")).toHaveCount(0);
+      await expect(page.getByTestId("search-mode")).toHaveCount(0);
+      await expect(page.getByTestId("semantic-search")).toHaveCount(0);
     } finally {
       await authenticator.dispose();
     }

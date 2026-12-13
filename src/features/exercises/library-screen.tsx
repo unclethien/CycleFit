@@ -58,9 +58,16 @@ const NO_FACETS: Pick<ExerciseListParams, ListFacet> = {
 export function LibraryScreen({
   taxonomy,
   initialParams,
+  meaningSearch = false,
 }: {
   taxonomy: ExerciseTaxonomy;
   initialParams: ExerciseListParams;
+  /**
+   * Whether this deployment can run a search by meaning. Read from the
+   * server's setting rather than learned from a failed request, so the mode is
+   * either offered for the whole visit or never shown.
+   */
+  meaningSearch?: boolean;
 }) {
   const pathname = usePathname();
 
@@ -72,7 +79,6 @@ export function LibraryScreen({
   });
   const [typed, setTyped] = useState(initialParams.q ?? "");
   const [mode, setMode] = useState<SearchMode>("keyword");
-  const [meaningOff, setMeaningOff] = useState(false);
 
   const change = (patch: Partial<ExerciseListParams>) =>
     setParams((current) => ({ ...current, ...patch, pageIndex: 0 }));
@@ -184,9 +190,9 @@ export function LibraryScreen({
       </header>
 
       <div className="grid gap-3">
-        {/* Meaning search removes itself once the deployment says it has no
-            embeddings, leaving the keyword search alone. */}
-        {meaningOff ? null : (
+        {/* No Meaning option at all where the deployment has no embeddings:
+            the keyword search is the whole of the search there. */}
+        {meaningSearch ? (
           <Segmented
             options={MODES}
             value={mode}
@@ -194,15 +200,10 @@ export function LibraryScreen({
             aria-label="Search mode"
             testId="search-mode"
           />
-        )}
+        ) : null}
 
-        {mode === "meaning" ? (
-          <SemanticSearch
-            onUnavailable={() => {
-              setMeaningOff(true);
-              setMode("keyword");
-            }}
-          />
+        {meaningSearch && mode === "meaning" ? (
+          <SemanticSearch />
         ) : (
           <>
             <SearchField
