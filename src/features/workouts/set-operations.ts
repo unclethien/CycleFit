@@ -9,6 +9,7 @@ import type { OfflineDb } from "@/lib/offline/db";
 import type { SetVariant } from "@/lib/workouts/modality";
 import { isMeasured, type SetEntry } from "@/lib/workouts/set-entry";
 import type { SET_SIDES } from "@/lib/workouts/operations";
+import type { SnapshotActiveSessionPayload } from "@/lib/workouts/snapshot";
 
 /**
  * The set mutations, as the queue carries them (OFFLINE_SYNC.md §4).
@@ -31,9 +32,40 @@ type SetContext = {
   variant: SetVariant;
   /** Best known bodyweight, captured only by bodyweight-based variants. */
   bodyweightKg: number | null;
+  /** What the set holds now, so an emptied cell can clear it. */
+  stored: StoredMeasurements;
 };
 
 type SetSide = (typeof SET_SIDES)[number];
+
+/**
+ * What the set already holds, as the snapshot carries it: the only way to tell
+ * a cell the lifter emptied on a stored value (a clear) from one that was never
+ * filled (nothing to say).
+ */
+export type StoredMeasurements = Pick<
+  SnapshotActiveSessionPayload["exerciseLogs"][number]["setLogs"][number],
+  | "loadKg"
+  | "addedLoadKg"
+  | "assistedLoadKg"
+  | "reps"
+  | "durationSeconds"
+  | "distanceM"
+  | "speedKmh"
+  | "inclinePct"
+>;
+
+/** The wire key each measured cell writes, and the column it is stored in. */
+const WIRE_KEYS = {
+  load: "loadKg",
+  addedLoad: "addedLoadKg",
+  assistedLoad: "assistedLoadKg",
+  reps: "reps",
+  duration: "durationSeconds",
+  distance: "distanceM",
+  speed: "speedKmh",
+  incline: "inclinePct",
+} as const;
 
 /**
  * The measurements a row records — and only the ones it actually showed.
@@ -48,9 +80,11 @@ type SetSide = (typeof SET_SIDES)[number];
  * column stores kilograms, and how the user typed the number is the only thing
  * that says whether `61.23` should read back as 135 lb or as 61.23 kg.
  *
- * A field the user left blank is omitted rather than sent as zero. An operation
- * is a partial update on the server, so a zero would record "lifted nothing"
- * where absence records "did not say".
+ * A field the user left blank is never sent as zero: a zero would record
+ * "lifted nothing" where the lifter said nothing. Where the set already holds a
+ * value for it, the blank is sent as `null`, which clears that value (the
+ * lifter emptied the cell and saved). Where it holds none, the field is left
+ * out: an operation is a partial update, and there is nothing to clear.
  */
 function measurementsFrom(
   entry: SetEntry,
@@ -58,14 +92,19 @@ function measurementsFrom(
     unit,
     variant,
     bodyweightKg,
-  }: Pick<SetContext, "unit" | "variant" | "bodyweightKg">,
+    stored,
+  }: Pick<SetContext, "unit" | "variant" | "bodyweightKg" | "stored">,
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
 
   // Effort is no cell of the row: how a set felt is filed by `editSetFeel`.
   for (const field of variant.fields.filter(isMeasured)) {
     const value = entry[field];
-    if (value === null) continue;
+    if (value === null) {
+      const key = WIRE_KEYS[field];
+      if (stored[key] !== null) payload[key] = null;
+      continue;
+    }
 
     switch (field) {
       case "load":
@@ -134,9 +173,8 @@ export async function completeSet(
  * operation schema rejects an edit that names no field, so this would throw;
  * refusing quietly is right because there is no user-visible act to report.
  *
- * Note the shape of what an edit can express: an absent field means "leave this
- * alone", so clearing a number the user already recorded is not something this
- * operation can say. That is the server contract as Slice A shipped it.
+ * An absent field means "leave this alone"; a cell the lifter emptied on a
+ * stored value is sent as `null`, which clears it (`measurementsFrom`).
  */
 export async function editSet(
   db: OfflineDb,

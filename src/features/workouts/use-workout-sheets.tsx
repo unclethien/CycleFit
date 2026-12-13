@@ -2,6 +2,8 @@
 
 import { useEffect, useRef } from "react";
 
+import { Button } from "@/components/nx";
+
 import type { SyncEngine } from "@/lib/offline/sync-engine";
 import type { OfflineDb, PendingOp } from "@/lib/offline/db";
 import {
@@ -10,6 +12,11 @@ import {
   type SheetRender,
 } from "@/features/ui/sheet-store";
 import { BodyweightSheet } from "@/features/workouts/bodyweight-sheet";
+import {
+  OnSheetClosed,
+  pendingSetEdits,
+  type PendingSetEdit,
+} from "@/features/workouts/pending-set-edits";
 import {
   AbandonConfirm,
   FinishSheet,
@@ -377,9 +384,151 @@ export function useFinishSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finishSummaryKey]);
 
-  return () => {
-    finishSheet.current = openSheet(makeBody, { kind: "center" });
-  };
+  // The body from the latest render, for a sheet opened after an await: a
+  // correction applied on the way to Finish has changed the numbers since the
+  // tap, and the body captured then would show the workout without it.
+  const latestBody = useRef(makeBody);
+  useEffect(() => {
+    latestBody.current = makeBody;
+  });
+
+  return () =>
+    afterPendingSetEdits(() => {
+      finishSheet.current = openSheet(latestBody.current, { kind: "center" });
+    });
+}
+
+/**
+ * Runs `go` once every pending correction is applied or discarded, and not at
+ * all when the lifter backs out. With nothing pending it runs `go` at once, in
+ * the same tap, so the exit opens exactly as it always has.
+ */
+export function afterPendingSetEdits(go: () => void): void {
+  if (pendingSetEdits().length === 0) {
+    go();
+    return;
+  }
+  void settlePendingSetEdits().then((settled) => {
+    if (settled) go();
+  });
+}
+
+/**
+ * Asks about the corrections typed into done sets and not yet applied, before
+ * an exit that would drop them: Finish, Abandon, and leaving for Today.
+ *
+ * Resolves true once each one is applied or discarded, so the exit can go on;
+ * false when the lifter backed out (closed the question, or answered a
+ * slipped-digit check with "Change it"), so the exit stays shut and the
+ * correction stays on screen. With nothing pending it resolves true at once,
+ * without a question.
+ *
+ * Apply goes through each row's own path, one after another, so a second
+ * correction is not stored while the first one's question is still open.
+ */
+export function settlePendingSetEdits(): Promise<boolean> {
+  const pending = pendingSetEdits();
+  if (pending.length === 0) return Promise.resolve(true);
+
+  return new Promise((resolve) => {
+    // Set before the question closes itself, so its own close is not read as
+    // backing out.
+    let answered = false;
+
+    openSheet(
+      (close) => (
+        <PendingEditsQuestion
+          edits={pending}
+          onClosed={() => {
+            if (!answered) resolve(false);
+          }}
+          onApply={() => {
+            answered = true;
+            close();
+            void (async () => {
+              for (const edit of pending) {
+                if (!(await edit.apply())) {
+                  resolve(false);
+                  return;
+                }
+              }
+              resolve(true);
+            })();
+          }}
+          onDiscard={() => {
+            answered = true;
+            close();
+            for (const edit of pending) edit.discard();
+            resolve(true);
+          }}
+        />
+      ),
+      { kind: "center" },
+    );
+  });
+}
+
+function PendingEditsQuestion({
+  edits,
+  onApply,
+  onDiscard,
+  onClosed,
+}: {
+  edits: readonly PendingSetEdit[];
+  onApply: () => void;
+  onDiscard: () => void;
+  onClosed: () => void;
+}) {
+  const several = edits.length > 1;
+
+  return (
+    <div className="grid gap-4" data-testid="pending-edits">
+      <div className="grid gap-2">
+        <h3>
+          {several
+            ? `Apply your changes to ${String(edits.length)} sets?`
+            : `Apply your change to ${edits[0]!.label}?`}
+        </h3>
+        {several ? (
+          <ul
+            className="grid gap-1 text-[length:var(--nx-fs-secondary)] text-nx-muted"
+            data-testid="pending-edits-list"
+          >
+            {edits.map((edit) => (
+              <li key={edit.label}>
+                {edit.label.charAt(0).toUpperCase() + edit.label.slice(1)}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <p className="text-[length:var(--nx-fs-secondary)] leading-normal text-nx-muted">
+          {several
+            ? "You typed these but did not apply them. Discard keeps what the sets already hold."
+            : "You typed this but did not apply it. Discard keeps what the set already holds."}
+        </p>
+      </div>
+      <div className="grid gap-2">
+        <Button
+          variant="primary"
+          className="w-full"
+          data-autofocus
+          data-testid="pending-edits-apply"
+          onClick={onApply}
+        >
+          Apply
+        </Button>
+        <Button
+          variant="ghost"
+          className="w-full"
+          data-testid="pending-edits-discard"
+          onClick={onDiscard}
+        >
+          Discard
+        </Button>
+      </div>
+      <OnSheetClosed onClosed={onClosed} />
+    </div>
+  );
 }
 
 /**

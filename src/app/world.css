@@ -1888,6 +1888,11 @@
   .nx-set-input::placeholder {
     color: var(--nx-muted);
   }
+  /* An empty weight on a loaded lift says "Add kg" or "No weight", not a dash. */
+  .nx-set-input[data-hint="true"]::placeholder {
+    font-size: var(--nx-fs-input);
+    font-weight: 600;
+  }
   .nx-set-input:focus-visible {
     outline: none;
     background: var(--nx-bg);
@@ -2019,6 +2024,27 @@
     font-size: var(--nx-icon-xl);
   }
   .nx-set-drawer .nx-stepper > button:disabled {
+    opacity: 0.5;
+  }
+  /* Where an empty weight's stepper would be: the way to type one. */
+  .nx-set-add {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 48px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 600;
+    color: var(--nx-now);
+    background: var(--nx-surface);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+  }
+  .nx-set-add:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--nx-now);
+  }
+  .nx-set-add:disabled {
     opacity: 0.5;
   }
   /* Which measurement a stepper moves, between its two buttons. */

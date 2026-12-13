@@ -135,3 +135,51 @@ export function stepped(text: string, size: number, direction: 1 | -1): string {
 export function fieldTestId(field: MeasuredField): string {
   return field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 }
+
+/**
+ * The exercises of one workout whose lifter chose "Log reps only", so the
+ * weightless-set question is asked once per exercise and not on every set.
+ *
+ * `sessionStorage`, keyed by the workout's id, for the reason the walk order
+ * is kept there (`walk-order-storage.ts`): it is a preference for this
+ * workout, not a record of it. A reload keeps it; the next workout asks again.
+ */
+const repsOnlyKey = (sessionId: string): string => `cyclefit:reps-only:${sessionId}`;
+
+function repsOnlyStore(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readRepsOnly(sessionId: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(
+      repsOnlyStore()?.getItem(repsOnlyKey(sessionId)) ?? "[]",
+    );
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function choseRepsOnly(sessionId: string, exerciseLogId: string): boolean {
+  return readRepsOnly(sessionId).includes(exerciseLogId);
+}
+
+export function rememberRepsOnly(sessionId: string, exerciseLogId: string): void {
+  const chosen = readRepsOnly(sessionId);
+  if (chosen.includes(exerciseLogId)) return;
+  try {
+    repsOnlyStore()?.setItem(
+      repsOnlyKey(sessionId),
+      JSON.stringify([...chosen, exerciseLogId]),
+    );
+  } catch {
+    // Full or blocked storage only means the question is asked again.
+  }
+}
