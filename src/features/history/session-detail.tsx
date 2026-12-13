@@ -160,7 +160,8 @@ export function SessionDetailScreen({
  * After a swap the captured targets still belong to the exercise the plan
  * asked for. They are kept whole and shown as that exercise's plan, in their
  * own labelled part, apart from what the substitute performed: they were never
- * targets for the substitute, so nothing lays them beside its results.
+ * targets for the substitute, so nothing lays them beside its results. The
+ * done sets follow in parts of their own (`SwapSets`).
  */
 function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) {
   // A workout logged outside the plan captures every target empty and unknown.
@@ -170,6 +171,9 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
     ? null
     : exercise.targetSnapshot;
   const swapped = snapshot ? snapshot.exerciseId !== exercise.exerciseId : false;
+  // A swap back to the plan leaves the ids equal, and its earlier sets may
+  // still be another lift's, so the flag counts as well as the ids.
+  const splitBySwap = swapped || exercise.substituted;
 
   return (
     <section data-testid={`detail-exercise-${exercise.id}`}>
@@ -208,36 +212,35 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
           </p>
         )}
 
-        {snapshot && swapped ? (
+        {splitBySwap ? (
           <>
-            <div className="nx-setpart" data-testid={`detail-planned-${exercise.id}`}>
-              <h3 className="nx-setpart-head">
-                <span className="nx-setpart-key">Planned</span>{" "}
-                <span data-testid={`detail-planned-name-${exercise.id}`}>
-                  {exercise.plannedExerciseName ?? "the planned exercise"}
-                </span>
-              </h3>
-              <ol className="nx-setrecords">
-                {sortRows(snapshot.sets).map((goal) => (
-                  <li key={rowKey(goal)} className="nx-setrecord">
-                    <span className="nx-setrecord-set">{setLabel(goal)}</span>
-                    <span
-                      className="nx-setrecord-value tabular-nums"
-                      data-testid={`detail-target-${exercise.id}-${goal.setNumber}-${goal.side}`}
-                    >
-                      {summarizeGoal(goal, unit)}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            </div>
-            <div className="nx-setpart" data-testid={`detail-performed-${exercise.id}`}>
-              <h3 className="nx-setpart-head">
-                <span className="nx-setpart-key">Performed</span>{" "}
-                <span>{exercise.name}</span>
-              </h3>
-              <PerformedSets exercise={exercise} unit={unit} />
-            </div>
+            {snapshot ? (
+              <div className="nx-setpart" data-testid={`detail-planned-${exercise.id}`}>
+                <h3 className="nx-setpart-head">
+                  <span className="nx-setpart-key">Planned</span>{" "}
+                  <span data-testid={`detail-planned-name-${exercise.id}`}>
+                    {/* After a swap back, the exercise in the slot is the plan's. */}
+                    {swapped
+                      ? (exercise.plannedExerciseName ?? "the planned exercise")
+                      : exercise.name}
+                  </span>
+                </h3>
+                <ol className="nx-setrecords">
+                  {sortRows(snapshot.sets).map((goal) => (
+                    <li key={rowKey(goal)} className="nx-setrecord">
+                      <span className="nx-setrecord-set">{setLabel(goal)}</span>
+                      <span
+                        className="nx-setrecord-value tabular-nums"
+                        data-testid={`detail-target-${exercise.id}-${goal.setNumber}-${goal.side}`}
+                      >
+                        {summarizeGoal(goal, unit)}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
+            <SwapSets exercise={exercise} unit={unit} />
           </>
         ) : (
           <ol className="nx-setrecords">
@@ -273,20 +276,104 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
 }
 
 /**
- * The sets a substitute was done for, in the order every list here uses.
+ * The done sets of a slot that saw a swap, split at the latest swap's moment.
  *
- * Only the done ones. The rows left unticked were made for the replaced
- * exercise's plan when the workout started, so they are not sets the
- * substitute missed, and showing them as "Not logged" would compare the two.
+ * A swap keeps the log and its set rows, so one slot's done sets can belong
+ * to more than one exercise, and only their tick times say which side of the
+ * swap each fell on. A set ticked at or after the moment is the exercise now
+ * in the slot. A set ticked before it was done before the swap: on the
+ * exercise the plan asked for, as far as the record can tell, so it is listed
+ * under that name in a part of its own. The log keeps the latest swap's moment
+ * only, so where the slot is back on the planned exercise an earlier set may
+ * have been either lift, and nothing names one; nor does anything where the
+ * plan's exercise is unknown. A swap saved before its moment was kept cannot
+ * be split at all, so its sets stay one list that names no exercise.
+ *
+ * A done set always carries its tick time. One without it is read as before
+ * the swap, so a doubt never credits a set to the substitute.
+ *
+ * Unticked rows are left out throughout: they were made for the plan when the
+ * workout started, and a swap is not a miss.
  */
-function PerformedSets({ exercise, unit }: { exercise: Exercise; unit: Unit }) {
-  const done = sortRows(exercise.sets.filter((set) => set.completed));
-  if (done.length === 0) {
+function SwapSets({ exercise, unit }: { exercise: Exercise; unit: Unit }) {
+  const done = exercise.sets.filter((set) => set.completed);
+  const moment = exercise.substituted ? (exercise.substitutedAt ?? null) : null;
+
+  if (exercise.substituted && moment === null) {
+    return (
+      <div className="nx-setpart" data-testid={`detail-done-${exercise.id}`}>
+        <h3 className="nx-setpart-head">
+          <span className="nx-setpart-key">Sets done</span>
+        </h3>
+        <p className="nx-box-text">
+          This swap was saved without its time, so these may include sets done before
+          it.
+        </p>
+        <SetList sets={done} exercise={exercise} unit={unit} />
+      </div>
+    );
+  }
+
+  const isAfter = (set: LoggedSet): boolean =>
+    moment === null ||
+    (set.completedAt !== null && set.completedAt.getTime() >= moment.getTime());
+  const before = done.filter((set) => !isAfter(set));
+  const after = done.filter(isAfter);
+
+  const plannedId = exercise.targetSnapshot?.exerciseId ?? null;
+  const replaced = plannedId !== null && plannedId !== exercise.exerciseId;
+
+  return (
+    <>
+      {before.length > 0 ? (
+        <div className="nx-setpart" data-testid={`detail-before-${exercise.id}`}>
+          <h3 className="nx-setpart-head">
+            <span className="nx-setpart-key">
+              {plannedId === exercise.exerciseId
+                ? "Before the swap back"
+                : "Before the swap"}
+            </span>
+            {replaced ? (
+              <>
+                {" "}
+                <span>{exercise.plannedExerciseName ?? "the planned exercise"}</span>
+              </>
+            ) : null}
+          </h3>
+          {replaced ? null : (
+            <p className="nx-box-text">
+              Which exercise these were done on was not recorded.
+            </p>
+          )}
+          <SetList sets={before} exercise={exercise} unit={unit} />
+        </div>
+      ) : null}
+      <div className="nx-setpart" data-testid={`detail-performed-${exercise.id}`}>
+        <h3 className="nx-setpart-head">
+          <span className="nx-setpart-key">Performed</span> <span>{exercise.name}</span>
+        </h3>
+        <SetList sets={after} exercise={exercise} unit={unit} />
+      </div>
+    </>
+  );
+}
+
+/** Done sets in the order every list here uses, or that there were none. */
+function SetList({
+  sets,
+  exercise,
+  unit,
+}: {
+  sets: readonly LoggedSet[];
+  exercise: Exercise;
+  unit: Unit;
+}) {
+  if (sets.length === 0) {
     return <p className="nx-box-text">No sets logged.</p>;
   }
   return (
     <ol className="nx-setrecords">
-      {done.map((set) => (
+      {sortRows(sets).map((set) => (
         <li key={set.id} className="nx-setrecord">
           <span className="nx-setrecord-set">{setLabel(set)}</span>
           <SetResult set={set} exercise={exercise} unit={unit} />

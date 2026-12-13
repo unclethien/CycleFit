@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { db, pool } from "@/server/db/client";
 import {
@@ -380,4 +380,63 @@ it("reads whether each exercise is assisted and takes a load, as the logger does
   expect(
     reread?.exercises.find((exercise) => exercise.id === third.id)?.takesLoad,
   ).toBe(true);
+});
+
+it("keeps only the latest swap's moment: a second swap and a swap back move it on and never clear it", async () => {
+  const start = await capturedStart();
+  await apply(start);
+  const log = start.payload.exerciseLogs[0]!;
+
+  const [planned] = await db
+    .select()
+    .from(exercises)
+    .where(eq(exercises.id, log.exerciseId));
+  const others = [
+    ...new Set(
+      plan.planned
+        .map((row) => row.exerciseId)
+        .filter((exerciseId) => exerciseId !== log.exerciseId),
+    ),
+  ].slice(0, 2);
+  expect(others).toHaveLength(2);
+  await db
+    .update(exercises)
+    .set({
+      modality: planned!.modality,
+      laterality: planned!.laterality,
+      assisted: planned!.assisted,
+      active: true,
+    })
+    .where(inArray(exercises.id, others));
+
+  // Past moments, so the server's bound to its own clock leaves them as sent.
+  const base = Date.now() - 60 * 60_000;
+  const moment = (minutes: number) => new Date(base + minutes * 60_000);
+  const swap = async (exerciseId: string, at: Date) => {
+    await apply({
+      operationId: uuidv7(),
+      kind: "substitute_exercise",
+      entityId: log.id,
+      payload: { exerciseId, substitutedAt: at.toISOString() },
+    });
+    return (await findSessionDetail(userId, start.entityId))?.exercises.find(
+      (exercise) => exercise.id === log.id,
+    );
+  };
+
+  const first = await swap(others[0]!, moment(5));
+  expect(first).toMatchObject({ substituted: true, exerciseId: others[0] });
+  expect(first?.substitutedAt?.toISOString()).toBe(moment(5).toISOString());
+
+  // A second substitute overwrites the moment: the first swap's is gone.
+  const second = await swap(others[1]!, moment(10));
+  expect(second).toMatchObject({ substituted: true, exerciseId: others[1] });
+  expect(second?.substitutedAt?.toISOString()).toBe(moment(10).toISOString());
+
+  // A swap back to the plan is a swap like any other: the flag stays set, and
+  // the moment is the swap back's, not cleared.
+  const back = await swap(log.exerciseId, moment(15));
+  expect(back).toMatchObject({ substituted: true, exerciseId: log.exerciseId });
+  expect(back?.substitutedAt?.toISOString()).toBe(moment(15).toISOString());
+  expect(back?.targetSnapshot?.exerciseId).toBe(log.exerciseId);
 });
