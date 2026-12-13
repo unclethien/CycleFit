@@ -316,7 +316,8 @@ function PreferencesForm({
   const queryClient = useQueryClient();
   const dockRef = useRef<HTMLDivElement | null>(null);
   const saveButtonRef = useRef<HTMLButtonElement | null>(null);
-  const barPressedFromKeyboard = useRef(false);
+  /** Set by a press on the bar that had focus on it; says whether to scroll. */
+  const barPress = useRef<{ scroll: boolean } | null>(null);
   const [resetCount, setResetCount] = useState(0);
   const [savedGoal, setSavedGoal] = useState<string | null>(
     initial.primaryGoal ?? null,
@@ -334,6 +335,9 @@ function PreferencesForm({
       // A profile that predates the question has no experience stored; the
       // onboarding form shows the same first level rather than a blank row.
       trainingExperience: initial.trainingExperience ?? "beginner",
+      // Always present, even with no goal stored: a default that lacks the key
+      // never compares equal to the form again, and Discard could not clean it.
+      primaryGoal: initial.primaryGoal,
     },
   });
 
@@ -432,21 +436,48 @@ function PreferencesForm({
     setResetCount((count) => count + 1);
   }
 
-  // The bar leaves the page once nothing is unsaved. When one of its buttons
-  // was pressed from the keyboard, focus would fall back to the page with it,
-  // so it goes to the form's own Save button, beside the "Saved" note. A tap
-  // or a mouse press is left alone: moving focus there would scroll the page.
+  // The bar leaves the page once nothing is unsaved. When focus was on one of
+  // its buttons, focus would fall back to the page with it, so it goes to the
+  // form's own Save button, beside the "Saved" note. Only a press from the
+  // keyboard scrolls there: after a click the page stays where it is. A press
+  // that left focus elsewhere (a tap on a phone) moves nothing.
   const isDirty = form.formState.isDirty;
   useEffect(() => {
-    if (isDirty || !barPressedFromKeyboard.current) return;
-    barPressedFromKeyboard.current = false;
-    saveButtonRef.current?.focus();
+    const press = barPress.current;
+    if (isDirty || press === null) return;
+    barPress.current = null;
+    // Someone who has moved on since the press keeps their place.
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    saveButtonRef.current?.focus({ preventScroll: !press.scroll });
   }, [isDirty]);
 
   function noteBarPress(event: MouseEvent<HTMLButtonElement>): void {
+    const focusOnBar = dockRef.current?.contains(document.activeElement) ?? false;
     // A click that a key produced carries no click count.
-    barPressedFromKeyboard.current = event.detail === 0;
+    barPress.current = focusOnBar ? { scroll: event.detail === 0 } : null;
   }
+
+  // A save the form itself refuses says so at the field, which may be a screen
+  // away from the bar that was pressed. Registered fields are focused by the
+  // form library; for the rest, go to the first message's own control.
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => {
+    if (refusals === 0) return;
+    if (document.activeElement?.getAttribute("aria-invalid") === "true") return;
+    const message = formRef.current?.querySelector<HTMLElement>(".nx-field-error");
+    if (!message) return;
+    const control = message.id
+      ? formRef.current?.querySelector<HTMLElement>(
+          `[aria-describedby~="${message.id}"]`,
+        )
+      : null;
+    if (control) control.focus();
+    else if (typeof message.scrollIntoView === "function") {
+      message.scrollIntoView({ block: "center" });
+    }
+  }, [refusals]);
 
   // Custom controls write through `setValue`; the native coach-name input
   // uses `register`. Dirtying keeps the form honest about changes.
@@ -468,25 +499,40 @@ function PreferencesForm({
 
   return (
     <form
+      ref={formRef}
       noValidate
       className="grid gap-4"
       data-testid="preferences-form"
       onSubmit={(event) => {
+        // The bar's buttons stay focusable while a save is in flight, so a
+        // second press has to be turned away here.
+        if (save.isPending) {
+          event.preventDefault();
+          return;
+        }
         // The `.catch` discards the rejection at this call site only; the
         // mutation's own isError/error still drive the message below.
-        void form.handleSubmit(async (values) => {
-          // What is on screen as the request leaves: once it is saved this is
-          // the baseline the page is clean against, and anything typed while it
-          // was in flight stays a change.
-          const sent = form.getValues();
-          try {
-            await save.mutateAsync(values);
-          } catch {
-            // Said by `save.isError` below; the changes are still unsaved.
-            return;
-          }
-          form.reset(sent, { keepValues: true, keepIsSubmitted: true });
-        })(event);
+        void form.handleSubmit(
+          async (values) => {
+            // What is on screen as the request leaves: once it is saved this is
+            // the baseline the page is clean against, and anything typed while it
+            // was in flight stays a change.
+            const sent = form.getValues();
+            try {
+              await save.mutateAsync(values);
+            } catch {
+              // Said by `save.isError` below; the changes are still unsaved, and
+              // the bar that was pressed is still there to hold focus.
+              barPress.current = null;
+              return;
+            }
+            form.reset(sent, { keepValues: true, keepIsSubmitted: true });
+          },
+          () => {
+            barPress.current = null;
+            setRefusals((count) => count + 1);
+          },
+        )(event);
       }}
     >
       <Section
@@ -796,8 +842,11 @@ function PreferencesForm({
             <Button
               variant="plain"
               type="button"
-              disabled={save.isPending}
+              // Not `disabled`: that would drop focus from the button mid-save
+              // and leave it nowhere if the save then fails.
+              aria-disabled={save.isPending}
               onClick={(event) => {
+                if (save.isPending) return;
                 noteBarPress(event);
                 handleDiscard();
               }}
@@ -808,7 +857,7 @@ function PreferencesForm({
             <Button
               variant="primary"
               type="submit"
-              disabled={save.isPending}
+              aria-disabled={save.isPending}
               onClick={noteBarPress}
               data-testid="settings-save-changes"
             >

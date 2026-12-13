@@ -700,7 +700,7 @@ describe("preferences screen", () => {
     );
   });
 
-  it("hands focus to the form's Save button when the bar goes after a key press, and leaves a pointer press alone", async () => {
+  it("hands focus to the form's Save button when the bar goes, scrolling only after a key press", async () => {
     const user = userEvent.setup();
     renderScreen({ heightCm: 178 });
     await screen.findByTestId("preferences-form");
@@ -721,11 +721,81 @@ describe("preferences screen", () => {
     await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
     expect(document.activeElement).toBe(screen.getByTestId("save-preferences"));
 
-    // A pointer press on the bar does not pull focus (and the page) down.
+    // A click that focused the bar's button keeps focus too, without scrolling.
+    const focus = vi.spyOn(screen.getByTestId("save-preferences"), "focus");
     await user.click(screen.getByTestId("pick-accent-sky"));
     await user.click(await screen.findByTestId("settings-discard-changes"));
     await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+
+    // A tap that never focused the bar (a phone) moves nothing.
+    focus.mockClear();
+    await user.click(screen.getByTestId("pick-accent-sky"));
+    const discardAgain = await screen.findByTestId("settings-discard-changes");
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.click(discardAgain);
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  it("discards cleanly on an account with no saved goal", async () => {
+    const user = userEvent.setup();
+    renderScreen({ primaryGoal: undefined });
+    await screen.findByTestId("preferences-form");
+
+    await user.click(screen.getByTestId("pick-theme-light"));
+    await user.click(await screen.findByTestId("settings-discard-changes"));
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+
+    await user.type(screen.getByTestId("preferences-goal"), "Run a 5k");
+    await user.click(await screen.findByTestId("settings-discard-changes"));
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
+    expect(screen.getByTestId<HTMLTextAreaElement>("preferences-goal").value).toBe("");
+  });
+
+  it("keeps focus on the bar through a failed save and does not pull it away later", async () => {
+    const user = userEvent.setup();
+    putStatus = 500;
+    renderScreen();
+    await screen.findByTestId("preferences-form");
+
+    await user.click(screen.getByTestId("pick-theme-light"));
+    const saveChanges = await screen.findByTestId("settings-save-changes");
+    saveChanges.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByTestId("settings-save-bar-error");
+    // Still a real, focused button: a disabled one would have dropped focus.
+    expect(document.activeElement).toBe(screen.getByTestId("settings-save-changes"));
+    expect(screen.getByTestId("settings-save-changes").hasAttribute("disabled")).toBe(
+      false,
+    );
+
+    // Putting the change back by hand cleans the form; focus stays put.
+    const dark = screen.getByTestId("pick-theme-dark");
+    await user.click(dark);
+    await waitFor(() => expect(screen.queryByTestId("settings-save-bar")).toBeNull());
     expect(document.activeElement).not.toBe(screen.getByTestId("save-preferences"));
+  });
+
+  it("takes a save the form refuses to the first message, wherever the bar was pressed", async () => {
+    const user = userEvent.setup();
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      renderScreen();
+      const rest = await screen.findByTestId("preferences-rest-seconds-value");
+      await user.clear(rest);
+      await user.type(rest, "0");
+      await user.click(await screen.findByTestId("settings-save-changes"));
+
+      const message = await screen.findByTestId("rest-seconds-error");
+      await waitFor(() => expect(scrolled).toHaveBeenCalled());
+      expect(scrolled.mock.contexts[0]).toBe(message);
+      expect(sent).toHaveLength(0);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 
   it("clears dock clearance when unmounting with unsaved changes", async () => {

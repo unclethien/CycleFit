@@ -5189,6 +5189,16 @@
         var(--nx-bubble-clearance, 0px)
     );
   }
+  /* Under Kai's bubble and panel (55), which stay usable while Settings has
+     unsaved changes; the start dock it is built on never shares a page with
+     them. */
+  .nx-savedock {
+    z-index: 54;
+  }
+  .nx-savedock .nx-btn[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
   .nx-savedock-in {
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
