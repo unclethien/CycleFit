@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import {
   createContext,
   useEffect,
@@ -103,6 +104,9 @@ export function CoachDock({
   // Set by Escape, so the panel hands focus to the bubble rather than to
   // wherever focus had wandered to underneath.
   const escaped = useRef(false);
+  // What had focus when the panel opened, read before the page behind it went
+  // inert, so closing can hand focus back to it.
+  const opener = useRef<Element | null>(null);
   const [menuSlot, setMenuSlot] = useState<HTMLElement | null>(null);
   const asPanel = view === "panel";
   const panelOpen = asPanel && !frameHidden;
@@ -131,9 +135,8 @@ export function CoachDock({
    * under whoever was reading it.
    */
   useEffect(() => {
-    if (!panelOpen) return undefined;
-    const opener = document.activeElement;
-    const home = bubble.current;
+    if (!panelOpen) return;
+    opener.current = document.activeElement;
     const el = frame.current;
     if (el) {
       const composer = el.querySelector<HTMLTextAreaElement>(
@@ -143,12 +146,6 @@ export function CoachDock({
         composer !== null && !composer.disabled ? composer : minimize.current;
       target?.focus({ preventScroll: true });
     }
-    return () => {
-      const back = escaped.current && home !== null && !home.hidden ? home : opener;
-      escaped.current = false;
-      if (back instanceof HTMLElement && document.contains(back))
-        back.focus({ preventScroll: true });
-    };
   }, [panelOpen]);
 
   /*
@@ -191,17 +188,55 @@ export function CoachDock({
     };
   }, [modal]);
 
+  /*
+   * Focus goes back as the panel closes: to the bubble after Escape, otherwise
+   * to whatever opened it. Declared after the page hold and the `inert` effect
+   * on purpose — React runs cleanups in declaration order, and a browser
+   * refuses focus inside an inert subtree, so an entry card in the shell can
+   * only take focus back once the page behind is live again.
+   */
+  useEffect(() => {
+    if (!panelOpen) return undefined;
+    const home = bubble.current;
+    return () => {
+      const back =
+        escaped.current && home !== null && !home.hidden ? home : opener.current;
+      escaped.current = false;
+      opener.current = null;
+      if (back instanceof HTMLElement && document.contains(back))
+        back.focus({ preventScroll: true });
+    };
+  }, [panelOpen]);
+
+  /*
+   * A modal panel covers the whole screen, so a route change under it — a link
+   * followed from inside it, an approval that opens a plan, the browser's Back —
+   * would leave it over a page the person came to see. It closes instead; a
+   * wide panel sits beside the page and stays.
+   */
+  const pathname = usePathname();
+  const shownOn = useRef(pathname);
+  useEffect(() => {
+    if (shownOn.current === pathname) return;
+    shownOn.current = pathname;
+    if (modal) minimizeCoach();
+  }, [pathname, modal]);
+
   // Tab and Shift+Tab wrap inside a modal panel.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (!modal || event.key !== "Tab" || frame.current === null) return;
     const stops = Array.from(
       frame.current.querySelectorAll<HTMLElement>(TABBABLE),
-    ).filter((element) => !element.closest("[hidden]"));
+    ).filter(
+      (element) => !element.closest("[hidden]") && !element.matches(":disabled"),
+    );
     const first = stops[0];
     const last = stops.at(-1);
     if (first === undefined || last === undefined) return;
     const active = document.activeElement;
-    if (event.shiftKey ? active === first : active === last) {
+    // From a spot that is not a stop (a card focused by script), wrap as well.
+    const outside = !stops.some((stop) => stop === active);
+    if (outside || (event.shiftKey ? active === first : active === last)) {
       event.preventDefault();
       (event.shiftKey ? last : first).focus();
     }

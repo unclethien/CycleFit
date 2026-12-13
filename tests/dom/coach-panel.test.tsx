@@ -467,6 +467,79 @@ describe("CoachHost", () => {
     },
   );
 
+  it("hands focus back to an entry card in the page only once the page behind is live again", async () => {
+    screenWidth(375);
+    const { user } = renderHost({
+      pathname: "/plan/cyc-1",
+      extra: (
+        <>
+          <div className="app-shell" data-testid="page">
+            <CoachEntry
+              coachName="Kai"
+              subtitle="Questions about this plan"
+              testId="cycle-coach-entry"
+              cycleId="cyc-1"
+            />
+          </div>
+          <nav id="tabbar" data-testid="tabbar" />
+          <Sheets />
+        </>
+      ),
+    });
+    const entry = screen.getByTestId("cycle-coach-entry");
+    // A browser refuses focus inside an inert subtree; jsdom does not, so the
+    // state of the page is read at the moment focus is handed back.
+    const seen: ReturnType<typeof pageHeld>[] = [];
+    const focus = entry.focus.bind(entry);
+    entry.focus = (options?: FocusOptions) => {
+      seen.push(pageHeld());
+      focus(options);
+    };
+
+    await user.click(entry);
+    expect(pageHeld()).toEqual(HELD);
+    await user.click(screen.getByTestId("coach-panel-minimize"));
+
+    expect(seen.at(-1)).toEqual(FREE);
+    expect(document.activeElement).toBe(entry);
+  });
+
+  it("closes a modal panel when the route changes under it", async () => {
+    screenWidth(375);
+    const { user, navigate } = renderHost({ extra: LAYOUT });
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+    expect(pageHeld()).toEqual(HELD);
+    act(() => navigate("/plan"));
+
+    expect(panel().hasAttribute("hidden")).toBe(true);
+    expect(pageHeld()).toEqual(FREE);
+  });
+
+  it("keeps a wide panel open across a route change, beside the new page", async () => {
+    screenWidth(1280);
+    const { user, navigate } = renderHost({ extra: LAYOUT });
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+    act(() => navigate("/plan"));
+
+    expect(panel().hasAttribute("hidden")).toBe(false);
+  });
+
+  it("wraps Tab inside a modal panel even from a spot that is not a stop", async () => {
+    screenWidth(375);
+    const { user } = renderHost({ extra: LAYOUT });
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+    // Where a script can leave focus: on the frame itself, before every stop.
+    panel().tabIndex = -1;
+    panel().focus();
+    await user.tab({ shift: true });
+
+    expect(panel().contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(panel());
+  });
+
   it("comes back modal when a resize crosses below 768px with the panel open", async () => {
     const width = screenWidth(1280);
     const { user } = renderHost({ extra: LAYOUT });
