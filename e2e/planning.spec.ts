@@ -95,20 +95,34 @@ async function onboard(page: Page): Promise<Set<number>> {
   // what this journey is about is the schedule, not the budget.
   await fillYourWeek(page, { weekdays: days, minutes: "90" });
 
-  // The restrictions live on the equipment step, so this journey presses
-  // Continue itself once it has added one.
-  await fillEquipment(page, { move: false });
-
-  await page.getByTestId("add-restriction").click();
-  await page.getByTestId("restriction-description-0").fill("No overhead pressing");
-  // The pattern picker is a sheet; opening it here proves the sheet host is
-  // mounted on the real onboarding route, not only in the DOM harness.
-  await page.getByTestId("restriction-pattern-0").click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await page.getByRole("dialog").getByText("No specific pattern").click();
+  // Continuing with no equipment asks before planning bodyweight only; this
+  // also proves the sheet host is mounted on the real onboarding route.
+  await page.getByTestId("onboarding-next").click();
+  await expect(
+    page.getByRole("dialog", { name: "Plan with bodyweight exercises only?" }),
+  ).toBeVisible();
+  await page.getByTestId("bodyweight-confirm-choose").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
+  // The restrictions live on the equipment step, so this journey presses
+  // Continue itself once it has added them.
+  await fillEquipment(page, { move: false });
+
+  await page.getByTestId("restriction-example-no-overhead-pressing").click();
+  await expect(page.getByTestId("selected-restriction-patterns")).toContainText(
+    "Overhead pressing",
+  );
+  await page.getByTestId("add-restriction").click();
+  await expect(page.getByTestId("restriction-note-hint-0")).toContainText(
+    "Recorded only, does not filter.",
+  );
+  await page.getByTestId("restriction-description-0").fill("Left wrist feels tight");
+
   await continueOnboarding(page);
+  await expect(page.getByTestId("answers-kept-out")).toContainText("Overhead pressing");
+  await expect(page.getByTestId("answers-notes")).toContainText(
+    "Left wrist feels tight",
+  );
   await submitOnboarding(page);
 
   return days;
@@ -136,6 +150,9 @@ test.describe("onboarding and planning", () => {
       await expect(page.getByTestId("cycle-form")).toBeVisible();
 
       // --- which presents itself as a proposal, not a schedule -------------
+      await expect(page.getByTestId("draft-restrictions-note")).toContainText(
+        "No overhead pressing keeps",
+      );
       await expect(page.getByTestId("draft-source")).toContainText("Starter template");
       await expect(page.getByTestId("draft-summary")).toBeVisible();
       // No model behind this deployment, so there is nothing else to ask.

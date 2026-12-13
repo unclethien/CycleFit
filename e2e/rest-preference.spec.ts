@@ -90,13 +90,16 @@ test.describe("rest preference", () => {
         await pool.end();
       }
 
-      // --- and reopening training setup from Settings shows it again --------
+      // --- and reopening training setup from Settings opens in edit mode -----
       await page.goto("/settings");
       await expect(page.getByTestId("training-setup-link")).toBeVisible({
         timeout: 20_000,
       });
       await page.getByTestId("training-setup-link").click();
-      await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+      await expect(page).toHaveURL(/\/onboarding\?from=settings/, { timeout: 20_000 });
+      await expect(page.getByTestId("setup-edit-notice")).toContainText(
+        "Your current plan stays as it is. New plans use this setup.",
+      );
       await continueOnboarding(page);
       await expect(page.getByTestId("rest-preference")).toBeVisible();
       await expect(page.getByTestId("rest-preference-long")).toHaveAttribute(
@@ -107,6 +110,26 @@ test.describe("rest preference", () => {
         "aria-pressed",
         "false",
       );
+
+      // Jump straight to Variety via the section list, confirm no start date,
+      // save training setup, and confirm the existing cycle is untouched.
+      await page.getByTestId("setup-section-3").click();
+      await expect(page.getByTestId("onboarding-starts-on")).toHaveCount(0);
+      await expect(page.getByTestId("save-onboarding")).toHaveText(
+        "Save training setup",
+      );
+      await page.getByTestId("save-onboarding").click();
+      await expect(page).toHaveURL(/\/settings/, { timeout: 20_000 });
+
+      const verifyPool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+      try {
+        const { rows } = await verifyPool.query<{ count: string }>(
+          "select count(*)::text as count from training_cycles",
+        );
+        expect(rows[0]?.count).toBe("1");
+      } finally {
+        await verifyPool.end();
+      }
     } finally {
       await authenticator.dispose();
     }

@@ -153,3 +153,35 @@ test("Bob signs in where Ann signed out, and sees nothing of hers", async ({
   await fillAboutYou(page, { goal: "Bob wants to run a 5k" });
   await expectNothingOfAnn(page);
 });
+
+test("one account's half-finished onboarding draft is not shown to the next account", async ({
+  page,
+}) => {
+  await register(page, ANN.displayName);
+  const invite = await mintInvite(page);
+  await signOut(page);
+  await register(page, BOB.displayName, { invite });
+  await signOut(page);
+
+  // Ann signs in, starts onboarding, and refreshes to confirm her own draft restores.
+  await signInWithPassword(page, { username: usernameFor(ANN.displayName) });
+  await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+  await fillAboutYou(page, { goal: ANN.goal });
+  await expect(page.getByTestId("onboarding-step")).toContainText("Step 2 of 4");
+
+  await page.reload();
+  await expect(page.getByTestId("onboarding-step")).toContainText("Step 2 of 4");
+  await page.getByTestId("onboarding-back").click();
+  await expect(page.getByTestId("goal-input")).toHaveValue(ANN.goal);
+
+  // Without completing onboarding, Bob signs in on the same browser.
+  await page.goto("/login");
+  await page.getByTestId("username-input").fill(usernameFor(BOB.displayName));
+  await page.getByTestId("password-input").fill(TEST_PASSWORD);
+  await page.getByTestId("signin-button").click();
+
+  await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+  await expect(page.getByTestId("onboarding-step")).toContainText("Step 1 of 4");
+  await expect(page.getByTestId("goal-input")).toHaveValue("");
+  await expectNothingOfAnn(page);
+});

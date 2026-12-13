@@ -299,7 +299,7 @@ describe("preferences screen", () => {
     renderScreen({ availableDays: null, workoutsPerWeek: null });
     expect(
       (await screen.findByTestId("training-setup-link")).getAttribute("href"),
-    ).toBe("/onboarding");
+    ).toBe("/onboarding?from=settings");
     expect(screen.queryByTestId("preferences-workouts-per-week")).toBeNull();
     expect(screen.queryByTestId("preferences-pick-day-1")).toBeNull();
     await user.click(screen.getByTestId("save-preferences"));
@@ -739,7 +739,7 @@ describe("preferences screen", () => {
     renderScreen({ availableDays: [1, 3, 5], workoutsPerWeek: 3 });
 
     const link = await screen.findByTestId("training-setup-link");
-    expect(link.getAttribute("href")).toBe("/onboarding");
+    expect(link.getAttribute("href")).toBe("/onboarding?from=settings");
     // The schedule fields stay where they were; the link is an addition.
     expect(screen.getByTestId("preferences-workouts-per-week")).toBeDefined();
     expect(screen.queryByTestId("training-setup-unsaved")).toBeNull();
@@ -755,7 +755,7 @@ describe("preferences screen", () => {
     expect(await screen.findByTestId("training-setup-unsaved")).toBeDefined();
     // The link is still there: the warning explains, it does not block.
     expect(screen.getByTestId("training-setup-link").getAttribute("href")).toBe(
-      "/onboarding",
+      "/onboarding?from=settings",
     );
   });
 
@@ -925,7 +925,7 @@ describe("leaving the settings page", () => {
 
     expect(clickHeld(screen.getByTestId("training-setup-link"))).toBe(true);
     await user.click(await screen.findByTestId("unsaved-guard-confirm"));
-    expect(router.push).toHaveBeenCalledWith("/onboarding");
+    expect(router.push).toHaveBeenCalledWith("/onboarding?from=settings");
   });
 
   it("counts a changed equipment pick as a change", async () => {
