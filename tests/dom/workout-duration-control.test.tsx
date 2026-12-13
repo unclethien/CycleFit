@@ -404,7 +404,7 @@ describe("the duration chooser", () => {
     const kept = screen.getByTestId("workout-duration-kept");
     expect(kept.textContent).toContain("Back Squat");
     expect(kept.textContent).toContain("Plank");
-    expect(kept.textContent).toContain("3 × 5-8");
+    expect(kept.textContent).toContain("3 × 5–8");
     expect(kept.textContent).not.toContain("Biceps Curl");
 
     const deferred = screen.getByTestId("workout-duration-deferred");

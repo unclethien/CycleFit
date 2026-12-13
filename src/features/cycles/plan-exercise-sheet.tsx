@@ -3,6 +3,7 @@
 import Link from "next/link";
 
 import { Button, Row } from "@/components/nx";
+import { TargetText } from "@/components/target-text";
 import { YoutubeLinks } from "@/features/exercises/youtube-links";
 import { exerciseLine, groupTitle } from "@/lib/cycles/describe";
 import { PROGRESSION_STRATEGY_LABELS } from "@/lib/cycles/labels";
@@ -51,7 +52,10 @@ export function PlanExerciseSheet({
           className="text-[length:var(--nx-fs-secondary)] text-nx-muted tabular-nums"
           data-testid="plan-exercise-target"
         >
-          {exerciseLine(exercise, unitSystem, "No targets set")}
+          <TargetText
+            text={exerciseLine(exercise, unitSystem, "No targets set")}
+            spoken={exerciseLine(exercise, unitSystem, "No targets set", "spoken")}
+          />
         </p>
       </div>
 

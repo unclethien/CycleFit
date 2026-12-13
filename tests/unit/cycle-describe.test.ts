@@ -39,10 +39,53 @@ describe("exerciseLine", () => {
     );
   });
 
-  it("names assistance separately from load", () => {
+  it("names assistance separately from load, in the word every screen uses", () => {
     expect(
       exerciseLine({ sets: 3, repMin: 6, repMax: 8, targetAssistedLoadKg: 20 }),
-    ).toBe("3 × 6–8 · 20 kg assist");
+    ).toBe("3 × 6–8 · 20 kg assistance");
+  });
+
+  it("reads set-by-set targets as a ladder with warm-ups counted apart", () => {
+    const item = (setNumber: number, role: "warmup" | "working", reps: number) => ({
+      setNumber,
+      role,
+      reps,
+      durationSeconds: null,
+      tempo: null,
+    });
+    expect(
+      exerciseLine({
+        sets: 5,
+        restSeconds: 90,
+        plannedSets: {
+          version: 1,
+          items: [
+            item(1, "warmup", 10),
+            item(2, "working", 15),
+            item(3, "working", 12),
+            item(4, "working", 10),
+            item(5, "working", 10),
+          ],
+        },
+      }),
+    ).toBe("15 / 12 / 10 / 10 reps · 1 warm-up set · rest 1:30");
+  });
+
+  it("says a rest of zero as no rest", () => {
+    expect(exerciseLine({ sets: 3, repMin: 8, repMax: 8, restSeconds: 0 })).toBe(
+      "3 × 8 · no rest",
+    );
+  });
+
+  it("says the row for a screen reader in words", () => {
+    expect(
+      exerciseLine(
+        { sets: 3, repMin: 8, repMax: 12, targetLoadKg: 60, restSeconds: 90 },
+        "metric",
+        "Tap to set targets",
+        "spoken",
+      ),
+    ).toBe("3 sets of 8 to 12 at 60 kilograms, rest 1:30");
   });
 
   it("reads load and assistance in the user's own unit", () => {
@@ -57,7 +100,7 @@ describe("exerciseLine", () => {
         },
         "imperial",
       ),
-    ).toBe("3 × 5 · 135 lb · 20 lb assist");
+    ).toBe("3 × 5 · 135 lb · 20 lb assistance");
     expect(exerciseLine({ targetLoadKg: 52.5 }, "metric")).toBe("52.5 kg");
   });
 

@@ -57,7 +57,7 @@ describe("review explanations", () => {
 
   it("names the exercise and the numbers it was given", () => {
     expect(explain("every_set_hit", RICH)).toBe(
-      "Back Squat hit every set last cycle, so the weight goes up to 4 sets, 8–12 reps, at 62.5 kg.",
+      "Back Squat hit every set last cycle, so the weight goes up to 4 sets of 8–12 at 62.5 kg.",
     );
     expect(explain("stalled", { exerciseName: "Back Squat", stallCount: 3 })).toBe(
       "Back Squat has not moved for 3 sessions, so something about it is worth changing.",

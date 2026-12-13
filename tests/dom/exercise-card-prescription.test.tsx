@@ -250,7 +250,7 @@ describe("a prescribed exercise", () => {
     await userEvent.click(screen.getByTestId(`why-${logId}`));
 
     const sheet = await screen.findByTestId(`why-sheet-${logId}`);
-    expect(sheet.textContent).toContain("65 kg × 8");
+    expect(sheet.textContent).toContain("8 reps · 65 kg");
     expect(sheet.textContent).toContain(
       "Top of the rep range in every set. 5 kg more, back to 8 reps.",
     );

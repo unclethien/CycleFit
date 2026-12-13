@@ -32,7 +32,7 @@ import { useExerciseCardWrites } from "@/features/workouts/use-exercise-card-wri
 import {
   capturedTargetFor,
   previousSummaryCopy,
-  substituteRepRange,
+  planRepRange,
   targetLine,
   targetSnapshotForDisplay,
 } from "@/lib/workouts/target-copy";
@@ -346,12 +346,17 @@ export const ExerciseCard = memo(function ExerciseCard({
 
   const tempo = variantHasField(variant, "reps") ? sharedTempo(planned) : null;
   const headTarget = [
-    targetLine(snapshot, unit, substituteRepRange(log, slotPlanned)),
+    targetLine(snapshot, unit, planRepRange(slotPlanned)),
     tempo && `Tempo ${tempo}`,
-    sides.length === 2 && "each side",
   ]
     .filter(Boolean)
     .join(" · ");
+  const headTargetSpoken = [
+    targetLine(snapshot, unit, planRepRange(slotPlanned), "spoken"),
+    tempo && `tempo ${tempo.split("").join(" ")}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
 
   /*
    * The start froze the engine's reason into the target, so it is usually the
@@ -468,6 +473,7 @@ export const ExerciseCard = memo(function ExerciseCard({
               : { kind: prescription.kind, label: chip }
           }
           headTarget={headTarget}
+          headTargetSpoken={headTargetSpoken}
           finished={finished}
           folded={folded}
           onToggleFold={() => {

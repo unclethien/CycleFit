@@ -164,7 +164,8 @@ describe("today's workout card", () => {
     // card keeps its own heading.
     expect(screen.getByRole("heading", { level: 2, name: /Lower A/ })).toBeDefined();
     expect(screen.getByText("Back Squat")).toBeDefined();
-    expect(screen.getByText("3 × 5-8")).toBeDefined();
+    // The range with an en dash, as Plan, the briefing and the logger write it.
+    expect(screen.getByText("3 × 5–8")).toBeDefined();
   });
 
   it("writes the session to the queue before it navigates", async () => {
@@ -472,7 +473,7 @@ describe("today's workout card", () => {
       const rowLine = screen
         .getByTestId("today-exercise-list")
         .querySelector(".nx-daylist-what")?.textContent;
-      expect(rowLine).toMatch(/^3 × 5-8 · .+ lb$/);
+      expect(rowLine).toMatch(/^3 × 5–8 · .+ lb$/);
       expect(within(sheet).getByTestId("exercise-preview-target").textContent).toBe(
         rowLine,
       );
