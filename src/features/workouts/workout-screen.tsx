@@ -9,6 +9,7 @@ import { useAccount } from "@/features/auth/account-provider";
 import { useSyncHandles } from "@/features/offline/sync-engine-provider";
 import { PlannedToday, startablePlan } from "@/features/today/workout-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
+import { pendingSetEdits } from "@/features/workouts/pending-set-edits";
 import { StartBriefing } from "@/features/workouts/start-briefing";
 import { revealUnit } from "@/features/workouts/reveal-unit";
 import { TimerBar } from "@/features/workouts/timer-bar";
@@ -19,6 +20,7 @@ import { useWalkOrder } from "@/features/workouts/use-walk-order";
 import { useWorkTimer } from "@/features/workouts/use-work-timer";
 import {
   openAbandonSheet,
+  afterPendingSetEdits,
   useBodyweightPrompt,
   useDaySheet,
   useFinishSheet,
@@ -383,7 +385,28 @@ function ActiveWorkout() {
       .find((id) => id !== null) ?? null;
 
   return (
-    <main ref={logger} className="nx-page nx-workout">
+    <main
+      ref={logger}
+      className="nx-page nx-workout"
+      onClickCapture={(event) => {
+        // Leaving for Today keeps the workout open but drops a correction
+        // typed into a done set, so a link out asks about it first. Only an
+        // in-app link is held; a modified click opens a new tab and loses
+        // nothing here.
+        if (pendingSetEdits().length === 0) return;
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
+        if (!link?.getAttribute("href")?.startsWith("/")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        // Once settled, the same link is clicked again, so it navigates as
+        // it always does. Nothing is pending by then, so this handler lets
+        // the second click through.
+        afterPendingSetEdits(() => {
+          if (link.isConnected) link.click();
+        });
+      }}
+    >
       <WorkoutHeader
         session={active}
         plan={plan}
@@ -391,14 +414,18 @@ function ActiveWorkout() {
         ops={ops}
         doneSets={doneSets}
         totalSets={totalSets}
-        onAbandon={() =>
-          openAbandonSheet({
-            session: active,
-            discard: doneSets === 0,
-            engine,
-            db,
-          })
-        }
+        onAbandon={() => {
+          // Abandoning keeps every logged set, so a correction to one is
+          // settled first, as it is before Finish.
+          afterPendingSetEdits(() =>
+            openAbandonSheet({
+              session: active,
+              discard: doneSets === 0,
+              engine,
+              db,
+            }),
+          );
+        }}
         onFinish={openFinish}
       />
 

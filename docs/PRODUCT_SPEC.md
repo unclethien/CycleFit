@@ -633,6 +633,18 @@ and the editor's week groups all read these weeks.
   - **A ticked set shows what was recorded.** A completed set shows its stored
     values only; a cell left empty when it was ticked stays empty rather than
     showing a target or a carried weight.
+  - **A weight is asked for, and a cleared one is gone.** Ticking a set of a
+    lift that takes a load (the server decides from its equipment) with reps
+    and no weight asks "Log this set with no weight?". Add weight opens the
+    weight cell; Log reps only stores the set and is not asked again for that
+    exercise in this workout on this tab. No bar weight is guessed. The empty
+    weight of a set still to do reads "Add kg" or "Add lb"; a done set's reads
+    "No weight". Emptying a stored cell of a done set and applying it clears
+    the stored value. A correction typed into a done set and not applied is
+    asked about before Finish, Abandon and Back to Today: Apply stores it the
+    way the set's own update would, slipped-digit check included, and Discard
+    puts the stored values back. Nothing is saved on blur, and a reload or
+    the browser's back button drops an unapplied correction.
   - **One counter.** The header's "done / total" sets is the only count of
     progress; the position bar below it says where the walk is, never how much is
     done.
