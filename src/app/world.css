@@ -860,11 +860,15 @@
   .nx-check-box .icn {
     font-size: var(--nx-icon-md);
     --icon-stroke: 2.4;
+    visibility: hidden;
   }
   .nx-check[aria-checked="true"] .nx-check-box {
     background: var(--nx-ok);
     color: var(--nx-on-ok);
     box-shadow: none;
+  }
+  .nx-check[aria-checked="true"] .nx-check-box .icn {
+    visibility: visible;
   }
   .nx-check:disabled {
     opacity: 0.5;
@@ -1989,6 +1993,10 @@
     background: var(--nx-ok);
     color: var(--nx-on-ok);
     box-shadow: none;
+  }
+  .nx-set-check[data-state="edit"] .nx-check-box .icn,
+  .nx-set-check[data-state="done"] .nx-check-box .icn {
+    visibility: visible;
   }
   /* Done is a state, not an unavailable control. */
   .nx-set-check[data-state="done"]:disabled {
@@ -4294,6 +4302,9 @@
     color: var(--nx-on-ok);
     box-shadow: none;
   }
+  .nx-tickrow[aria-checked="true"] .nx-check-box .icn {
+    visibility: visible;
+  }
   .nx-exhdr h1 {
     text-wrap: balance;
   }
@@ -5848,6 +5859,198 @@
   #coach-bubble {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* Windows high contrast strips fills and inset shadows, so done, selected,
+   trained and focused states carry real borders and system colours instead. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+  }
+  .nx-input:focus-visible {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+  .nx-set-input:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .nx-btn {
+    border: 1px solid ButtonText;
+  }
+  .nx-btn[data-variant="ghost"] {
+    border-color: transparent;
+  }
+  .nx-btn[data-variant="primary"] {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .nx-btn:disabled {
+    border-color: GrayText;
+    color: GrayText;
+  }
+  .nx-label {
+    border: 1px solid CanvasText;
+  }
+  .nx-label > i {
+    border: 2px solid currentColor;
+  }
+  .nx-label[data-tone="sending"] > i {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .nx-check-box {
+    border: 1.5px solid ButtonText;
+  }
+  .nx-check[aria-checked="true"] .nx-check-box,
+  .nx-set-check[data-state="done"] .nx-check-box,
+  .nx-tickrow[aria-checked="true"] .nx-check-box {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .nx-set-check[data-state="edit"] .nx-check-box {
+    border: 2px solid Highlight;
+    color: Highlight;
+  }
+  .nx-set[data-open="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .nx-graph-grid > i,
+  .nx-graph-legend > i {
+    border: 1px solid GrayText;
+    background: Canvas;
+  }
+  .nx-graph-grid > i[data-level="1"],
+  .nx-graph-grid > i[data-level="2"],
+  .nx-graph-grid > i[data-level="3"],
+  .nx-graph-grid > i[data-level="4"],
+  .nx-graph-legend > i[data-level="1"],
+  .nx-graph-legend > i[data-level="2"],
+  .nx-graph-legend > i[data-level="3"],
+  .nx-graph-legend > i[data-level="4"] {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .nx-graph-grid > i[data-cycle="true"] {
+    border: 1.5px solid CanvasText;
+  }
+  .nx-graph-grid > i[data-future="true"] {
+    background: transparent;
+    border-color: transparent;
+  }
+  .nx-graph-grid > i[data-future="true"][data-cycle="true"] {
+    border: 1px dashed CanvasText;
+  }
+  .nx-graph-grid > i[data-today="true"] {
+    outline: 2px solid CanvasText;
+    outline-offset: 1px;
+  }
+  .nx-days > i {
+    border: 1px solid GrayText;
+  }
+  .nx-days > i[data-day="past"] {
+    background: CanvasText;
+    border-color: CanvasText;
+  }
+  .nx-days > i[data-day="now"] {
+    border: 2px solid Highlight;
+    outline: 1px solid Highlight;
+  }
+  .nx-weekpick-day > span {
+    border: 1px solid ButtonText;
+  }
+  .nx-weekpick-day[aria-pressed="true"] > span {
+    background: Highlight;
+    color: HighlightText;
+    border: 2px solid Highlight;
+  }
+  .nx-swatch {
+    border: 1px solid ButtonText;
+  }
+  .nx-swatch[aria-checked="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border: 2px solid Highlight;
+  }
+  .nx-swatch[aria-checked="true"] > .nx-swatch-name {
+    color: HighlightText;
+  }
+  .nx-gymtype,
+  .nx-pick > span,
+  .nx-facet,
+  .nx-scale-cells > button {
+    border: 1px solid ButtonText;
+  }
+  .nx-gymtype[aria-pressed="true"],
+  .nx-pick[aria-pressed="true"] > span,
+  .nx-facet[aria-pressed="true"],
+  .nx-scale-cells > button[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .nx-gymtype[aria-pressed="true"] > .nx-gymtype-name,
+  .nx-gymtype[aria-pressed="true"] > .nx-gymtype-hint {
+    color: HighlightText;
+  }
+  .nx-tab-pill {
+    background: Highlight;
+    color: HighlightText;
+    border: 1.5px solid Highlight;
+  }
+  .nx-tab[data-recording="true"] .nx-tab-pill {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+  .nx-tab[aria-current="page"] {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .nx-tab[aria-current="page"] .nx-tab-pill {
+    background: HighlightText;
+    color: Highlight;
+    border-color: HighlightText;
+  }
+  .nx-tab[aria-current="page"]:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+  }
+  .nx-switch-track {
+    background: Canvas;
+    border: 1.5px solid ButtonText;
+  }
+  .nx-switch-knob {
+    background: ButtonText;
+  }
+  .nx-switch[aria-checked="true"] .nx-switch-track {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .nx-switch[aria-checked="true"] .nx-switch-knob {
+    background: HighlightText;
+  }
+  .nx-seg {
+    border: 1px solid ButtonText;
+  }
+  .nx-seg > button[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border: 1px solid Highlight;
+  }
+  .nx-slider-track {
+    border: 1px solid ButtonText;
+  }
+  .nx-slider-fill {
+    background: Highlight;
+  }
+  .nx-slider-knob {
+    background: Highlight;
+    border: 2px solid HighlightText;
   }
 }
 

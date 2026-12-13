@@ -105,10 +105,12 @@ describe("Check and Switch", () => {
     const check = screen.getByRole("checkbox", { name: "Set 1 done" });
     const toggle = screen.getByRole("switch", { name: "Sounds" });
     expect(check.getAttribute("aria-checked")).toBe("false");
+    expect(check.querySelector("svg")).toBeNull();
     expect(toggle.getAttribute("aria-checked")).toBe("true");
 
     await userEvent.click(check);
     expect(check.getAttribute("aria-checked")).toBe("true");
+    expect(check.querySelector("svg")).not.toBeNull();
 
     toggle.focus();
     await userEvent.keyboard(" ");

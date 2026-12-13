@@ -1,0 +1,170 @@
+import { expect, test } from "@playwright/test";
+import { Pool } from "pg";
+
+import { register } from "./support/auth";
+import { forwardedFor } from "./support/client-address";
+import { buildAndActivate, onboard } from "./support/cycle-journey";
+import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
+
+/**
+ * Forced-colours mode (Windows high contrast) must never draw a tick on an
+ * unfinished set, erase the contribution graph, or hide selected controls.
+ */
+
+test.describe.configure({ mode: "serial", timeout: 180_000 });
+test.use({
+  viewport: { width: 375, height: 812 },
+  timezoneId: "America/Chicago",
+  extraHTTPHeaders: forwardedFor("192.0.2.46"),
+});
+
+test.beforeEach(async () => {
+  const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+  try {
+    await resetIdentity(pool);
+  } finally {
+    await pool.end();
+  }
+});
+
+test.describe("forced colours", () => {
+  test("shows a visible tick only on completed sets, and preserves graph and selection states", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ forcedColors: "active" });
+
+    await register(page, "Contrast");
+    await onboard(page);
+    await buildAndActivate(page);
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+
+    await page.getByTestId("start-workout").click();
+    await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
+
+    const rows = page.locator(
+      '.nx-exlist > li:not([hidden]) [data-testid^="set-row-"]',
+    );
+    await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+    const rowCount = await rows.count();
+    expect(rowCount).toBeGreaterThanOrEqual(2);
+
+    const visibleTicks = async () =>
+      page.evaluate(() => {
+        const checks = Array.from(
+          document.querySelectorAll<HTMLButtonElement>(
+            '.nx-exlist > li:not([hidden]) [data-testid^="complete-set-"]',
+          ),
+        );
+        return checks.map((button) => {
+          const box = button.querySelector<HTMLElement>(".nx-check-box");
+          const svg = box?.querySelector("svg");
+          const svgStyle = svg ? getComputedStyle(svg) : null;
+          const boxStyle = box ? getComputedStyle(box) : null;
+          return {
+            state: button.dataset.state ?? "",
+            tickVisible:
+              svgStyle !== null &&
+              svgStyle.display !== "none" &&
+              svgStyle.visibility !== "hidden",
+            borderWidth: boxStyle ? Number.parseFloat(boxStyle.borderTopWidth) : 0,
+            background: boxStyle?.backgroundColor ?? "",
+          };
+        });
+      });
+
+    // Before completing any set, zero checks show a visible tick and every box has a border.
+    const before = await visibleTicks();
+    expect(before.length).toBeGreaterThanOrEqual(2);
+    expect(before.filter((c) => c.tickVisible)).toHaveLength(0);
+    for (const check of before) {
+      expect(check.borderWidth).toBeGreaterThan(0);
+    }
+
+    // Complete set 1 with a logged weight and reps.
+    const firstRow = rows.first();
+    const loadInput = firstRow.getByTestId(/^set-load-[0-9a-f-]{36}$/);
+    if ((await loadInput.count()) > 0) {
+      await loadInput.fill("40");
+    }
+    const repsInput = firstRow.getByTestId(/^set-reps-[0-9a-f-]{36}$/);
+    if ((await repsInput.count()) > 0) {
+      await repsInput.fill("10");
+    }
+    await firstRow.getByTestId(/^complete-set-/).click();
+    await expect(firstRow.getByTestId(/^complete-set-/)).toHaveAttribute(
+      "data-state",
+      "done",
+      { timeout: 20_000 },
+    );
+
+    // Exactly one set check shows a visible tick; unfinished sets stay empty.
+    const after = await visibleTicks();
+    expect(after.filter((c) => c.tickVisible)).toHaveLength(1);
+    expect(after[0]?.state).toBe("done");
+    expect(after[0]?.tickVisible).toBe(true);
+    for (const undone of after.slice(1)) {
+      expect(undone.state).toBe("todo");
+      expect(undone.tickVisible).toBe(false);
+    }
+
+    // On Today, the contribution graph cells carry borders and the active tab is distinct.
+    await page.goto("/today");
+    await expect(page.getByTestId("bottom-nav")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("today-graph")).toBeVisible({ timeout: 20_000 });
+    const todayCheck = await page.evaluate(() => {
+      const cells = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '.nx-graph-grid > i:not([data-future="true"])',
+        ),
+      );
+      const cellBorders = cells.filter(
+        (el) => Number.parseFloat(getComputedStyle(el).borderTopWidth) > 0,
+      );
+      const currentTab = document.querySelector<HTMLElement>(
+        '.nx-tab[aria-current="page"]',
+      );
+      const otherTab = document.querySelector<HTMLElement>(
+        '.nx-tab:not([aria-current="page"])',
+      );
+      return {
+        cellCount: cells.length,
+        borderedCount: cellBorders.length,
+        currentTabBg: currentTab ? getComputedStyle(currentTab).backgroundColor : "",
+        otherTabBg: otherTab ? getComputedStyle(otherTab).backgroundColor : "",
+      };
+    });
+    expect(todayCheck.cellCount).toBeGreaterThan(20);
+    expect(todayCheck.borderedCount).toBe(todayCheck.cellCount);
+    expect(todayCheck.currentTabBg).not.toBe(todayCheck.otherTabBg);
+
+    // On Settings, selected weekdays have a distinct background from unselected ones.
+    await page.goto("/settings");
+    const sunday = page.getByTestId("preferences-pick-day-0");
+    await expect(sunday).toBeVisible({ timeout: 20_000 });
+    if ((await sunday.getAttribute("aria-pressed")) === "true") {
+      await sunday.click();
+      await expect(sunday).toHaveAttribute("aria-pressed", "false");
+    }
+    const weekdays = await page.evaluate(() => {
+      const days = Array.from(
+        document.querySelectorAll<HTMLButtonElement>(".nx-weekpick-day"),
+      );
+      return days.map((button) => {
+        const span = button.querySelector("span")!;
+        const style = getComputedStyle(span);
+        return {
+          pressed: button.getAttribute("aria-pressed") === "true",
+          borderWidth: Number.parseFloat(style.borderTopWidth),
+          background: style.backgroundColor,
+        };
+      });
+    });
+    const selectedDay = weekdays.find((d) => d.pressed);
+    const unselectedDay = weekdays.find((d) => !d.pressed);
+    expect(selectedDay).toBeDefined();
+    expect(unselectedDay).toBeDefined();
+    expect(selectedDay!.borderWidth).toBeGreaterThan(0);
+    expect(unselectedDay!.borderWidth).toBeGreaterThan(0);
+    expect(selectedDay!.background).not.toBe(unselectedDay!.background);
+  });
+});
