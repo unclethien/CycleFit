@@ -15,7 +15,7 @@ import {
   filledChunks,
   formDataBody,
   multipartChunks,
-  silentParserBodies,
+  refusedFramingBodies,
   type PartSpec,
 } from "../fixtures/multipart-body";
 
@@ -819,7 +819,7 @@ describe("POST /api/imports/workouts before and around the parser", () => {
     }
   });
 
-  it.each(Object.entries(silentParserBodies(csvPart())))(
+  it.each(Object.entries(refusedFramingBodies(csvPart())))(
     "answers %s with a 400 and never imports it",
     async (_label, chunks) => {
       const { request } = uploadRequest(chunks);
