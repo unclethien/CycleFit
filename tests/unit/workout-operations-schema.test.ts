@@ -285,6 +285,81 @@ describe("taking a recorded set back", () => {
   });
 });
 
+describe("clearing a recorded measurement", () => {
+  const parse = (kind: "edit_set" | "complete_set" | "add_set", payload: unknown) =>
+    workoutOperationSchema.safeParse({
+      operationId: OPERATION_ID,
+      kind,
+      entityId: SET_LOG_ID,
+      payload,
+    });
+
+  it("lets an edit say null to clear a stored load or reps", () => {
+    const result = parse("edit_set", { loadKg: null, reps: null });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    // Kept as null, not dropped: null clears, absence keeps.
+    expect(result.data.payload).toEqual({ loadKg: null, reps: null });
+  });
+
+  it("counts a clear as a change, so an edit that only clears is accepted", () => {
+    expect(parse("edit_set", { loadKg: null }).success).toBe(true);
+  });
+
+  it("lets a tick say null for a field emptied after an untick", () => {
+    const result = parse("complete_set", {
+      completedAt: "2026-08-29T15:20:00.000Z",
+      loadKg: null,
+      reps: 8,
+    });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.payload).toMatchObject({ loadKg: null, reps: 8 });
+  });
+
+  it("clears every measurement a set row shows", () => {
+    const result = parse("edit_set", {
+      loadKg: null,
+      addedLoadKg: null,
+      assistedLoadKg: null,
+      bodyweightKg: null,
+      reps: null,
+      durationSeconds: null,
+      distanceM: null,
+      speedKmh: null,
+      inclinePct: null,
+    });
+
+    expect(result.success).toBe(true);
+  });
+
+  it("leaves an older queued edit with no null exactly as it was", () => {
+    const result = parse("edit_set", { loadKg: 62.5, entryUnit: "kg", reps: 8 });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.payload).toEqual({ loadKg: 62.5, entryUnit: "kg", reps: 8 });
+    expect("addedLoadKg" in result.data.payload).toBe(false);
+  });
+
+  it("never clears an effort or a unit, which keep their own rules", () => {
+    expect(parse("edit_set", { rir: null }).success).toBe(false);
+    expect(parse("edit_set", { entryUnit: null }).success).toBe(false);
+  });
+
+  it("is not something an added set can say: it has nothing stored to clear", () => {
+    expect(
+      parse("add_set", {
+        exerciseLogId: SESSION_ID,
+        setNumber: 1,
+        loadKg: null,
+      }).success,
+    ).toBe(false);
+  });
+});
+
 describe("the set number an added set may ask for", () => {
   const add = (setNumber: number) =>
     workoutOperationSchema.safeParse({

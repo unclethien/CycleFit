@@ -902,33 +902,32 @@ async function findExerciseDetails(
 ): Promise<Map<string, SnapshotExerciseDetails>> {
   if (ids.length === 0) return new Map();
 
-  const [rows, muscleRows, equipmentRows] = await Promise.all([
-    tx
-      .select({ id: exercises.id, description: exercises.description })
-      .from(exercises)
-      .where(and(inArray(exercises.id, ids), visibleExercisesFor(userId))),
-    tx
-      .select({
-        exerciseId: exerciseMuscles.exerciseId,
-        name: muscles.name,
-        role: exerciseMuscles.role,
-      })
-      .from(exerciseMuscles)
-      .innerJoin(muscles, eq(muscles.id, exerciseMuscles.muscleId))
-      .where(inArray(exerciseMuscles.exerciseId, ids))
-      .orderBy(
-        sql`case ${exerciseMuscles.role}
-          when 'target' then 0 when 'primary' then 1
-          when 'secondary' then 2 else 3 end`,
-        asc(muscles.name),
-      ),
-    tx
-      .select({ exerciseId: exerciseEquipment.exerciseId, name: equipment.name })
-      .from(exerciseEquipment)
-      .innerJoin(equipment, eq(equipment.id, exerciseEquipment.equipmentId))
-      .where(inArray(exerciseEquipment.exerciseId, ids))
-      .orderBy(asc(exerciseEquipment.role), asc(equipment.name)),
-  ]);
+  // One transaction, one connection: the three reads go one after another.
+  const rows = await tx
+    .select({ id: exercises.id, description: exercises.description })
+    .from(exercises)
+    .where(and(inArray(exercises.id, ids), visibleExercisesFor(userId)));
+  const muscleRows = await tx
+    .select({
+      exerciseId: exerciseMuscles.exerciseId,
+      name: muscles.name,
+      role: exerciseMuscles.role,
+    })
+    .from(exerciseMuscles)
+    .innerJoin(muscles, eq(muscles.id, exerciseMuscles.muscleId))
+    .where(inArray(exerciseMuscles.exerciseId, ids))
+    .orderBy(
+      sql`case ${exerciseMuscles.role}
+        when 'target' then 0 when 'primary' then 1
+        when 'secondary' then 2 else 3 end`,
+      asc(muscles.name),
+    );
+  const equipmentRows = await tx
+    .select({ exerciseId: exerciseEquipment.exerciseId, name: equipment.name })
+    .from(exerciseEquipment)
+    .innerJoin(equipment, eq(equipment.id, exerciseEquipment.equipmentId))
+    .where(inArray(exerciseEquipment.exerciseId, ids))
+    .orderBy(asc(exerciseEquipment.role), asc(equipment.name));
 
   const details = new Map<string, SnapshotExerciseDetails>(
     rows.map((row) => [
