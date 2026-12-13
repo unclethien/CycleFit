@@ -139,16 +139,52 @@ async function waitForUnits(row: Locator): Promise<void> {
   });
 }
 
+/** The workout a request to the server finishes, or null when it finishes none. */
+function finishedIn(body: string | null): string | null {
+  try {
+    const parsed = JSON.parse(body ?? "") as {
+      operations?: { kind?: string; entityId?: string }[];
+      kind?: string;
+      entityId?: string;
+    };
+    const operations = parsed.operations ?? [parsed];
+    return operations.find((op) => op.kind === "finish_session")?.entityId ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Waits on Today for what the lifter sees once a finish has reached the
- * server: "View workout", which links the saved session and is shown only
- * when Today's snapshot from the server holds the finish. A start made before
- * then could read a copy from before it, without the workout just finished as
- * "last time".
+ * Saves the finish and resolves the id of the workout it finished, read from
+ * the finish on its way to the server.
  */
-async function todayOnceFinished(page: Page): Promise<void> {
+async function saveFinish(page: Page): Promise<string> {
+  const sent = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().includes("/api/workouts/ops") &&
+      finishedIn(request.postData()) !== null,
+    { timeout: 30_000 },
+  );
+  await page.getByTestId("finish-session").click();
+  return finishedIn((await sent).postData())!;
+}
+
+/**
+ * Waits on Today for what the lifter sees once the finish of `sessionId` has
+ * reached the server: "View workout" linking that workout. Today's link
+ * appears only from a snapshot that holds a finish, and on a second finish
+ * the same day a copy from before it links the first workout, so the link is
+ * waited for by where it goes. A start made before then could read a copy
+ * without the workout just finished as "last time".
+ */
+async function todayOnceFinished(page: Page, sessionId: string): Promise<void> {
   await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
-  await expect(page.getByTestId("today-done-view")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("today-done-view")).toHaveAttribute(
+    "href",
+    `/history/${sessionId}`,
+    { timeout: 20_000 },
+  );
 }
 
 /**
@@ -226,13 +262,13 @@ test.describe("prefilling a set from the previous session", () => {
       await page.getByTestId("finish-workout").click();
       await expect(page.getByTestId("finish-set-count")).toContainText("1 set logged");
       await page.getByTestId("finish-energy-2").click();
-      await page.getByTestId("finish-session").click();
+      const finished = await saveFinish(page);
       await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
 
       // --- second session ------------------------------------------------
       // Previous performance rides in Today's snapshot, so the next start
       // waits for the one that holds the finish.
-      await todayOnceFinished(page);
+      await todayOnceFinished(page, finished);
 
       const secondRow = await startWorkout(page, true);
 
@@ -296,8 +332,7 @@ test.describe("a ladder from last time, and a substitute that starts clean", () 
     await page.getByTestId("finish-workout").click();
     await expect(page.getByTestId("finish-set-count")).toContainText(logged);
     await page.getByTestId("finish-energy-2").click();
-    await page.getByTestId("finish-session").click();
-    await todayOnceFinished(page);
+    await todayOnceFinished(page, await saveFinish(page));
   }
 
   test("ticking a ladder's first set keeps the later sets on their own weights, and a substitute borrows nothing", async ({
