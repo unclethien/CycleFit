@@ -81,3 +81,70 @@ describe("what the logger scrolls clear of", () => {
     expect(dock).toMatch(/padding-bottom:\s*var\(--sab\)/);
   });
 });
+
+/** The bodies of every `@media (max-height: 480px)` block, braces matched. */
+function landscapeBlocks(): string[] {
+  const blocks: string[] = [];
+  const opener = /@media \(max-height:\s*480px\)\s*\{/g;
+  for (let found = opener.exec(CSS); found !== null; found = opener.exec(CSS)) {
+    let depth = 1;
+    let at = opener.lastIndex;
+    while (depth > 0 && at < CSS.length) {
+      if (CSS[at] === "{") depth += 1;
+      if (CSS[at] === "}") depth -= 1;
+      at += 1;
+    }
+    blocks.push(CSS.slice(opener.lastIndex, at - 1));
+  }
+  return blocks;
+}
+
+/** The declarations of `selector` inside a phone-landscape block. */
+function landscape(selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const block of landscapeBlocks()) {
+    const match = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`).exec(block);
+    if (match !== null) return match[1]!;
+  }
+  throw new Error(`No landscape rule for ${selector}`);
+}
+
+describe("the logger held sideways", () => {
+  it("lets the workout header scroll away, with nothing stuck for a field to clear", () => {
+    expect(landscape(".nx-workhdr")).toMatch(/position:\s*static/);
+    expect(landscape("html:has(.nx-workhdr)")).toMatch(/--nx-workhdr-height:\s*0px/);
+  });
+
+  it("collapses the demo to one touch-sized picture without its size control", () => {
+    expect(landscape(".nx-workout:not(.nx-brief) .nx-media-play")).toMatch(
+      /width:\s*44px/,
+    );
+    expect(
+      landscape(
+        ".nx-workout:not(.nx-brief) .nx-media > .nx-btn,\n    .nx-workout:not(.nx-brief) .nx-media-hint",
+      ),
+    ).toMatch(/display:\s*none/);
+  });
+});
+
+describe("the compact demo", () => {
+  it("puts the picture and its size control on one line", () => {
+    expect(declarations('.nx-media[data-size="mini"]')).toMatch(
+      /grid-auto-flow:\s*column/,
+    );
+  });
+});
+
+describe("where a toast sits", () => {
+  it("clears the tab bar and whatever is docked on it, from the shared properties", () => {
+    expect(declarations(".nx-toast")).toMatch(
+      /bottom:\s*calc\(\s*var\(--nx-tabbar-clearance\) \+ max\(var\(--nx-dock-clearance\), 32px\) \+ 8px\s*\)/,
+    );
+  });
+
+  it("sits on the rest dock's own top edge in the logger, or the screen's edge", () => {
+    expect(declarations("html:has(.nx-workout:not(.nx-brief)) .nx-toast")).toMatch(
+      /bottom:\s*calc\(\s*var\(--nx-tabbar-clearance\) \+ max\(var\(--nx-restbar-height, 0px\) \+ 8px, 40px\)\s*\)/,
+    );
+  });
+});
