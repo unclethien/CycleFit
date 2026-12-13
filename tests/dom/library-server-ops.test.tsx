@@ -267,6 +267,57 @@ describe("library server-side operations", () => {
     expect(screen.getByTestId("facet-muscle").textContent).toBe("Muscle · 1");
   });
 
+  it("names the Inbox in words beside its sparkle", async () => {
+    renderLibrary();
+    await waitForRequestAfter(0);
+
+    const inbox = screen.getByTestId("inspiration-link");
+    expect(inbox.textContent).toBe("Inbox");
+    expect(inbox.getAttribute("href")).toBe("/inspiration");
+  });
+
+  it("shows four common filters and keeps the rest under More filters", async () => {
+    renderLibrary();
+    await waitForRequestAfter(0);
+
+    for (const facet of ["muscle", "equipment", "movementPattern", "bodyRegion"]) {
+      expect(screen.getByTestId(`facet-${facet}`)).toBeDefined();
+    }
+    for (const facet of [
+      "modality",
+      "category",
+      "difficulty",
+      "mechanics",
+      "laterality",
+    ]) {
+      expect(screen.queryByTestId(`facet-${facet}`)).toBeNull();
+    }
+    expect(screen.getByTestId("facet-more").textContent).toBe("More filters");
+  });
+
+  it("filters from More filters and counts the filters it holds on its button", async () => {
+    const user = userEvent.setup();
+    renderLibrary({ modality: ["strength"] });
+    await waitForRequestAfter(0);
+    expect(screen.getByTestId("facet-more").textContent).toBe("More filters · 1");
+
+    const before = requested.length;
+    await user.click(screen.getByTestId("facet-more"));
+    expect(screen.getByTestId("more-facet-modality").textContent).toContain("1");
+    await user.click(screen.getByTestId("more-facet-difficulty"));
+    await user.click(screen.getByTestId("filter-difficulty-beginner"));
+    await waitForRequestAfter(before);
+    await user.click(screen.getByTestId("facet-done"));
+    expect(screen.getByTestId("more-facet-difficulty").textContent).toContain("1");
+    await user.click(screen.getByTestId("more-done"));
+
+    const params = lastRequest();
+    expect(params.getAll("difficulty")).toEqual(["beginner"]);
+    expect(params.getAll("modality")).toEqual(["strength"]);
+    expect(screen.getByTestId("facet-more").textContent).toBe("More filters · 2");
+    expect(screen.getByTestId("facet-more").getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("clears every facet from the All chip with one request", async () => {
     const user = userEvent.setup();
     renderLibrary({ muscle: ["chest"], equipment: ["barbell"] });

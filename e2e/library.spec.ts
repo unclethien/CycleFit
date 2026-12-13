@@ -219,6 +219,50 @@ test.describe("exercise library", () => {
     }
   });
 
+  test("the list spreads into columns from 600px and keeps one on a phone", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+      try {
+        await resetIdentity(pool);
+      } finally {
+        await pool.end();
+      }
+
+      await signIn(page);
+      const list = page.getByTestId("exercise-list");
+      await expect(list).toBeVisible();
+      const columns = () =>
+        list.evaluate(
+          (element) =>
+            getComputedStyle(element)
+              .gridTemplateColumns.split(" ")
+              .filter((part) => part !== "none" && part !== "").length,
+        );
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      await expect.poll(columns).toBeLessThanOrEqual(1);
+      await expect(page.getByTestId("inspiration-link")).toHaveText("Inbox");
+
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await expect.poll(columns).toBeGreaterThanOrEqual(3);
+
+      // Nothing on the page reaches past the screen at either width.
+      for (const width of [375, 1280]) {
+        await page.setViewportSize({ width, height: 812 });
+        const overflow = await page.evaluate(
+          () => document.documentElement.scrollWidth - window.innerWidth,
+        );
+        expect(overflow).toBeLessThanOrEqual(0);
+      }
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
   test("an unknown slug is a 404, not an empty detail page", async ({ page }) => {
     const authenticator = await addVirtualAuthenticator(page);
 
