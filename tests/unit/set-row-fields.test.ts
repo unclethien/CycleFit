@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   cellNumber,
+  cellProblem,
+  cellProblems,
   stepped,
-  unreadableCells,
 } from "@/features/workouts/set-row-fields";
-import { MEASURED_FIELDS } from "@/lib/workouts/set-entry";
+import { MEASURED_FIELDS, type MeasuredField } from "@/lib/workouts/set-entry";
 
 /**
  * What a set cell reads as a number. Plain decimals only, with one decimal
@@ -58,23 +59,75 @@ describe("a cell's number", () => {
   });
 });
 
-describe("the cells holding text that is not a number", () => {
+function draftOf(text: string): Record<MeasuredField, string> {
+  return Object.fromEntries(MEASURED_FIELDS.map((key) => [key, text])) as Record<
+    MeasuredField,
+    string
+  >;
+}
+
+describe("the cells a set cannot store as they are", () => {
   it.each(MEASURED_FIELDS)("names %s when it holds a grouped number", (field) => {
-    const draft = Object.fromEntries(
-      MEASURED_FIELDS.map((key) => [key, "5"]),
-    ) as Record<(typeof MEASURED_FIELDS)[number], string>;
+    const draft = draftOf("5");
     draft[field] = "1,000";
 
-    expect(unreadableCells(draft, MEASURED_FIELDS)).toEqual([field]);
+    expect(cellProblems(draft, MEASURED_FIELDS, "kg")).toEqual([
+      { field, problem: expect.stringContaining("which is not a number") },
+    ]);
   });
 
-  it("does not name an empty cell", () => {
-    const draft = Object.fromEntries(MEASURED_FIELDS.map((key) => [key, ""])) as Record<
-      (typeof MEASURED_FIELDS)[number],
-      string
-    >;
+  it("names no empty cell", () => {
+    expect(cellProblems(draftOf(""), MEASURED_FIELDS, "kg")).toEqual([]);
+  });
 
-    expect(unreadableCells(draft, MEASURED_FIELDS)).toEqual([]);
+  it.each(MEASURED_FIELDS.filter((field) => field !== "incline"))(
+    "refuses a negative %s",
+    (field) => {
+      expect(cellProblem(field, "-1", "kg")).toMatch(/can't be negative\.$/);
+    },
+  );
+
+  it("takes a negative incline down to the column's limit", () => {
+    expect(cellProblem("incline", "-2,5", "kg")).toBeNull();
+    expect(cellProblem("incline", "-999.9", "kg")).toBeNull();
+    expect(cellProblem("incline", "-1000", "kg")).toBe(
+      "Incline (%) must be at least -999.9.",
+    );
+    expect(cellProblem("incline", "1000", "kg")).toBe(
+      "Incline (%) must be 999.9 or less.",
+    );
+  });
+
+  it.each([
+    ["reps", "8.5", "Reps takes a whole number."],
+    ["duration", "45,5", "Duration (s) takes a whole number."],
+    ["reps", "10001", "Reps must be 10000 or less."],
+    ["reps", "100000000000000000000", "Reps must be 10000 or less."],
+    ["duration", "86401", "Duration (s) must be 86400 or less."],
+    ["distance", "1000000", "Distance (m) must be 999999.99 or less."],
+    ["speed", "1000", "Speed (km/h) must be 999.99 or less."],
+    ["load", "10000", "Load (kg) must be 9999.99 or less."],
+    ["addedLoad", "10000", "Added (kg) must be 9999.99 or less."],
+    ["assistedLoad", "10000", "Assist (kg) must be 9999.99 or less."],
+  ] as const)("says why %s cannot hold %j", (field, text, problem) => {
+    expect(cellProblem(field, text, "kg")).toBe(problem);
+  });
+
+  it("states a load limit in the lifter's own unit, and takes a load just under it", () => {
+    expect(cellProblem("load", "22046.3", "lb")).toBe(
+      "Load (lb) must be 22046.2 or less.",
+    );
+    expect(cellProblem("load", "22046.2", "lb")).toBeNull();
+  });
+
+  it("takes every number inside the limits", () => {
+    expect(
+      cellProblems(
+        { ...draftOf("5"), reps: "0", duration: "86400", distance: "1000" },
+        MEASURED_FIELDS,
+        "kg",
+      ),
+    ).toEqual([]);
   });
 });
 

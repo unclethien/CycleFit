@@ -1,6 +1,13 @@
 import { nullableNumber } from "@/lib/forms/numbers";
-import { formatLoad, type EntryUnit } from "@/lib/workouts/load-units";
+import {
+  formatLoad,
+  LB_PER_KG,
+  toKilograms,
+  type EntryUnit,
+} from "@/lib/workouts/load-units";
 import type { SetVariant } from "@/lib/workouts/modality";
+import { setMeasurementShape } from "@/lib/workouts/operations";
+import { WIRE_KEYS } from "@/features/workouts/set-operations";
 import {
   emptyEntry,
   isMeasured,
@@ -127,7 +134,7 @@ const GROUPED_THOUSANDS = /^-?[1-9]\d{0,2},\d{3}$/;
  * that could be read two ways is refused rather than guessed: "1,000" is a
  * thousand to one lifter and one to another, and "1.000,5" mixes both marks.
  * So are the forms `Number` reads that no lifter types ("0x10", "1e2"). Each
- * is null here, and `unreadableCells` says which those are, so a row can ask
+ * is null here, and `cellProblem` says which those are, so a row can ask
  * for the number again rather than store it as nothing.
  *
  * A minus sign is read, so the row can say a negative is not allowed where
@@ -159,14 +166,71 @@ export function blankCells(
   return fields.filter((field) => draft[field].trim() === "");
 }
 
-/** The cells among `fields` holding text that is not a number. */
-export function unreadableCells(
+/** The cells whose number is stored in kilograms and typed in the lifter's unit. */
+const LOAD_FIELDS: ReadonlySet<MeasuredField> = new Set([
+  "load",
+  "addedLoad",
+  "assistedLoad",
+]);
+
+/** A load limit, kept in kilograms by the schema, in the lifter's unit and never over it. */
+function limitIn(kg: number, field: MeasuredField, unit: EntryUnit): string {
+  if (!LOAD_FIELDS.has(field) || unit === "kg") return formatLoad(kg);
+  return formatLoad(Math.floor(kg * LB_PER_KG * 100) / 100);
+}
+
+/**
+ * Why a cell's text cannot be stored, in the words the row shows beside it,
+ * or null when it can (an empty cell can: it records nothing). The limits are
+ * the operation schema's own, so the row refuses exactly what the queue and
+ * the server would, and says which rule the number broke.
+ */
+export function cellProblem(
+  field: MeasuredField,
+  text: string,
+  unit: EntryUnit,
+): string | null {
+  const label = FIELD_LABELS[field](unit);
+  const trimmed = text.trim();
+  if (trimmed === "") return null;
+
+  const value = cellNumber(trimmed);
+  if (value === null) return `${label} holds “${trimmed}”, which is not a number.`;
+
+  const stored = LOAD_FIELDS.has(field) ? toKilograms(value, unit) : value;
+  const result = setMeasurementShape[WIRE_KEYS[field]].safeParse(stored);
+  if (result.success) return null;
+
+  const issues = result.error.issues;
+  if (issues.some((issue) => issue.code === "invalid_type")) {
+    return `${label} takes a whole number.`;
+  }
+  const below = issues.find((issue) => issue.code === "too_small");
+  if (below !== undefined) {
+    const minimum = Number(below.minimum);
+    return minimum === 0
+      ? `${label} can't be negative.`
+      : `${label} must be at least ${limitIn(minimum, field, unit)}.`;
+  }
+  // An integer cell reports the safe-integer limit too; the cell's own is lower.
+  const maximum = Math.min(
+    ...issues.flatMap((issue) =>
+      issue.code === "too_big" ? [Number(issue.maximum)] : [],
+    ),
+  );
+  return `${label} must be ${limitIn(maximum, field, unit)} or less.`;
+}
+
+/** The cells among `fields` that cannot be stored as they are, each with why. */
+export function cellProblems(
   draft: Draft,
   fields: readonly MeasuredField[],
-): MeasuredField[] {
-  return fields.filter(
-    (field) => draft[field].trim() !== "" && cellNumber(draft[field]) === null,
-  );
+  unit: EntryUnit,
+): { field: MeasuredField; problem: string }[] {
+  return fields.flatMap((field) => {
+    const problem = cellProblem(field, draft[field], unit);
+    return problem === null ? [] : [{ field, problem }];
+  });
 }
 
 /** A measurement one step up or down, never below zero. Only offered once the cell has a value. */
