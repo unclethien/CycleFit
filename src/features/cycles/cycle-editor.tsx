@@ -55,7 +55,9 @@ import {
   StartPlanBox,
   StoredDraftActions,
   type StartErrors,
+  type StartGate,
 } from "./start-plan-box";
+import { hasPlannedExercise, startBlockedBy, type RunningPlan } from "./start-gate";
 import { useExerciseLookups } from "./use-exercise-lookups";
 import { useUnsavedGuard } from "./use-unsaved-guard";
 
@@ -80,8 +82,15 @@ export function CycleEditor({
   coachEntry = null,
   firstCycle = cycle?.firstCycle ?? false,
   timeZone = null,
+  runningPlan = null,
 }: {
   cycle?: EditableCycle;
+  /**
+   * The plan that is running, when there is one. A draft cannot start while
+   * another plan runs, unless it is that plan's successor and that plan's
+   * last day has passed; the editor says so instead of offering Start.
+   */
+  runningPlan?: RunningPlan | null;
   /**
    * The profile's zone, which decides what "today" is for a new plan's first
    * day: the server dates the plan and the Today screen in it. Without one the
@@ -147,6 +156,23 @@ export function CycleEditor({
   });
 
   const startsOn = useWatch({ control: form.control, name: "startsOn" });
+
+  /**
+   * Whether any training day holds an exercise, kept beside the form and
+   * moved only when the answer changes: watching every day would re-render
+   * the whole editor on every keystroke in any card.
+   */
+  const [hasExercise, setHasExercise] = useState(() =>
+    hasPlannedExercise(form.getValues("days")),
+  );
+  useEffect(
+    () =>
+      form.subscribe({
+        formState: { values: true },
+        callback: ({ values }) => setHasExercise(hasPlannedExercise(values.days)),
+      }),
+    [form],
+  );
 
   const isDraft = cycle === undefined || cycle.status === "draft";
 
@@ -619,6 +645,22 @@ export function CycleEditor({
     focusPlanRow(problemRowTestId(problem, form.getValues("days")));
   const hasFormErrors = Object.keys(form.formState.errors).length > 0;
 
+  const blockedBy = startBlockedBy(
+    runningPlan,
+    { id: cycleId, previousCycleId },
+    profileToday(timeZone),
+  );
+  const gate: StartGate =
+    blockedBy !== null
+      ? {
+          kind: "running",
+          plan: blockedBy,
+          successor: previousCycleId === blockedBy.id,
+        }
+      : hasExercise
+        ? { kind: "open" }
+        : { kind: "empty" };
+
   return (
     <main className="nx-page">
       <CycleEditorHeader
@@ -638,6 +680,7 @@ export function CycleEditor({
             formInvalid={startFrom === "top" && hasFormErrors}
             busy={busy}
             starting={starting}
+            gate={gate}
             onStart={() => void startPlan("top")}
             onShowProblem={showProblem}
           />
@@ -783,6 +826,7 @@ export function CycleEditor({
                 busy={busy}
                 starting={starting}
                 saving={save.isPending && !starting}
+                gate={gate}
                 onStart={() => void startPlan("bottom")}
                 onShowProblem={showProblem}
               >

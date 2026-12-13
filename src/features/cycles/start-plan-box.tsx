@@ -1,11 +1,61 @@
 "use client";
 
+import Link from "next/link";
+
 import { Icon } from "@/components/icon";
 import { Button, FieldError } from "@/components/nx";
 import {
   describePlanProblem,
   type PlanProblem,
 } from "@/domain/workouts/planned-targets";
+import { dayDate } from "@/lib/cycles/describe";
+
+import type { RunningPlan } from "./start-gate";
+
+/**
+ * Whether Start is on offer, and if not, why: another plan is running, or the
+ * plan has nothing in it to train yet.
+ */
+export type StartGate =
+  | { kind: "open" }
+  | { kind: "running"; plan: RunningPlan; successor: boolean }
+  | { kind: "empty" };
+
+const EMPTY_PLAN_REASON = "Add an exercise to at least one day to start this plan.";
+
+/**
+ * Said in place of Start while another plan runs: which plan, until when, and
+ * a way to it. There is no way to end that plan from here.
+ */
+function RunningPlanNote({
+  plan,
+  successor,
+  testId,
+}: {
+  plan: RunningPlan;
+  successor: boolean;
+  testId: string;
+}) {
+  const name = plan.goal ? `Your current plan, “${plan.goal}”,` : "Your current plan";
+  return (
+    <div className="nx-start-blocked" data-testid={testId}>
+      <p>
+        {name} runs until {dayDate(plan.endsOn, 0)}.{" "}
+        {successor
+          ? "This plan can start the day after it ends."
+          : "One plan runs at a time, so this one can start once that plan has ended."}
+      </p>
+      <Link
+        href={`/plan/${plan.id}`}
+        className="nx-start-blocked-link"
+        data-testid={`${testId}-link`}
+      >
+        Open the running plan
+        <Icon name="chevronRight" />
+      </Link>
+    </div>
+  );
+}
 
 /**
  * What stopped a start, as the screen reads it: the plan's own problem, a
@@ -116,10 +166,12 @@ export function StartPlanBar({
   formInvalid,
   busy,
   starting,
+  gate,
   onStart,
   onShowProblem,
 }: {
   errors: StartErrors;
+  gate: StartGate;
   onShowProblem: (problem: PlanProblem) => void;
   /** The form refused to save, with the reason on a field further down. */
   formInvalid: boolean;
@@ -140,19 +192,32 @@ export function StartPlanBar({
       aria-label="Start this plan from the top"
       data-testid="start-plan-bar"
     >
-      <p className="nx-startbar-text">
-        Starting saves what is on screen and makes this the plan Today follows.
-      </p>
-      <Button
-        variant="tinted"
-        icon="play"
-        size="sm"
-        disabled={busy}
-        onClick={onStart}
-        data-testid="activate-cycle-top"
-      >
-        {starting ? "Starting…" : "Start this plan"}
-      </Button>
+      {gate.kind === "running" ? (
+        <RunningPlanNote
+          plan={gate.plan}
+          successor={gate.successor}
+          testId="start-blocked-top"
+        />
+      ) : (
+        <>
+          <p className="nx-startbar-text" id="start-bar-text">
+            {gate.kind === "empty"
+              ? EMPTY_PLAN_REASON
+              : "Starting saves what is on screen and makes this the plan Today follows."}
+          </p>
+          <Button
+            variant="tinted"
+            icon="play"
+            size="sm"
+            disabled={busy || gate.kind === "empty"}
+            aria-describedby="start-bar-text"
+            onClick={onStart}
+            data-testid="activate-cycle-top"
+          >
+            {starting ? "Starting…" : "Start this plan"}
+          </Button>
+        </>
+      )}
       <StartErrorLines {...errors} onShowProblem={onShowProblem} />
       {formInvalid && !hasMessage ? (
         <FieldError
@@ -182,6 +247,7 @@ export function StartPlanBox({
   busy,
   starting,
   saving,
+  gate,
   onStart,
   onShowProblem,
   children,
@@ -198,6 +264,7 @@ export function StartPlanBox({
   busy: boolean;
   starting: boolean;
   saving: boolean;
+  gate: StartGate;
   onStart: () => void;
   onShowProblem: (problem: PlanProblem) => void;
   /** The actions only a stored draft offers, after the two main ones. */
@@ -213,7 +280,9 @@ export function StartPlanBox({
           activateError !== undefined ||
           problems.length > 0
             ? "error"
-            : undefined
+            : gate.kind === "open"
+              ? undefined
+              : "blocked"
         }
       >
         <span className="nx-merge-icon" aria-hidden="true">
@@ -227,8 +296,12 @@ export function StartPlanBox({
                 ? "Not saved yet"
                 : "Saved as a draft"}
           </h2>
-          <p className="nx-merge-text">
-            Starting saves what is on screen and makes this the plan Today follows.
+          <p className="nx-merge-text" id="start-box-text">
+            {gate.kind === "empty"
+              ? EMPTY_PLAN_REASON
+              : gate.kind === "running"
+                ? "Another plan is running, so this one waits as a draft."
+                : "Starting saves what is on screen and makes this the plan Today follows."}
           </p>
         </div>
       </div>
@@ -243,16 +316,25 @@ export function StartPlanBox({
           onShowProblem={onShowProblem}
         />
 
-        <Button
-          variant="primary"
-          icon="play"
-          className="nx-go"
-          disabled={busy}
-          onClick={onStart}
-          data-testid="activate-cycle"
-        >
-          {starting ? "Starting…" : "Start this plan"}
-        </Button>
+        {gate.kind === "running" ? (
+          <RunningPlanNote
+            plan={gate.plan}
+            successor={gate.successor}
+            testId="start-blocked"
+          />
+        ) : (
+          <Button
+            variant="primary"
+            icon="play"
+            className="nx-go"
+            disabled={busy || gate.kind === "empty"}
+            aria-describedby="start-box-text"
+            onClick={onStart}
+            data-testid="activate-cycle"
+          >
+            {starting ? "Starting…" : "Start this plan"}
+          </Button>
+        )}
 
         <Button
           type="submit"

@@ -9,6 +9,7 @@ import { withCoachDefaults } from "@/lib/coach/preferences";
 import { requirePageUser } from "@/server/auth/middleware";
 import { env } from "@/server/env";
 import { findEditableCycle } from "@/server/repositories/cycle-editor";
+import { findActiveCycle } from "@/server/repositories/cycles";
 import { findOnboardingStatus } from "@/server/repositories/profile";
 import { readCatchUpOffer, readSwapDayOptions } from "@/server/services/plan-controls";
 import { readRewriteOffer } from "@/server/services/plan-rewrite";
@@ -66,6 +67,10 @@ export default async function CyclePage({
   const exitable = cycle.status === "active" || cycle.status === "archived";
   const canDelete = exitable && !(await hasLoggedWorkouts(user.id, cycle.id));
 
+  // A draft cannot start while another plan runs; the editor names that plan
+  // and links to it instead of offering Start.
+  const running = cycle.status === "draft" ? await findActiveCycle(user.id) : undefined;
+
   // Whether a second opinion is available is a server fact; the banner only
   // offers Regenerate when there is a model behind it to ask.
   return (
@@ -75,6 +80,17 @@ export default async function CyclePage({
       // Loads on the change panel are stored in kilograms and read in the
       // unit the profile chose; imperial with no profile row, as the column.
       unitSystem={status?.unitSystem ?? "imperial"}
+      timeZone={status?.timezone ?? null}
+      runningPlan={
+        running === undefined
+          ? null
+          : {
+              id: running.id,
+              startsOn: running.startsOn,
+              endsOn: running.endsOn,
+              goal: running.goal,
+            }
+      }
       coachEntry={
         env.ENABLE_AI ? (
           <CoachEntry
