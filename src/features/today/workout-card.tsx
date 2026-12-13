@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
-import { OnlineOnlyLink } from "@/features/offline/online-only";
+import { OnlineOnlyLink, useServerUnreachable } from "@/features/offline/online-only";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { CatchUpCard } from "@/features/today/catch-up-card";
 import { RestTodayControl } from "@/features/today/rest-today-control";
@@ -466,6 +466,16 @@ function DoneToday({
     snapshot?.exerciseNames ?? [],
     { repeat: true, zone },
   );
+  const { state } = useSyncEngine();
+  const unreachable = useServerUnreachable();
+  const holdId = useId();
+  // The repeat is built from this phone's copy of the plan, which only learns
+  // of the workout just finished once the finish has reached the server and
+  // the refresh after it has landed. Started before that, its "Last" would be
+  // the workout before. Online that is a moment's wait. Offline it would be a
+  // wait for a connection, and logging offline never waits for one, so there
+  // the repeat starts from the copy the phone has.
+  const held = !unreachable && (completion.queued || state.snapshotStale);
 
   return (
     <section className="grid gap-2" data-testid="today-workout-done">
@@ -491,12 +501,22 @@ function DoneToday({
       </div>
       <Button
         icon="play"
-        disabled={starting}
+        disabled={starting || held}
+        aria-describedby={held ? holdId : undefined}
         data-testid="start-another"
         onClick={() => void start()}
       >
         {starting ? "Starting…" : `Repeat ${plan.name ?? "workout"}`}
       </Button>
+      {held ? (
+        <p
+          id={holdId}
+          className="text-[length:var(--nx-fs-secondary)] text-nx-muted"
+          data-testid="start-another-held"
+        >
+          Saving this workout first, so the repeat starts from it.
+        </p>
+      ) : null}
       {error === null ? null : (
         <p className="nx-field-error" role="alert">
           {error}

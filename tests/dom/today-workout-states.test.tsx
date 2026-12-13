@@ -348,6 +348,57 @@ describe("a day already trained", () => {
     expect(screen.queryByTestId("start-workout")).toBeNull();
   });
 
+  it("holds the repeat online until the finished workout has reached the server", async () => {
+    const today = plan();
+    // The server answers, but the finish is still on its way: the copy it
+    // would start from predates the workout just finished.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        url.startsWith("/api/workouts/ops")
+          ? new Promise<Response>(() => {})
+          : Promise.resolve(
+              new Response(JSON.stringify(snapshot(today)), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              }),
+            ),
+      ),
+    );
+    await queueWorkout(today, "finish_session");
+    renderCard();
+
+    const repeat = await screen.findByTestId("start-another");
+    await waitFor(() => expect((repeat as HTMLButtonElement).disabled).toBe(true));
+    const reason = document.getElementById(
+      repeat.getAttribute("aria-describedby") ?? "",
+    );
+    expect(reason?.textContent).toBe(
+      "Saving this workout first, so the repeat starts from it.",
+    );
+    await userEvent.click(repeat);
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("keeps the repeat open offline, where the finish cannot be sent anyway", async () => {
+    const today = plan();
+    loseSignal();
+    stubServer(snapshot(today));
+    await queueWorkout(today, "finish_session");
+    renderCard();
+
+    const repeat = await screen.findByTestId("start-another");
+    expect((repeat as HTMLButtonElement).disabled).toBe(false);
+    expect(repeat.hasAttribute("aria-describedby")).toBe(false);
+
+    await userEvent.click(repeat);
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/workout"));
+    const starts = (await listAllOps(getOfflineDb(userId))).filter(
+      (op) => op.kind === "start_session",
+    );
+    expect(starts.at(-1)?.payload).toMatchObject({ repeat: true });
+  });
+
   it("keeps the day open after a workout that was abandoned", async () => {
     const today = plan();
     stubServer(snapshot(today));
