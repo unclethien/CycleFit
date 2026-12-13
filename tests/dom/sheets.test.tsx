@@ -54,7 +54,14 @@ describe("Sheets", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "First" }));
     expect(document.body.style.position).toBe("fixed");
 
-    // Tab wraps inside the sheet in both directions.
+    // Tab wraps inside the sheet in both directions, including from the frame itself.
+    dialog.focus();
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Second" }));
+    dialog.focus();
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "First" }));
+
     screen.getByRole("button", { name: "Second" }).focus();
     fireEvent.keyDown(dialog, { key: "Tab" });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "First" }));
@@ -271,6 +278,13 @@ describe("Sheets", () => {
     fireEvent.touchStart(sheet, { touches: [{ clientY: 100 }] });
     fireEvent.touchMove(sheet, { touches: [{ clientY: 150 }] });
     fireEvent.touchEnd(sheet);
+    expect(sheet.style.transform).toBe("");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    fireEvent.touchStart(sheet, { touches: [{ clientY: 100 }] });
+    fireEvent.touchMove(sheet, { touches: [{ clientY: 175 }] });
+    expect(sheet.style.transform).toBe("translateY(75px)");
+    fireEvent.touchCancel(sheet);
     expect(sheet.style.transform).toBe("");
     expect(screen.getByRole("dialog")).toBeTruthy();
 
