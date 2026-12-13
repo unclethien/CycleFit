@@ -7,6 +7,7 @@ import { resetCoachForAccountChange } from "@/features/coach/coach-panel-store";
 import { clearAccountUi } from "@/features/ui/sheet-store";
 import { applyAppearance, readStoredAppearance } from "@/features/ui/theme";
 import type { AccountCoordinator } from "@/lib/auth/account-state";
+import { clearOnboardingDraft } from "@/lib/onboarding/draft-storage";
 
 /**
  * Empties the module stores that outlive a screen whenever the account owner
@@ -73,6 +74,7 @@ function followOwner(coordinator: AccountCoordinator): void {
 function resetAccountLocalState(ownerId: string | null): void {
   clearAccountUi();
   resetCoachForAccountChange();
+  clearOnboardingDraft();
   // Repainted from the mirror only when it is this owner's, exactly as the
   // pre-paint script would; nobody, or anyone else, gets the defaults until
   // their own profile is read.

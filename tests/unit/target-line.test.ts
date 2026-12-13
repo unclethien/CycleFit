@@ -5,7 +5,11 @@ import type {
   TargetSet,
 } from "@/domain/workouts/exercise-target-snapshot";
 import { freezePreviousPerformance } from "@/lib/workouts/freeze-previous-performance";
-import { previousSummaryCopy, targetLine } from "@/lib/workouts/target-copy";
+import {
+  previousSummaryCopy,
+  substituteRepRange,
+  targetLine,
+} from "@/lib/workouts/target-copy";
 
 /**
  * The target an exercise's header states, read off the sets captured when the
@@ -150,5 +154,71 @@ describe("previousSummaryCopy", () => {
     expect(text).toContain("load 60 kg");
     expect(text).toContain("reps 8");
     expect(text).not.toMatch(/RIR|RPE/);
+  });
+});
+
+describe("targetLine on a swapped exercise", () => {
+  const range = { min: 8, max: 12 };
+
+  it("states the plan's range when every working set's reps come from it", () => {
+    const sets = [set(1, { reps: 8 }), set(2, { reps: 8 }), set(3, { reps: 8 })];
+    expect(targetLine(snapshot(sets), "kg", range)).toBe("3 × 8–12");
+  });
+
+  it("names no range when a set has reps of its own", () => {
+    const own = set(2, { reps: 10 });
+    own.sources.reps = "individual";
+    const sets = [set(1, { reps: 8 }), own, set(3, { reps: 8 })];
+    // Sets that differ share no reps to state, as without a swap.
+    expect(targetLine(snapshot(sets), "kg", range)).toBeNull();
+  });
+
+  it("states the single number when every set plans its own reps", () => {
+    const sets = [set(1, { reps: 8 }), set(2, { reps: 8 })].map((entry) => ({
+      ...entry,
+      sources: { ...entry.sources, reps: "individual" as const },
+    }));
+    expect(targetLine(snapshot(sets), "kg", range)).toBe("2 × 8");
+  });
+
+  it("says what it always has with no range", () => {
+    const sets = [set(1, { reps: 8 }), set(2, { reps: 8 })];
+    expect(targetLine(snapshot(sets), "kg")).toBe("2 × 8");
+    expect(targetLine(snapshot(sets), "kg", null)).toBe("2 × 8");
+  });
+});
+
+describe("substituteRepRange", () => {
+  const swapped = {
+    exerciseId: "00000000-0000-4000-8000-000000000002",
+    targetSnapshot: snapshot([set(1, { reps: 8 })]),
+  };
+
+  it("is the slot's range on a swapped exercise", () => {
+    expect(substituteRepRange(swapped, { repMin: 8, repMax: 12 })).toEqual({
+      min: 8,
+      max: 12,
+    });
+  });
+
+  it("is null for an exercise that was not swapped", () => {
+    const own = { ...swapped, exerciseId: swapped.targetSnapshot.exerciseId };
+    expect(substituteRepRange(own, { repMin: 8, repMax: 12 })).toBeNull();
+  });
+
+  it("is null for a range with equal ends, an open end or no plan row", () => {
+    expect(substituteRepRange(swapped, { repMin: 10, repMax: 10 })).toBeNull();
+    expect(substituteRepRange(swapped, { repMin: 8, repMax: null })).toBeNull();
+    expect(substituteRepRange(swapped, { repMin: null, repMax: 12 })).toBeNull();
+    expect(substituteRepRange(swapped, null)).toBeNull();
+  });
+
+  it("is null with no stored target", () => {
+    expect(
+      substituteRepRange(
+        { ...swapped, targetSnapshot: null },
+        { repMin: 8, repMax: 12 },
+      ),
+    ).toBeNull();
   });
 });

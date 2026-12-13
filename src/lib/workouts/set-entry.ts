@@ -148,8 +148,9 @@ export function resolveDisplayedTargets(input: {
 /**
  * The weight that could carry onto an empty set from the one just done.
  *
- * The nearest EARLIER set of this exercise that is checked and holds the same
- * role (a warm-up weight never becomes a working set's, nor the reverse), taken
+ * The nearest EARLIER set of this exercise that is checked (after the swap,
+ * when the exercise was swapped: `carryAfterFor`) and holds the same role (a
+ * warm-up weight never becomes a working set's, nor the reverse), taken
  * from the same side when the exercise is logged per side and from any side
  * when that side has nothing checked yet. Only a set with no stored load of its
  * own takes it: a recorded value always wins, so a completed set is never
@@ -163,23 +164,55 @@ export function resolveDisplayedTargets(input: {
 export function carriedLoadFor(
   sets: readonly SetLog[],
   set: SetLog,
+  carryAfterMs: number | null = null,
 ): Pick<SetLog, "loadKg" | "addedLoadKg" | "assistedLoadKg"> | null {
-  const source = carrySourceFor(sets, set);
+  const source = carrySourceFor(sets, set, carryAfterMs);
   if (source === null) return null;
   const { loadKg, addedLoadKg, assistedLoadKg } = source;
   return { loadKg, addedLoadKg, assistedLoadKg };
 }
 
+/**
+ * The moment a checked set of this exercise log must come after to carry its
+ * weight, in epoch milliseconds, or null when any checked set may.
+ *
+ * A swap changes the exercise, so a weight ticked before it belongs to another
+ * lift and never carries onto the substitute; sets ticked after it carry as
+ * usual. The swap's moment and a set's completion time are both stamped on the
+ * device at the tap, so they compare on one clock. A substituted log with no
+ * moment (swapped before the moment was kept, or queued by a build that sent
+ * none) is read as swapped before every tick: no checked set carries, which
+ * can only leave a cell empty, never fill it with the other lift's weight.
+ */
+export function carryAfterFor(log: {
+  substituted: boolean;
+  substitutedAt?: string | null | undefined;
+}): number | null {
+  if (!log.substituted) return null;
+  const at = log.substitutedAt == null ? Number.NaN : Date.parse(log.substitutedAt);
+  return Number.isNaN(at) ? Number.POSITIVE_INFINITY : at;
+}
+
 /** The checked set `carriedLoadFor` reads its weight from, or null. */
-function carrySourceFor(sets: readonly SetLog[], set: SetLog): SetLog | null {
+function carrySourceFor(
+  sets: readonly SetLog[],
+  set: SetLog,
+  carryAfterMs: number | null,
+): SetLog | null {
   if (set.completed) return null;
   if (set.loadKg !== null || set.addedLoadKg !== null || set.assistedLoadKg !== null) {
     return null;
   }
 
+  // Strictly after: a tie cannot say which came first, and the safe reading
+  // of a doubt is no carry.
+  const tickedSince = (other: SetLog): boolean =>
+    carryAfterMs === null ||
+    (other.completedAt !== null && Date.parse(other.completedAt) > carryAfterMs);
   const earlier = sets.filter(
     (other) =>
       other.completed &&
+      tickedSince(other) &&
       other.isWarmup === set.isWarmup &&
       other.setNumber < set.setNumber,
   );
@@ -240,6 +273,11 @@ export function setEntryFor(input: {
    * its target from the plan, as its own row does.
    */
   siblingTargets?: readonly TargetSet[] | null | undefined;
+  /**
+   * Only a set checked after this moment carries its weight (`carryAfterFor`):
+   * the exercise was swapped then. Absent or null when it never was.
+   */
+  carryAfterMs?: number | null | undefined;
 }): SetEntry {
   const { set, planned, unit } = input;
   if (set.completed) return storedEntry(set, unit);
@@ -264,7 +302,11 @@ export function setEntryFor(input: {
       side: set.side,
       isWarmup: set.isWarmup,
     }).values;
-  const sourceSet = carrySourceFor(input.siblings ?? [], set);
+  const sourceSet = carrySourceFor(
+    input.siblings ?? [],
+    set,
+    input.carryAfterMs ?? null,
+  );
   const source =
     sourceSet === null
       ? null

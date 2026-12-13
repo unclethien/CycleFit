@@ -23,6 +23,22 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
  */
 
 test.describe.configure({ mode: "serial", timeout: 120_000 });
+
+/** Every plan with its status, revision and planned days, to compare whole. */
+async function readPlans(): Promise<unknown[]> {
+  const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+  try {
+    const { rows } = await pool.query(
+      `select c.id, c.status, c.revision, c.starts_on, c.ends_on,
+              (select count(*)::int from workout_days d where d.cycle_id = c.id) as days
+         from training_cycles c
+        order by c.id`,
+    );
+    return rows;
+  } finally {
+    await pool.end();
+  }
+}
 test.use({
   timezoneId: "America/Chicago",
   extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.restPreference),
@@ -90,13 +106,19 @@ test.describe("rest preference", () => {
         await pool.end();
       }
 
-      // --- and reopening training setup from Settings shows it again --------
+      // The draft plan as it stands before setup is edited from Settings.
+      const plansBefore = await readPlans();
+
+      // --- and reopening training setup from Settings opens in edit mode -----
       await page.goto("/settings");
       await expect(page.getByTestId("training-setup-link")).toBeVisible({
         timeout: 20_000,
       });
       await page.getByTestId("training-setup-link").click();
-      await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+      await expect(page).toHaveURL(/\/onboarding\?from=settings/, { timeout: 20_000 });
+      await expect(page.getByTestId("setup-edit-notice")).toContainText(
+        "Your current plan stays as it is. New plans use this setup.",
+      );
       await continueOnboarding(page);
       await expect(page.getByTestId("rest-preference")).toBeVisible();
       await expect(page.getByTestId("rest-preference-long")).toHaveAttribute(
@@ -107,6 +129,20 @@ test.describe("rest preference", () => {
         "aria-pressed",
         "false",
       );
+
+      // Jump straight to Variety via the section list, confirm no start date,
+      // save training setup, and confirm the existing cycle is untouched.
+      await page.getByTestId("setup-section-3").click();
+      await expect(page.getByTestId("onboarding-starts-on")).toHaveCount(0);
+      await expect(page.getByTestId("save-onboarding")).toHaveText(
+        "Save training setup",
+      );
+      await page.getByTestId("save-onboarding").click();
+      await expect(page).toHaveURL(/\/settings/, { timeout: 20_000 });
+
+      // Saving setup neither generated a plan nor touched the draft.
+      expect(plansBefore).toHaveLength(1);
+      expect(await readPlans()).toEqual(plansBefore);
     } finally {
       await authenticator.dispose();
     }

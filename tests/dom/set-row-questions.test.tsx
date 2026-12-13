@@ -6,7 +6,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppSyncProvider } from "@/features/offline/app-sync-provider";
-import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import {
+  getSyncEngine,
+  resetSyncEngine,
+} from "@/features/offline/sync-engine-provider";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { Toast } from "@/features/ui/toast";
@@ -343,6 +346,54 @@ describe("a loaded lift ticked with no weight", () => {
   });
 });
 
+describe("a cell holding text that is not a number", () => {
+  it("refuses the correction, says so, and keeps the stored weight", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60 kg");
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+
+    expect((await screen.findByTestId(`set-error-${first}`)).textContent).toBe(
+      "Load (kg) holds “60 kg”, which is not a number. Correct it to save this set.",
+    );
+    expect(input(`set-load-${first}`).getAttribute("aria-invalid")).toBe("true");
+    expect(await opKinds()).toEqual([]);
+  });
+
+  it("keeps the workout open when Finish applies a correction that is not a number", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60..5");
+    await userEvent.click(screen.getByTestId("finish-workout"));
+    await userEvent.click(await screen.findByTestId("pending-edits-apply"));
+
+    await screen.findByTestId(`set-error-${first}`);
+    expect(screen.queryByTestId("finish-form")).toBeNull();
+    expect(await opKinds()).toEqual([]);
+  });
+
+  it("reads a decimal comma as the decimal point", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60,5");
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+
+    await waitFor(async () => expect(await opKinds()).toEqual(["edit_set"]));
+    const [op] = await listAllOps(getOfflineDb(userId));
+    expect(op?.payload).toMatchObject({ loadKg: 60.5, entryUnit: "kg" });
+    expect(screen.queryByTestId(`set-error-${first}`)).toBeNull();
+  });
+});
+
 describe("a correction left unapplied when the workout is finished", () => {
   it("asks about one, and Apply stores it before the summary opens", async () => {
     await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
@@ -447,6 +498,39 @@ describe("a correction left unapplied when the workout is finished", () => {
     expect(await opKinds()).toEqual([]);
   });
 
+  it("hands focus back to Finish when the slipped-digit check it led to is answered Change it", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "600");
+
+    await userEvent.click(screen.getByTestId("finish-workout"));
+    await userEvent.click(await screen.findByTestId("pending-edits-apply"));
+    await userEvent.click(await screen.findByTestId(`load-check-${first}-cancel`));
+
+    await waitFor(() => expect(screen.queryByTestId(`load-check-${first}`)).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("finish-workout"));
+  });
+
+  it("hands focus back to Abandon when the slipped-digit check it led to is closed", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "600");
+
+    await userEvent.click(screen.getByTestId("abandon-workout"));
+    await userEvent.click(await screen.findByTestId("pending-edits-apply"));
+    await screen.findByTestId(`load-check-${first}`);
+    await userEvent.keyboard("{Escape}");
+
+    await waitFor(() => expect(screen.queryByTestId(`load-check-${first}`)).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("abandon-workout"));
+  });
+
   it("opens the summary once a slipped-digit check is answered with the save", async () => {
     await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
     renderLogger();
@@ -508,6 +592,29 @@ describe("a correction left unapplied at the other exits", () => {
     await userEvent.click(screen.getByTestId("pending-edits-discard"));
     await waitFor(() => expect(navigation.followed).toHaveBeenCalledWith("/today"));
     expect(await opKinds()).toEqual([]);
+  });
+
+  it("leaves for Today once after Apply, even when the queue cannot be re-read", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-reps-${first}`, "8");
+
+    // The correction reaches the queue, but the row never hears it back.
+    vi.spyOn(getSyncEngine(userId)!, "refreshState").mockRejectedValue(
+      new Error("queue read failed"),
+    );
+
+    await userEvent.click(screen.getByTestId("leave-workout"));
+    await userEvent.click(await screen.findByTestId("pending-edits-apply"));
+
+    await waitFor(() => expect(navigation.followed).toHaveBeenCalledWith("/today"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(navigation.followed).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("pending-edits")).toBeNull();
+    expect(await opKinds()).toEqual(["edit_set"]);
   });
 
   it("stays put when the question is closed without an answer", async () => {

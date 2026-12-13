@@ -3201,6 +3201,8 @@
     font-size: var(--nx-fs-box-head);
     font-weight: 600;
     line-height: 1.3;
+    /* Scrolled to from the day navigation: below the bar that stays on top. */
+    scroll-margin-top: calc(var(--sat) + 72px);
   }
   .nx-dayedit-title > span {
     font-weight: 400;
@@ -3303,6 +3305,157 @@
   }
   .nx-startbar > .nx-field-error {
     margin: 0;
+  }
+  /* The way to any day of a long plan. On a phone, a "Jump to day" bar that
+     stays at the top while the plan scrolls; from 1000 px, an index of days
+     to the left of the centred column instead, clear of it at every width. */
+  /* Below the page header, not over it: at rest it sits under the header,
+     and once scrolled it sticks just under the status bar. */
+  .nx-dayjump {
+    position: sticky;
+    top: var(--sat);
+    z-index: 4;
+    margin: 0 -16px;
+    padding: 6px 16px 8px;
+    background: var(--nx-bg);
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-dayjump-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 600;
+    text-align: left;
+    background: var(--nx-surface);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+  }
+  .nx-dayjump-label {
+    flex: none;
+  }
+  .nx-dayjump-now {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    font-weight: 400;
+    color: var(--nx-muted);
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nx-daynav {
+    display: none;
+  }
+  .nx-daynav > ol {
+    display: grid;
+    gap: 2px;
+  }
+  .nx-daynav-day {
+    display: grid;
+    align-content: center;
+    min-height: 44px;
+    padding: 4px 8px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.3;
+    border-left: 2px solid transparent;
+    border-radius: var(--nx-r);
+  }
+  .nx-daynav-day[aria-current="location"] {
+    background: var(--nx-raised);
+    border-left-color: var(--nx-now);
+  }
+  .nx-daynav-date {
+    font-size: var(--nx-fs-label);
+    color: var(--nx-muted);
+  }
+  .nx-daynav-name {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nx-daynav-day[data-rest] .nx-daynav-name {
+    font-weight: 400;
+    color: var(--nx-muted);
+  }
+  .nx-daynav-today {
+    font-weight: 600;
+    color: var(--nx-now);
+  }
+  @media (min-width: 1000px) {
+    .nx-dayjump {
+      display: none;
+    }
+    .nx-daynav {
+      display: block;
+      position: fixed;
+      top: calc(var(--sat) + 24px);
+      right: calc(50% + 280px + 24px);
+      width: 176px;
+      max-height: calc(
+        100vh - var(--sat) - var(--bottom-nav-height) - var(--sab) - 48px
+      );
+      overflow-y: auto;
+    }
+  }
+  /* The phone's list of days, in a sheet. */
+  .nx-daypick {
+    display: grid;
+  }
+  .nx-daypick-day {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 4px;
+    text-align: left;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-daypick-day[aria-current="location"] {
+    background: var(--nx-raised);
+  }
+  .nx-daypick-date {
+    font-size: var(--nx-fs-label);
+    color: var(--nx-muted);
+  }
+  .nx-daypick-name {
+    grid-column: 1;
+    font-weight: 600;
+  }
+  .nx-daypick-day[data-rest] .nx-daypick-name {
+    font-weight: 400;
+    color: var(--nx-muted);
+  }
+  .nx-daypick-day > .nx-label {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+
+  /* In place of Start while another plan runs: which plan, until when, and
+     the way to it. */
+  .nx-start-blocked {
+    display: grid;
+    gap: 4px;
+  }
+  .nx-start-blocked > p {
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.45;
+  }
+  .nx-start-blocked-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    justify-self: start;
+    min-height: 44px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 600;
+    color: var(--nx-now);
   }
   .nx-dayedit-empty {
     padding: 12px;
@@ -3420,6 +3573,31 @@
   }
   .nx-merge-acts > .nx-merge-discard {
     justify-self: center;
+  }
+  /* What stopped a start, one line per row; each line takes you to its row. */
+  .nx-plan-problems > .nx-field-error {
+    margin-top: 0;
+  }
+  .nx-plan-problems > ul {
+    display: grid;
+  }
+  .nx-plan-problems li > span {
+    display: block;
+    padding: 6px 0;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+  }
+  .nx-plan-problem {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    padding: 6px 0;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    text-align: left;
+    color: var(--nx-danger);
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
 
   /* ------------------------------------------------------ plan sheets -- */
@@ -3830,7 +4008,6 @@
     font-weight: 500;
     color: var(--nx-muted);
   }
-  .nx-move-line > .nx-label,
   .nx-move-candidates .nx-label {
     flex: none;
   }
@@ -5447,6 +5624,9 @@
     padding: 12px;
     border-bottom: 1px solid var(--nx-border);
   }
+  .nx-gymtypes > .nx-gymtype:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
   .nx-gymtype {
     display: grid;
     align-content: start;
@@ -5644,9 +5824,48 @@
   .nx-setup-prog li[data-state="now"] {
     box-shadow: inset 0 0 0 2px var(--nx-now);
   }
-  .nx-setup-prog > p {
+  .nx-setup-prog > p,
+  .nx-setup-prog > h2 {
     font-size: var(--nx-fs-secondary);
+    font-weight: 500;
     color: var(--nx-muted);
+    outline-offset: 4px;
+    border-radius: 4px;
+  }
+  .nx-setup-edit-head {
+    display: grid;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .nx-setup-sections {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .nx-setup-section-btn {
+    min-height: 44px;
+    padding: 8px 12px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 500;
+    text-align: left;
+    color: var(--nx-muted);
+    background: var(--nx-surface);
+    border-radius: var(--nx-r);
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-setup-section-btn[aria-current="step"] {
+    font-weight: 600;
+    color: var(--nx-fg);
+    background: var(--nx-add-bg);
+    box-shadow: inset 0 0 0 1px var(--nx-now);
+  }
+  .nx-setup-step-heading {
+    font-size: var(--nx-fs-box-head);
+    font-weight: 600;
+    color: var(--nx-fg);
+    outline-offset: 4px;
+    border-radius: 4px;
   }
   /* Back and Continue: Continue takes the larger share, and the whole row
      when it stands alone on the first step. */
@@ -5680,9 +5899,65 @@
   .nx-setup-answers .nx-row-sub {
     overflow-wrap: anywhere;
   }
+  .nx-setup-answers-detail {
+    display: block;
+    margin-top: 2px;
+  }
+  .nx-setup-answers-detail > strong {
+    font-weight: 600;
+    color: var(--nx-fg);
+  }
+  .nx-planning-error {
+    display: grid;
+    gap: 10px;
+  }
+  .nx-planning-error-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    color: var(--nx-muted);
+  }
 
-  /* One restriction: its words, the pattern it rules out, and its removal,
-     ruled off from the next as a group. */
+  /* Restrictions: plain examples and movement pattern picker, separated from
+     free-text notes. */
+  .nx-restriction-group + .nx-restriction-group {
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-restriction-group > .nx-picks {
+    padding-bottom: 10px;
+  }
+  .nx-restriction-selected {
+    border-top: 1px solid var(--nx-border);
+    color: var(--nx-ok-fg);
+    background: var(--nx-add-bg);
+  }
+  .nx-restriction-more {
+    padding: 0 8px 8px;
+  }
+  /* A pattern pill can carry two lines, the plain name over the catalog's
+     term, so it is drawn as one rounded box rather than a capsule. */
+  .nx-pattern-pick > span {
+    display: inline-grid;
+    justify-items: start;
+    gap: 1px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    text-align: left;
+    border-radius: var(--nx-r-overlay);
+  }
+  .nx-pattern-pick-primary {
+    line-height: 1.25;
+  }
+  .nx-pattern-pick-secondary {
+    font-size: var(--nx-fs-caption);
+    font-weight: 400;
+    line-height: 1.2;
+    color: var(--nx-muted);
+  }
+  .nx-pattern-pick[aria-pressed="true"] .nx-pattern-pick-secondary {
+    color: var(--nx-ok-fg);
+  }
   .nx-restriction {
     border-bottom: 1px solid var(--nx-border);
   }
@@ -5690,10 +5965,13 @@
     border-bottom: 0;
   }
   .nx-restriction-text {
-    padding: 10px 12px 2px;
+    padding: 10px 12px 6px;
   }
   .nx-restriction-text + .nx-row {
     border-top: 0;
+  }
+  .nx-draft-restrictions-list > li + li {
+    border-top: 1px solid var(--nx-border);
   }
 
   /* The first week being written: seven graph days filling in turn, each
@@ -5985,8 +6263,8 @@
     outline-offset: var(--nx-ring-offset, 2px);
   }
   /* A container that clips (a box, a day, the stepper, a sheet, a scrolling
-     strip) would cut the ring off a control that sits flush in it, so inside
-     one every ring is drawn inside its control. */
+     strip, the plan's index of days) would cut the ring off a control that
+     sits flush in it, so inside one every ring is drawn inside its control. */
   :is(
     .nx-box,
     .nx-dayedit,
@@ -5996,7 +6274,8 @@
     .nx-sheet,
     .nx-dialog,
     .nx-alt-panel,
-    .nx-coach-scroll
+    .nx-coach-scroll,
+    .nx-daynav
   ) {
     --nx-ring-offset: -2px;
   }

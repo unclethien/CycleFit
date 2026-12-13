@@ -11,6 +11,7 @@ import {
   findEditableCycle,
   replaceCyclePlan,
   IncompatibleRuleError,
+  PlanTargetsError,
   UnknownExerciseError,
   InvalidPlanEstimateError,
   WrongCycleLengthError,
@@ -76,6 +77,12 @@ export async function PUT(request: Request, context: Context): Promise<NextRespo
     }
     if (error instanceof IncompatibleRuleError) {
       return apiError("bad_request", error.message, { details: error.exerciseIds });
+    }
+    // Each row the plan's targets do not fit, so the editor can point at it.
+    if (error instanceof PlanTargetsError) {
+      return apiError("bad_request", error.message, {
+        details: { reason: "invalid_targets", problems: error.problems },
+      });
     }
     if (error instanceof UnknownExerciseError) {
       return apiError("bad_request", error.message, { details: error.exerciseIds });
