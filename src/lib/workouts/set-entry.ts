@@ -22,10 +22,14 @@ import { parseNumeric } from "@/lib/numeric";
  * this set, then what the progression engine prescribed for this session, then
  * an individual planned target, what was performed last time, then scalar plan
  * fallback. A load also has one more, just below recorded: the weight of the
- * set just checked above it (`carriedLoadFor`). The order is the
- * whole point — a set the user has already logged must never be overwritten by
- * a target, and "never overwrite history" is a product rule rather than a
- * nicety. The prescription sits above last time because it was computed FROM
+ * set just checked above it (`carriedLoadFor`), under the carry rule below. The
+ * order is the whole point — a set the user has already logged must never be
+ * overwritten by a target, and "never overwrite history" is a product rule
+ * rather than a nicety.
+ *
+ * A completed set reads its stored values and nothing else. Its check vouches
+ * for what was recorded, so a cell left empty stays empty rather than showing
+ * a target or a carried weight that is not in the log. The prescription sits above last time because it was computed FROM
  * last time: showing 60 again when the engine said 65 would be the engine not
  * existing. It names only what it has an opinion on — a first session or a
  * switched-off strategy names nothing and the row reads as before.
@@ -140,7 +144,7 @@ export function resolveDisplayedTargets(input: {
 }
 
 /**
- * The weight to carry onto an empty set from the one just done.
+ * The weight that could carry onto an empty set from the one just done.
  *
  * The nearest EARLIER set of this exercise that is checked and holds the same
  * role (a warm-up weight never becomes a working set's, nor the reverse), taken
@@ -149,13 +153,23 @@ export function resolveDisplayedTargets(input: {
  * own takes it: a recorded value always wins, so a completed set is never
  * touched.
  *
- * Null when there is nothing to carry. The result names stored kilograms like
- * the log itself; reading them in the user's unit is `setEntryFor`'s job.
+ * Whether the weight is actually shown is the carry rule's call, which weighs
+ * it against the targets of both sets (`setEntryFor`). Null when there is
+ * nothing to carry. The result names stored kilograms like the log itself;
+ * reading them in the user's unit is `setEntryFor`'s job.
  */
 export function carriedLoadFor(
   sets: readonly SetLog[],
   set: SetLog,
 ): Pick<SetLog, "loadKg" | "addedLoadKg" | "assistedLoadKg"> | null {
+  const source = carrySourceFor(sets, set);
+  if (source === null) return null;
+  const { loadKg, addedLoadKg, assistedLoadKg } = source;
+  return { loadKg, addedLoadKg, assistedLoadKg };
+}
+
+/** The checked set `carriedLoadFor` reads its weight from, or null. */
+function carrySourceFor(sets: readonly SetLog[], set: SetLog): SetLog | null {
   if (set.completed) return null;
   if (set.loadKg !== null || set.addedLoadKg !== null || set.assistedLoadKg !== null) {
     return null;
@@ -178,7 +192,37 @@ export function carriedLoadFor(
 
   const { loadKg, addedLoadKg, assistedLoadKg } = source;
   if (loadKg === null && addedLoadKg === null && assistedLoadKg === null) return null;
-  return { loadKg, addedLoadKg, assistedLoadKg };
+  return source;
+}
+
+type LoadField = "loadKg" | "addedLoadKg" | "assistedLoadKg";
+
+/** Two target loads agree at the precision a load is stored to (0.01 kg). */
+function sameTargetKg(a: number, b: number | null): boolean {
+  return b !== null && Math.round(a * 100) === Math.round(b * 100);
+}
+
+/**
+ * The carry rule: whether a later set shows the weight ticked on `source`
+ * rather than its own target for one load field.
+ *
+ * On the same side (or on an exercise without sides) the weight carries when
+ * the set has no target load or was planned at the same load as the set it
+ * carries from, so one weight typed on straight sets fills the rest while a
+ * ladder or pyramid keeps its own steps. From the other side it carries only
+ * into a set with no target load at all: changing the left side must not
+ * rewrite a right side that has a plan of its own. A missing target is not a
+ * target of zero.
+ */
+function carries(
+  field: LoadField,
+  own: TargetValues,
+  source: { set: SetLog; target: TargetValues; otherSide: boolean },
+): boolean {
+  const mine = own[field];
+  if (mine === null) return true;
+  if (source.otherSide) return false;
+  return sameTargetKg(mine, source.target[field]);
 }
 
 export function setEntryFor(input: {
@@ -188,34 +232,65 @@ export function setEntryFor(input: {
   target?: TargetSet | null | undefined;
   /** Every set of this exercise, for the weight carried from an earlier one. */
   siblings?: readonly SetLog[];
+  /**
+   * The targets captured for this exercise's sets, so the set a weight carries
+   * from is weighed against the target it was shown. A set with none here reads
+   * its target from the plan, as its own row does.
+   */
+  siblingTargets?: readonly TargetSet[] | null | undefined;
 }): SetEntry {
   const { set, planned, unit } = input;
-  const carried = carriedLoadFor(input.siblings ?? [], set);
-  const target = (
-    input.target ??
+  if (set.completed) return storedEntry(set, unit);
+
+  const displayed = (row: SetLog): TargetValues =>
+    (
+      input.siblingTargets?.find(
+        (target) => target.setNumber === row.setNumber && target.side === row.side,
+      ) ??
+      resolveDisplayedTargets({
+        planned,
+        setNumber: row.setNumber,
+        side: row.side,
+        isWarmup: row.isWarmup,
+      })
+    ).values;
+  const target =
+    input.target?.values ??
     resolveDisplayedTargets({
       planned,
       setNumber: set.setNumber,
       side: set.side,
       isWarmup: set.isWarmup,
-    })
-  ).values;
+    }).values;
+  const sourceSet = carrySourceFor(input.siblings ?? [], set);
+  const source =
+    sourceSet === null
+      ? null
+      : {
+          set: sourceSet,
+          target: displayed(sourceSet),
+          otherSide: sourceSet.side !== set.side,
+        };
+  const carried = (field: LoadField): number | null =>
+    source !== null && carries(field, target, source)
+      ? loadFromText(source.set[field], unit)
+      : null;
   const load = (value: number | null) =>
     value === null ? null : fromKilograms(value, unit);
   return {
     load: firstOf(
       loadFromText(set.loadKg, unit),
-      loadFromText(carried?.loadKg ?? null, unit),
+      carried("loadKg"),
       load(target.loadKg),
     ),
     addedLoad: firstOf(
       loadFromText(set.addedLoadKg, unit),
-      loadFromText(carried?.addedLoadKg ?? null, unit),
+      carried("addedLoadKg"),
       load(target.addedLoadKg),
     ),
     assistedLoad: firstOf(
       loadFromText(set.assistedLoadKg, unit),
-      loadFromText(carried?.assistedLoadKg ?? null, unit),
+      carried("assistedLoadKg"),
       load(target.assistedLoadKg),
     ),
     reps: firstOf(set.reps, target.reps),
@@ -223,6 +298,20 @@ export function setEntryFor(input: {
     distance: firstOf(parseNumeric(set.distanceM), target.distanceM),
     speed: firstOf(parseNumeric(set.speedKmh), target.speedKmh),
     incline: firstOf(parseNumeric(set.inclinePct), target.inclinePct),
+  };
+}
+
+/** What a set holds, and only that: a ticked row's cells. */
+function storedEntry(set: SetLog, unit: EntryUnit): SetEntry {
+  return {
+    load: loadFromText(set.loadKg, unit),
+    addedLoad: loadFromText(set.addedLoadKg, unit),
+    assistedLoad: loadFromText(set.assistedLoadKg, unit),
+    reps: set.reps,
+    duration: set.durationSeconds,
+    distance: parseNumeric(set.distanceM),
+    speed: parseNumeric(set.speedKmh),
+    incline: parseNumeric(set.inclinePct),
   };
 }
 
