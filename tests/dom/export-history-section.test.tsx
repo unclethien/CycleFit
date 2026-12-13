@@ -177,4 +177,19 @@ describe("ExportHistorySection", () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("mentions coach conversations only where the coach exists", () => {
+    // Where AI is off there is no coach, so naming its conversations as left
+    // out would describe something the person never had.
+    const { unmount } = render(<ExportHistorySection aiEnabled={false} />);
+    const off = screen.getByText(/A CSV file with one row per set/).textContent;
+    expect(off).toContain("Plans and check-ins are not included.");
+    expect(off).not.toContain("coach");
+    unmount();
+
+    render(<ExportHistorySection aiEnabled />);
+    expect(screen.getByText(/A CSV file with one row per set/).textContent).toContain(
+      "Plans, check-ins and coach conversations are not included.",
+    );
+  });
 });

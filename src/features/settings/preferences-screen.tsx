@@ -122,6 +122,7 @@ export function PreferencesScreen({
   version,
   notice,
   pushEnabled = false,
+  aiEnabled = false,
   signIn,
 }: {
   displayName: string;
@@ -137,6 +138,9 @@ export function PreferencesScreen({
    * asking the browser first would show a switch nothing can honour.
    */
   pushEnabled?: boolean;
+  /** `ENABLE_AI`, passed down by the page: the export note names coach
+   * conversations only where there is a coach. */
+  aiEnabled?: boolean;
 }) {
   const router = useRouter();
   /** The form's leave guard lets go for a sign-out, which has its own question. */
@@ -219,7 +223,7 @@ export function PreferencesScreen({
           the Save button covers, and it must work while the preferences read
           is failing, because the history it reads is not the preferences.
         */}
-        <ExportHistorySection />
+        <ExportHistorySection aiEnabled={aiEnabled} />
 
         <Section title="About">
           {/*

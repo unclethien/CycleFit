@@ -32,7 +32,13 @@ const BOM = "﻿";
 const BLOB_LIFETIME_MS = 60_000;
 
 const DESCRIPTION =
-  "A CSV file with one row per set of every finished or abandoned workout. Plans, check-ins and coach conversations are not included.";
+  "A CSV file with one row per set of every finished or abandoned workout.";
+
+/** What the file leaves out. Coach conversations exist only where AI is on. */
+const LEFT_OUT = {
+  withCoach: "Plans, check-ins and coach conversations are not included.",
+  withoutCoach: "Plans and check-ins are not included.",
+};
 
 const OFFLINE_COPY = "Downloading your history needs a connection.";
 
@@ -97,7 +103,12 @@ function saveFile(text: string, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), BLOB_LIFETIME_MS);
 }
 
-export function ExportHistorySection() {
+export function ExportHistorySection({
+  aiEnabled = false,
+}: {
+  /** `ENABLE_AI`, passed down by the page. */
+  aiEnabled?: boolean;
+}) {
   const { state: sync } = useSyncEngine();
   const [state, setState] = useState<ExportState>({ kind: "idle" });
   // Set the moment the request leaves: two taps inside one frame would
@@ -146,7 +157,7 @@ export function ExportHistorySection() {
         Your history file, {state.filename}, was handed to your browser to save.
       </span>
     ) : (
-      DESCRIPTION
+      `${DESCRIPTION} ${aiEnabled ? LEFT_OUT.withCoach : LEFT_OUT.withoutCoach}`
     );
 
   return (
