@@ -3171,6 +3171,8 @@
     font-size: var(--nx-fs-box-head);
     font-weight: 600;
     line-height: 1.3;
+    /* Scrolled to from the day navigation: below the bar that stays on top. */
+    scroll-margin-top: calc(var(--sat) + 72px);
   }
   .nx-dayedit-title > span {
     font-weight: 400;
@@ -3273,6 +3275,157 @@
   }
   .nx-startbar > .nx-field-error {
     margin: 0;
+  }
+  /* The way to any day of a long plan. On a phone, a "Jump to day" bar that
+     stays at the top while the plan scrolls; from 1000 px, an index of days
+     to the left of the centred column instead, clear of it at every width. */
+  /* Below the page header, not over it: at rest it sits under the header,
+     and once scrolled it sticks just under the status bar. */
+  .nx-dayjump {
+    position: sticky;
+    top: var(--sat);
+    z-index: 4;
+    margin: 0 -16px;
+    padding: 6px 16px 8px;
+    background: var(--nx-bg);
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-dayjump-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 600;
+    text-align: left;
+    background: var(--nx-surface);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+  }
+  .nx-dayjump-label {
+    flex: none;
+  }
+  .nx-dayjump-now {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    font-weight: 400;
+    color: var(--nx-muted);
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nx-daynav {
+    display: none;
+  }
+  .nx-daynav > ol {
+    display: grid;
+    gap: 2px;
+  }
+  .nx-daynav-day {
+    display: grid;
+    align-content: center;
+    min-height: 44px;
+    padding: 4px 8px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.3;
+    border-left: 2px solid transparent;
+    border-radius: var(--nx-r);
+  }
+  .nx-daynav-day[aria-current="location"] {
+    background: var(--nx-raised);
+    border-left-color: var(--nx-now);
+  }
+  .nx-daynav-date {
+    font-size: var(--nx-fs-label);
+    color: var(--nx-muted);
+  }
+  .nx-daynav-name {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nx-daynav-day[data-rest] .nx-daynav-name {
+    font-weight: 400;
+    color: var(--nx-muted);
+  }
+  .nx-daynav-today {
+    font-weight: 600;
+    color: var(--nx-now);
+  }
+  @media (min-width: 1000px) {
+    .nx-dayjump {
+      display: none;
+    }
+    .nx-daynav {
+      display: block;
+      position: fixed;
+      top: calc(var(--sat) + 24px);
+      right: calc(50% + 280px + 24px);
+      width: 176px;
+      max-height: calc(
+        100vh - var(--sat) - var(--bottom-nav-height) - var(--sab) - 48px
+      );
+      overflow-y: auto;
+    }
+  }
+  /* The phone's list of days, in a sheet. */
+  .nx-daypick {
+    display: grid;
+  }
+  .nx-daypick-day {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 4px;
+    text-align: left;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-daypick-day[aria-current="location"] {
+    background: var(--nx-raised);
+  }
+  .nx-daypick-date {
+    font-size: var(--nx-fs-label);
+    color: var(--nx-muted);
+  }
+  .nx-daypick-name {
+    grid-column: 1;
+    font-weight: 600;
+  }
+  .nx-daypick-day[data-rest] .nx-daypick-name {
+    font-weight: 400;
+    color: var(--nx-muted);
+  }
+  .nx-daypick-day > .nx-label {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+
+  /* In place of Start while another plan runs: which plan, until when, and
+     the way to it. */
+  .nx-start-blocked {
+    display: grid;
+    gap: 4px;
+  }
+  .nx-start-blocked > p {
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.45;
+  }
+  .nx-start-blocked-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    justify-self: start;
+    min-height: 44px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 600;
+    color: var(--nx-now);
   }
   .nx-dayedit-empty {
     padding: 12px;
@@ -3390,6 +3543,31 @@
   }
   .nx-merge-acts > .nx-merge-discard {
     justify-self: center;
+  }
+  /* What stopped a start, one line per row; each line takes you to its row. */
+  .nx-plan-problems > .nx-field-error {
+    margin-top: 0;
+  }
+  .nx-plan-problems > ul {
+    display: grid;
+  }
+  .nx-plan-problems li > span {
+    display: block;
+    padding: 6px 0;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+  }
+  .nx-plan-problem {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    padding: 6px 0;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    text-align: left;
+    color: var(--nx-danger);
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
 
   /* ------------------------------------------------------ plan sheets -- */
@@ -3800,7 +3978,6 @@
     font-weight: 500;
     color: var(--nx-muted);
   }
-  .nx-move-line > .nx-label,
   .nx-move-candidates .nx-label {
     flex: none;
   }
@@ -6047,8 +6224,8 @@
     outline-offset: var(--nx-ring-offset, 2px);
   }
   /* A container that clips (a box, a day, the stepper, a sheet, a scrolling
-     strip) would cut the ring off a control that sits flush in it, so inside
-     one every ring is drawn inside its control. */
+     strip, the plan's index of days) would cut the ring off a control that
+     sits flush in it, so inside one every ring is drawn inside its control. */
   :is(
     .nx-box,
     .nx-dayedit,
@@ -6058,7 +6235,8 @@
     .nx-sheet,
     .nx-dialog,
     .nx-alt-panel,
-    .nx-coach-scroll
+    .nx-coach-scroll,
+    .nx-daynav
   ) {
     --nx-ring-offset: -2px;
   }

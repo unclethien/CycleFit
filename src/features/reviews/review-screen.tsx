@@ -105,14 +105,36 @@ function ReviewBody({
   );
 }
 
+/**
+ * Which plan this is a review of: its dates, and "in progress" while it has
+ * not ended. A review can be opened before the window closes, so the header
+ * never claims the cycle has just ended.
+ */
+function reviewSubtitle(
+  shown: { startsOn: string; endsOn: string } | null,
+  cycleWindow: { endsOn: string } | null,
+  today: string | null,
+): string {
+  if (shown === null) return "Your training cycle";
+  const range = formatDateRange(shown.startsOn, shown.endsOn);
+  const endsOn = cycleWindow?.endsOn ?? shown.endsOn;
+  return today !== null && today <= endsOn ? `${range} · in progress` : range;
+}
+
 export function ReviewScreen({
   cycleId,
   unitSystem,
   aiEnabled = false,
   measureOnArrival = false,
+  cycleWindow = null,
+  today = null,
 }: {
   cycleId: string;
   unitSystem: UnitSystem;
+  /** The reviewed plan's own dates, which the header names. */
+  cycleWindow?: { startsOn: string; endsOn: string } | null;
+  /** Today in the lifter's zone, to say whether the plan is still running. */
+  today?: string | null;
   /** Whether there is a model to ask for the next fortnight; a server fact. */
   aiEnabled?: boolean;
   /**
@@ -220,9 +242,7 @@ export function ReviewScreen({
         <div>
           <h1>Cycle review</h1>
           <p className="nx-pagehdr-sub">
-            {measured === null
-              ? "The cycle just ended"
-              : formatDateRange(measured.startsOn, measured.endsOn)}
+            {reviewSubtitle(measured ?? cycleWindow, cycleWindow, today)}
           </p>
         </div>
       </header>

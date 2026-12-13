@@ -289,7 +289,37 @@ function draftCycle(): EditableCycle {
       estimatedMinutes: null,
       notes: null,
       groups: [],
-      exercises: [],
+      // Something to train, so Start is on offer: an empty plan does not offer it.
+      exercises:
+        dayOffset === 0
+          ? [
+              {
+                id: "01936b3c-0000-7000-8000-0000000000d1",
+                exerciseId: "01936b3c-0000-7000-8000-0000000000a1",
+                exerciseName: "Back Squat",
+                exerciseSlug: "back-squat",
+                groupId: null,
+                sets: 3,
+                repMin: 8,
+                repMax: 12,
+                targetLoadKg: null,
+                targetLoadSource: null,
+                loadSourceNote: null,
+                modality: "strength",
+                trainingMaxKg: null,
+                percentOfMax: null,
+                targetAssistedLoadKg: null,
+                targetRir: null,
+                targetRpe: null,
+                targetDurationSeconds: null,
+                targetDistanceM: null,
+                restSeconds: 90,
+                progressionStrategy: "manual",
+                sourceType: "established",
+                note: null,
+              } as EditableCycle["days"][number]["exercises"][number],
+            ]
+          : [],
     })),
   };
 }
