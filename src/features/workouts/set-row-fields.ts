@@ -112,19 +112,34 @@ export function toDraft(entry: SetEntry): Draft {
   return draft;
 }
 
+/** A plain decimal: digits with at most one point, which may lead or trail ("60.", ".5"). */
+const PLAIN_DECIMAL = /^-?(?:\d+(?:\.\d*)?|\.\d+)$/;
+
+/** "1,000" or "12,345": a comma with three digits after it reads as grouped thousands. */
+const GROUPED_THOUSANDS = /^-?[1-9]\d{0,2},\d{3}$/;
+
 /**
  * A cell's text as a number, or null when it holds none.
  *
- * A comma reads as the decimal point, as it does in every other number box of
- * the app (`cleanNumberText`): many locales' decimal keypads offer only a
- * comma, and "60,5" is a weight, not a typo. Anything else `Number` cannot
- * read is null here too, and `unreadableCells` says which those are, so a row
- * can refuse them rather than store them as nothing.
+ * Plain decimals only. One comma reads as the decimal point, as it does in
+ * every other number box of the app (`cleanNumberText`): many locales' decimal
+ * keypads offer only a comma, and "60,5" is a weight, not a typo. A number
+ * that could be read two ways is refused rather than guessed: "1,000" is a
+ * thousand to one lifter and one to another, and "1.000,5" mixes both marks.
+ * So are the forms `Number` reads that no lifter types ("0x10", "1e2"). Each
+ * is null here, and `unreadableCells` says which those are, so a row can ask
+ * for the number again rather than store it as nothing.
+ *
+ * A minus sign is read, so the row can say a negative is not allowed where
+ * it is not, rather than that it is not a number (incline may be negative).
  */
 export function cellNumber(text: string): number | null {
   const trimmed = text.trim();
-  const point = /^[^.,]*,[^.,]*$/.test(trimmed) ? trimmed.replace(",", ".") : trimmed;
-  return nullableNumber(point);
+  if (GROUPED_THOUSANDS.test(trimmed)) return null;
+  const commas = trimmed.split(",").length - 1;
+  if (commas > 1 || (commas === 1 && trimmed.includes("."))) return null;
+  const point = trimmed.replace(",", ".");
+  return PLAIN_DECIMAL.test(point) ? nullableNumber(point) : null;
 }
 
 /** The typed text as an entry; an empty or unreadable cell holds no value. */
