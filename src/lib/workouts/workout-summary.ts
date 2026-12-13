@@ -1,3 +1,4 @@
+import { volumeOfSets } from "@/domain/stats/volume";
 import { profileToday } from "@/lib/dates/profile-today";
 import { shiftDate } from "@/lib/cycles/start-date";
 import { isValidTimeZone } from "@/lib/profile/timezone";
@@ -44,32 +45,16 @@ export function completedSetCount(session: SnapshotActiveSessionPayload): number
 }
 
 /**
- * Load moved, in kilograms: the sum of (load + added) × reps over completed
- * working sets.
+ * Load moved, in kilograms, by the one volume rule in `@/domain/stats/volume`:
+ * (load + added) × reps over completed working sets.
  *
- * The external load only, the rule `readHeatmap` and `readWeeklyVolume` apply
- * in SQL, so the finish sheet agrees with the Overview tile. A plain bodyweight
- * set and an assisted set add nothing — the body is not weighed in and
- * assistance is not subtracted — and a weighted pull-up adds its plate. A set
- * with no reps contributes nothing, so timed and distance work, which have no
- * volume in this sense, are left out.
+ * The sheet shows what this workout will add once it is finished, which is
+ * what the Overview tile, the weekly bars and the trend then count. A plain
+ * bodyweight set and an assisted set add nothing, a weighted pull-up adds its
+ * plate, and timed and distance work, which have no reps, add nothing.
  */
 export function volumeKg(session: SnapshotActiveSessionPayload): number {
-  let total = 0;
-
-  for (const log of session.exerciseLogs) {
-    for (const set of log.setLogs) {
-      if (!set.completed || set.isWarmup || set.reps === null) continue;
-
-      total += externalLoadKg(set) * set.reps;
-    }
-  }
-
-  return Math.round(total * 100) / 100;
-}
-
-function externalLoadKg(set: SetLog): number {
-  return Number(set.loadKg ?? 0) + Number(set.addedLoadKg ?? 0);
+  return volumeOfSets(session.exerciseLogs.flatMap((log) => log.setLogs));
 }
 
 /** Whole seconds since the workout started, never negative. */
