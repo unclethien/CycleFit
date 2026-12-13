@@ -1332,8 +1332,10 @@ test.describe("asking the coach in a browser", () => {
       await askFromPlan(page, "Can I go up next time?");
       await expect(page.getByTestId("coach-proposal")).toBeVisible({ timeout: 60_000 });
 
+      // Deleting lives in the header's menu, away from Ask.
+      await page.getByTestId("coach-menu").click();
       await page.getByTestId("coach-delete").click();
-      await page.getByTestId("coach-delete-confirm-button").click();
+      await page.getByTestId("coach-delete-confirm-confirm").click();
 
       // The content is gone from the screen…
       await expect(page.getByTestId("coach-empty")).toBeVisible({ timeout: 30_000 });
@@ -1344,6 +1346,69 @@ test.describe("asking the coach in a browser", () => {
       const after = await planState(cycleId);
       expect(after.revision).toBe(activated);
       expect(after.requests).toEqual([{ status: "cancelled", kind: "edit" }]);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("the panel never reopens by itself after expanding, and Escape closes it from anywhere", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Expanding");
+      await onboard(page);
+      await page.setViewportSize({ width: 375, height: 812 });
+
+      await page.goto("/today");
+      const bubble = page.getByTestId("coach-bubble");
+      const panel = page.getByTestId("coach-panel");
+      const shell = page.locator(".app-shell");
+      await expect(bubble).toBeVisible({ timeout: 20_000 });
+
+      // --- at phone width the panel is modal, and Escape lets the page go ---
+      await bubble.click();
+      await expect(panel).toBeVisible();
+      await expect(panel).toHaveAttribute("aria-modal", "true");
+      await expect(shell).toHaveAttribute("inert", "");
+      await expect(page.locator("#tabbar")).toHaveAttribute("inert", "");
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(bubble).toBeFocused();
+      await expect(shell).not.toHaveAttribute("inert", "");
+
+      // --- expanding closes the panel; leaving the page shows the bubble ----
+      await bubble.click();
+      await expect(panel).toBeVisible();
+      await page.getByTestId("coach-panel-expand").click();
+      await expect(page).toHaveURL(/\/coach$/, { timeout: 20_000 });
+      await expect(panel).toHaveAttribute("data-presentation", "full");
+      await expect(shell).not.toHaveAttribute("inert", "");
+
+      await page.getByTestId("coach-route-home").click();
+      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+      await expect(bubble).toBeVisible({ timeout: 20_000 });
+      await expect(panel).toBeHidden();
+
+      await page.getByTestId("settings-link").click();
+      await expect(page).toHaveURL(/\/settings/, { timeout: 20_000 });
+      await expect(bubble).toBeVisible({ timeout: 20_000 });
+      await expect(panel).toBeHidden();
+
+      // A full load restores nothing either.
+      await page.reload();
+      await expect(bubble).toBeVisible({ timeout: 20_000 });
+      await expect(panel).toBeHidden();
+
+      // --- wide, focus wanders into the page, and Escape still closes it ----
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await bubble.click();
+      await expect(panel).toHaveAttribute("aria-modal", "false");
+      await expect(shell).not.toHaveAttribute("inert", "");
+      await shell.locator("a[href], button").first().focus();
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(bubble).toBeFocused();
     } finally {
       await authenticator.dispose();
     }
