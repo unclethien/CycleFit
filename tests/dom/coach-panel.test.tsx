@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
@@ -14,6 +14,8 @@ import {
   setCoachProposalPending,
 } from "@/features/coach/coach-panel-store";
 import { CoachScreen } from "@/features/coach/coach-screen";
+import { openSheet, resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
 import { coachKeys } from "@/lib/query/keys";
 import {
   allowDocumentReplacement,
@@ -254,6 +256,7 @@ function renderHost({
   return {
     user: userEvent.setup(),
     queryClient,
+    unmount: view.unmount,
     /** A client navigation: the layout stays, the route's children change. */
     navigate: (to: string) => {
       nav.pathname = to;
@@ -284,9 +287,63 @@ beforeEach(() => {
   router.push.mockClear();
   router.refresh.mockClear();
   resetCoachPanel();
+  resetUi();
 });
 
+/**
+ * A screen width the panel can read, and change: jsdom has no `matchMedia`.
+ * Only the panel's own query is answered.
+ */
+function screenWidth(px: number): { resize: (to: number) => void } {
+  let width = px;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      get matches() {
+        return query === "(min-width: 768px)" && width >= 768;
+      },
+      media: query,
+      addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_: string, listener: () => void) =>
+        listeners.delete(listener),
+    })),
+  );
+  return {
+    resize: (to: number) => {
+      width = to;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+/** The layout's other siblings: the page, the tab bar and the sheet host. */
+const LAYOUT = (
+  <>
+    <div className="app-shell" data-testid="page">
+      <button type="button" data-testid="page-button">
+        Save
+      </button>
+    </div>
+    <nav id="tabbar" data-testid="tabbar" />
+    <Sheets />
+  </>
+);
+
+const shell = () => screen.getByTestId("page");
+const tabbar = () => screen.getByTestId("tabbar");
+/** Whether the page behind is shut off: inert and held still. */
+const pageHeld = () => ({
+  shell: shell().hasAttribute("inert"),
+  tabbar: tabbar().hasAttribute("inert"),
+  body: document.body.style.position === "fixed",
+});
+const HELD = { shell: true, tabbar: true, body: true };
+const FREE = { shell: false, tabbar: false, body: false };
+
 afterEach(() => {
+  cleanup();
+  document.body.removeAttribute("style");
   resetTestAccount();
   document.cookie = "cyclefit_user=; max-age=0";
   vi.unstubAllGlobals();
@@ -341,9 +398,86 @@ describe("CoachHost", () => {
 
     expect(panel().hasAttribute("hidden")).toBe(false);
     expect(panel().getAttribute("aria-label")).toBe("Kai");
-    expect(panel().getAttribute("aria-modal")).toBe("false");
     expect(opener.getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(input());
+  });
+
+  it("is non-modal at 768px and wider, leaving the page behind it usable", async () => {
+    screenWidth(768);
+    const { user } = renderHost({ extra: LAYOUT });
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+
+    expect(panel().getAttribute("aria-modal")).toBe("false");
+    expect(pageHeld()).toEqual(FREE);
+  });
+
+  it("is modal below 768px: the page behind is inert and held still, and Tab stays inside", async () => {
+    screenWidth(767);
+    const { user } = renderHost({ extra: LAYOUT });
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+
+    expect(panel().getAttribute("aria-modal")).toBe("true");
+    expect(pageHeld()).toEqual(HELD);
+    // The shell and the tab bar only: the panel and the sheet host stay live.
+    expect(document.querySelectorAll("[inert]")).toHaveLength(2);
+
+    // Shift+Tab from the first stop wraps to the last one inside the panel.
+    const minimize = screen.getByTestId("coach-panel-minimize");
+    screen.getByTestId("coach-panel-expand").focus();
+    await user.tab({ shift: true });
+    expect(panel().contains(document.activeElement)).toBe(true);
+    minimize.focus();
+    for (let i = 0; i < 12; i += 1) {
+      await user.tab();
+      expect(panel().contains(document.activeElement)).toBe(true);
+    }
+  });
+
+  it.each([
+    ["the minimize button", "minimize"],
+    ["Escape", "escape"],
+    ["expanding to the full page", "expand"],
+    ["a route that hides the panel", "workout"],
+    ["a resize to 768px", "resize"],
+    ["unmounting", "unmount"],
+  ] as const)(
+    "lets the page go again on every way out of the modal panel: %s",
+    async (_name, exit) => {
+      const width = screenWidth(375);
+      const { user, navigate, unmount } = renderHost({ extra: LAYOUT });
+
+      await user.click(await screen.findByTestId("coach-bubble"));
+      expect(pageHeld()).toEqual(HELD);
+
+      if (exit === "minimize")
+        await user.click(screen.getByTestId("coach-panel-minimize"));
+      if (exit === "escape") await user.keyboard("{Escape}");
+      if (exit === "expand") act(() => navigate("/coach"));
+      if (exit === "workout") act(() => navigate("/workout"));
+      if (exit === "resize") act(() => width.resize(1280));
+      if (exit === "unmount") {
+        unmount();
+        expect(document.body.style.position).toBe("");
+        return;
+      }
+
+      expect(pageHeld()).toEqual(FREE);
+    },
+  );
+
+  it("comes back modal when a resize crosses below 768px with the panel open", async () => {
+    const width = screenWidth(1280);
+    const { user } = renderHost({ extra: LAYOUT });
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+    expect(pageHeld()).toEqual(FREE);
+
+    act(() => width.resize(500));
+
+    expect(panel().getAttribute("aria-modal")).toBe("true");
+    expect(pageHeld()).toEqual(HELD);
   });
 
   it("keeps the composer out of the scrolling transcript, and says what the keyboard covers", async () => {
@@ -423,6 +557,58 @@ describe("CoachHost", () => {
     expect(document.activeElement).toBe(bubble());
   });
 
+  it("minimizes on Escape after focus has moved into the page behind a wide panel, and focus returns to the bubble", async () => {
+    screenWidth(1280);
+    const { user } = renderHost({ extra: LAYOUT });
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+    screen.getByTestId("page-button").focus();
+
+    await user.keyboard("{Escape}");
+
+    expect(panel().hasAttribute("hidden")).toBe(true);
+    expect(document.activeElement).toBe(bubble());
+  });
+
+  it("lets an open sheet take Escape first, and minimizes only on the next press", async () => {
+    screenWidth(375);
+    const { user } = renderHost({ extra: LAYOUT });
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+    act(() => {
+      openSheet(() => <p data-testid="a-sheet">Sheet</p>);
+    });
+    expect(screen.getByTestId("a-sheet")).toBeTruthy();
+    // A sheet over the modal panel shares one page hold with it.
+    expect(document.body.style.position).toBe("fixed");
+
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByTestId("a-sheet")).toBeNull();
+    expect(panel().hasAttribute("hidden")).toBe(false);
+    expect(document.body.style.position).toBe("fixed");
+
+    await user.keyboard("{Escape}");
+
+    expect(panel().hasAttribute("hidden")).toBe(true);
+    expect(document.body.style.position).toBe("");
+  });
+
+  it("leaves the panel open on Escape while a locked sheet refuses it", async () => {
+    screenWidth(1280);
+    const { user } = renderHost({ extra: LAYOUT });
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+    act(() => {
+      openSheet(() => <p data-testid="a-sheet">Sheet</p>, { locked: true });
+    });
+
+    await user.keyboard("{Escape}");
+
+    expect(screen.getByTestId("a-sheet")).toBeTruthy();
+    expect(panel().hasAttribute("hidden")).toBe(false);
+  });
+
   it("opens over the screen the entry card is on, with that cycle as context", async () => {
     const { user } = renderHost({
       pathname: "/plan/cyc-1",
@@ -466,7 +652,7 @@ describe("CoachHost", () => {
 });
 
 describe("expanding the coach to the whole screen and back", () => {
-  it("keeps the composer, the thread and the unapproved proposal, and asks once", async () => {
+  it("keeps the composer, the thread and the unapproved proposal, asks once, and comes back to the bubble rather than an open panel", async () => {
     const { user, navigate } = renderHost({
       network: {
         onSend: () =>
@@ -500,6 +686,15 @@ describe("expanding the coach to the whole screen and back", () => {
     expect(screen.getByTestId("coach-reply").textContent).toContain("2.5 kg");
 
     act(() => navigate("/today"));
+
+    // Expanding closed the panel: leaving the page shows the bubble, not the
+    // panel springing back over Today.
+    expect(panel().hasAttribute("hidden")).toBe(true);
+    expect(bubble().hasAttribute("hidden")).toBe(false);
+    expect(bubble().hasAttribute("data-tucked")).toBe(false);
+    expect(getCoachPanel().open).toBe(false);
+
+    await user.click(bubble());
 
     expect(input()).toBe(composerBefore);
     expect(input().value).toBe("And my shoulder?");
