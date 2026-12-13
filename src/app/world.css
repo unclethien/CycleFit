@@ -1307,6 +1307,11 @@
     .nx-workout:not(.nx-brief) .nx-ex-head {
       padding-block: 4px;
     }
+    /* A folded head is one line: with less padding its buttons would hang
+       past the card's edge and be clipped, so they reach 4px less. */
+    .nx-workout:not(.nx-brief) .nx-ex-head > :is(.nx-iconbtn, .nx-ex-fold) {
+      margin-block: -4px;
+    }
   }
   /* A file that did not arrive: one line in the square's place. */
   .nx-media-failed {
