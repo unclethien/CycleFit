@@ -937,9 +937,16 @@ describe("onboarding form", () => {
     await user.click(screen.getByTestId("add-restriction"));
     await continueStep(user);
 
-    expect(await screen.findByTestId("restriction-error-0")).toBeDefined();
+    const error = await screen.findByTestId("restriction-error-0");
     expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 3 of 4");
     expect(sent).toHaveLength(0);
+
+    // The refusal is tied to the note it is about, beside the note's own hint.
+    const note = screen.getByTestId("restriction-description-0");
+    expect(note.getAttribute("aria-invalid")).toBe("true");
+    const described = (note.getAttribute("aria-describedby") ?? "").split(" ");
+    expect(described).toContain(error.id);
+    expect(described).toContain(screen.getByTestId("restriction-note-hint-0").id);
   });
 
   it("seeds itself from what was saved last time", async () => {

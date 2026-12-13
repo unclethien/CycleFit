@@ -243,6 +243,8 @@ export function EquipmentStep({
         {noteFields.map(({ field, fieldIndex }, noteIndex) => {
           const inputId = `restriction-note-${field.id}`;
           const hintId = `restriction-note-hint-${field.id}`;
+          const errorId = `restriction-note-error-${field.id}`;
+          const noteError = errors.restrictions?.[fieldIndex]?.description?.message;
           return (
             <div key={field.id} className="nx-restriction">
               <div className="nx-restriction-text nx-field">
@@ -254,7 +256,8 @@ export function EquipmentStep({
                   type="text"
                   maxLength={MAX_RESTRICTION_LENGTH}
                   placeholder="e.g. left shoulder feels tight on heavy days"
-                  aria-describedby={hintId}
+                  aria-invalid={noteError ? "true" : "false"}
+                  aria-describedby={noteError ? `${hintId} ${errorId}` : hintId}
                   data-testid={`restriction-description-${String(noteIndex)}`}
                   {...form.register(`restrictions.${fieldIndex}.description`)}
                 />
@@ -266,7 +269,8 @@ export function EquipmentStep({
                   Recorded only, does not filter.
                 </p>
                 <FieldError
-                  message={errors.restrictions?.[fieldIndex]?.description?.message}
+                  id={errorId}
+                  message={noteError}
                   testId={`restriction-error-${String(noteIndex)}`}
                 />
               </div>
