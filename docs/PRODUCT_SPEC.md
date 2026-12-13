@@ -751,10 +751,12 @@ The count of unsynced changes is said in Today's status row. Details:
 docs/OFFLINE_SYNC.md.
 
 Only Today and the workout open offline; every other page lands on one static
-offline page. While the server is out of reach, the ways to those pages say so
-before they are tapped: Today's links carry a small "Needs connection" label,
-the Plan, Stats and Library tabs read quieter and say "needs connection" in
-their accessible name, and the Settings button says it too. They stay tappable,
+offline page. While the server is out of reach (the phone reports no
+connection, a write could not get through, or Today's status row says Offline),
+the ways to those pages say so before they are tapped: Today's links, the cycle
+review among them, carry a small "Needs connection" label, the Plan, Stats
+and Library tabs read quieter and say "needs connection" in their accessible
+name, and the Settings button says it too. They stay tappable,
 because the connection may be back before the app notices. The offline page
 names where the lifter was going ("Library needs a connection") from a closed
 list of places, never the address itself. The workout's saved copy carries each

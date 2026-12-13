@@ -16,6 +16,7 @@ const DESTINATIONS: Readonly<Record<string, string>> = {
   settings: "Settings",
   coach: "Coach",
   inspiration: "Inspiration",
+  review: "Cycle review",
 };
 
 /** The place an address belongs to, or null when it is not one on the list. */

@@ -32,6 +32,7 @@ describe("where the lifter was going", () => {
     ["/settings", "Settings"],
     ["/coach", "Coach"],
     ["/inspiration", "Inspiration"],
+    ["/review/01936b3c-0000-7000-8000-0000000000c1?measure=1", "Cycle review"],
   ])("names %s as %s", (path, label) => {
     openAt(path);
 
