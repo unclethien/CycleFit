@@ -223,6 +223,8 @@ function ActiveWorkout() {
    * where the screen starts and is not moved to.
    */
   const logger = useRef<HTMLElement>(null);
+  /** The link clicked again once its corrections are settled, let through once. */
+  const settledLink = useRef<HTMLAnchorElement | null>(null);
   const shownSession = forThisSession?.sessionId ?? null;
   const shownKey = forThisSession?.key ?? null;
   const lastShown = useRef<{ session: string; key: string } | null>(null);
@@ -393,17 +395,25 @@ function ActiveWorkout() {
         // typed into a done set, so a link out asks about it first. Only an
         // in-app link is held; a modified click opens a new tab and loses
         // nothing here.
+        const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
+        if (link !== null && settledLink.current === link) {
+          settledLink.current = null;
+          return;
+        }
         if (pendingSetEdits().length === 0) return;
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
         if (!link?.getAttribute("href")?.startsWith("/")) return;
         event.preventDefault();
         event.stopPropagation();
         // Once settled, the same link is clicked again, so it navigates as
-        // it always does. Nothing is pending by then, so this handler lets
-        // the second click through.
+        // it always does. That click is let through once by name rather than
+        // by an empty list: a row whose queue re-read failed can still look
+        // pending, and asking again would only queue the correction twice.
         afterPendingSetEdits(() => {
-          if (link.isConnected) link.click();
+          if (!link.isConnected) return;
+          settledLink.current = link;
+          link.click();
+          settledLink.current = null;
         });
       }}
     >

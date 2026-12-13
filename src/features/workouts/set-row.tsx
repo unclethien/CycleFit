@@ -660,8 +660,16 @@ export const SetRow = memo(function SetRow({
         setNumber: set.setNumber,
         side: set.side,
       }),
-      apply: () => checkThenStore(entry),
+      // Off the list as soon as it is settled, not once the row re-renders
+      // with the stored values: a queue re-read that fails leaves the row
+      // looking edited, and the exit must not ask about it again.
+      apply: () =>
+        checkThenStore(entry).then((stored) => {
+          if (stored) clearPendingSetEdit(set.id);
+          return stored;
+        }),
       discard: () => {
+        clearPendingSetEdit(set.id);
         touched.current.clear();
         setDraft(toDraft(prefilled));
       },
