@@ -533,9 +533,9 @@ describe("what moving between units must never cost", () => {
     // control is the way to finish again.
     await userEvent.click(screen.getByTestId("focus-previous"));
     expect(screen.queryByTestId(`card-finish-${logIds[0]}`)).toBeNull();
-    expect(screen.getByTestId("finish-workout-bottom").getAttribute("data-variant")).toBe(
-      "primary",
-    );
+    expect(
+      screen.getByTestId("finish-workout-bottom").getAttribute("data-variant"),
+    ).toBe("primary");
   });
 
   it("does not take focus when the lifter folds a finished card with its own button", async () => {
