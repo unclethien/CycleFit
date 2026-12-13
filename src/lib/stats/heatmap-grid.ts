@@ -36,8 +36,19 @@ export type HeatmapCell = {
 export type HeatmapColumn = {
   /** Set on the column that opens a month, blank on the rest. */
   monthLabel: string;
+  /**
+   * The label sits in one of the last two columns, where there is no room for
+   * it to read on to the right: it ends at its column instead (`data-end`).
+   * The newest month keeps its label from its first week this way; when it
+   * then crowds the label before it, that earlier one gives way
+   * (`fitMonthLabels`).
+   */
+  labelEnds: boolean;
   cells: HeatmapCell[];
 };
+
+/** The last columns, where a month label ends at its column. */
+const END_LABEL_COLUMNS = 2;
 
 export type HeatmapSummary = {
   sessions: number;
@@ -168,7 +179,11 @@ export function buildHeatmapGrid(
       });
     }
 
-    columns.push({ monthLabel: opensMonth ? (MONTHS[month] ?? "") : "", cells });
+    columns.push({
+      monthLabel: opensMonth ? (MONTHS[month] ?? "") : "",
+      labelEnds: opensMonth && week < END_LABEL_COLUMNS,
+      cells,
+    });
   }
 
   return columns;
