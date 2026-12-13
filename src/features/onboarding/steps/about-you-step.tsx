@@ -48,11 +48,9 @@ const UNIT_OPTIONS = UNIT_SYSTEMS.map((unit) => ({
 export function AboutYouStep({
   form,
   refused,
-  draftRevision = 0,
 }: {
   form: UseFormReturn<OnboardingInput, unknown, Onboarding>;
   refused: boolean;
-  draftRevision?: number;
 }) {
   const unitSystem = useWatch({ control: form.control, name: "unitSystem" });
   const heightCm = useWatch({ control: form.control, name: "heightCm" });
@@ -119,7 +117,7 @@ export function AboutYouStep({
         */}
         <Row icon="person" title="Height">
           <HeightFields
-            key={`${unitSystem}-${String(draftRevision)}`}
+            key={unitSystem}
             testIdPrefix="height"
             unitSystem={unitSystem}
             heightCm={heightCm}
@@ -129,7 +127,7 @@ export function AboutYouStep({
         </Row>
         <Row icon="figureStrength" title="Weight">
           <BodyweightField
-            key={`${unitSystem}-${String(draftRevision)}`}
+            key={unitSystem}
             unitSystem={unitSystem}
             bodyweightKg={bodyweightKg}
             invalid={Boolean(weightError)}
