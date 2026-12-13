@@ -634,10 +634,12 @@ and the editor's week groups all read these weeks.
     weight from sets ticked before the swap, only from sets ticked on the
     substitute after it; a set unticked and ticked again after the swap counts
     as ticked after it, and a second swap starts afresh again. A number typed
-    into a set still to do does not survive the swap. The substitute shows the
-    slot's planned reps (the low end of a rep range), never reps earned on the
-    exercise it replaced. The server stores the moment of each swap; a swap
-    recorded before the app kept that moment counts as made before every tick.
+    into a set still to do does not survive the swap. The substitute's target
+    states the slot's planned reps, as a range when the plan gives one
+    ("8–12"), never reps earned on the exercise it replaced; its reps cell
+    starts on the range's low end, which is what a tick records. The server
+    stores the moment of each swap; a swap recorded before the app kept that
+    moment counts as made before every tick.
   - **A ticked set shows what was recorded.** A completed set shows its stored
     values only; a cell left empty when it was ticked stays empty rather than
     showing a target or a carried weight.
