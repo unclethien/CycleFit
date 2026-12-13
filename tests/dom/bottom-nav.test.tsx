@@ -236,18 +236,19 @@ describe("the tabs whose pages only load online", () => {
     for (const id of ONLINE_ONLY) {
       const tab = screen.getByTestId(id);
       expect(tab.hasAttribute("data-needs-connection")).toBe(true);
-      expect(tab.textContent).toMatch(/, needs connection$/);
+      expect(tab.getAttribute("aria-label")).toMatch(/^\w+, needs connection$/);
       expect(tab.getAttribute("href")).not.toBeNull();
     }
     // Today and the workout open offline, so they carry no mark.
     for (const id of OFFLINE_READY) {
       const tab = screen.getByTestId(id);
       expect(tab.hasAttribute("data-needs-connection")).toBe(false);
-      expect(tab.textContent).not.toContain("needs connection");
+      expect(tab.hasAttribute("aria-label")).toBe(false);
     }
-    // The words are for the accessible name; the visible label stays the tab's.
-    const hidden = screen.getByTestId("nav-plan").querySelector(".sr-only");
-    expect(hidden?.textContent).toBe(", needs connection");
+    // The words are for the accessible name; the visible label stays the tab's,
+    // and leads that name.
+    expect(screen.getByRole("link", { name: "Plan, needs connection" })).toBeDefined();
+    expect(screen.getByTestId("nav-plan").textContent).toBe("Plan");
   });
 
   it("carry no mark while the server answers", () => {

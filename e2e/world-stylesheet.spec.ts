@@ -345,8 +345,8 @@ test.describe("world stylesheet", () => {
         nav.innerHTML = `
           <div class="nx-tabbar-row">
             <a class="nx-tab" href="#"><svg class="icn" viewBox="0 0 24 24"></svg><span>Today</span></a>
-            <a class="nx-tab" href="#" data-needs-connection="true"><svg class="icn" viewBox="0 0 24 24"></svg><span>Plan</span><span class="sr-only">, needs connection</span></a>
-            <a class="nx-tab" href="#" aria-current="page" data-needs-connection="true"><svg class="icn" viewBox="0 0 24 24"></svg><span>Stats</span><span class="sr-only">, needs connection</span></a>
+            <a class="nx-tab" href="#" data-needs-connection="true"><svg class="icn" viewBox="0 0 24 24"></svg><span>Plan</span></a>
+            <a class="nx-tab" href="#" aria-current="page" data-needs-connection="true"><svg class="icn" viewBox="0 0 24 24"></svg><span>Stats</span></a>
           </div>`;
         document.body.append(nav);
         const canvas = document.createElement("canvas");
@@ -375,8 +375,10 @@ test.describe("world stylesheet", () => {
 
         const root = document.documentElement;
         const tabs = [...nav.querySelectorAll<HTMLElement>(".nx-tab")];
+        // A tab eases its colour; read the settled value, not one mid-change.
+        for (const tab of tabs) tab.style.transition = "none";
         const result: { combo: string; label: string; ratio: number }[] = [];
-        let quieter = true;
+        const louder: string[] = [];
         for (const theme of themes) {
           for (const accent of accents) {
             root.dataset.theme = theme;
@@ -394,16 +396,18 @@ test.describe("world stylesheet", () => {
             // Quieter: the marked tab's icon is drawn fainter than an unmarked one's.
             const plain = getComputedStyle(tabs[0]!.querySelector("svg")!).color;
             const marked = getComputedStyle(tabs[1]!.querySelector("svg")!).color;
-            if (ratio(marked, ground) >= ratio(plain, ground)) quieter = false;
+            if (ratio(marked, ground) >= ratio(plain, ground)) {
+              louder.push(`${theme}/${accent}: ${marked} vs ${plain} on ${ground}`);
+            }
           }
         }
         nav.remove();
-        return { result, quieter };
+        return { result, louder };
       },
       { themes: [...THEMES], accents: [...ACCENTS] },
     );
 
-    expect(measured.quieter).toBe(true);
+    expect(measured.louder).toEqual([]);
     expect(
       measured.result
         .filter((m) => m.ratio < 4.5)
