@@ -503,8 +503,9 @@ and the editor's week groups all read these weeks.
 
 ## 13. Workout experience requirements
 
-- **Today screen** (`/today`): a greeting by time of day and name, then at most
-  four blocks, in this order.
+- **Today screen** (`/today`): the day's workout as the title ("Push", "Rest
+  day") under a small greeting by time of day and name, then at most four
+  blocks, in this order.
   1. The workout slot: today's workout with its estimated minutes, start, "short
      on time" and take rest today, each exercise opening a preview with its
      videos and what was done last time; or the rest-day, nothing-planned and
@@ -822,6 +823,22 @@ claim server persistence for local-only data. Queue survives refresh, PWA
 close/reopen, network loss. Offline scope = active workout, not a DB replica.
 The count of unsynced changes is said in Today's status row. Details:
 docs/OFFLINE_SYNC.md.
+
+Only Today and the workout open offline; every other page lands on one static
+offline page. While the server is out of reach (the phone reports no
+connection, a write could not get through, or Today's status row says Offline),
+the ways to those pages say so before they are tapped: Today's links, the cycle
+review among them, carry a small "Needs connection" label, the Plan, Stats
+and Library tabs read quieter and say "needs connection" in their accessible
+name, and the Settings button says it too. They stay tappable,
+because the connection may be back before the app notices. The offline page
+names where the lifter was going ("Library needs a connection") from a closed
+list of places, never the address itself. The workout's saved copy carries each
+planned and logged exercise's details in words (description when the catalogue
+has one, muscles, equipment), so the details open with no network: from the
+exercise's preview on Today in place of the library link, and from the
+exercise's menu in the logger. A copy saved before the details were carried
+offers no details until one online refresh.
 
 The one-off duration above is decided on the device, so it works with no
 network — but only from a plan whose saved copy carries the server's signed

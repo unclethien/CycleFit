@@ -17,10 +17,12 @@ import type {
 
 /**
  * The sheets an exercise box opens from its menu and its diff: the substitute
- * picker, the reason for the target in full, and the demonstration videos. Each
- * is given everything it shows, because a sheet mounts outside the provider of
- * the screen that opened it.
+ * picker, the reason for the target in full, the demonstration videos and the
+ * exercise's details. Each is given everything it shows, because a sheet mounts
+ * outside the provider of the screen that opened it.
  */
+
+type ExerciseDetails = NonNullable<SnapshotExerciseNamePayload["details"]>;
 
 type SubstitutePickerProps = Parameters<typeof SubstitutePicker>[0];
 
@@ -109,6 +111,86 @@ export function openVideosSheet({
           testIdPrefix={`youtube-${logId}`}
         />
       </div>
+      <Button className="w-full" onClick={close}>
+        Done
+      </Button>
+    </div>
+  ));
+}
+
+/**
+ * Whether the saved copy says anything about the exercise in words. A copy
+ * saved before the details were carried has none, and an exercise the catalogue
+ * describes with nothing has nothing to show, so neither offers the sheet.
+ */
+export function hasExerciseDetails(
+  details: SnapshotExerciseNamePayload["details"],
+): details is ExerciseDetails {
+  if (details === undefined) return false;
+  const shown = shownDetails(details);
+  return shown.description !== null || shown.facts.length > 0;
+}
+
+/**
+ * What of the saved details is worth drawing: text that is not blank, and
+ * each list with its blank entries left out and only when something is left.
+ */
+function shownDetails(details: ExerciseDetails): {
+  description: string | null;
+  facts: [string, string][];
+} {
+  const description = details.description?.trim() ?? "";
+  const lists: [string, readonly string[]][] = [
+    ["Main muscles", details.primaryMuscles],
+    ["Also works", details.secondaryMuscles],
+    ["Equipment", details.equipment],
+  ];
+  const facts = lists
+    .map(([label, values]): [string, string] => [
+      label,
+      values
+        .map((value) => value.trim())
+        .filter((value) => value !== "")
+        .join(", "),
+    ])
+    .filter(([, values]) => values !== "");
+  return { description: description === "" ? null : description, facts };
+}
+
+/**
+ * What the catalogue says about the exercise, from the workout's saved copy:
+ * its description when it has one, the muscles it works and the equipment it
+ * takes. Read from this phone, so it opens with no connection; the full page
+ * with everything else is the library's.
+ */
+export function openExerciseDetails({
+  name,
+  details,
+}: {
+  name: string;
+  details: ExerciseDetails;
+}): void {
+  const { description, facts } = shownDetails(details);
+  openSheet((close) => (
+    <div data-testid="exercise-details-sheet" className="grid gap-3">
+      <h3>{name}</h3>
+      {description === null ? null : (
+        <p className="text-[length:var(--nx-fs-secondary)] leading-normal">
+          {description}
+        </p>
+      )}
+      {facts.length === 0 ? null : (
+        <dl className="grid gap-2">
+          {facts.map(([label, values]) => (
+            <div key={label}>
+              <dt className="text-[length:var(--nx-fs-secondary)] text-nx-muted">
+                {label}
+              </dt>
+              <dd>{values}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <Button className="w-full" onClick={close}>
         Done
       </Button>

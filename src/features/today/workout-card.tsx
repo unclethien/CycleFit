@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
+import { OnlineOnlyLink, useServerUnreachable } from "@/features/offline/online-only";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { CatchUpCard } from "@/features/today/catch-up-card";
 import { RestTodayControl } from "@/features/today/rest-today-control";
@@ -22,6 +23,7 @@ import { useActiveSession } from "@/features/workouts/use-active-session";
 import { shiftDate } from "@/lib/cycles/start-date";
 import { dayDate, formatDateRange } from "@/lib/cycles/describe";
 import { profileToday } from "@/lib/dates/profile-today";
+import { upcomingTitle, workoutName } from "@/lib/today/title";
 import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
 import type { TodayCompletion } from "@/lib/workouts/active-session";
 import { entryUnitFor, formatLoad, fromKilograms } from "@/lib/workouts/load-units";
@@ -282,18 +284,20 @@ function PlannedCard({
     case "upcoming":
       return (
         <section className="nx-box" data-testid="today-workout-upcoming">
-          <DayHead
-            title={`Your ${card.followsEarlier ? "new plan" : "first cycle"} starts ${dayDate(card.startsOn, 0)}`}
-          />
+          <DayHead title={upcomingTitle(card)} />
           <div className="nx-day-body">
             <p>
               {card.followsEarlier
                 ? "No planned workout until then. Your new plan is ready to look over."
                 : "Nothing to log until then. Your plan is ready to look over."}
             </p>
-            <Link href="/plan" className="nx-link" data-testid="today-plan-link">
+            <OnlineOnlyLink
+              href="/plan"
+              className="nx-link"
+              data-testid="today-plan-link"
+            >
               View your plan
-            </Link>
+            </OnlineOnlyLink>
           </div>
         </section>
       );
@@ -317,13 +321,13 @@ function PlannedCard({
               ].join(" · ")}
             </p>
             <p>Start it and today’s workout shows up here.</p>
-            <Link
+            <OnlineOnlyLink
               href={`/plan/${card.draft.id}`}
               className="nx-link"
               data-testid="today-draft-link"
             >
               Review and start
-            </Link>
+            </OnlineOnlyLink>
           </div>
         </section>
       );
@@ -334,9 +338,13 @@ function PlannedCard({
           <DayHead title="Nothing planned today" />
           <div className="nx-day-body">
             <p>Build a cycle and today’s workout shows up here.</p>
-            <Link href="/plan" className="nx-link" data-testid="today-plan-link">
+            <OnlineOnlyLink
+              href="/plan"
+              className="nx-link"
+              data-testid="today-plan-link"
+            >
               Plan a cycle
-            </Link>
+            </OnlineOnlyLink>
           </div>
         </section>
       );
@@ -357,12 +365,12 @@ function PlannedCard({
               Your recovered workout is saved. You do not need to repeat it on its moved
               date.
             </p>
-            <Link
+            <OnlineOnlyLink
               href={`/history/${card.plan.completedSessionId ?? ""}`}
               className="nx-link"
             >
               View workout
-            </Link>
+            </OnlineOnlyLink>
           </div>
         </section>
       );
@@ -386,11 +394,18 @@ function PlannedCard({
             missed={card.missed}
             todayIsRest={card.plan.isRest}
           />
-          {card.plan.isRest ? (
-            <RestDay />
-          ) : (
-            <PlannedDay today={card.plan} snapshot={snapshot} now={now} />
-          )}
+          {/*
+            The missed day's offer stands between the page title and today's
+            box, so the box keeps its own name; without it, it reads as the
+            missed workout's exercises.
+          */}
+          <DayTitledByPage.Provider value={null}>
+            {card.plan.isRest ? (
+              <RestDay />
+            ) : (
+              <PlannedDay today={card.plan} snapshot={snapshot} now={now} />
+            )}
+          </DayTitledByPage.Provider>
         </div>
       );
 
@@ -438,8 +453,9 @@ export function startablePlan(
 
 /**
  * The day is done: the workout is finished and saved, and a second go at it is
- * a deliberate choice rather than the first button on the screen. "Start
- * another" says so to the server, which refuses an unasked-for repeat.
+ * a deliberate choice rather than the first button on the screen. One tap on
+ * "Repeat Push" starts the whole day again, so the button names what it
+ * repeats, and it says so to the server, which refuses an unasked-for repeat.
  */
 function DoneToday({
   plan,
@@ -457,6 +473,17 @@ function DoneToday({
     snapshot?.exerciseNames ?? [],
     { repeat: true, zone },
   );
+  const unreachable = useServerUnreachable();
+  const holdId = useId();
+  // The repeat is built from this phone's copy of the plan, which only learns
+  // of the workout just finished once the finish has reached the server and
+  // the refresh after it has landed. Started before that, its "Last" would be
+  // the workout before. Online that is a moment's wait. Offline it would be a
+  // wait for a connection, and logging offline never waits for one, so there
+  // the repeat starts from the copy the phone has. Only a finish still on
+  // this phone holds it: once the server's copy says the day is done, that
+  // copy already knows the workout, whatever a later refresh does.
+  const held = !unreachable && completion.queued;
 
   return (
     <section className="grid gap-2" data-testid="today-workout-done">
@@ -470,24 +497,34 @@ function DoneToday({
               : ""}
           </p>
           {completion.queued ? null : (
-            <Link
+            <OnlineOnlyLink
               href={`/history/${completion.sessionId}`}
               className="nx-link"
               data-testid="today-done-view"
             >
               View workout
-            </Link>
+            </OnlineOnlyLink>
           )}
         </div>
       </div>
       <Button
         icon="play"
-        disabled={starting}
+        disabled={starting || held}
+        aria-describedby={held ? holdId : undefined}
         data-testid="start-another"
         onClick={() => void start()}
       >
-        {starting ? "Starting…" : "Start another"}
+        {starting ? "Starting…" : `Repeat ${plan.name ?? "workout"}`}
       </Button>
+      {held ? (
+        <p
+          id={holdId}
+          className="text-[length:var(--nx-fs-secondary)] text-nx-muted"
+          data-testid="start-another-held"
+        >
+          Saving this workout first, so the repeat starts from it.
+        </p>
+      ) : null}
       {error === null ? null : (
         <p className="nx-field-error" role="alert">
           {error}
@@ -666,7 +703,7 @@ function PlannedDay({
   return (
     <section className="grid gap-2" data-testid="today-workout">
       <div className="nx-box">
-        <DayHead title={today.name ?? "Today’s workout"} meta={meta} />
+        <DayHead title={workoutName(today.name)} meta={meta} />
         <ul className="nx-daylist" data-testid="today-exercise-list">
           {shown.map((exercise, index) => {
             const load = targetLoad(exercise, unit);
@@ -826,12 +863,40 @@ export function openExercisePreview({
   ));
 }
 
-/** A day box's header: what the day is, and its size or place in the cycle. */
+/**
+ * The page title the card sits under, when that title already names the day.
+ *
+ * Today leads with the day's workout as its `h1`, so a card heading saying the
+ * same words straight below it is said twice. Today provides its title here;
+ * the logger, which draws the same card under its own title, does not, and
+ * neither does anything Today draws between its title and the box. The two
+ * are compared trimmed, as the title shows a name.
+ */
+export const DayTitledByPage = createContext<string | null>(null);
+
+/**
+ * A day box's header: what the day is, and its size or place in the cycle.
+ * Under a page title that already says what the day is, only the size line is
+ * left, and nothing at all when there is none.
+ */
 function DayHead({ title, meta }: { title: string; meta?: string }) {
+  if (useContext(DayTitledByPage)?.trim() === title.trim()) {
+    return meta === undefined ? null : (
+      <p className="nx-box-head nx-day-head">
+        <span className="nx-day-meta" data-testid="day-meta">
+          {meta}
+        </span>
+      </p>
+    );
+  }
   return (
     <h2 className="nx-box-head nx-day-head">
       <span className="nx-day-name">{title}</span>
-      {meta === undefined ? null : <span className="nx-day-meta">{meta}</span>}
+      {meta === undefined ? null : (
+        <span className="nx-day-meta" data-testid="day-meta">
+          {meta}
+        </span>
+      )}
     </h2>
   );
 }

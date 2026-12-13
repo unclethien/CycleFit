@@ -121,9 +121,9 @@ async function buildAndActivateCycle(page: Page): Promise<void> {
 
 /** The plan's own estimate, as Today prints it. */
 async function plannedMinutes(page: Page): Promise<number> {
-  const heading = page.getByTestId("today-workout").getByRole("heading").first();
-  await expect(heading).toContainText(/~\d+ min/, { timeout: 20_000 });
-  const text = (await heading.textContent()) ?? "";
+  const meta = page.getByTestId("today-workout").getByTestId("day-meta");
+  await expect(meta).toContainText(/~\d+ min/, { timeout: 20_000 });
+  const text = (await meta.textContent()) ?? "";
   const minutes = /~(\d+) min/.exec(text)?.[1];
   if (minutes === undefined) throw new Error(`No estimate in "${text}"`);
   return Number(minutes);

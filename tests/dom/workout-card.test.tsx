@@ -16,6 +16,8 @@ import { getOfflineDb } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 
+import { accountWrapper, resetTestAccount } from "../fixtures/account-provider";
+
 /**
  * Today's workout card.
  *
@@ -134,6 +136,7 @@ function renderCard(body: unknown): void {
         <Sheets />
       </SyncEngineProvider>
     </QueryClientProvider>,
+    { wrapper: accountWrapper(userId) },
   );
 }
 
@@ -146,6 +149,7 @@ afterEach(() => {
   // No delete: each test owns a differently-named database, so there is nothing
   // to clean up between them — and Dexie's delete is asynchronous enough that
   // tearing one down here landed inside the next test instead.
+  resetTestAccount();
   resetUi();
   resetSyncEngine();
   vi.unstubAllGlobals();
@@ -156,7 +160,9 @@ describe("today's workout card", () => {
     renderCard(snapshot());
 
     expect(await screen.findByTestId("today-workout")).toBeDefined();
-    expect(screen.getByText("Lower A")).toBeDefined();
+    // Under no page title that names the day (the logger's Start tab), the
+    // card keeps its own heading.
+    expect(screen.getByRole("heading", { level: 2, name: /Lower A/ })).toBeDefined();
     expect(screen.getByText("Back Squat")).toBeDefined();
     expect(screen.getByText("3 × 5-8")).toBeDefined();
   });
@@ -514,6 +520,117 @@ describe("today's workout card", () => {
       expect(
         within(sheet).getByTestId("exercise-preview-library").getAttribute("href"),
       ).toBe("/library/back-squat");
+    });
+
+    describe("the exercise's details with no connection", () => {
+      const DETAILS = {
+        description: "Sit back and down, chest up.",
+        primaryMuscles: ["Quadriceps", "Gluteus Maximus"],
+        secondaryMuscles: ["Adductor Magnus"],
+        equipment: ["Barbell", "Squat Rack"],
+      };
+
+      /** The phone has no signal, so the sync engine says the server is out of reach. */
+      function offline(): () => void {
+        const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+        return () => online.mockRestore();
+      }
+
+      it("open in a sheet from the saved copy instead of following the library link", async () => {
+        const restore = offline();
+        try {
+          renderCard(withCatalogRow({ slug: "back-squat", details: DETAILS }));
+          const sheet = await openPreview();
+
+          const open = await within(sheet).findByTestId("exercise-preview-details");
+          expect(open.tagName).toBe("BUTTON");
+          expect(within(sheet).queryByTestId("exercise-preview-library")).toBeNull();
+          await userEvent.click(open);
+
+          const details = await screen.findByTestId("exercise-details-sheet");
+          expect(
+            within(details).getByRole("heading", { name: "Back Squat" }),
+          ).toBeDefined();
+          expect(details.textContent).toContain("Sit back and down, chest up.");
+          expect(details.textContent).toContain("Quadriceps, Gluteus Maximus");
+          expect(details.textContent).toContain("Adductor Magnus");
+          expect(details.textContent).toContain("Barbell, Squat Rack");
+          // Reading the details is not starting: nothing reaches the queue.
+          expect(await listAllOps(getOfflineDb(userId))).toHaveLength(0);
+        } finally {
+          restore();
+        }
+      });
+
+      it("switch to the saved copy when the phone goes offline with the preview open", async () => {
+        renderCard(withCatalogRow({ slug: "back-squat", details: DETAILS }));
+        vi.mocked(fetch).mockImplementation((input) =>
+          Promise.resolve(
+            new Response(
+              JSON.stringify(
+                String(input).startsWith("/api/workouts/ops")
+                  ? { results: [] }
+                  : withCatalogRow({ slug: "back-squat", details: DETAILS }),
+              ),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          ),
+        );
+        const sheet = await openPreview();
+        expect(
+          await within(sheet).findByTestId("exercise-preview-library"),
+        ).toBeDefined();
+
+        const restore = offline();
+        try {
+          window.dispatchEvent(new Event("offline"));
+          await userEvent.click(
+            await within(sheet).findByTestId("exercise-preview-details"),
+          );
+          expect(await screen.findByTestId("exercise-details-sheet")).toBeDefined();
+        } finally {
+          restore();
+          // React Query heard the same event and pauses every query until it
+          // hears the way back.
+          window.dispatchEvent(new Event("online"));
+        }
+      });
+
+      it("leave the library link as it was while the server answers", async () => {
+        renderCard(withCatalogRow({ slug: "back-squat", details: DETAILS }));
+        vi.mocked(fetch).mockImplementation((input) =>
+          Promise.resolve(
+            new Response(
+              JSON.stringify(
+                String(input).startsWith("/api/workouts/ops")
+                  ? { results: [] }
+                  : withCatalogRow({ slug: "back-squat", details: DETAILS }),
+              ),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          ),
+        );
+        const sheet = await openPreview();
+
+        expect(
+          within(sheet).getByTestId("exercise-preview-library").getAttribute("href"),
+        ).toBe("/library/back-squat");
+        expect(within(sheet).queryByTestId("exercise-preview-details")).toBeNull();
+      });
+
+      it("offer no sheet when the saved copy predates details, and mark the link instead", async () => {
+        const restore = offline();
+        try {
+          renderCard(withCatalogRow({ slug: "back-squat" }));
+          const sheet = await openPreview();
+
+          const link = within(sheet).getByTestId("exercise-preview-library");
+          await waitFor(() => expect(link.textContent).toContain("Needs connection"));
+          expect(within(sheet).queryByTestId("exercise-preview-details")).toBeNull();
+        } finally {
+          restore();
+        }
+      });
     });
 
     it("leaves out the library link when a cached snapshot carries no slug", async () => {
