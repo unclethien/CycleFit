@@ -187,6 +187,28 @@ describe("the history detail of an exercise done as planned", () => {
     );
   });
 
+  it("says nothing about weight for an assisted lift or one that takes no load", () => {
+    for (const shape of [
+      { assisted: true, takesLoad: true },
+      { assisted: false, takesLoad: false },
+    ]) {
+      const session = detail();
+      const exercise = session.exercises[0]!;
+      Object.assign(exercise, shape, {
+        targetSnapshot: snapshot(squatId, { reps: 10 }, "plan"),
+        sets: [logged(1, { reps: 10 })],
+      });
+      const { unmount } = render(
+        <SessionDetailScreen session={session} unitSystem="metric" />,
+      );
+
+      expect(screen.getByTestId(`detail-set-${exercise.sets[0]!.id}`).textContent).toBe(
+        "10 reps",
+      );
+      unmount();
+    }
+  });
+
   it("names the side in the set's label and pairs each side with its own target", () => {
     const session = detail();
     const exercise = session.exercises[0]!;

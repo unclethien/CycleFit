@@ -8,6 +8,7 @@ import {
 } from "@/domain/workouts/session-start-context";
 import "server-only";
 import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { takesLoad } from "@/server/repositories/exercise-load";
 import { z } from "zod";
 
 import { db } from "@/server/db/client";
@@ -76,6 +77,14 @@ export type SessionDetailExercise = {
   slug: string;
   modality: string;
   laterality: string | null;
+  /**
+   * The exercise's own assisted flag and whether its equipment puts a load on
+   * it (`takesLoad`), read the way the logger reads them, so History says "No
+   * weight" exactly where the logger did. Absent reads as not assisted and
+   * loaded.
+   */
+  assisted?: boolean;
+  takesLoad?: boolean;
   position: number;
   substituted: boolean;
   substitutionReason: string | null;
@@ -383,6 +392,8 @@ export async function findSessionDetail(
       laterality: sql<
         string | null
       >`coalesce(${exerciseLogs.exerciseLateralitySnapshot}, ${exercises.laterality})`,
+      assisted: exercises.assisted,
+      takesLoad: takesLoad(sql`${exercises.id}`),
       position: exerciseLogs.position,
       substituted: exerciseLogs.substituted,
       substitutionReason: exerciseLogs.substitutionReason,

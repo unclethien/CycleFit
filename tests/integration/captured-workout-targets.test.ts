@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { db, pool } from "@/server/db/client";
 import {
+  equipment,
+  exerciseEquipment,
   exerciseLogs,
   exercises,
   plannedExercises,
@@ -13,6 +15,7 @@ import {
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
 import { findSessionDetail } from "@/server/repositories/session-history";
+import { LOADED_EQUIPMENT } from "@/server/repositories/exercise-load";
 import {
   captureCycleRevision,
   advanceCycleRevision,
@@ -304,4 +307,36 @@ it("names the planned exercise a swap replaced, beside its captured goals, and n
   // The captured snapshot is kept whole: it still belongs to the planned one.
   expect(after?.targetSnapshot).toEqual(log.targetSnapshot);
   expect(after?.plannedExerciseName).toBe(planned!.name);
+});
+
+it("reads whether each exercise is assisted and takes a load, as the logger does", async () => {
+  const start = await capturedStart();
+  await apply(start);
+
+  const kit = await db
+    .select({ exerciseId: exerciseEquipment.exerciseId, slug: equipment.slug })
+    .from(exerciseEquipment)
+    .innerJoin(equipment, eq(equipment.id, exerciseEquipment.equipmentId));
+  const loadedIds = new Set(
+    kit
+      .filter((row) => LOADED_EQUIPMENT.includes(row.slug))
+      .map((row) => row.exerciseId),
+  );
+
+  const before = await findSessionDetail(userId, start.entityId);
+  expect(before?.exercises.length).toBeGreaterThan(0);
+  for (const exercise of before?.exercises ?? []) {
+    expect(exercise.takesLoad).toBe(loadedIds.has(exercise.exerciseId));
+    expect(exercise.assisted).toBe(false);
+  }
+
+  const first = before!.exercises[0]!;
+  await db
+    .update(exercises)
+    .set({ assisted: true })
+    .where(eq(exercises.id, first.exerciseId));
+  const after = await findSessionDetail(userId, start.entityId);
+  expect(after?.exercises.find((exercise) => exercise.id === first.id)?.assisted).toBe(
+    true,
+  );
 });
