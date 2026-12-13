@@ -161,6 +161,24 @@ describe("custom exercise form", () => {
     expect(posted).toHaveLength(0);
   });
 
+  it("shows the missing muscle at the muscle field and moves focus there", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByTestId("exercise-name-input"), "Sled Push Intervals");
+    await user.click(screen.getByTestId("create-exercise"));
+
+    const error = await screen.findByTestId("muscle-error");
+    const field = screen.getByTestId("muscle-field");
+    // Before the pills, where the eye lands, not below a list of fifty muscles.
+    expect(
+      error.compareDocumentPosition(screen.getByTestId("muscle-chips")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(field);
+    expect(field.getAttribute("aria-describedby")).toBe(error.id);
+  });
+
   it("posts a modality the workbook cannot produce, which is why it exists", async () => {
     const user = userEvent.setup();
     renderForm();
