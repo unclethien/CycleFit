@@ -335,7 +335,7 @@ test.describe("world stylesheet", () => {
     }
   });
 
-  test("a tab that needs a connection reads quieter and keeps its label at 4.5:1 in every theme", async ({
+  test("a tab or Settings button that needs a connection reads quieter, its label at 4.5:1 and its icon at 3:1 in every theme", async ({
     page,
   }) => {
     const measured = await page.evaluate(
@@ -349,6 +349,12 @@ test.describe("world stylesheet", () => {
             <a class="nx-tab" href="#" aria-current="page" data-needs-connection="true"><svg class="icn" viewBox="0 0 24 24"></svg><span>Stats</span></a>
           </div>`;
         document.body.append(nav);
+        const header = document.createElement("header");
+        header.className = "nx-todayhdr";
+        header.innerHTML = `<a class="nx-iconbtn" href="#" data-needs-connection="true"><svg class="icn" viewBox="0 0 24 24"></svg></a>`;
+        document.body.append(header);
+        const gear = header.querySelector<HTMLElement>(".nx-iconbtn")!;
+        gear.style.transition = "none";
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 1;
         const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
@@ -379,6 +385,8 @@ test.describe("world stylesheet", () => {
         for (const tab of tabs) tab.style.transition = "none";
         const result: { combo: string; label: string; ratio: number }[] = [];
         const louder: string[] = [];
+        // Quieter, but still a mark that can be seen: WCAG's 3:1 for graphics.
+        const faint: string[] = [];
         for (const theme of themes) {
           for (const accent of accents) {
             root.dataset.theme = theme;
@@ -399,15 +407,25 @@ test.describe("world stylesheet", () => {
             if (ratio(marked, ground) >= ratio(plain, ground)) {
               louder.push(`${theme}/${accent}: ${marked} vs ${plain} on ${ground}`);
             }
+            if (ratio(marked, ground) < 3) {
+              faint.push(`${theme}/${accent} tab: ${marked} on ${ground}`);
+            }
+            const page = getComputedStyle(document.body).backgroundColor;
+            const gearColor = getComputedStyle(gear).color;
+            if (ratio(gearColor, page) < 3) {
+              faint.push(`${theme}/${accent} Settings: ${gearColor} on ${page}`);
+            }
           }
         }
         nav.remove();
-        return { result, louder };
+        header.remove();
+        return { result, louder, faint };
       },
       { themes: [...THEMES], accents: [...ACCENTS] },
     );
 
     expect(measured.louder).toEqual([]);
+    expect(measured.faint).toEqual([]);
     expect(
       measured.result
         .filter((m) => m.ratio < 4.5)
