@@ -233,6 +233,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/**
+ * One page title, no heading level skipped, and no heading that repeats the
+ * one right above it.
+ */
+function expectSensibleOutline(): void {
+  const headings = Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, h6"));
+  expect(headings.filter((heading) => heading.tagName === "H1")).toHaveLength(1);
+  headings.forEach((heading, index) => {
+    if (index === 0) return expect(heading.tagName).toBe("H1");
+    const previous = headings[index - 1]!;
+    expect(Number(heading.tagName[1])).toBeLessThanOrEqual(
+      Number(previous.tagName[1]) + 1,
+    );
+    expect(heading.textContent).not.toBe(previous.textContent);
+  });
+}
+
 describe("today screen", () => {
   it("sends a user who has not onboarded to the setup form", async () => {
     renderScreen(false);
@@ -713,6 +730,12 @@ describe("today in four blocks", () => {
     expect(title.tagName).toBe("H1");
     expect(greeting.nextElementSibling).toBe(title);
     expect(greeting.textContent).toContain("Planner");
+
+    // The card under it does not say "Push" again, but keeps its size line.
+    const card = await screen.findByTestId("today-workout");
+    expect(card.querySelector(".nx-day-name")).toBeNull();
+    expect(card.querySelector(".nx-day-meta")?.textContent).toMatch(/exercise/);
+    expectSensibleOutline();
   });
 
   it("titles a rest day as one", async () => {
@@ -724,6 +747,22 @@ describe("today in four blocks", () => {
     await waitFor(() =>
       expect(screen.getByTestId("today-title").textContent).toBe("Rest day"),
     );
+    // The card carries nothing the title has not said, so it has no heading.
+    expect(screen.getByTestId("today-workout-rest").querySelector("h2")).toBeNull();
+    expectSensibleOutline();
+  });
+
+  it("titles a day with nothing planned once, with no card heading under it", async () => {
+    renderScreen(true);
+
+    const card = await screen.findByTestId("today-workout-none");
+    await waitFor(() =>
+      expect(screen.getByTestId("today-title").textContent).toBe(
+        "Nothing planned today",
+      ),
+    );
+    expect(card.querySelector("h2")).toBeNull();
+    expectSensibleOutline();
   });
 
   it("still shows the workout when the onboarding status cannot be read, and holds back the check-in", async () => {

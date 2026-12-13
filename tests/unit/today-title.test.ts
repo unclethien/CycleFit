@@ -130,11 +130,46 @@ describe("Today's title", () => {
     expect(
       todayTitleFor({
         card: { kind: "rest", plan: plan() },
-        session: { name: "Legs" },
+        session: { name: "Legs", forgotten: false },
       }),
     ).toBe("Legs");
-    expect(todayTitleFor({ card: { kind: "none" }, session: { name: null } })).toBe(
-      "Workout in progress",
+    expect(
+      todayTitleFor({
+        card: { kind: "none" },
+        session: { name: null, forgotten: false },
+      }),
+    ).toBe("Workout in progress");
+  });
+
+  it("calls an unnamed workout left open overnight unfinished, as its card does", () => {
+    expect(
+      todayTitleFor({
+        card: { kind: "none" },
+        session: { name: null, forgotten: true },
+      }),
+    ).toBe("Unfinished workout");
+    // A named one keeps its name; the card under it says the rest.
+    expect(
+      todayTitleFor({
+        card: { kind: "none" },
+        session: { name: "Legs", forgotten: true },
+      }),
+    ).toBe("Legs");
+  });
+
+  it("never leaves the title blank for a name that is only spaces", () => {
+    expect(title({ kind: "start", plan: plan({ name: "  " }) })).toBe(
+      "Today’s workout",
     );
+    expect(title({ kind: "moved-done", plan: plan({ name: "" }) })).toBe(
+      "Today’s workout",
+    );
+    expect(
+      todayTitleFor({
+        card: { kind: "none" },
+        session: { name: " ", forgotten: false },
+      }),
+    ).toBe("Workout in progress");
+    expect(title({ kind: "start", plan: plan({ name: "  Push " }) })).toBe("Push");
   });
 });
