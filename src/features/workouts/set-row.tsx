@@ -144,6 +144,8 @@ export const SetRow = memo(function SetRow({
   siblings,
   target,
   siblingTargets,
+  carryAfterMs = null,
+  exerciseId,
   planned,
   variant,
   compact,
@@ -170,6 +172,13 @@ export const SetRow = memo(function SetRow({
   target?: TargetSet | null | undefined;
   /** The targets captured for every set of this exercise, for the carry rule. */
   siblingTargets?: readonly TargetSet[] | undefined;
+  /** Only a set checked after this moment carries its weight; see `carryAfterFor`. */
+  carryAfterMs?: number | null;
+  /**
+   * The exercise now performed in this slot, so a swap clears a number typed or
+   * stepped on a set not yet ticked: it was meant for the other exercise.
+   */
+  exerciseId?: string;
   planned: PlannedExercise | null;
   /** Which cells this modality poses — see `modality.ts`. */
   variant: SetVariant;
@@ -227,6 +236,7 @@ export const SetRow = memo(function SetRow({
     set,
     siblings,
     siblingTargets,
+    carryAfterMs,
     planned,
     unit,
     target,
@@ -267,8 +277,12 @@ export const SetRow = memo(function SetRow({
    * server truth and replaces every cell. What it is seeded from changing is
    * only a better guess, and a cell the user has typed in or stepped is theirs:
    * checking the set above must not wipe the weight already entered here.
+   * A swap is the exception: a number typed for the old exercise is not the
+   * new one's, so the exercise is part of what an unticked set holds. A ticked
+   * set keeps a correction in progress, which is still about its own numbers.
    */
   const storedKey = [
+    set.completed ? "" : exerciseId,
     set.loadKg,
     set.addedLoadKg,
     set.assistedLoadKg,
