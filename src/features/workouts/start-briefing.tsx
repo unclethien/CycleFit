@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useMemo } from "react";
 
 import { Icon } from "@/components/icon";
@@ -32,6 +31,7 @@ import {
   type PrescriptionCopyInput,
 } from "@/lib/progression/why-copy";
 import { entryUnitFor } from "@/lib/workouts/load-units";
+import { sidesFor } from "@/lib/workouts/modality";
 import { openingTargets } from "@/lib/workouts/materialize-session";
 import {
   cycleDayCountOf,
@@ -86,14 +86,15 @@ export function StartBriefing({
       const load = targetLoad(exercise, unit);
       // What the logger opens with, which is the engine's target where it set
       // one; the plan's own line when no set shares a number worth printing.
-      const target =
-        targetLine(
-          { sets: openingTargets(exercise, laterality.get(exercise.exerciseId)) },
-          unit,
-        ) ??
+      const side = laterality.get(exercise.exerciseId);
+      const line =
+        targetLine({ sets: openingTargets(exercise, side) }, unit) ??
         [setsAndReps(exercise), load]
           .filter((part): part is string => part !== null)
           .join(" · ");
+      // A one-sided set is one set done on each side, as the logger says it.
+      const target =
+        sidesFor(side).length === 2 && line !== "" ? `${line} · each side` : line;
       return {
         exercise,
         name: exerciseName(exercise, exerciseNames),
@@ -118,9 +119,7 @@ export function StartBriefing({
             {dayMeta(plan)}
           </p>
         </div>
-        <Link href="/today" className="nx-iconbtn" aria-label="Back to today">
-          <Icon name="house" />
-        </Link>
+        {/* No Home here: the tab bar shows on the briefing and already has Today. */}
       </header>
 
       <div className="grid gap-3">
