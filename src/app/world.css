@@ -3782,10 +3782,15 @@
      from inside the panel still stacks over it and a running rest timer is
      never hidden by a conversation. The frame is keyed on its id and its
      presentation, which the tests and the safe-area check rely on. */
+  /* A dock on the bar (Settings' save bar) publishes its height as
+     `--nx-dock-clearance`, and the bubble rides above it. The docks on the
+     workout route set it too, where the bubble is hidden. */
   #coach-bubble {
     position: fixed;
     right: 16px;
-    bottom: calc(var(--bottom-nav-height) + 16px + var(--sab));
+    bottom: calc(
+      var(--bottom-nav-height) + 16px + var(--sab) + var(--nx-dock-clearance, 0px)
+    );
     z-index: 55;
     display: grid;
     place-items: center;
