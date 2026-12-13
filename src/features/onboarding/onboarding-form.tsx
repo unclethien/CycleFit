@@ -302,6 +302,7 @@ export function OnboardingForm(props: OnboardingFormProps) {
       key={draft === null ? "fresh" : "restored"}
       {...props}
       draft={draft}
+      draftRead={opened !== null}
     />
   );
 }
@@ -312,7 +313,16 @@ function OnboardingWizard({
   pace = WAITING_PACE,
   mode = "first-run",
   draft,
-}: OnboardingFormProps & { draft: OnboardingDraft | null }) {
+  draftRead,
+}: OnboardingFormProps & {
+  draft: OnboardingDraft | null;
+  /**
+   * Whether the stored draft has been read yet. Until it has, the page is the
+   * server's paint being hydrated, and its untouched answers would otherwise
+   * remove the draft it is about to open on.
+   */
+  draftRead: boolean;
+}) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const isSettingsEdit = mode === "settings";
@@ -379,13 +389,13 @@ function OnboardingWizard({
    */
   const watched = useWatch({ control: form.control });
   useEffect(() => {
-    if (savedRef.current) return;
+    if (!draftRead || savedRef.current) return;
     const changed =
       answersFingerprint(form.getValues()) !== basis || startsOn !== today;
     if (changed)
       writeOnboardingDraft({ step, startsOn, basis, values: form.getValues() });
     else clearOnboardingDraft();
-  }, [form, watched, step, startsOn, today, basis]);
+  }, [form, watched, step, startsOn, today, basis, draftRead]);
 
   // Move focus to the step heading and scroll to the top on every step change.
   useEffect(() => {

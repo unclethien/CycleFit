@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -1848,6 +1849,34 @@ describe("the stored draft and the saved answers", () => {
       "Run a half marathon",
     );
     expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).toBeNull();
+  });
+
+  it("keeps the draft through the first paint of a refreshed page", async () => {
+    const user = userEvent.setup();
+    const first = renderForm(SAVED, WAITING_PACE, undefined, "settings");
+    const goal = screen.getByTestId<HTMLInputElement>("goal-input");
+    await user.clear(goal);
+    await user.type(goal, "Unsaved wizard goal");
+    first.unmount();
+
+    // A refresh: the server paints the page without session storage, and the
+    // browser hydrates that markup before it can read the stored draft.
+    const page = (
+      <QueryClientProvider client={new QueryClient()}>
+        <OnboardingForm state={SAVED} catalogs={CATALOGS} mode="settings" />
+      </QueryClientProvider>
+    );
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(page);
+    document.body.appendChild(container);
+    render(page, { container, hydrate: true });
+
+    await waitFor(() =>
+      expect(screen.getByTestId<HTMLInputElement>("goal-input").value).toBe(
+        "Unsaved wizard goal",
+      ),
+    );
+    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).not.toBeNull();
   });
 
   it("opens on a draft with wrongly typed answers using the saved ones instead", async () => {
