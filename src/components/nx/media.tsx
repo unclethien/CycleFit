@@ -11,7 +11,7 @@
  */
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Icon } from "@/components/icon";
 
@@ -135,17 +135,67 @@ export function Media({
   // The address that failed to load, and how many times the lifter asked again.
   const [failed, setFailed] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // A still frame that did not arrive: the animation stands in for it, as it
+  // does for an exercise that has no still.
+  const [stillMissing, setStillMissing] = useState(false);
+  // Said once when a retry fails too; empty otherwise, and mounted throughout
+  // so the change is announced rather than missed.
+  const [notice, setNotice] = useState("");
+  // Only a lifter who pressed Retry has focus moved for them.
+  const returnFocus = useRef(false);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const playButton = useRef<HTMLButtonElement>(null);
   const reduced = useSyncExternalStore(subscribeMotion, readMotion, serverMotion);
   const chosen = useSyncExternalStore(sizeStore.subscribe, sizeStore.read, serverSize);
   const playing = tapped ?? !(reduced && Boolean(imagePath));
 
+  const showsStill = !playing && Boolean(imagePath) && !stillMissing;
+  const path = showsStill ? imagePath : gifPath;
+  const src = path ? mediaUrl(path) : null;
+  const unavailable = src !== null && failed === src;
+
+  /*
+   * Pressing Retry unmounts it, so focus is handed on rather than dropped: to
+   * the play control while the file is asked for again, which is also where it
+   * stays if the file arrives, and back to Retry if it fails once more.
+   */
+  useEffect(() => {
+    if (!returnFocus.current) return;
+    if (unavailable) {
+      returnFocus.current = false;
+      retryButton.current?.focus();
+    } else {
+      playButton.current?.focus();
+    }
+  }, [unavailable, attempt]);
+
   // Falsy, not just null: the path arrives as JSON, from a route or from a
   // snapshot an older build cached, and either can carry `undefined`.
-  if (!gifPath) return null;
+  if (!gifPath || src === null) return null;
 
   const size: Size = minimizable ? (chosen ?? LOGGER_DEFAULT) : "full";
-  const src = mediaUrl(playing ? gifPath : imagePath || gifPath);
   const action = playing ? "Pause" : "Play";
+
+  const fail = (): void => {
+    if (showsStill) {
+      setStillMissing(true);
+      return;
+    }
+    if (failed === src) return;
+    setFailed(src);
+    if (returnFocus.current) setNotice("Demo still unavailable.");
+  };
+
+  const status = (
+    <span
+      role="status"
+      aria-live="polite"
+      className="sr-only"
+      data-testid={testId && `${testId}-status`}
+    >
+      {notice}
+    </span>
+  );
 
   /*
    * A file that did not arrive (offline before it was ever cached, or gone
@@ -153,78 +203,91 @@ export function Media({
    * picture that is not there. It asks again only when tapped: a retry on a
    * timer would keep a phone with no signal busy for nothing.
    */
-  if (failed === src) {
+  if (unavailable) {
     return (
-      <p className="nx-media-failed" data-testid={testId && `${testId}-failed`}>
-        <span>Demo unavailable.</span>
-        <button
-          type="button"
-          className="nx-link"
-          onClick={() => {
-            setFailed(null);
-            setAttempt(attempt + 1);
-          }}
-        >
-          Retry
-        </button>
-      </p>
+      <>
+        <p className="nx-media-failed" data-testid={testId && `${testId}-failed`}>
+          <span>Demo unavailable.</span>
+          <button
+            ref={retryButton}
+            type="button"
+            className="nx-link"
+            onClick={() => {
+              returnFocus.current = true;
+              setNotice("");
+              setFailed(null);
+              setAttempt(attempt + 1);
+            }}
+          >
+            Retry
+          </button>
+        </p>
+        {status}
+      </>
     );
   }
 
   return (
-    <div
-      className="nx-media"
-      data-compact={compact || undefined}
-      data-size={size}
-      data-testid={testId}
-    >
-      {/* Named from the action the hint shows, so the name starts with the
+    <>
+      <div
+        className="nx-media"
+        data-compact={compact || undefined}
+        data-size={size}
+        data-testid={testId}
+      >
+        {/* Named from the action the hint shows, so the name starts with the
           words on screen; it says Play or Pause, so it carries no pressed
           state that would say the same thing a second way. */}
-      <button
-        type="button"
-        className="nx-media-play"
-        aria-label={`${action} ${alt}`}
-        onClick={() => setTapped(!playing)}
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element --
+        <button
+          ref={playButton}
+          type="button"
+          className="nx-media-play"
+          aria-label={`${action} ${alt}`}
+          onClick={() => setTapped(!playing)}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element --
             next/image would re-encode the animation to a still format, and
             these are user-data URLs. The file is already its display size. */}
-        <img
-          // A new element per attempt, so a retry is a new request.
-          key={attempt}
-          ref={(image) => {
-            // A failure before hydration fires no event React can hear.
-            if (image?.complete && image.naturalWidth === 0) setFailed(src);
-          }}
-          src={src}
-          alt={alt}
-          width={180}
-          height={180}
-          loading="lazy"
-          decoding="async"
-          onError={() => setFailed(src)}
-        />
-        {size === "full" && (
-          <span className="nx-media-hint" aria-hidden="true">
-            <Icon name={playing ? "pause" : "play"} />
-            {action}
-          </span>
-        )}
-      </button>
-      {minimizable && (
-        <button
-          type="button"
-          className="nx-btn"
-          data-variant="ghost"
-          data-size="sm"
-          onClick={() => sizeStore.write(size === "mini" ? "full" : "mini")}
-        >
-          <Icon name={size === "mini" ? "expand" : "minimize"} />
-          <span>{size === "mini" ? "Expand" : "Minimize"}</span>
+          <img
+            // A new element per attempt, so a retry is a new request.
+            key={attempt}
+            ref={(image) => {
+              // A failure before hydration fires no event React can hear.
+              if (image?.complete && image.naturalWidth === 0) fail();
+            }}
+            src={src}
+            alt={alt}
+            width={180}
+            height={180}
+            loading="lazy"
+            decoding="async"
+            onLoad={() => {
+              returnFocus.current = false;
+            }}
+            onError={fail}
+          />
+          {size === "full" && (
+            <span className="nx-media-hint" aria-hidden="true">
+              <Icon name={playing ? "pause" : "play"} />
+              {action}
+            </span>
+          )}
         </button>
-      )}
-    </div>
+        {minimizable && (
+          <button
+            type="button"
+            className="nx-btn"
+            data-variant="ghost"
+            data-size="sm"
+            onClick={() => sizeStore.write(size === "mini" ? "full" : "mini")}
+          >
+            <Icon name={size === "mini" ? "expand" : "minimize"} />
+            <span>{size === "mini" ? "Expand" : "Minimize"}</span>
+          </button>
+        )}
+      </div>
+      {status}
+    </>
   );
 }
 

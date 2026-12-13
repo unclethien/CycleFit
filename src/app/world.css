@@ -1299,6 +1299,14 @@
     .nx-workout:not(.nx-brief) .nx-ex-media {
       padding-block: 4px;
     }
+    /* The bars above the first set close up, so the open set's steppers fit
+       under them on a 390px-tall screen too. The head keeps its 44px buttons. */
+    .nx-workout:not(.nx-brief) .nx-focusbar {
+      margin-bottom: 4px;
+    }
+    .nx-workout:not(.nx-brief) .nx-ex-head {
+      padding-block: 4px;
+    }
   }
   /* A file that did not arrive: one line in the square's place. */
   .nx-media-failed {
@@ -1460,9 +1468,13 @@
   @media (max-height: 480px) {
     .nx-workhdr {
       position: static;
+      margin-bottom: 4px;
+      padding-bottom: 6px;
     }
     html:has(.nx-workhdr) {
       --nx-workhdr-height: 0px;
+      /* Outright as well: an inline height on the root outranks the line above. */
+      scroll-padding-top: var(--sat);
     }
   }
   .nx-workhdr-bar {
