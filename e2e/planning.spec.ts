@@ -8,6 +8,7 @@ import {
   buildAndActivate,
   editorDayCount,
   expectedFirstCycleDays,
+  withPool,
 } from "./support/cycle-journey";
 import {
   continueOnboarding,
@@ -95,23 +96,72 @@ async function onboard(page: Page): Promise<Set<number>> {
   // what this journey is about is the schedule, not the budget.
   await fillYourWeek(page, { weekdays: days, minutes: "90" });
 
-  // The restrictions live on the equipment step, so this journey presses
-  // Continue itself once it has added one.
-  await fillEquipment(page, { move: false });
-
-  await page.getByTestId("add-restriction").click();
-  await page.getByTestId("restriction-description-0").fill("No overhead pressing");
-  // The pattern picker is a sheet; opening it here proves the sheet host is
-  // mounted on the real onboarding route, not only in the DOM harness.
-  await page.getByTestId("restriction-pattern-0").click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await page.getByRole("dialog").getByText("No specific pattern").click();
+  // Continuing with no equipment asks before planning bodyweight only; this
+  // also proves the sheet host is mounted on the real onboarding route.
+  await page.getByTestId("onboarding-next").click();
+  await expect(
+    page.getByRole("dialog", { name: "Plan with bodyweight exercises only?" }),
+  ).toBeVisible();
+  await page.getByTestId("bodyweight-confirm-choose").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
+  // The restrictions live on the equipment step, so this journey presses
+  // Continue itself once it has added them.
+  await fillEquipment(page, { move: false });
+
+  await page.getByTestId("restriction-example-no-overhead-pressing").click();
+  await expect(page.getByTestId("selected-restriction-patterns")).toContainText(
+    "Overhead pressing",
+  );
+  await page.getByTestId("add-restriction").click();
+  await expect(page.getByTestId("restriction-note-hint-0")).toContainText(
+    "Recorded only, does not filter.",
+  );
+  await page.getByTestId("restriction-description-0").fill("Left wrist feels tight");
+
   await continueOnboarding(page);
+  await expect(page.getByTestId("answers-kept-out")).toContainText("Overhead pressing");
+  await expect(page.getByTestId("answers-notes")).toContainText(
+    "Left wrist feels tight",
+  );
   await submitOnboarding(page);
 
   return days;
+}
+
+/** An iPhone status bar with a Dynamic Island, and a phone short enough to scroll. */
+const NOTCH = 59;
+const NOTCHED_PHONE = { width: 393, height: 620 };
+
+/** What `var(--sat)` resolves to on the page. */
+async function topInset(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.paddingTop = "var(--sat)";
+    document.body.append(probe);
+    const value = Number.parseFloat(getComputedStyle(probe).paddingTop);
+    probe.remove();
+    return value;
+  });
+}
+
+/**
+ * Gives the page a top inset, as e2e/safe-area.spec.ts does: Chromium's
+ * override feeds `env(safe-area-inset-top)` itself, and where a build ignores
+ * it `--sat`, which every top-inset rule reads, is declared instead.
+ */
+async function notchTheTop(page: Page): Promise<void> {
+  try {
+    const client = await page.context().newCDPSession(page);
+    await client.send("Emulation.setSafeAreaInsetsOverride", {
+      insets: { top: NOTCH, bottom: 34 },
+    });
+  } catch {
+    // Declared below instead.
+  }
+  if ((await topInset(page)) !== NOTCH) {
+    await page.addStyleTag({ content: `:root{--sat:${String(NOTCH)}px}` });
+  }
 }
 
 /** The weekday each of the cycle's offsets falls on. */
@@ -136,6 +186,9 @@ test.describe("onboarding and planning", () => {
       await expect(page.getByTestId("cycle-form")).toBeVisible();
 
       // --- which presents itself as a proposal, not a schedule -------------
+      await expect(page.getByTestId("draft-restrictions-note")).toContainText(
+        "No overhead pressing keeps",
+      );
       await expect(page.getByTestId("draft-source")).toContainText("Starter template");
       await expect(page.getByTestId("draft-summary")).toBeVisible();
       // No model behind this deployment, so there is nothing else to ask.
@@ -572,6 +625,7 @@ test.describe("onboarding and planning", () => {
 
       await card.click();
       await expect(page.getByTestId("cycle-locked-notice")).toBeVisible();
+      const runningUrl = page.url();
       // Sessions are logged against these rows; editing them would orphan real
       // training history.
       await expect(page.getByTestId("save-cycle")).toHaveCount(0);
@@ -581,12 +635,136 @@ test.describe("onboarding and planning", () => {
       await page.getByTestId("save-cycle").click();
       await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
 
-      await page.getByTestId("activate-cycle").click();
+      // Start is not offered at all: the screen says which plan is running,
+      // until when, and goes to it. (The partial unique index still refuses a
+      // start that reaches the server anyway.)
+      await expect(page.getByTestId("activate-cycle")).toHaveCount(0);
+      await expect(page.getByTestId("activate-cycle-top")).toHaveCount(0);
+      await expect(page.getByTestId("start-blocked")).toContainText("runs until");
+      await page.getByTestId("start-blocked-link").click();
+      await expect(page).toHaveURL(runningUrl, { timeout: 20_000 });
+    } finally {
+      await authenticator.dispose();
+    }
+  });
 
-      // The partial unique index is the arbiter, and its violation reaches the
-      // user as a conflict rather than a fault.
-      await expect(page.getByTestId("activate-error")).toBeVisible();
-      await expect(page.getByTestId("activate-error")).toContainText("active cycle");
+  test("a draft holding a hold on a bodyweight move says so at the row and will not start", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Holdcheck");
+      await onboard(page);
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 30_000 });
+      await expect(page.getByTestId("cycle-form")).toBeVisible();
+      const cycleId = /\/plan\/([0-9a-f-]{36})/.exec(page.url())?.[1];
+      expect(cycleId).toBeDefined();
+
+      // A draft written before the editor held this rule: a bodyweight move
+      // planned as a 45-second hold, which no set row of it can record.
+      const planted = await withPool(async (pool) => {
+        const { rows } = await pool.query<{
+          id: string;
+          day_offset: number;
+          row_index: number;
+          name: string;
+        }>(
+          `select pe.id, wd.day_offset, e.name,
+                  (select count(*)::int from planned_exercises earlier
+                    where earlier.workout_day_id = pe.workout_day_id
+                      and earlier.position < pe.position) as row_index
+             from planned_exercises pe
+             join workout_days wd on wd.id = pe.workout_day_id
+             join exercises e on e.id = pe.exercise_id
+            where wd.cycle_id = $1 and e.modality = 'bodyweight'
+            order by wd.day_offset, pe.position
+            limit 1`,
+          [cycleId],
+        );
+        const row = rows[0];
+        if (row === undefined)
+          throw new Error("the generated draft has no bodyweight row");
+        await pool.query(
+          `update planned_exercises
+              set rep_min = null, rep_max = null, planned_sets = null,
+                  target_load_kg = null, target_duration_seconds = 45,
+                  progression_strategy = 'manual', progression_config = null
+            where id = $1`,
+          [row.id],
+        );
+        return row;
+      });
+
+      await page.reload();
+      await expect(page.getByTestId("cycle-form")).toBeVisible();
+      const at = `${String(planted.day_offset)}-${String(planted.row_index)}`;
+      const message = `Day ${String(planted.day_offset + 1)}, ${planted.name}: this exercise is planned by reps, not time.`;
+
+      // It opens as it was stored, with the reason beside the row.
+      await expect(page.getByTestId(`exercise-error-${at}`)).toHaveText(message);
+      await expect(page.getByTestId(`exercise-row-${at}`)).toContainText("45 s");
+
+      // Start lists it and takes the person to it; nothing is sent.
+      await page.getByTestId("activate-cycle").click();
+      await expect(page.getByTestId("plan-problem-0")).toHaveText(message);
+      await expect(page.getByTestId(`exercise-row-${at}`)).toBeFocused();
+      const status = await withPool(async (pool) => {
+        const { rows } = await pool.query<{ status: string }>(
+          "select status from training_cycles where id = $1",
+          [cycleId],
+        );
+        return rows[0]?.status;
+      });
+      expect(status).toBe("draft");
+
+      // Switching the row to the kind it records clears the reason.
+      await page.getByTestId(`exercise-row-${at}`).click();
+      await page.getByTestId(`pick-target-mode-${at}-reps`).click();
+      await page.getByTestId(`exercise-settings-done-${at}`).click();
+      await expect(page.getByTestId(`exercise-error-${at}`)).toHaveCount(0);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("on a notched phone the day bar sits under the header, then sticks under the status bar", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Notched");
+      await onboard(page);
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 30_000 });
+      await page.setViewportSize(NOTCHED_PHONE);
+      await notchTheTop(page);
+      expect(await topInset(page)).toBe(NOTCH);
+
+      const bar = page.getByTestId("day-jump");
+      const back = page.getByRole("link", { name: "Back to plan" });
+      await expect(bar).toBeVisible();
+      await expect(back).toBeVisible();
+
+      // At rest the bar starts below the header's Back control, never over it.
+      const backBox = await back.boundingBox();
+      const restingBar = await bar.boundingBox();
+      if (backBox === null || restingBar === null)
+        throw new Error("the header and the bar have to be laid out");
+      expect(restingBar.y).toBeGreaterThanOrEqual(backBox.y + backBox.height);
+      // Nothing else sits on top of the Back control either.
+      const atBack = await page.evaluate(
+        ({ x, y }) =>
+          document.elementFromPoint(x, y)?.closest("a")?.getAttribute("aria-label"),
+        { x: backBox.x + backBox.width / 2, y: backBox.y + backBox.height / 2 },
+      );
+      expect(atBack).toBe("Back to plan");
+
+      // Scrolled, it sticks just under the status bar, clear of the notch.
+      await page.evaluate(() => window.scrollTo(0, 1200));
+      await expect
+        .poll(async () => Math.round((await bar.boundingBox())?.y ?? -1))
+        .toBe(NOTCH);
     } finally {
       await authenticator.dispose();
     }

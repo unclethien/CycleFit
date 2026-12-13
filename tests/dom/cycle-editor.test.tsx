@@ -77,6 +77,53 @@ function activeCycle(): EditableCycle {
 }
 
 /**
+ * A saved draft with something to train: one squat on its third day. A plan
+ * of empty days is not offered Start, so the journeys about starting begin
+ * from this one.
+ */
+function startableDraft(): EditableCycle {
+  const base = activeCycle();
+  return {
+    ...base,
+    status: "draft",
+    days: base.days.map((day) =>
+      day.dayOffset !== 2
+        ? day
+        : {
+            ...day,
+            exercises: [
+              {
+                id: "01936b3c-0000-7000-8000-0000000000d1",
+                exerciseId: SQUAT.id,
+                exerciseName: SQUAT.name,
+                exerciseSlug: "back-squat",
+                groupId: null,
+                sets: 3,
+                repMin: 8,
+                repMax: 12,
+                targetLoadKg: null,
+                targetLoadSource: null,
+                loadSourceNote: null,
+                modality: "strength",
+                trainingMaxKg: null,
+                percentOfMax: null,
+                targetAssistedLoadKg: null,
+                targetRir: null,
+                targetRpe: null,
+                targetDurationSeconds: null,
+                targetDistanceM: null,
+                restSeconds: 90,
+                progressionStrategy: "manual",
+                sourceType: "established",
+                note: null,
+              } as EditableCycle["days"][number]["exercises"][number],
+            ],
+          },
+    ),
+  };
+}
+
+/**
  * A drafted next cycle: written by the model, following a measured cycle, with
  * the comparison the plan screen is meant to show above the editor.
  */
@@ -278,6 +325,34 @@ describe("cycle editor", () => {
       </QueryClientProvider>,
     );
     expect(screen.queryByTestId("stub-coach")).toBeNull();
+  });
+
+  it("shows the restrictions note inside the page, after its heading, on a draft only", () => {
+    const note = <aside data-testid="stub-restrictions-note">Kept out</aside>;
+
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CycleEditor
+          cycle={{ ...activeCycle(), status: "draft" }}
+          restrictionsNote={note}
+        />
+      </QueryClientProvider>,
+    );
+    const shown = screen.getByTestId("stub-restrictions-note");
+    expect(shown.closest("main")).not.toBeNull();
+    const heading = screen.getByRole("heading", { level: 1 });
+    // The note follows the page heading in reading order.
+    expect(
+      heading.compareDocumentPosition(shown) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    unmount();
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CycleEditor cycle={activeCycle()} restrictionsNote={note} />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId("stub-restrictions-note")).toBeNull();
   });
 
   it("puts a live plan's changes in the header's one menu, and an ended plan's in its body", () => {
@@ -690,7 +765,7 @@ describe("cycle editor", () => {
       ),
     );
 
-    renderEditor({ ...activeCycle(), status: "draft" });
+    renderEditor(startableDraft());
     await user.click(screen.getByTestId("activate-cycle"));
 
     // Approval is transactional and one-shot, so it is deliberately NOT
@@ -950,7 +1025,7 @@ describe("cycle editor", () => {
 describe("starting a draft cycle", () => {
   /** A saved draft, exactly as the server handed it over. */
   function savedDraft(): EditableCycle {
-    return { ...activeCycle(), status: "draft" };
+    return startableDraft();
   }
 
   /** Every request this editor made, in the order it made them. */
@@ -1125,6 +1200,11 @@ describe("starting a draft cycle", () => {
   it("keeps the draft it saved and retries when activation is refused", async () => {
     const user = userEvent.setup();
     let refusals = 0;
+    // Something to train first: a plan of empty days is not offered Start.
+    renderEditor();
+    await addExercise(user, 0, SQUAT);
+    sent = [];
+
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) => {
@@ -1167,8 +1247,6 @@ describe("starting a draft cycle", () => {
         );
       }),
     );
-
-    renderEditor();
 
     await user.click(screen.getByTestId("activate-cycle"));
     expect(await screen.findByTestId("activate-error")).toBeDefined();
@@ -1554,6 +1632,11 @@ describe("starting a draft cycle", () => {
       release = () => resolve();
     });
 
+    // Something to train first: a plan of empty days is not offered Start.
+    renderEditor();
+    await addExercise(userEvent.setup(), 0, SQUAT);
+    sent = [];
+
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) => {
@@ -1572,8 +1655,6 @@ describe("starting a draft cycle", () => {
         );
       }),
     );
-
-    renderEditor();
 
     screen.getByTestId("activate-cycle").click();
     screen.getByTestId("save-cycle").click();
@@ -2344,7 +2425,7 @@ describe("a live plan read as a record", () => {
  */
 describe("starting from the top of a draft", () => {
   function draft(): EditableCycle {
-    return { ...activeCycle(), status: "draft" };
+    return startableDraft();
   }
 
   function stubActivationRefused(): void {
@@ -2517,5 +2598,132 @@ describe("starting from the top of a draft", () => {
     expect(await within(bar).findByTestId("start-top-invalid")).toBeDefined();
     expect(sent.some((request) => request.url.includes("/api/cycles"))).toBe(false);
     expect(router.push).not.toHaveBeenCalledWith("/today");
+  });
+});
+
+/**
+ * Start is offered only when the plan can start: never while another plan
+ * runs (unless this draft follows it and its last day has passed), and never
+ * on a plan with nothing in it to train.
+ */
+describe("when Start is not on offer", () => {
+  const RUNNING_ID = "01936b3c-0000-7000-8000-0000000000c9";
+
+  function renderWithRunning(
+    cycle: EditableCycle | undefined,
+    running: { endsOn: string; goal: string | null; id?: string },
+  ): void {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CycleEditor
+          {...(cycle === undefined ? {} : { cycle })}
+          unitSystem="metric"
+          timeZone="America/Chicago"
+          runningPlan={{
+            id: running.id ?? RUNNING_ID,
+            startsOn: "2026-09-07",
+            endsOn: running.endsOn,
+            goal: running.goal,
+          }}
+        />
+        <Sheets />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("names the running plan and links to it instead of offering Start", () => {
+    renderWithRunning(startableDraft(), { endsOn: "2099-01-04", goal: "Peak" });
+
+    expect(screen.queryByTestId("activate-cycle")).toBeNull();
+    expect(screen.queryByTestId("activate-cycle-top")).toBeNull();
+    const note = screen.getByTestId("start-blocked");
+    expect(note.textContent).toContain("“Peak”");
+    expect(note.textContent).toContain("Jan 4");
+    expect(note.textContent).toContain("once that plan has ended");
+    expect(note.textContent).not.toMatch(/end and start/i);
+    // The test's Link renders a bare anchor, so the link is found inside the note.
+    expect(note.querySelector("a")?.getAttribute("href")).toBe(`/plan/${RUNNING_ID}`);
+    expect(
+      screen.getByTestId("start-blocked-top").querySelector("a")?.getAttribute("href"),
+    ).toBe(`/plan/${RUNNING_ID}`);
+    // The draft can still be kept for later.
+    expect(screen.getByTestId("save-cycle").hasAttribute("disabled")).toBe(false);
+  });
+
+  it("blocks a new plan while one runs, as the server would", () => {
+    renderWithRunning(undefined, { endsOn: "2099-01-04", goal: null });
+
+    expect(screen.queryByTestId("activate-cycle")).toBeNull();
+    expect(screen.getByTestId("start-blocked").textContent).toContain(
+      "Your current plan runs until",
+    );
+  });
+
+  it("says a running plan whose last day has passed ended, rather than that it runs", () => {
+    renderWithRunning(startableDraft(), { endsOn: "2026-09-20", goal: "Base" });
+
+    expect(screen.queryByTestId("activate-cycle")).toBeNull();
+    const note = screen.getByTestId("start-blocked").textContent ?? "";
+    expect(note).toContain("Your current plan, “Base”, ended on Sun, Sep 20");
+    expect(note).toContain("still the active plan");
+    expect(note).not.toContain("runs until");
+    expect(
+      screen.getByTestId("start-blocked").querySelector("a")?.getAttribute("href"),
+    ).toBe(`/plan/${RUNNING_ID}`);
+  });
+
+  it("tells the planned successor it can start once its predecessor ends", () => {
+    renderWithRunning(
+      { ...startableDraft(), previousCycleId: RUNNING_ID },
+      { endsOn: "2099-01-04", goal: null },
+    );
+
+    expect(screen.queryByTestId("activate-cycle")).toBeNull();
+    expect(screen.getByTestId("start-blocked").textContent).toContain(
+      "can start the day after it ends",
+    );
+  });
+
+  it("offers Start to the successor once its predecessor's last day has passed", () => {
+    renderWithRunning(
+      { ...startableDraft(), previousCycleId: RUNNING_ID },
+      { endsOn: "2026-09-20", goal: null },
+    );
+
+    expect(screen.queryByTestId("start-blocked")).toBeNull();
+    expect(screen.getByTestId("activate-cycle").hasAttribute("disabled")).toBe(false);
+  });
+
+  it("offers Start on the running plan's own screen only through its menu", () => {
+    renderWithRunning(
+      { ...startableDraft(), id: RUNNING_ID },
+      { endsOn: "2099-01-04", goal: null },
+    );
+
+    // A draft is never the running plan, but the id match alone never blocks.
+    expect(screen.queryByTestId("start-blocked")).toBeNull();
+  });
+
+  it("holds Start back until a day has an exercise, and says why", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    const start = screen.getByTestId("activate-cycle");
+    expect(start.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByTestId("activate-cycle-top").hasAttribute("disabled")).toBe(
+      true,
+    );
+    const reason = document.getElementById(
+      start.getAttribute("aria-describedby") ?? "",
+    );
+    expect(reason?.textContent).toBe(
+      "Add an exercise to at least one day to start this plan.",
+    );
+
+    await addExercise(user, 0, SQUAT);
+    expect(screen.getByTestId("activate-cycle").hasAttribute("disabled")).toBe(false);
+    expect(
+      screen.queryByText("Add an exercise to at least one day to start this plan."),
+    ).toBeNull();
   });
 });

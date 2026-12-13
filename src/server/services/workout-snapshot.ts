@@ -85,7 +85,8 @@ export type SnapshotSetLog = Omit<SessionSetLogRow, "completedAt"> & {
   completedAt: string | null;
 };
 
-export type SnapshotExerciseLog = SessionExerciseLogRow & {
+export type SnapshotExerciseLog = Omit<SessionExerciseLogRow, "substitutedAt"> & {
+  substitutedAt: string | null;
   setLogs: SnapshotSetLog[];
 };
 
@@ -479,6 +480,7 @@ async function buildActiveSession(
     exerciseLogs: logs.map((log) => ({
       ...log,
       targetSnapshot: readExerciseTargetSnapshot(log.targetSnapshot),
+      substitutedAt: log.substitutedAt?.toISOString() ?? null,
       setLogs: setsByLog.get(log.id) ?? [],
     })),
   };

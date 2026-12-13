@@ -309,7 +309,14 @@ describe("substituting an exercise", () => {
     const swap = ops.find((op) => op.kind === "substitute_exercise");
 
     expect(swap?.entityId).toBe(logId);
-    expect(swap?.payload).toEqual({ exerciseId: CANDIDATE_A, reason: "" });
+    expect(swap?.payload).toEqual({
+      exerciseId: CANDIDATE_A,
+      reason: "",
+      substitutedAt: expect.any(String),
+    });
+    // Stamped at the tap on the clock a tick uses, so the two compare.
+    const { substitutedAt } = swap?.payload as { substitutedAt: string };
+    expect(Math.abs(Date.parse(substitutedAt) - Date.now())).toBeLessThan(60_000);
     expect(swap?.queueGroup).toBe(`session:${sessionId}`);
   });
 
@@ -501,11 +508,13 @@ describe("substituting an exercise", () => {
     await waitFor(async () => {
       expect(await load()).toBe("");
     });
-    expect(screen.getByTestId(`exercise-target-${logId}`).textContent).toBe("1 × 10");
+    // The 10 reps were earned on the replaced exercise; the slot plans 5 to 8,
+    // which the target states, while the cell starts on the low end.
+    expect(screen.getByTestId(`exercise-target-${logId}`).textContent).toBe("1 × 5–8");
     expect(screen.queryByTestId(`prescription-${logId}`)).toBeNull();
     expect(lastCell()).toBe("No previous set");
     expect((screen.getByTestId(`set-reps-${setId}`) as HTMLInputElement).value).toBe(
-      "10",
+      "5",
     );
   });
 
@@ -525,6 +534,7 @@ describe("substituting an exercise", () => {
       expect(ops.find((op) => op.kind === "substitute_exercise")?.payload).toEqual({
         exerciseId: CANDIDATE_B,
         reason: "Rack was taken",
+        substitutedAt: expect.any(String),
       });
     });
 
@@ -582,8 +592,12 @@ describe("substituting an exercise", () => {
       .map((op) => op.payload);
 
     expect(payloads).toEqual([
-      { exerciseId: CANDIDATE_A, reason: "Rack was taken" },
-      { exerciseId: CANDIDATE_B, reason: "" },
+      {
+        exerciseId: CANDIDATE_A,
+        reason: "Rack was taken",
+        substitutedAt: expect.any(String),
+      },
+      { exerciseId: CANDIDATE_B, reason: "", substitutedAt: expect.any(String) },
     ]);
   });
 

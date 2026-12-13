@@ -1016,6 +1016,40 @@ describe("user-entered targets", () => {
       await db.select().from(planDrafts).where(eq(planDrafts.userId, ownerId)),
     ).toHaveLength(0);
   });
+
+  it("refuses a target the exercise cannot record, by the rule activation applies", async () => {
+    const { response, json } = await draftViaRoute({
+      requestId: uuidv7(),
+      expectedRevision: await revisionOf(),
+      items: [
+        {
+          mode: "user_explicit",
+          plannedExerciseId: plannedLater,
+          confirmed: true,
+          targets: {
+            sets: 3,
+            repMin: null,
+            repMax: null,
+            targetLoad: null,
+            // A squat is logged by reps, so a hold in seconds is nothing the
+            // logger could record, and the next workout start would refuse it.
+            targetDurationSeconds: 45,
+            restSeconds: 90,
+          },
+        },
+      ],
+    });
+    expect(response.status).toBe(400);
+    expect((json["error"] as { message: string }).message).toBe(
+      `Day ${String(LATER_DAY + 1)}, Edit squat fixture: this exercise is planned by reps, not time.`,
+    );
+    expect(
+      await db.select().from(planDrafts).where(eq(planDrafts.userId, ownerId)),
+    ).toHaveLength(0);
+    expect(await plannedRow(plannedLater)).toMatchObject({
+      targetDurationSeconds: null,
+    });
+  });
 });
 
 describe("cancelling", () => {

@@ -4,7 +4,8 @@ import { notFound } from "next/navigation";
 import { ReviewScreen } from "@/features/reviews/review-screen";
 import { requirePageUser } from "@/server/auth/middleware";
 import { env } from "@/server/env";
-import { cycleBelongsTo } from "@/server/repositories/cycle-editor";
+import { profileToday } from "@/lib/dates/profile-today";
+import { findCycleWindow } from "@/server/repositories/cycle-editor";
 import { findOnboardingStatus } from "@/server/repositories/profile";
 
 export const metadata: Metadata = { title: "Cycle review" };
@@ -40,12 +41,12 @@ export default async function CycleReviewPage({
   // plain address (Back, a reload, a bookmark) never measures anything.
   const { measure } = await searchParams;
 
-  const [owned, status] = await Promise.all([
-    cycleBelongsTo(user.id, cycleId),
+  const [cycleWindow, status] = await Promise.all([
+    findCycleWindow(user.id, cycleId),
     findOnboardingStatus(user.id),
   ]);
 
-  if (!owned) notFound();
+  if (cycleWindow === null) notFound();
 
   return (
     <ReviewScreen
@@ -58,6 +59,9 @@ export default async function CycleReviewPage({
       // no model behind the deployment the review offers only the engine.
       aiEnabled={env.ENABLE_AI}
       measureOnArrival={measure === "1"}
+      // The header names the plan by its dates, and says when it is still running.
+      cycleWindow={cycleWindow}
+      today={profileToday(status?.timezone ?? null)}
     />
   );
 }

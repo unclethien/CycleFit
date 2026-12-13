@@ -23,10 +23,11 @@
  */
 import { sessionSnapshotFrom } from "@/lib/workouts/materialize-session";
 import type { PendingOp } from "@/lib/offline/db";
-import type {
-  OperationOf,
-  SetMeasurementCorrection,
-  SetMeasurements,
+import {
+  clearsLoad,
+  type OperationOf,
+  type SetMeasurementCorrection,
+  type SetMeasurements,
 } from "@/lib/workouts/operations";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
@@ -443,7 +444,7 @@ function applyFlagPain(exerciseLogs: ExerciseLog[], op: PendingOp): void {
 /**
  * A different exercise on the same logged row, mirroring the server exactly.
  *
- * Three fields change and nothing else, because that is what `substituteExercise`
+ * Four fields change and nothing else, because that is what `substituteExercise`
  * does (`sessions.ts`): `plannedExerciseId` is never touched, so the substituted
  * exercise keeps the targets, the rest length and the group of the row it
  * replaced. The log object is mutated in place rather than re-minted for the same
@@ -473,6 +474,10 @@ function applySubstitute(exerciseLogs: ExerciseLog[], op: PendingOp): void {
   log.exerciseId = payload.exerciseId;
   log.substituted = true;
   if (payload.reason !== undefined) log.substitutionReason = payload.reason;
+  // The operation's own stamp, the one the server stores (pulled back only
+  // when the phone ran ahead of it), so the moment does not move on a drain.
+  // A swap queued by a build that sent none is read as before every tick.
+  log.substitutedAt = payload.substitutedAt ?? null;
 }
 
 function findSet(exerciseLogs: ExerciseLog[], setLogId: string): SetLog | null {
@@ -524,6 +529,8 @@ function measurementPatch(payload: SetMeasurementCorrection): Partial<SetLog> {
   if (payload.rir !== undefined) patch.rir = payload.rir;
   if (payload.effortScale !== undefined) patch.effortScale = payload.effortScale;
   if (payload.entryUnit !== undefined) patch.entryUnit = payload.entryUnit;
+  // A cleared load takes its unit with it, as the server does.
+  else if (clearsLoad(payload)) patch.entryUnit = null;
 
   return patch;
 }

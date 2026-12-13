@@ -499,9 +499,31 @@ describe("projecting queued set operations", () => {
 
     const set = session?.exerciseLogs[0]?.setLogs[0];
     expect(set?.loadKg).toBeNull();
+    // The unit described the load, and goes with it.
+    expect(set?.entryUnit).toBeNull();
     // Absent keeps: the reps the edit did not mention stand.
     expect(set?.reps).toBe(8);
     expect(set?.completed).toBe(true);
+  });
+
+  it("keeps the unit when a queued edit leaves the load alone", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[0]!;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "complete_set", target.id, {
+          completedAt: COMPLETED_AT,
+          loadKg: 60,
+          entryUnit: "lb",
+          reps: 8,
+        }),
+        op(2, "edit_set", target.id, { reps: null }),
+      ],
+    );
+
+    expect(session?.exerciseLogs[0]?.setLogs[0]?.entryUnit).toBe("lb");
   });
 
   it("clears stored reps when a re-tick says null for them", () => {

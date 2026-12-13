@@ -454,6 +454,7 @@ export function sessionSnapshotFrom(
       position: log.position,
       substituted: false,
       substitutionReason: null,
+      substitutedAt: null,
       painFlag: false,
       notes: log.notes ?? null,
       setLogs: log.setLogs.map((set) => ({

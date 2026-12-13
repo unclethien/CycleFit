@@ -10,6 +10,10 @@ import type {
   PlannerProfile,
   PlannerRestriction,
 } from "@/domain/planning/contract";
+import {
+  summarizeRestrictionImpact,
+  type RestrictionImpactItem,
+} from "@/domain/planning/restriction-impact";
 import { db, type TransactionRunner } from "@/server/db/client";
 import {
   equipment,
@@ -19,6 +23,7 @@ import {
   movementPatterns,
   movementRestrictions,
   userEquipment,
+  userProfiles,
 } from "@/server/db/schema";
 import { visibleExercisesFor } from "@/server/repositories/exercises";
 
@@ -73,25 +78,30 @@ export type PlanningCandidatePool = {
   restrictedExerciseIds: string[];
 };
 
-/**
- * Everything a first-cycle generation needs to know about what this user may
- * be given, read once and filtered in memory.
- *
- * `experience` comes from the caller rather than a profile read here so the
- * generation service owns the profile in one place; this module answers only
- * "which exercises", never "who is this".
- */
-export async function findPlanningCandidates(
+const BODYWEIGHT_EQUIPMENT_SLUG = "bodyweight";
+
+/** Effective equipment slugs: owning nothing still allows bodyweight movements. */
+async function effectiveEquipmentSlugsFor(
   userId: string,
-  experience: PlannerProfile["experience"],
-  tx: TransactionRunner = db,
-): Promise<PlanningCandidatePool> {
-  // One connection serves a transaction, so its queries run one after another.
+  tx: TransactionRunner,
+): Promise<string[]> {
   const equipmentRows = await tx
     .select({ slug: equipment.slug })
     .from(userEquipment)
     .innerJoin(equipment, eq(equipment.id, userEquipment.equipmentId))
     .where(eq(userEquipment.userId, userId));
+
+  const slugs = equipmentRows.map((row) => row.slug);
+  return slugs.length === 0 ? [BODYWEIGHT_EQUIPMENT_SLUG] : slugs;
+}
+
+async function readActiveRestrictions(
+  userId: string,
+  tx: TransactionRunner,
+): Promise<{
+  restrictions: PlannerRestriction[];
+  restrictedExerciseIds: string[];
+}> {
   const restrictionRows = await tx
     .select({
       description: movementRestrictions.description,
@@ -119,15 +129,25 @@ export async function findPlanningCandidates(
     .map((row) => row.exerciseId)
     .filter((id): id is string => id !== null);
 
-  const equipmentSlugs = equipmentRows.map((row) => row.slug);
+  return { restrictions, restrictedExerciseIds };
+}
 
-  // No equipment means no primary-equipment match is possible, and the pool
-  // would come back empty anyway. Skip the catalog scan rather than run it.
-  if (equipmentSlugs.length === 0) {
-    return { candidates: [], equipmentSlugs, restrictions, restrictedExerciseIds };
-  }
+async function readCandidateRows(
+  userId: string,
+  equipmentSlugs: readonly string[],
+  tx: TransactionRunner,
+  extraWhere?: ReturnType<typeof inArray>,
+): Promise<PlanCandidate[]> {
+  if (equipmentSlugs.length === 0) return [];
 
-  const rows = await tx
+  const conditions = [
+    eq(exercises.active, true),
+    visibleExercisesFor(userId),
+    inArray(equipment.slug, [...equipmentSlugs]),
+  ];
+  if (extraWhere) conditions.push(extraWhere);
+
+  return tx
     .select({
       exerciseId: exercises.id,
       name: exercises.name,
@@ -159,14 +179,30 @@ export async function findPlanningCandidates(
       ),
     )
     .innerJoin(equipment, eq(equipment.id, exerciseEquipment.equipmentId))
-    .innerJoin(
-      userEquipment,
-      and(
-        eq(userEquipment.equipmentId, equipment.id),
-        eq(userEquipment.userId, userId),
-      ),
-    )
-    .where(and(eq(exercises.active, true), visibleExercisesFor(userId)));
+    .where(and(...conditions));
+}
+
+/**
+ * Everything a first-cycle generation needs to know about what this user may
+ * be given, read once and filtered in memory.
+ *
+ * `experience` comes from the caller rather than a profile read here so the
+ * generation service owns the profile in one place; this module answers only
+ * "which exercises", never "who is this".
+ */
+export async function findPlanningCandidates(
+  userId: string,
+  experience: PlannerProfile["experience"],
+  tx: TransactionRunner = db,
+): Promise<PlanningCandidatePool> {
+  // One connection serves a transaction, so its queries run one after another.
+  const equipmentSlugs = await effectiveEquipmentSlugsFor(userId, tx);
+  const { restrictions, restrictedExerciseIds } = await readActiveRestrictions(
+    userId,
+    tx,
+  );
+
+  const rows = await readCandidateRows(userId, equipmentSlugs, tx);
 
   const candidates = selectCandidates(rows, {
     experience,
@@ -176,6 +212,48 @@ export async function findPlanningCandidates(
   });
 
   return { candidates, equipmentSlugs, restrictions, restrictedExerciseIds };
+}
+
+/**
+ * What each active movement-pattern restriction keeps out of the user's plans,
+ * computed over the same visible exercises and equipment the candidate pool uses.
+ */
+export async function findRestrictionImpact(
+  userId: string,
+  experience?: PlannerProfile["experience"],
+  tx: TransactionRunner = db,
+): Promise<RestrictionImpactItem[]> {
+  const { restrictions, restrictedExerciseIds } = await readActiveRestrictions(
+    userId,
+    tx,
+  );
+  const restrictedPatterns = restrictedPatternSlugsOf({ restrictions });
+  if (restrictedPatterns.size === 0) return [];
+
+  let resolvedExperience = experience;
+  if (resolvedExperience === undefined) {
+    const [profile] = await tx
+      .select({ trainingExperience: userProfiles.trainingExperience })
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, userId))
+      .limit(1);
+    resolvedExperience = profile?.trainingExperience ?? "advanced";
+  }
+
+  const equipmentSlugs = await effectiveEquipmentSlugsFor(userId, tx);
+  const rows = await readCandidateRows(
+    userId,
+    equipmentSlugs,
+    tx,
+    inArray(movementPatterns.slug, [...restrictedPatterns]),
+  );
+
+  return summarizeRestrictionImpact(rows, {
+    experience: resolvedExperience,
+    equipmentSlugs: new Set(equipmentSlugs),
+    restrictions,
+    restrictedExerciseIds: new Set(restrictedExerciseIds),
+  });
 }
 
 /**
@@ -196,52 +274,13 @@ export async function findPlanningCandidatesByIds(
 ): Promise<PlanCandidate[]> {
   if (exerciseIds.length === 0) return [];
 
-  const rows = await tx
-    .select({
-      exerciseId: exercises.id,
-      name: exercises.name,
-      modality: exercises.modality,
-      assisted: exercises.assisted,
-      laterality: exercises.laterality,
-      difficulty: exercises.difficulty,
-      patternSlug: movementPatterns.slug,
-      equipmentSlug: equipment.slug,
-      targetMuscles: targetMuscleSlugs,
-    })
-    .from(exercises)
-    .innerJoin(
-      exerciseMovementPatterns,
-      and(
-        eq(exerciseMovementPatterns.exerciseId, exercises.id),
-        eq(exerciseMovementPatterns.rank, 1),
-      ),
-    )
-    .innerJoin(
-      movementPatterns,
-      eq(movementPatterns.id, exerciseMovementPatterns.movementPatternId),
-    )
-    .innerJoin(
-      exerciseEquipment,
-      and(
-        eq(exerciseEquipment.exerciseId, exercises.id),
-        eq(exerciseEquipment.role, "primary"),
-      ),
-    )
-    .innerJoin(equipment, eq(equipment.id, exerciseEquipment.equipmentId))
-    .innerJoin(
-      userEquipment,
-      and(
-        eq(userEquipment.equipmentId, equipment.id),
-        eq(userEquipment.userId, userId),
-      ),
-    )
-    .where(
-      and(
-        eq(exercises.active, true),
-        visibleExercisesFor(userId),
-        inArray(exercises.id, [...exerciseIds]),
-      ),
-    );
+  const equipmentSlugs = await effectiveEquipmentSlugsFor(userId, tx);
+  const rows = await readCandidateRows(
+    userId,
+    equipmentSlugs,
+    tx,
+    inArray(exercises.id, [...exerciseIds]),
+  );
 
   // One candidate per exercise: a row joined twice through two owned pieces of
   // equipment is the same exercise, and the gates read the first match.

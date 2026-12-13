@@ -14,6 +14,7 @@ import type { UnitSystem } from "@/lib/workouts/load-units";
 import type { EditableCycle, EditableDay } from "@/server/repositories/cycle-editor";
 
 import { dayIndexes, weekRange } from "./cycle-editor-values";
+import { dayHeadingId } from "./day-navigation";
 import { PlanExerciseSheet } from "./plan-exercise-sheet";
 
 /**
@@ -150,7 +151,12 @@ function RecordDay({
         data-testid={`day-card-${dayIndex}`}
       >
         <div className="nx-dayedit-head">
-          <h3 className="nx-dayedit-title">
+          <h3
+            className="nx-dayedit-title"
+            id={dayHeadingId(dayIndex)}
+            tabIndex={-1}
+            data-plan-day={dayIndex}
+          >
             Day {dayIndex + 1}
             {date ? <span> · {date}</span> : null}
           </h3>
