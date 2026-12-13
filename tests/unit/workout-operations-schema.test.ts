@@ -471,6 +471,33 @@ describe("check-in patch semantics", () => {
   });
 });
 
+describe("the moment a swap was made", () => {
+  const swap = (payload: Record<string, unknown>) =>
+    workoutOperationSchema.safeParse({
+      operationId: OPERATION_ID,
+      kind: "substitute_exercise",
+      entityId: EXERCISE_LOG_ID,
+      payload: { exerciseId: EXERCISE_ID, ...payload },
+    });
+
+  it("carries the time the device stamped", () => {
+    const parsed = swap({ substitutedAt: "2026-12-13T15:04:05.000Z" });
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.payload).toMatchObject({
+      substitutedAt: "2026-12-13T15:04:05.000Z",
+    });
+  });
+
+  it("still accepts a swap queued by a build that stamped none", () => {
+    expect(swap({}).success).toBe(true);
+  });
+
+  it("refuses a moment that is not a time", () => {
+    expect(swap({ substitutedAt: "after set two" }).success).toBe(false);
+  });
+});
+
 describe("payload hashing", () => {
   it("is independent of key order", () => {
     expect(hashPayload({ reps: 8, loadKg: 60 })).toBe(

@@ -255,6 +255,167 @@ describe("targetSnapshotForDisplay", () => {
   });
 });
 
+describe("targetSnapshotForDisplay with the slot's plan", () => {
+  /** A set whose reps, time and distance came from the given sources. */
+  function earned(
+    setNumber: number,
+    sources: Partial<Record<"reps" | "durationSeconds" | "distanceM", string>>,
+  ): TargetSet {
+    const set = target(setNumber);
+    return {
+      ...set,
+      sources: { ...set.sources, ...sources } as TargetSet["sources"],
+    };
+  }
+  const swapped = (sets: TargetSet[]) => ({
+    exerciseId: NEW,
+    substituted: true,
+    targetSnapshot: { ...captured(), sets },
+  });
+
+  it("replaces reps earned on the replaced exercise with the plan's rep range", () => {
+    const log = swapped([
+      earned(1, { reps: "previous" }),
+      earned(2, { reps: "progression" }),
+    ]);
+
+    const shown = targetSnapshotForDisplay(log, { planned: plannedRow() })!;
+
+    // 8 to 12 planned: a set's target reads the range's lower end, as it does
+    // for a slot that was never swapped.
+    expect(shown.sets.map((set) => set.values.reps)).toEqual([8, 8]);
+    expect(shown.sets.map((set) => set.sources.reps)).toEqual(["plan", "plan"]);
+    expect(targetLine(shown, "kg")).toBe("2 × 8");
+  });
+
+  it("takes a set's own planned figure before the range", () => {
+    const log = swapped([
+      earned(1, { reps: "previous" }),
+      earned(2, { reps: "previous" }),
+    ]);
+    const planned = plannedRow({
+      plannedSets: {
+        version: 1,
+        items: [
+          {
+            setNumber: 1,
+            role: "working",
+            reps: 6,
+            durationSeconds: null,
+            tempo: null,
+          },
+          {
+            setNumber: 2,
+            role: "working",
+            reps: 9,
+            durationSeconds: null,
+            tempo: null,
+          },
+        ],
+      },
+    });
+
+    const shown = targetSnapshotForDisplay(log, { planned })!;
+
+    expect(shown.sets.map((set) => set.values.reps)).toEqual([6, 9]);
+    expect(shown.sets.map((set) => set.sources.reps)).toEqual([
+      "individual",
+      "individual",
+    ]);
+  });
+
+  it("falls back to the single planned number when the plan names only one end", () => {
+    const log = swapped([earned(1, { reps: "previous" })]);
+
+    expect(
+      targetSnapshotForDisplay(log, {
+        planned: plannedRow({ repMin: null, repMax: 10 }),
+      })!.sets[0]!.values.reps,
+    ).toBe(10);
+  });
+
+  it("shows no reps from the replaced exercise when the slot has no plan row", () => {
+    const log = swapped([earned(1, { reps: "previous", durationSeconds: "previous" })]);
+
+    const [set] = targetSnapshotForDisplay(log, { planned: null })!.sets;
+
+    expect(set!.values.reps).toBeNull();
+    expect(set!.sources.reps).toBe("unknown");
+    expect(set!.values.durationSeconds).toBeNull();
+    // Still a valid captured target: a null figure names an unknown source.
+    expect(
+      exerciseTargetSnapshotSchema.safeParse(
+        targetSnapshotForDisplay(log, { planned: null }),
+      ).success,
+    ).toBe(true);
+  });
+
+  it("replaces an earned time and distance with the plan's", () => {
+    const log = swapped([
+      earned(1, { durationSeconds: "progression", distanceM: "previous" }),
+    ]);
+    const planned = plannedRow({ targetDurationSeconds: 60, targetDistanceM: "500" });
+
+    const [set] = targetSnapshotForDisplay(log, { planned })!.sets;
+
+    expect(set!.values.durationSeconds).toBe(60);
+    expect(set!.values.distanceM).toBe(500);
+    expect(set!.sources).toMatchObject({ durationSeconds: "plan", distanceM: "plan" });
+  });
+
+  it("keeps a figure from the plan or the lifter's own edit", () => {
+    // `target()` names reps as the lifter's own and time and distance as the plan's.
+    const log = swapped([target(1)]);
+
+    const [set] = targetSnapshotForDisplay(log, {
+      planned: plannedRow({ repMin: 3, repMax: 3, targetDurationSeconds: 99 }),
+    })!.sets;
+
+    expect(set!.values).toMatchObject({
+      reps: 10,
+      durationSeconds: 45,
+      distanceM: 400,
+    });
+  });
+
+  it("still drops the replaced exercise's loads", () => {
+    const log = swapped([earned(1, { reps: "previous" })]);
+
+    const [set] = targetSnapshotForDisplay(log, { planned: plannedRow() })!.sets;
+
+    expect(set!.values).toMatchObject({ loadKg: null, addedLoadKg: null });
+  });
+
+  it("keeps the reps as captured without a slot, as History reads them", () => {
+    const log = swapped([earned(1, { reps: "previous" })]);
+
+    expect(targetSnapshotForDisplay(log)!.sets[0]!.values.reps).toBe(10);
+  });
+
+  it("leaves a target for the exercise in the slot alone, plan or not", () => {
+    const snapshot = { ...captured(), sets: [earned(1, { reps: "previous" })] };
+
+    expect(
+      targetSnapshotForDisplay(
+        { exerciseId: OLD, targetSnapshot: snapshot },
+        { planned: plannedRow() },
+      ),
+    ).toBe(snapshot);
+  });
+
+  it("returns the same object each time for the same target and plan row", () => {
+    const log = swapped([earned(1, { reps: "previous" })]);
+    const planned = plannedRow();
+
+    const first = targetSnapshotForDisplay(log, { planned });
+    expect(targetSnapshotForDisplay(log, { planned })).toBe(first);
+    expect(targetSnapshotForDisplay(log, { planned: null })).toBe(
+      targetSnapshotForDisplay(log, { planned: null }),
+    );
+    expect(targetSnapshotForDisplay(log, { planned: plannedRow() })).not.toBe(first);
+  });
+});
+
 describe("plannedForDisplay", () => {
   it("returns the plan row itself when it is the exercise being performed", () => {
     const row = plannedRow();

@@ -859,6 +859,58 @@ describe("exercise names", () => {
     // exercise's name belongs, and only when offline.
     expect(snapshot.exerciseNames.map((row) => row.id)).toContain(replacement);
   });
+
+  it("returns when an exercise was substituted, and null for one never swapped", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const operation = buildStartSession({ plan, dayOffset: 0 });
+    await applyWorkoutOperation({ userId, operation });
+
+    const exerciseLogId = operation.payload.exerciseLogs[0]?.id;
+    const original = plannedForDay(plan, 0)[0];
+    const replacementSpec = catalog.specByIndex.find(
+      (spec) =>
+        original !== undefined &&
+        spec.active &&
+        spec.modality === original.modality &&
+        spec.laterality === original.laterality &&
+        catalog.idByIndex[spec.index] !== original.exerciseId,
+    );
+    const replacement =
+      replacementSpec === undefined
+        ? undefined
+        : catalog.idByIndex[replacementSpec.index];
+    if (!exerciseLogId || !replacement)
+      throw new Error("fixture has no compatible replacement");
+
+    const swappedAt = new Date(Date.now() - 5 * 60_000).toISOString();
+    const substituted = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "substitute_exercise",
+        entityId: exerciseLogId,
+        payload: { exerciseId: replacement, substitutedAt: swappedAt },
+      },
+    });
+    expect(substituted.status).toBe("applied");
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const logs = snapshot.activeSession?.exerciseLogs ?? [];
+    const swapped = logs.find((log) => log.id === exerciseLogId);
+
+    expect(swapped?.substitutedAt).toBe(swappedAt);
+    expect(logs.filter((log) => log.id !== exerciseLogId).length).toBeGreaterThan(0);
+    for (const log of logs) {
+      if (log.id !== exerciseLogId) expect(log.substitutedAt).toBeNull();
+    }
+    // And it survives the client's own schema, which is what the offline cache
+    // stores.
+    const cached = workoutSnapshotSchema.parse(JSON.parse(JSON.stringify(snapshot)));
+    expect(
+      cached.activeSession?.exerciseLogs.find((log) => log.id === exerciseLogId)
+        ?.substitutedAt,
+    ).toBe(swappedAt);
+  });
 });
 
 describe("whether an exercise takes a load", () => {
@@ -933,7 +985,15 @@ describe("whether an exercise takes a load", () => {
     }
   });
 
-  it("reads equipment off the closed list as not loaded", async () => {
+  // A slug the catalogue does not have, and the catalogue's own pieces whose
+  // weight the lifter rarely knows or that carry none.
+  it.each([
+    ["Mystery Rig", "mystery-rig"],
+    ["Indian Club", "indian-club"],
+    ["Tire", "tire"],
+    ["Battle Ropes", "battle-ropes"],
+    ["Sledge Hammer", "sledge-hammer"],
+  ])("reads %s as not loaded", async (name, slug) => {
     const plan = await seedPlanStartingSoThat(0);
     const loaded = plannedForDay(plan, 0).find(
       (row) => specOf(row.exerciseId).equipmentSlug !== "bodyweight",
@@ -941,7 +1001,7 @@ describe("whether an exercise takes a load", () => {
     if (!loaded) throw new Error("fixture day has no loaded exercise");
     const [kit] = await db
       .insert(equipment)
-      .values({ name: "Mystery Rig", slug: "mystery-rig" })
+      .values({ name, slug })
       .returning({ id: equipment.id });
     const original = await db
       .select()

@@ -1035,11 +1035,13 @@ describe("set operations", () => {
         completed: setLogs.completed,
         reps: setLogs.reps,
         loadKg: setLogs.loadKg,
+        entryUnit: setLogs.entryUnit,
       })
       .from(setLogs)
       .where(eq(setLogs.id, setLogId));
 
-    expect(row).toEqual({ completed: true, reps: 8, loadKg: null });
+    // The unit the load was typed in goes with it: nothing is left to describe.
+    expect(row).toEqual({ completed: true, reps: 8, loadKg: null, entryUnit: null });
   });
 
   it("clears stored reps when edit_set says null for them", async () => {
@@ -1051,7 +1053,12 @@ describe("set operations", () => {
       operationId: uuidv7(),
       kind: "complete_set",
       entityId: setLogId,
-      payload: { completedAt: "2026-08-25T17:12:00Z", loadKg: 60, reps: 8 },
+      payload: {
+        completedAt: "2026-08-25T17:12:00Z",
+        loadKg: 60,
+        entryUnit: "kg",
+        reps: 8,
+      },
     });
     await apply({
       operationId: uuidv7(),
@@ -1061,11 +1068,16 @@ describe("set operations", () => {
     });
 
     const [row] = await db
-      .select({ reps: setLogs.reps, loadKg: setLogs.loadKg })
+      .select({
+        reps: setLogs.reps,
+        loadKg: setLogs.loadKg,
+        entryUnit: setLogs.entryUnit,
+      })
       .from(setLogs)
       .where(eq(setLogs.id, setLogId));
 
-    expect(row).toEqual({ reps: null, loadKg: "60.00" });
+    // The load stands, and so does the unit it was typed in.
+    expect(row).toEqual({ reps: null, loadKg: "60.00", entryUnit: "kg" });
   });
 
   it("clears a load emptied between an untick and a re-tick on complete_set", async () => {
@@ -1497,6 +1509,121 @@ describe("exercise-log operations", () => {
     // The plan row it replaced is still recorded, which is what makes the
     // substitution legible later rather than looking like a different workout.
     expect(row?.plannedExerciseId).not.toBeNull();
+  });
+
+  it("stores when the swap was made, and a second swap moves it forward", async () => {
+    const operation = await startToday();
+    const exerciseLogId = operation.payload.exerciseLogs[0]?.id;
+    const original = plannedForDay(plan, 0)[0];
+    if (!exerciseLogId || !original) throw new Error("fixture produced no logs");
+    const replacementSpec = catalog.specByIndex.find(
+      (spec) =>
+        spec.active &&
+        spec.index !== 0 &&
+        spec.modality === original.modality &&
+        spec.laterality === original.laterality,
+    );
+    const replacement =
+      replacementSpec === undefined
+        ? undefined
+        : catalog.idByIndex[replacementSpec.index];
+    if (!replacement) throw new Error("catalog has no compatible replacement");
+    const swappedAt = async () => {
+      const [row] = await db
+        .select({ substitutedAt: exerciseLogs.substitutedAt })
+        .from(exerciseLogs)
+        .where(eq(exerciseLogs.id, exerciseLogId));
+      return row?.substitutedAt ?? null;
+    };
+
+    const [before] = await db
+      .select({ substitutedAt: exerciseLogs.substitutedAt })
+      .from(exerciseLogs)
+      .where(eq(exerciseLogs.id, exerciseLogId));
+    expect(before?.substitutedAt).toBeNull();
+
+    const first = new Date(Date.now() - 10 * 60_000);
+    await apply({
+      operationId: uuidv7(),
+      kind: "substitute_exercise",
+      entityId: exerciseLogId,
+      payload: { exerciseId: replacement, substitutedAt: first.toISOString() },
+    });
+    expect((await swappedAt())?.toISOString()).toBe(first.toISOString());
+
+    // Swapped back: the latest swap is the one that counts.
+    const second = new Date(Date.now() - 60_000);
+    await apply({
+      operationId: uuidv7(),
+      kind: "substitute_exercise",
+      entityId: exerciseLogId,
+      payload: { exerciseId: original.exerciseId, substitutedAt: second.toISOString() },
+    });
+    expect((await swappedAt())?.toISOString()).toBe(second.toISOString());
+  });
+
+  it("pulls a swap time ahead of the server back to now, as it does a tick", async () => {
+    const operation = await startToday();
+    const exerciseLogId = operation.payload.exerciseLogs[0]?.id;
+    const original = plannedForDay(plan, 0)[0];
+    if (!exerciseLogId || !original) throw new Error("fixture produced no logs");
+    const replacementSpec = catalog.specByIndex.find(
+      (spec) =>
+        spec.active &&
+        spec.index !== 0 &&
+        spec.modality === original.modality &&
+        spec.laterality === original.laterality,
+    );
+    const replacement =
+      replacementSpec === undefined
+        ? undefined
+        : catalog.idByIndex[replacementSpec.index];
+    if (!replacement) throw new Error("catalog has no compatible replacement");
+
+    const ahead = new Date(Date.now() + 60 * 60_000);
+    const sent = Date.now();
+    await apply({
+      operationId: uuidv7(),
+      kind: "substitute_exercise",
+      entityId: exerciseLogId,
+      payload: { exerciseId: replacement, substitutedAt: ahead.toISOString() },
+    });
+    const [row] = await db
+      .select({ substitutedAt: exerciseLogs.substitutedAt })
+      .from(exerciseLogs)
+      .where(eq(exerciseLogs.id, exerciseLogId));
+    const stored = row?.substitutedAt?.getTime() ?? Number.NaN;
+    expect(stored).toBeGreaterThanOrEqual(sent);
+    expect(stored).toBeLessThanOrEqual(Date.now());
+
+    const other = operation.payload.exerciseLogs[1]?.id;
+    const otherPlanned = plannedForDay(plan, 0)[1];
+    if (!other || !otherPlanned) throw new Error("fixture produced one log");
+    const otherSpec = catalog.specByIndex.find(
+      (spec) =>
+        spec.active &&
+        catalog.idByIndex[spec.index] !== otherPlanned.exerciseId &&
+        spec.modality === otherPlanned.modality &&
+        spec.laterality === otherPlanned.laterality,
+    );
+    const otherReplacement =
+      otherSpec === undefined ? undefined : catalog.idByIndex[otherSpec.index];
+    if (!otherReplacement) throw new Error("catalog has no compatible replacement");
+    // A swap queued by a build that sent no time takes the server's now.
+    const plain = Date.now();
+    await apply({
+      operationId: uuidv7(),
+      kind: "substitute_exercise",
+      entityId: other,
+      payload: { exerciseId: otherReplacement },
+    });
+    const [untimed] = await db
+      .select({ substitutedAt: exerciseLogs.substitutedAt })
+      .from(exerciseLogs)
+      .where(eq(exerciseLogs.id, other));
+    expect(untimed?.substitutedAt?.getTime() ?? Number.NaN).toBeGreaterThanOrEqual(
+      plain,
+    );
   });
 
   it("refuses to substitute in an exercise that does not exist", async () => {

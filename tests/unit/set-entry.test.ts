@@ -7,6 +7,7 @@ import type {
 } from "@/domain/workouts/exercise-target-snapshot";
 import {
   carriedLoadFor,
+  carryAfterFor,
   emptyEntry,
   entryIsBlank,
   resolveDisplayedTargets,
@@ -910,6 +911,109 @@ describe("setEntryFor", () => {
           target: targetSet(2, "both", 62.5),
         }).load,
       ).toBe(62.5);
+    });
+  });
+
+  describe("carry after a swap", () => {
+    const SWAP = "2026-12-13T15:10:00.000Z";
+    const at = (minutes: number) =>
+      new Date(Date.parse(SWAP) + minutes * 60_000).toISOString();
+    const ticked = (setNumber: number, loadKg: string, completedAt: string | null) =>
+      setLog({ setNumber, completed: true, loadKg, completedAt });
+    const open = (setNumber: number) => setLog({ setNumber });
+    const shown = (sets: SetLog[], set: SetLog, carryAfterMs: number | null) =>
+      setEntryFor({
+        set,
+        siblings: sets,
+        planned: null,
+        unit: "kg",
+        siblingTargets: [],
+        carryAfterMs,
+      }).load;
+    const swappedAt = (substitutedAt: string | null | undefined) =>
+      carryAfterFor({ substituted: true, substitutedAt });
+
+    it("reads no cutoff for a log that was never swapped", () => {
+      expect(carryAfterFor({ substituted: false, substitutedAt: null })).toBeNull();
+      expect(carryAfterFor({ substituted: false })).toBeNull();
+      expect(swappedAt(SWAP)).toBe(Date.parse(SWAP));
+    });
+
+    it("carries nothing ticked on the exercise swapped out", () => {
+      // Bench Press set 1 at 60 kg, then a swap to Dumbbell Bench Press.
+      const sets = [ticked(1, "60.00", at(-3)), open(2), open(3)];
+
+      expect(shown(sets, sets[1]!, swappedAt(SWAP))).toBeNull();
+      expect(shown(sets, sets[2]!, swappedAt(SWAP))).toBeNull();
+      // Unswapped, the same log carries as it always did.
+      expect(shown(sets, sets[2]!, null)).toBe(60);
+    });
+
+    it("carries a weight ticked after the swap under the usual rule", () => {
+      const sets = [ticked(1, "60.00", at(-3)), ticked(2, "24.00", at(2)), open(3)];
+
+      expect(shown(sets, sets[2]!, swappedAt(SWAP))).toBe(24);
+    });
+
+    it("skips a set ticked before the swap for an earlier one ticked after it", () => {
+      // Set 3 was ticked on the old exercise, set 1 on the new one.
+      const sets = [
+        ticked(1, "22.00", at(1)),
+        open(2),
+        ticked(3, "60.00", at(-1)),
+        open(4),
+      ];
+
+      expect(shown(sets, sets[3]!, swappedAt(SWAP))).toBe(22);
+    });
+
+    it("counts a set unticked and ticked again after the swap as ticked after it", () => {
+      // Its completion time is the latest tick's: the untick cleared the first.
+      const sets = [ticked(1, "26.00", at(4)), open(2)];
+
+      expect(shown(sets, sets[1]!, swappedAt(SWAP))).toBe(26);
+    });
+
+    it("lets a second swap move the cutoff forward", () => {
+      const second = at(5);
+      const sets = [
+        ticked(1, "24.00", at(2)),
+        ticked(2, "30.00", at(6)),
+        open(3),
+        open(4),
+      ];
+
+      // Ticked between the two swaps: it belongs to the middle exercise.
+      expect(shown([sets[0]!, open(2)], open(2), swappedAt(second))).toBeNull();
+      expect(shown(sets, sets[2]!, swappedAt(second))).toBe(30);
+    });
+
+    it("reads a swap with no stored moment as before every tick", () => {
+      const sets = [ticked(1, "60.00", at(30)), open(2)];
+
+      expect(swappedAt(null)).toBe(Number.POSITIVE_INFINITY);
+      expect(swappedAt(undefined)).toBe(Number.POSITIVE_INFINITY);
+      expect(shown(sets, sets[1]!, swappedAt(null))).toBeNull();
+      expect(shown(sets, sets[1]!, swappedAt(undefined))).toBeNull();
+    });
+
+    it("carries nothing from a ticked set with no completion time after a swap", () => {
+      const sets = [ticked(1, "60.00", null), open(2)];
+
+      expect(shown(sets, sets[1]!, swappedAt(SWAP))).toBeNull();
+    });
+
+    it("carries nothing from a set ticked at the very moment of the swap", () => {
+      const sets = [ticked(1, "60.00", SWAP), open(2)];
+
+      expect(shown(sets, sets[1]!, swappedAt(SWAP))).toBeNull();
+    });
+
+    it("applies the same cutoff to carriedLoadFor", () => {
+      const sets = [ticked(1, "60.00", at(-3)), open(2)];
+
+      expect(carriedLoadFor(sets, sets[1]!, swappedAt(SWAP))).toBeNull();
+      expect(carriedLoadFor(sets, sets[1]!)).toMatchObject({ loadKg: "60.00" });
     });
   });
 
