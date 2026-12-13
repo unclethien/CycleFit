@@ -182,6 +182,19 @@ reaches the very next plan. If the lifting would not leave room, the lifting is
 trimmed from its end rather than the cardio. [`cardio-block.ts`](../src/domain/planning/cardio-block.ts)
 owns the placement rules and the row's exact shape.
 
+**Movement restrictions and notes.** Only chosen movement patterns filter
+exercises out of generated plans. Onboarding's equipment step separates the
+two: "Movements to keep out of your plans" offers plain examples that select
+real catalog movement-pattern slugs alongside a pattern picker showing plain
+names before biomechanics terms, while free-text notes are labelled as notes
+("Recorded only, does not filter.") and are never parsed or matched
+automatically. Both the onboarding review step and the setup summary list
+filtering patterns under "Kept out of your plans" and free-text entries under
+"Notes". On a draft plan, the app reports how many otherwise-eligible
+exercises each active movement-pattern restriction keeps out of the lifter's
+plans, with plain examples computed on load from the lifter's current
+equipment, visible exercises and restricted patterns.
+
 **The shape of a planned day.** Generated plans are written the way a personal
 trainer writes a session. A day runs compound, then the same muscle from other
 angles, then isolation; the opening lifts are four sets pyramided 15, 12, 10, 10
@@ -714,12 +727,17 @@ and the editor's week groups all read these weeks.
 - **Navigation**: bottom bar Today/Plan/Start/Stats/Library; settings separate.
   The coach is a floating bubble under the name the user gave it, on every app
   screen except `/coach` (which is the conversation already) and `/workout`
-  (the rest-timer bar owns that corner). It opens a non-modal panel over the
-  screen and minimizes back to the bubble, so a suggestion can be checked
-  against the plan underneath without leaving it; the entries on the plan
-  screens open that same panel, and Today leaves the coach to the bubble.
-  `/coach` remains the full-screen route for deep links, the no-model
-  explanation and desktop. No sixth bar slot either way.
+  (the rest-timer bar owns that corner). It opens a panel over the screen and
+  minimizes back to the bubble. At 768px and wider the panel is non-modal, so a
+  suggestion can be checked against the plan underneath without leaving it;
+  below 768px it covers most of the screen and is modal (focus stays in it and
+  the page behind is inert). Escape minimizes it from anywhere once no sheet is
+  open. The entries on the plan screens open that same panel, and Today leaves
+  the coach to the bubble. `/coach` remains the full-screen route for deep
+  links, the no-model explanation and desktop; expanding the panel to it closes
+  the panel and keeps the conversation, so leaving `/coach` shows the bubble.
+  Pages where the bubble shows leave room to scroll their last control clear
+  of it. No sixth bar slot either way.
   History is the last segment of `/stats` and `/history` redirects to it; one
   workout stays its own route at `/history/[sessionId]` (cards on phone; admin
   tables on desktop).

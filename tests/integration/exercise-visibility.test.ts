@@ -477,10 +477,19 @@ describe("saving, activating and starting a plan", () => {
         ),
       );
 
-    expect(await activateCycle(userB, cycleId, NOW)).toEqual({
-      ok: false,
-      reason: "invalid",
-    });
+    const refused = await activateCycle(userB, cycleId, NOW);
+    expect(refused).toMatchObject({ ok: false, reason: "invalid" });
+    // The other user's exercise is never named to this one.
+    expect(
+      refused.ok === false && refused.reason === "invalid" && refused.problems,
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          exerciseName: "Unavailable exercise",
+          reason: expect.stringContaining("no longer available to you"),
+        }),
+      ]),
+    );
 
     const own = await createCycle(userA, planWith(customId));
     expect((await activateCycle(userA, own, NOW)).ok).toBe(true);

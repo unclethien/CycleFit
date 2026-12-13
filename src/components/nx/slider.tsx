@@ -23,7 +23,8 @@ const settle = (n: number) => Math.round(n * 1000) / 1000;
  * input, whose track and thumb every browser paints its own way).
  *
  * The pointer is captured on press, so a drag keeps steering the value even
- * when the finger leaves the track. Arrow keys move one step.
+ * when the finger leaves the track. Arrow keys move one step; Home and End
+ * jump to the bounds.
  */
 export function Slider({
   value,
@@ -56,6 +57,16 @@ export function Slider({
     onChange(valueAt(event.clientX));
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Home") {
+      event.preventDefault();
+      onChange(min);
+      return;
+    }
+    if (event.key === "End") {
+      event.preventDefault();
+      onChange(max);
+      return;
+    }
     const by = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step }[
       event.key
     ];

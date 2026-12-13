@@ -46,6 +46,12 @@ export function Stepper({
 }: StepperProps) {
   const captionId = useId();
   const base = Number(value) || 0;
+  const fieldName = (ariaLabel ?? label)?.trim();
+  const subject = fieldName
+    ? fieldName.replace(/^[A-Z](?![A-Z])/, (char) => char.toLowerCase())
+    : undefined;
+  const decreaseLabel = subject ? `Decrease ${subject}` : "Decrease";
+  const increaseLabel = subject ? `Increase ${subject}` : "Increase";
   const control = (
     <div
       className={className ? `nx-stepper ${className}` : "nx-stepper"}
@@ -53,7 +59,7 @@ export function Stepper({
     >
       <button
         type="button"
-        aria-label="Decrease"
+        aria-label={decreaseLabel}
         onClick={() => onChange(tidy(base - step))}
       >
         <Icon name="minus" />
@@ -72,7 +78,7 @@ export function Stepper({
       </span>
       <button
         type="button"
-        aria-label="Increase"
+        aria-label={increaseLabel}
         onClick={() => onChange(tidy(base + step))}
       >
         <Icon name="plus" />

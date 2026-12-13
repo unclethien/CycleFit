@@ -45,7 +45,7 @@ export function bucketLabel(bucket: EquipmentBucket): string {
   return bucket === null ? UNCATEGORISED_LABEL : EQUIPMENT_CATEGORY_LABELS[bucket];
 }
 
-export type GymTypeId = "commercial" | "home" | "hotel" | "minimal";
+export type GymTypeId = "commercial" | "home" | "hotel" | "minimal" | "bodyweight";
 
 export type GymType = {
   id: GymTypeId;
@@ -174,6 +174,12 @@ export const GYM_TYPES = [
       "superband",
       "suspension-trainer",
     ],
+  },
+  {
+    id: "bodyweight",
+    label: "Bodyweight only",
+    hint: "No equipment needed",
+    slugs: ["bodyweight"],
   },
 ] as const satisfies readonly GymType[];
 

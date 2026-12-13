@@ -210,6 +210,131 @@ test.describe("world stylesheet", () => {
     expect(sizes.appShellMain.minHeight).toBeCloseTo(sizes.appShellMain.expected, 0);
   });
 
+  test("inputs, selects and textareas draw neutral 3:1 outlines thinner than the focus ring", async ({
+    page,
+  }) => {
+    for (const theme of THEMES) {
+      const checked = await page.evaluate((nextTheme) => {
+        document.documentElement.dataset.theme = nextTheme;
+        const holder = document.createElement("div");
+        holder.innerHTML = `
+          <input class="nx-input" data-field="input" />
+          <select class="nx-input" data-field="select"><option>A</option></select>
+          <textarea class="nx-input" data-field="textarea"></textarea>
+          <span data-probe="faint" style="color: var(--nx-faint)"></span>`;
+        document.body.append(holder);
+        const faint = getComputedStyle(
+          holder.querySelector('[data-probe="faint"]')!,
+        ).color;
+        const fields = ["input", "select", "textarea"].map((name) => {
+          const el = holder.querySelector(`[data-field="${name}"]`) as HTMLElement;
+          const style = getComputedStyle(el);
+          return {
+            name,
+            borderColor: style.borderTopColor,
+            borderWidth: Number.parseFloat(style.borderTopWidth),
+          };
+        });
+        holder.remove();
+        return { faint, fields };
+      }, theme);
+
+      for (const field of checked.fields) {
+        expect(field.borderColor, `${theme} ${field.name}`).toBe(checked.faint);
+        expect(field.borderWidth, `${theme} ${field.name}`).toBe(1);
+      }
+    }
+  });
+
+  test("tab labels align on one baseline at 320, 375 and 430 px, and hit areas reach 44px", async ({
+    page,
+  }) => {
+    for (const width of [320, 375, 430]) {
+      await page.setViewportSize({ width, height: 812 });
+      const labels = await page.evaluate(() => {
+        const nav = document.createElement("nav");
+        nav.className = "nx-tabbar";
+        nav.innerHTML = `
+          <div class="nx-tabbar-row">
+            <a class="nx-tab" href="#"><svg class="icn" viewBox="0 0 24 24"></svg><span>Today</span></a>
+            <a class="nx-tab" href="#"><svg class="icn" viewBox="0 0 24 24"></svg><span>Plan</span></a>
+            <a class="nx-tab" href="#"><span class="nx-tab-pill"><svg class="icn" viewBox="0 0 24 24"></svg></span><span>Start</span></a>
+            <a class="nx-tab" href="#"><svg class="icn" viewBox="0 0 24 24"></svg><span>Stats</span></a>
+            <a class="nx-tab" href="#"><svg class="icn" viewBox="0 0 24 24"></svg><span>Library</span></a>
+          </div>`;
+        document.body.append(nav);
+        const rects = Array.from(nav.querySelectorAll(".nx-tab > span:last-child")).map(
+          (el) => {
+            const box = el.getBoundingClientRect();
+            return { text: el.textContent, top: box.top, bottom: box.bottom };
+          },
+        );
+        nav.remove();
+        return rects;
+      });
+      const baseline = labels[0]!;
+      for (const label of labels) {
+        expect(
+          Math.abs(label.bottom - baseline.bottom),
+          `${String(width)}px ${label.text ?? ""}`,
+        ).toBeLessThanOrEqual(0.5);
+      }
+    }
+
+    // 360px is the narrowest common phone; seven days in one row cannot all
+    // be 44px wide below it.
+    for (const width of [375, 360]) {
+      await page.setViewportSize({ width, height: 812 });
+      const targets = await page.evaluate(() => {
+        const pageEl = document.createElement("div");
+        pageEl.className = "nx-page";
+        pageEl.innerHTML = `
+        <div class="nx-box">
+          <button type="button" class="nx-dayedit-group">Superset Arms</button>
+        </div>
+        <div class="nx-facets">
+          <button type="button" class="nx-facet">All</button>
+        </div>
+        <div class="nx-box">
+          <div class="nx-weekpick">
+            ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+              .map(
+                (day) =>
+                  `<button type="button" class="nx-weekpick-day"><span>${day}</span></button>`,
+              )
+              .join("")}
+          </div>
+        </div>`;
+        document.body.append(pageEl);
+        const group = pageEl
+          .querySelector(".nx-dayedit-group")!
+          .getBoundingClientRect();
+        const facetAll = pageEl.querySelector(".nx-facet")!.getBoundingClientRect();
+        const days = Array.from(pageEl.querySelectorAll(".nx-weekpick-day")).map(
+          (el) => {
+            const box = el.getBoundingClientRect();
+            return { w: box.width, h: box.height };
+          },
+        );
+        pageEl.remove();
+        return {
+          groupH: group.height,
+          allW: facetAll.width,
+          allH: facetAll.height,
+          days,
+        };
+      });
+
+      expect(targets.groupH).toBeGreaterThanOrEqual(44);
+      expect(targets.allW).toBeGreaterThanOrEqual(44);
+      expect(targets.allH).toBeGreaterThanOrEqual(44);
+      for (const day of targets.days) {
+        expect(day.w).toBeGreaterThanOrEqual(44);
+        expect(day.h).toBeGreaterThanOrEqual(44);
+      }
+    }
+  });
+
   test("a ring inside a clipping container is drawn inside its control", async ({
     page,
   }) => {

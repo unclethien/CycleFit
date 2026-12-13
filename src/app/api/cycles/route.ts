@@ -8,6 +8,7 @@ import {
   createCycle,
   listCycles,
   IncompatibleRuleError,
+  PlanTargetsError,
   UnknownExerciseError,
   InvalidPlanEstimateError,
   WrongCycleLengthError,
@@ -45,6 +46,12 @@ export async function POST(request: Request): Promise<NextResponse> {
       });
     if (error instanceof IncompatibleRuleError) {
       return apiError("bad_request", error.message, { details: error.exerciseIds });
+    }
+    // Each row the plan's targets do not fit, so the editor can point at it.
+    if (error instanceof PlanTargetsError) {
+      return apiError("bad_request", error.message, {
+        details: { reason: "invalid_targets", problems: error.problems },
+      });
     }
     if (error instanceof UnknownExerciseError) {
       return apiError("bad_request", error.message, { details: error.exerciseIds });

@@ -653,6 +653,12 @@ describe("approving a generated cycle", () => {
     expect(await activateCycle(userId, cycleId)).toEqual({
       ok: false,
       reason: "invalid",
+      problems: [
+        expect.objectContaining({
+          dayIndex: null,
+          reason: expect.stringContaining("no longer matches your training schedule"),
+        }),
+      ],
     });
     expect((await draftsOf())[0]?.status).toBe("draft");
 
@@ -724,10 +730,17 @@ describe("approving a generated cycle", () => {
     const cycleId = await generate();
     await db.delete(userEquipment).where(eq(userEquipment.userId, userId));
 
-    expect(await activateCycle(userId, cycleId)).toEqual({
-      ok: false,
-      reason: "invalid",
-    });
+    const refused = await activateCycle(userId, cycleId);
+    expect(refused).toMatchObject({ ok: false, reason: "invalid" });
+    // Each row the user can no longer do is named, with its day.
+    const problems =
+      refused.ok === false && refused.reason === "invalid" ? refused.problems : [];
+    expect(problems.length).toBeGreaterThan(0);
+    for (const problem of problems) {
+      expect(problem.dayIndex).not.toBeNull();
+      expect(problem.plannedExerciseId).not.toBeNull();
+      expect(problem.exerciseName).toEqual(expect.any(String));
+    }
     expect((await draftsOf())[0]?.status).toBe("draft");
   });
 
@@ -740,10 +753,17 @@ describe("approving a generated cycle", () => {
       .set({ availableDays: AVAILABLE_DAYS.map((day) => (day + 1) % 7) })
       .where(eq(userProfiles.userId, userId));
 
-    expect(await activateCycle(userId, cycleId)).toEqual({
-      ok: false,
-      reason: "invalid",
-    });
+    const refused = await activateCycle(userId, cycleId);
+    expect(refused).toMatchObject({ ok: false, reason: "invalid" });
+    // Each misplaced workout is named by its day, not by one of its rows.
+    const problems =
+      refused.ok === false && refused.reason === "invalid" ? refused.problems : [];
+    expect(problems.length).toBeGreaterThan(0);
+    for (const problem of problems) {
+      expect(problem.dayIndex).not.toBeNull();
+      expect(problem.plannedExerciseId).toBeNull();
+      expect(problem.reason).toContain("day you do not train");
+    }
   });
 
   it("leaves a hand-written cycle alone when the pool shrinks", async () => {
