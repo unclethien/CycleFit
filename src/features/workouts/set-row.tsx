@@ -402,8 +402,16 @@ export const SetRow = memo(function SetRow({
    * waiting for its tap. Nothing is filed per keystroke: history is never
    * silently modified, so an edit is a deliberate, ledgered act. Compared over
    * this modality's own fields only.
+   *
+   * A cell holding text that is not a number counts too, even where the set
+   * holds nothing for it: read as no value it would match, and a tap would
+   * take the tick back and an exit leave without a word, dropping what was
+   * typed. As a correction it reaches the refusal that says what to fix.
    */
-  const dirty = set.completed && entryDiffers(entry, prefilled, variant);
+  const fields = variant.fields.filter(isMeasured);
+  const unreadable = unreadableCells(draft, fields);
+  const dirty =
+    set.completed && (entryDiffers(entry, prefilled, variant) || unreadable.length > 0);
   const loadStep = loadIncrement({ unitSystem });
   const timeable = variantHasField(variant, "duration");
   const checkState = set.completed ? (dirty ? "edit" : "done") : "todo";
@@ -448,7 +456,7 @@ export const SetRow = memo(function SetRow({
    * True when it refused.
    */
   function refusedUnreadable(): boolean {
-    const [field] = unreadableCells(draft, variant.fields.filter(isMeasured));
+    const [field] = unreadable;
     if (field === undefined) return false;
     setError(
       `${FIELD_LABELS[field](unit)} holds “${draft[field].trim()}”, which is not a number. Correct it to save this set.`,
@@ -725,8 +733,6 @@ export const SetRow = memo(function SetRow({
         ? "No weight"
         : `Add ${unit}`
       : null;
-  const fields = variant.fields.filter(isMeasured);
-  const unreadable = unreadableCells(draft, fields);
   /*
    * How the set felt is asked only where the modality records an effort, and
    * only once a working set is ticked: the engine ignores warm-ups, so they
