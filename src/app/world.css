@@ -885,7 +885,7 @@
     font-size: var(--nx-fs-input);
     color: var(--nx-fg);
     background: var(--nx-bg);
-    border: 1px solid var(--nx-border);
+    border: 1px solid var(--nx-faint);
     border-radius: var(--nx-r);
     transition: border-color var(--nx-fast) var(--nx-ease);
   }
