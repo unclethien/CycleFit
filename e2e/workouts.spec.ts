@@ -457,9 +457,14 @@ test.describe("a ticked set shows its stored values", () => {
       await expect(field(first, "load")).toHaveValue("55");
       await expect(field(first, "reps")).toHaveValue("10");
 
-      // Clear the weight, keep the reps, tick.
+      // Clear the weight, keep the reps, tick. A barbell lift with no weight
+      // is asked about once; Log reps only stores the set as it is.
       await field(first, "load").fill("");
       await check(first).click();
+      await expect(page.getByTestId(`no-weight-${firstId}`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await page.getByTestId(`no-weight-${firstId}-reps-only`).click();
       await expect(check(first)).toHaveText("Done", { timeout: 20_000 });
       await expect(field(first, "load")).toHaveValue("");
       await expect
@@ -499,10 +504,12 @@ test.describe("a ticked set shows its stored values", () => {
         .toEqual([{ load: "57.50", reps: 10 }]);
 
       // The second set is ticked with its weight cleared and left that way, so
-      // History has one of each to show.
+      // History has one of each to show. The answer above still stands: no
+      // second question for the same exercise.
       await field(second, "load").fill("");
       await check(second).click();
       await expect(check(second)).toHaveText("Done", { timeout: 20_000 });
+      await expect(page.getByTestId(`no-weight-${secondId}`)).toHaveCount(0);
       await expect.poll(storedSets, { timeout: 20_000 }).toEqual([
         { load: "57.50", reps: 10 },
         { load: null, reps: 10 },
