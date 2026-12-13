@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /**
- * Two layout promises of Today's graph that only a browser can draw, pinned as
- * the rules that keep them. jsdom has no layout, so the stylesheet is read as
+ * A layout promise of Today's graph that only a browser can draw, pinned as
+ * the rule that keeps it. jsdom has no layout, so the stylesheet is read as
  * text.
  */
 
@@ -25,13 +25,5 @@ describe("the graph heading's trailing items", () => {
     expect(declarations(".nx-graph-title-more .icn")).toMatch(
       /display:\s*inline-block/,
     );
-  });
-});
-
-describe("a month label in the last columns", () => {
-  it("ends at its column's edge and runs inward", () => {
-    const rule = declarations(".nx-graph-month[data-end]");
-    expect(rule).toMatch(/display:\s*flex/);
-    expect(rule).toMatch(/justify-content:\s*flex-end/);
   });
 });

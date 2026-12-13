@@ -31,10 +31,13 @@ const DAY_LABELS = ["Mon", "", "Wed", "", "Fri", "", ""];
 
 /**
  * A month label is wider than its column and reads on into the next ones. In
- * the last two columns there is no room left for that, so those labels end at
- * their column's edge and read inward instead of across the box's border.
+ * the last two columns there is no room left for that: run outward it crosses
+ * the box's border, and run inward it reaches back over the label four or five
+ * columns before it on a narrow phone. A month that opens there goes
+ * unlabelled until it has moved far enough left to read on; today's square is
+ * ringed meanwhile.
  */
-const INWARD_MONTH_COLUMNS = 2;
+const UNLABELLED_END_COLUMNS = 2;
 
 /** The grid's shape before the counts arrive: every day at level 0. */
 const EMPTY_DAYS: HeatmapDay[] = [];
@@ -114,14 +117,10 @@ export function TodayGraph({ enabled }: { enabled: boolean }) {
             </span>
           ))}
           {grid.columns.map((column, index) => [
-            <span
-              key={`m-${column.cells[0]?.date ?? ""}`}
-              className="nx-graph-month"
-              data-end={
-                index >= grid.columns.length - INWARD_MONTH_COLUMNS || undefined
-              }
-            >
-              {column.monthLabel}
+            <span key={`m-${column.cells[0]?.date ?? ""}`} className="nx-graph-month">
+              {index >= grid.columns.length - UNLABELLED_END_COLUMNS
+                ? ""
+                : column.monthLabel}
             </span>,
             ...column.cells.map((cell) => (
               <i key={cell.date} {...cellState(cell, cycle)} />
