@@ -559,7 +559,7 @@ function PreferencesForm({
                 ? "Choose your available days in training setup."
                 : "Session length, rest, variety and restrictions live here."
             }
-            href="/onboarding"
+            href="/onboarding?from=settings"
             accessory="chevron"
             testId="training-setup-link"
           />

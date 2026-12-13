@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   OnboardingForm,
   type OnboardingCatalogs,
+  type OnboardingMode,
   WAITING_PACE,
   type WaitingPace,
 } from "@/features/onboarding/onboarding-form";
@@ -14,6 +15,10 @@ import { Sheets } from "@/features/ui/sheets";
 import { dayDate } from "@/lib/cycles/describe";
 import { MAX_START_OFFSET_DAYS, shiftDate } from "@/lib/cycles/start-date";
 import { todayLocalDate } from "@/lib/dates/local-date";
+import {
+  ONBOARDING_DRAFT_KEY,
+  writeOnboardingDraft,
+} from "@/lib/onboarding/draft-storage";
 import { onboardingSchema } from "@/lib/onboarding/profile";
 import { settingsKeys } from "@/lib/query/keys";
 import type { OnboardingState } from "@/server/repositories/profile";
@@ -57,8 +62,12 @@ const CATALOGS: OnboardingCatalogs = {
   equipment: [
     { id: "e1", name: "Barbell", slug: "barbell", category: "commercial-gym" },
     { id: "e2", name: "Dumbbell", slug: "dumbbell", category: "commercial-gym" },
+    { id: "e3", name: "Bodyweight", slug: "bodyweight", category: "bodyweight" },
   ],
-  movementPatterns: [{ id: "p1", name: "Vertical Push", slug: "vertical-push" }],
+  movementPatterns: [
+    { id: "p1", name: "Vertical Push", slug: "vertical-push" },
+    { id: "p2", name: "Horizontal Push", slug: "horizontal-push" },
+  ],
 };
 
 const BLANK_STATE: OnboardingState = {
@@ -92,10 +101,11 @@ function renderForm(
   queryClient: QueryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   }),
+  mode: OnboardingMode = "first-run",
 ): ReturnType<typeof render> {
   return render(
     <QueryClientProvider client={queryClient}>
-      <OnboardingForm state={state} catalogs={CATALOGS} pace={pace} />
+      <OnboardingForm state={state} catalogs={CATALOGS} pace={pace} mode={mode} />
       <Sheets />
     </QueryClientProvider>,
   );
@@ -152,14 +162,15 @@ async function continueStep(user: User): Promise<void> {
 
 /**
  * Fills every field the schema requires and stops on the last step, where the
- * only button is the one that sends. Equipment and restrictions are optional,
- * so step 3 is walked past untouched.
+ * only button is the one that sends. Picks Bodyweight only on step 3 so
+ * step 3 advances without opening the empty-equipment confirmation dialog.
  */
 async function fillValidForm(user: User, skip: Gap = {}): Promise<void> {
   await fillAboutYou(user, skip);
   await continueStep(user);
   await fillYourWeek(user, skip);
   await continueStep(user);
+  await user.click(screen.getByTestId("equipment-gym-bodyweight"));
   await continueStep(user);
 }
 
@@ -169,6 +180,9 @@ async function submitForm(user: User): Promise<void> {
 
 beforeEach(() => {
   resetUi();
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  document.cookie = "cyclefit_user=; max-age=0; path=/";
   sent = [];
   router.push.mockClear();
 
@@ -249,6 +263,7 @@ describe("onboarding form", () => {
     }
     await user.click(screen.getByTestId("pick-workouts-per-week-2"));
     await continueStep(user);
+    await user.click(screen.getByTestId("equipment-gym-bodyweight"));
     await continueStep(user);
     await submitForm(user);
 
@@ -286,6 +301,7 @@ describe("onboarding form", () => {
     await user.click(screen.getByTestId("workouts-per-week"));
     await user.click(screen.getByTestId("pick-workouts-per-week-every"));
     await continueStep(user);
+    await user.click(screen.getByTestId("equipment-gym-bodyweight"));
     await continueStep(user);
     await submitForm(user);
 
@@ -485,7 +501,7 @@ describe("onboarding form", () => {
       availableDays: [1, 4],
       workoutsPerWeek: null,
       maxWorkoutMinutes: 75,
-      equipmentSlugs: ["barbell"],
+      equipmentSlugs: ["barbell", "bodyweight"],
     });
     // The stored scale is not the app's to send: omission keeps what is stored.
     expect(sent[0]?.body).not.toHaveProperty("effortScale");
@@ -816,19 +832,7 @@ describe("onboarding form", () => {
     });
   });
 
-  it("sends no equipment when none is picked", async () => {
-    const user = userEvent.setup();
-    renderForm();
-
-    await fillValidForm(user);
-    await submitForm(user);
-
-    await waitFor(() => expect(sent[0]).toBeDefined());
-    // Training at home with nothing but the floor is a real answer.
-    expect(sent[0]?.body).toMatchObject({ equipmentSlugs: [] });
-  });
-
-  it("carries a restriction with no movement pattern", async () => {
+  it("asks before continuing with no equipment and selects bodyweight only when confirmed", async () => {
     const user = userEvent.setup();
     renderForm();
 
@@ -836,9 +840,52 @@ describe("onboarding form", () => {
     await continueStep(user);
     await fillYourWeek(user);
     await continueStep(user);
+    await continueStep(user);
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Plan with bodyweight exercises only?",
+    });
+    const chooseBtn = within(dialog).getByTestId("bodyweight-confirm-choose");
+    const bodyweightBtn = within(dialog).getByTestId("bodyweight-confirm-continue");
+    expect(document.activeElement).toBe(chooseBtn);
+
+    // Choose equipment stays on the equipment step.
+    await user.click(chooseBtn);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 3 of 4");
+
+    // Confirming Bodyweight only selects bodyweight and moves on.
+    await continueStep(user);
+    await user.click(await screen.findByTestId("bodyweight-confirm-continue"));
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 4 of 4");
+    expect(screen.getByTestId("onboarding-answers").textContent).toContain(
+      "Bodyweight only",
+    );
+
+    await submitForm(user);
+    await waitFor(() => expect(sent[0]).toBeDefined());
+    expect(sent[0]?.body).toMatchObject({ equipmentSlugs: ["bodyweight"] });
+    expect(bodyweightBtn).toBeDefined();
+  });
+
+  it("carries a free-text note with no movement pattern and never matches automatically", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user);
+    await continueStep(user);
+    await user.click(screen.getByTestId("equipment-gym-bodyweight"));
     await user.click(screen.getByTestId("add-restriction"));
+    expect(screen.getByTestId("restriction-note-hint-0").textContent).toBe(
+      "Recorded only, does not filter.",
+    );
     await user.type(screen.getByTestId("restriction-description-0"), "No jumping");
     await continueStep(user);
+    expect(screen.getByTestId("answers-notes").textContent).toContain("Notes:");
+    expect(screen.getByTestId("answers-notes").textContent).toContain("No jumping");
+    expect(screen.queryByTestId("answers-kept-out")).toBeNull();
     await submitForm(user);
 
     await waitFor(() => expect(sent[0]).toBeDefined());
@@ -846,12 +893,10 @@ describe("onboarding form", () => {
     const body = sent[0]?.body as { restrictions: Record<string, unknown>[] };
     expect(body.restrictions).toHaveLength(1);
     expect(body.restrictions[0]?.description).toBe("No jumping");
-    // An empty select must reach the wire as absent, never as "", which the
-    // slug regex would reject with a message about lowercase characters.
     expect(body.restrictions[0]?.movementPatternSlug).toBeUndefined();
   });
 
-  it("carries a restriction mapped to a movement pattern", async () => {
+  it("carries a restriction mapped to a movement pattern from the picker and examples", async () => {
     const user = userEvent.setup();
     renderForm();
 
@@ -859,11 +904,23 @@ describe("onboarding form", () => {
     await continueStep(user);
     await fillYourWeek(user);
     await continueStep(user);
-    await user.click(screen.getByTestId("add-restriction"));
-    await user.type(screen.getByTestId("restriction-description-0"), "No overhead");
-    await user.click(screen.getByTestId("restriction-pattern-0"));
-    await user.click(screen.getByTestId("pick-restriction-pattern-0-vertical-push"));
+    await user.click(screen.getByTestId("equipment-gym-bodyweight"));
+    await user.click(screen.getByTestId("restriction-example-no-overhead-pressing"));
+    expect(screen.getByTestId("selected-restriction-patterns").textContent).toContain(
+      "Overhead pressing (Vertical Push)",
+    );
+    expect(
+      screen
+        .getByTestId("pick-restriction-pattern-vertical-push")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
     await continueStep(user);
+    expect(screen.getByTestId("answers-kept-out").textContent).toContain(
+      "Kept out of your plans:",
+    );
+    expect(screen.getByTestId("answers-kept-out").textContent).toContain(
+      "Overhead pressing",
+    );
     await submitForm(user);
 
     await waitFor(() => expect(sent[0]).toBeDefined());
@@ -1081,6 +1138,7 @@ describe("onboarding form", () => {
     await continueStep(user);
     await fillYourWeek(user);
     await continueStep(user);
+    await user.click(screen.getByTestId("equipment-gym-bodyweight"));
     const beforeLastStep = screen.getByTestId("onboarding-next");
     await continueStep(user);
 
@@ -1254,11 +1312,24 @@ describe("onboarding form", () => {
     expect(screen.queryByTestId("planning-error")).toBeNull();
   });
 
-  it("reports the timeout once the list has stayed empty", async () => {
+  it("maps a gateway timeout to a plain planning failure message with a Retry button", async () => {
     const user = userEvent.setup();
     let cyclesReads = 0;
+    let generateCalls = 0;
+    let shouldSucceed = false;
     vi.stubGlobal("fetch", (url: string) => {
-      if (url === "/api/cycles/generate") return Promise.resolve(gatewayTimeout());
+      if (url === "/api/cycles/generate") {
+        generateCalls += 1;
+        if (shouldSucceed) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ cycleId: "01936b3c-0000-7000-8000-0000000000c9" }),
+              { status: 201, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        return Promise.resolve(gatewayTimeout());
+      }
       if (url === "/api/cycles") {
         cyclesReads += 1;
         return Promise.resolve(cyclesListing([]));
@@ -1276,10 +1347,10 @@ describe("onboarding form", () => {
     await submitForm(user);
 
     const failure = await screen.findByTestId("planning-error");
-    // The status line ends its own sentence before "Your answers are saved."
     expect(failure.textContent).toContain(
-      "Request failed (524). Your answers are saved.",
+      "We could not build your plan. Check your connection and try again. Your answers are saved.",
     );
+    expect(failure.textContent).not.toContain("Request failed (524)");
     expect(failure.querySelector('a[href="/plan/new"]')).not.toBeNull();
     // One read decided to generate; the pace's worth of reads looked for the plan.
     expect(cyclesReads).toBe(1 + QUICK_PACE.attempts);
@@ -1290,6 +1361,16 @@ describe("onboarding form", () => {
     expect((screen.getByTestId("onboarding-starts-on") as HTMLInputElement).value).toBe(
       todayLocalDate(),
     );
+
+    // Clicking Retry repeats the planning request and routes once it succeeds.
+    shouldSucceed = true;
+    await user.click(screen.getByTestId("retry-planning"));
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith(
+        "/plan/01936b3c-0000-7000-8000-0000000000c9",
+      ),
+    );
+    expect(generateCalls).toBe(2);
   });
 
   it("stops reading back and routes nowhere once the screen is gone", async () => {
@@ -1416,6 +1497,7 @@ describe("cardio after lifting", () => {
     expect(screen.getByText("Low-impact on leg days")).toBeDefined();
 
     await continueStep(user);
+    await user.click(screen.getByTestId("equipment-gym-bodyweight"));
     await continueStep(user);
     expect(screen.getByTestId("onboarding-answers").textContent).toContain(
       "75 min · 30 min cardio",
@@ -1542,6 +1624,7 @@ describe("rest between sets", () => {
     expect(choice("standard").getAttribute("aria-pressed")).toBe("false");
 
     await continueStep(user);
+    await user.click(screen.getByTestId("equipment-gym-bodyweight"));
     await continueStep(user);
     expect(screen.getByTestId("onboarding-answers").textContent).toContain(
       "short rests",
@@ -1561,5 +1644,138 @@ describe("rest between sets", () => {
 
     expect(choice("long").getAttribute("aria-pressed")).toBe("true");
     expect(choice("standard").getAttribute("aria-pressed")).toBe("false");
+  });
+});
+
+describe("step focus, scroll and session draft", () => {
+  it("scrolls to top and moves focus to the step heading on every step change", async () => {
+    const user = userEvent.setup();
+    const scrollSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    renderForm();
+
+    await fillAboutYou(user);
+    await continueStep(user);
+
+    expect(scrollSpy).toHaveBeenCalledWith(0, 0);
+    const stepHeading = screen.getByTestId("onboarding-step");
+    expect(stepHeading.getAttribute("tabindex")).toBe("-1");
+    expect(document.activeElement).toBe(stepHeading);
+
+    scrollSpy.mockClear();
+    await user.click(screen.getByTestId("onboarding-back"));
+    expect(scrollSpy).toHaveBeenCalledWith(0, 0);
+    expect(document.activeElement).toBe(screen.getByTestId("onboarding-step"));
+    scrollSpy.mockRestore();
+  });
+
+  it("restores answers across refresh from sessionStorage for the same account and clears on save", async () => {
+    const user = userEvent.setup();
+    document.cookie = "cyclefit_user=account-1; path=/";
+    const first = renderForm();
+
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user);
+
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).toBeTruthy();
+
+    first.unmount();
+
+    // Re-mounting simulates a browser refresh for the same account.
+    renderForm();
+    await waitFor(() =>
+      expect(screen.getByTestId("onboarding-step").textContent).toContain(
+        "Step 2 of 4",
+      ),
+    );
+    expect(screen.getByTestId("pick-day-1").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId<HTMLInputElement>("max-minutes-input-value").value).toBe(
+      "75",
+    );
+
+    // Completing the wizard clears the stored draft.
+    await continueStep(user);
+    await user.click(screen.getByTestId("equipment-gym-bodyweight"));
+    await continueStep(user);
+    await submitForm(user);
+
+    await waitFor(() =>
+      expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).toBeNull(),
+    );
+  });
+
+  it("ignores a draft stored by another account", async () => {
+    writeOnboardingDraft(
+      {
+        step: 2,
+        values: {
+          primaryGoal: "Someone else's private goal",
+          restrictions: [{ description: "Someone else's knee injury" }],
+        },
+      },
+      "account-a",
+    );
+    document.cookie = "cyclefit_user=account-b; path=/";
+
+    renderForm();
+
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 1 of 4");
+    expect(screen.getByTestId<HTMLInputElement>("goal-input").value).toBe("");
+  });
+});
+
+describe("editing training setup from Settings", () => {
+  const SAVED_STATE: OnboardingState = {
+    ...BLANK_STATE,
+    onboardedAt: new Date("2026-10-01T00:00:00Z"),
+    unitSystem: "metric",
+    heightCm: 180,
+    bodyweightKg: 82,
+    bodyweightMeasuredOn: todayLocalDate(),
+    primaryGoal: "Build strength",
+    trainingExperience: "intermediate",
+    availableDays: [1, 3, 5],
+    workoutsPerWeek: 3,
+    maxWorkoutMinutes: 60,
+    equipmentSlugs: ["barbell", "dumbbell"],
+    restrictions: [],
+  };
+
+  it("lets sections open in any order, hides the start date, and saves back to Settings without generating a plan", async () => {
+    const user = userEvent.setup();
+    renderForm(SAVED_STATE, WAITING_PACE, undefined, "settings");
+
+    expect(screen.getByTestId("setup-edit-notice").textContent).toContain(
+      "Your current plan stays as it is. New plans use this setup.",
+    );
+
+    // Jump straight from About you (0) to Equipment (2), then to Variety (3).
+    await user.click(screen.getByTestId("setup-section-2"));
+    expect(screen.getByTestId("onboarding-step").textContent).toBe("Equipment");
+    await user.click(screen.getByTestId("restriction-example-no-bench-pressing"));
+    // Can untick the pattern selected by the example, then re-tick overhead pressing.
+    await user.click(screen.getByTestId("pick-restriction-pattern-horizontal-push"));
+    expect(
+      screen
+        .getByTestId("pick-restriction-pattern-horizontal-push")
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
+    await user.click(screen.getByTestId("restriction-example-no-overhead-pressing"));
+
+    await user.click(screen.getByTestId("setup-section-3"));
+    expect(screen.queryByTestId("onboarding-starts-on")).toBeNull();
+    const saveButton = screen.getByTestId("save-onboarding");
+    expect(saveButton.textContent).toBe("Save training setup");
+
+    await user.click(saveButton);
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/settings"));
+    expect(sent.map((call) => call.url)).toEqual(["/api/onboarding"]);
+    expect(sent[0]?.body).toMatchObject({
+      restrictions: [
+        { description: "No overhead pressing", movementPatternSlug: "vertical-push" },
+      ],
+    });
   });
 });

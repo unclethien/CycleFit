@@ -7,6 +7,7 @@ import {
   restPreferenceLabel,
 } from "@/lib/onboarding/labels";
 import type { OnboardingInput } from "@/lib/onboarding/profile";
+import { plainPatternName } from "@/lib/onboarding/restrictions";
 import { fromCentimetres } from "@/lib/workouts/height-units";
 import {
   entryUnitFor,
@@ -85,14 +86,48 @@ export function yourWeekSummary(answers: Answers): string {
   ]);
 }
 
+/** Selected equipment count, or "Bodyweight only" when no gear is chosen. */
+export function equipmentChoiceSummary(answers: Answers): string {
+  const slugs = answers.equipmentSlugs ?? [];
+  if (slugs.length === 0 || (slugs.length === 1 && slugs[0] === "bodyweight")) {
+    return "Bodyweight only";
+  }
+  return plural(slugs.length, "item", "items");
+}
+
+/** Plain names of movement patterns kept out of generated plans. */
+export function keptOutPatternLabels(answers: Answers): string[] {
+  const seen = new Set<string>();
+  const labels: string[] = [];
+  for (const restriction of answers.restrictions ?? []) {
+    const slug = restriction.movementPatternSlug;
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    labels.push(plainPatternName(slug));
+  }
+  return labels;
+}
+
+/** Recorded-only notes that do not filter exercises. */
+export function restrictionNoteTexts(answers: Answers): string[] {
+  return (answers.restrictions ?? [])
+    .filter((restriction) => !restriction.movementPatternSlug)
+    .map((restriction) => restriction.description.trim())
+    .filter((description) => description !== "");
+}
+
 export function equipmentSummary(answers: Answers): string {
-  const restrictions = (answers.restrictions ?? []).filter(
-    (restriction) => restriction.description.trim() !== "",
-  ).length;
+  const equipment = equipmentChoiceSummary(answers);
+  const keptOut = keptOutPatternLabels(answers);
+  const notes = restrictionNoteTexts(answers);
+
+  if (keptOut.length === 0 && notes.length === 0) {
+    return join([equipment, "no restrictions"]);
+  }
+
   return join([
-    plural((answers.equipmentSlugs ?? []).length, "item", "items"),
-    restrictions === 0
-      ? "no restrictions"
-      : plural(restrictions, "restriction", "restrictions"),
+    equipment,
+    keptOut.length > 0 ? `Kept out of your plans: ${keptOut.join(", ")}` : null,
+    notes.length > 0 ? `Notes: ${notes.join("; ")}` : null,
   ]);
 }
