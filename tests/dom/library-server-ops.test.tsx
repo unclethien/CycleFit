@@ -274,6 +274,9 @@ describe("library server-side operations", () => {
     const inbox = screen.getByTestId("inspiration-link");
     expect(inbox.textContent).toBe("Inbox");
     expect(inbox.getAttribute("href")).toBe("/inspiration");
+    // A voice user says the word they see, so the spoken name starts with it.
+    const name = inbox.getAttribute("aria-label") ?? inbox.textContent;
+    expect(name.startsWith("Inbox")).toBe(true);
   });
 
   it("shows four common filters and keeps the rest under More filters", async () => {
