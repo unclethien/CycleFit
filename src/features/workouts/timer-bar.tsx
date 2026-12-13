@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { RestTimerContent, useRestTimer } from "@/features/workouts/rest-timer";
 import type {
@@ -21,6 +21,29 @@ import type {
  * counts down: every redraw asks the pure modules what the clock says, so a
  * tick iOS never delivered costs a redraw and not a second (PWA.md §3).
  */
+/** A phone held sideways: the screen too short for the dock and two set rows. */
+const SHORT_SCREEN = "(max-height: 480px)";
+
+/**
+ * The open set, brought clear of the dock when a rest starts on a short
+ * screen. Upright there is room for the set just ticked, its question and the
+ * next set above the dock; sideways the question alone pushes the next set
+ * under it. `nearest` moves the page only as far as the shared scroll padding
+ * needs, which already keeps the dock's height clear, and not at all when the
+ * set is in view. Smooth unless the phone asks for less motion, so a bounce of
+ * the tick lands where the finger already was.
+ */
+function bringOpenSetClear(): void {
+  if (typeof window.matchMedia !== "function") return;
+  if (!window.matchMedia(SHORT_SCREEN).matches) return;
+  const open = document.querySelector<HTMLElement>(
+    '[data-testid^="set-row-"][data-open="true"]',
+  );
+  if (open === null) return;
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  open.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+}
+
 export function TimerBar({
   session,
   plan,
@@ -72,10 +95,44 @@ export function TimerBar({
     return () => document.body.classList.remove("resting");
   }, [showing]);
 
+  /*
+   * The dock's height above the bottom safe area, published on the root while
+   * it is up, so a toast can sit on its top edge (`world.css`, toast). Measured
+   * rather than assumed: it is taller with the actions open and with larger
+   * system text. Observed, so a change of either moves the toast with it; the
+   * clock's tick changes no height and costs nothing here.
+   */
+  const dock = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const element = dock.current;
+    if (!showing || element === null) return;
+    const root = document.documentElement.style;
+    const publish = (): void => {
+      const inset = parseFloat(getComputedStyle(element).paddingBottom) || 0;
+      root.setProperty("--nx-restbar-height", `${element.offsetHeight - inset}px`);
+    };
+    publish();
+    const observer =
+      typeof ResizeObserver === "function" ? new ResizeObserver(publish) : null;
+    observer?.observe(element);
+    return () => {
+      observer?.disconnect();
+      root.removeProperty("--nx-restbar-height");
+    };
+  }, [showing]);
+
+  // Once per rest, when it starts: a later redraw of the same rest leaves the
+  // page wherever the lifter has put it.
+  const restKey = showing ? rest.restKey : null;
+  useEffect(() => {
+    if (restKey !== null) bringOpenSetClear();
+  }, [restKey]);
+
   if (!showing || rest.state === null) return null;
 
   return (
     <section
+      ref={dock}
       id="timer"
       className="nx-restbar"
       aria-label="Rest timer"

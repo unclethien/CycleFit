@@ -49,6 +49,7 @@ export const CLIENT_ADDRESS = {
   swUpdate: "192.0.2.42",
   timeBudget: "192.0.2.16",
   workoutRecovery: "192.0.2.7",
+  loggerLayout: "192.0.2.46",
   workoutWeightCarry: "192.0.2.40",
 } as const;
 
