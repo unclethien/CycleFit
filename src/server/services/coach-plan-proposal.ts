@@ -53,6 +53,11 @@ import {
 import type { PlanChangeApproval } from "@/lib/cycles/plan-controls";
 import { entryUnitFor, fromKilograms, toKilograms } from "@/lib/workouts/load-units";
 import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
+import {
+  describePlanProblem,
+  plannedTargetProblem,
+} from "@/domain/workouts/planned-targets";
+import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 import type {
   CoachActionOffer,
   CoachDayEditRow,
@@ -220,6 +225,11 @@ type PlannedRow = {
   targetLoadKg: string | null;
   targetLoadSource: PlannedLoadSource | null;
   targetDurationSeconds: number | null;
+  /** Read only so a changed row can be judged whole by the planned-target rule. */
+  targetAssistedLoadKg: string | null;
+  targetRir: number | null;
+  targetRpe: string | null;
+  targetDistanceM: string | null;
   restSeconds: number | null;
   progressionStrategy: string;
   plannedSets: unknown;
@@ -358,6 +368,10 @@ async function loadEditInputs(
           targetLoadKg: plannedExercises.targetLoadKg,
           targetLoadSource: plannedExercises.targetLoadSource,
           targetDurationSeconds: plannedExercises.targetDurationSeconds,
+          targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
+          targetRir: plannedExercises.targetRir,
+          targetRpe: plannedExercises.targetRpe,
+          targetDistanceM: plannedExercises.targetDistanceM,
           restSeconds: plannedExercises.restSeconds,
           progressionStrategy: plannedExercises.progressionStrategy,
           plannedSets: plannedExercises.plannedSets,
@@ -1137,11 +1151,80 @@ function resolveItems(
     });
   }
 
+  const misfit = targetMisfit(inputs, resolved);
+  if (misfit) return misfit;
+
   if (!items.some(isCoachEditItem))
     return { ok: true, resolved, minutes: new Map(), order: new Map() };
   const judged = judgeEditedPlan(inputs, resolved, lists);
   if (!judged.ok) return judged;
   return { ok: true, resolved, minutes: judged.minutes, order: lists.finalOrder() };
+}
+
+/**
+ * The first changed row whose targets its exercise could not record, as a
+ * refusal, or null.
+ *
+ * The same rule activation and the workout start apply
+ * (`@/domain/workouts/planned-targets`), asked of each row as the edit would
+ * leave it: a substitute keeps the slot's reps or seconds, a person's typed
+ * targets replace the old ones, and nothing else on the row moves. A running
+ * plan never takes a row the next workout start would then refuse.
+ */
+function targetMisfit(
+  inputs: EditInputs,
+  resolved: readonly Resolved[],
+): { ok: false; reason: "out_of_bounds"; message: string } | null {
+  for (const item of resolved) {
+    if (item.op === "delete") continue;
+    const exerciseId =
+      item.op === "update" ? item.write.exerciseId : item.insert.exerciseId;
+    const canonical =
+      inputs.facts.get(exerciseId) ??
+      inputs.pool.candidates.find((candidate) => candidate.exerciseId === exerciseId);
+    // An exercise neither read is one the resolution above already refused.
+    if (canonical === undefined) continue;
+    const targets =
+      item.op === "update"
+        ? {
+            plannedSets: item.row.plannedSets as PlannedSets | null,
+            repMin: item.write.repMin,
+            repMax: item.write.repMax,
+            targetLoadKg: item.write.targetLoadKg,
+            targetAssistedLoadKg:
+              item.change.mode === "substitute" ? null : item.row.targetAssistedLoadKg,
+            targetRir: item.row.targetRir,
+            targetRpe: item.row.targetRpe,
+            targetDurationSeconds: item.write.targetDurationSeconds,
+            targetDistanceM: item.row.targetDistanceM,
+          }
+        : {
+            plannedSets: null,
+            repMin: item.insert.repMin,
+            repMax: item.insert.repMax,
+            targetLoadKg: item.insert.targetLoadKg,
+            targetAssistedLoadKg: null,
+            targetRir: item.insert.targetRir,
+            targetRpe: null,
+            targetDurationSeconds: item.insert.targetDurationSeconds,
+            targetDistanceM: null,
+          };
+    const problem = plannedTargetProblem(
+      { modality: canonical.modality, laterality: null, assisted: canonical.assisted },
+      targets,
+    );
+    if (problem)
+      return {
+        ok: false,
+        reason: "out_of_bounds",
+        message: describePlanProblem({
+          dayIndex: item.dayOffset,
+          exerciseName: item.change.exerciseName,
+          reason: problem.reason,
+        }),
+      };
+  }
+  return null;
 }
 
 /**
