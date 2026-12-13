@@ -65,6 +65,7 @@ export default async function SettingsPage() {
       // entirely on a deployment without push, rather than hidden by a client
       // check against an endpoint that answers 404.
       pushEnabled={env.ENABLE_PUSH}
+      aiEnabled={env.ENABLE_AI}
     />
   );
 }
