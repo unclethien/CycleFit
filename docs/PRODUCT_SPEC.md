@@ -701,12 +701,17 @@ and the editor's week groups all read these weeks.
 - **Navigation**: bottom bar Today/Plan/Start/Stats/Library; settings separate.
   The coach is a floating bubble under the name the user gave it, on every app
   screen except `/coach` (which is the conversation already) and `/workout`
-  (the rest-timer bar owns that corner). It opens a non-modal panel over the
-  screen and minimizes back to the bubble, so a suggestion can be checked
-  against the plan underneath without leaving it; the entries on the plan
-  screens open that same panel, and Today leaves the coach to the bubble.
-  `/coach` remains the full-screen route for deep links, the no-model
-  explanation and desktop. No sixth bar slot either way.
+  (the rest-timer bar owns that corner). It opens a panel over the screen and
+  minimizes back to the bubble. At 768px and wider the panel is non-modal, so a
+  suggestion can be checked against the plan underneath without leaving it;
+  below 768px it covers most of the screen and is modal (focus stays in it and
+  the page behind is inert). Escape minimizes it from anywhere once no sheet is
+  open. The entries on the plan screens open that same panel, and Today leaves
+  the coach to the bubble. `/coach` remains the full-screen route for deep
+  links, the no-model explanation and desktop; expanding the panel to it closes
+  the panel and keeps the conversation, so leaving `/coach` shows the bubble.
+  Pages where the bubble shows leave room to scroll their last control clear
+  of it. No sixth bar slot either way.
   History is the last segment of `/stats` and `/history` redirects to it; one
   workout stays its own route at `/history/[sessionId]` (cards on phone; admin
   tables on desktop).

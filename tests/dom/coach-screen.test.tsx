@@ -15,6 +15,8 @@ import {
 import { CoachHost } from "@/features/coach/coach-host";
 import { resetCoachPanel } from "@/features/coach/coach-panel-store";
 import { CoachScreen } from "@/features/coach/coach-screen";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
 import { accountWrapper } from "../fixtures/account-provider";
 
 /**
@@ -188,6 +190,7 @@ function renderScreen({ aiEnabled = true } = {}) {
     <QueryClientProvider client={queryClient}>
       {/* The route bridge and the host, in the order the layout mounts them. */}
       <CoachScreen userId={USER} coachName="Kai" aiEnabled={aiEnabled} />
+      <Sheets />
       <CoachHost />
     </QueryClientProvider>,
     { wrapper: accountWrapper(USER) },
@@ -240,6 +243,7 @@ const send = () => screen.getByTestId("coach-send") as HTMLButtonElement;
 beforeEach(() => {
   calls = [];
   resetCoachPanel();
+  resetUi();
   router.refresh.mockClear();
   sync.state = {
     initialized: true,
@@ -360,6 +364,11 @@ describe("CoachScreen", () => {
     expect((await screen.findByTestId("coach-failure")).textContent).toContain(
       "Kai could not answer this time.",
     );
+    // Announced once, in the box's own words, by the status line alone.
+    expect(screen.getByTestId("coach-status").textContent).toBe(
+      "Kai could not answer this time. Send the message again to retry.",
+    );
+    expect(screen.getByTestId("coach-failure").getAttribute("role")).toBeNull();
     // The thread read after the failure holds the failed row; the box already
     // says so, so the thread does not say it a second time.
     await screen.findByTestId("coach-question");
@@ -776,7 +785,7 @@ describe("CoachScreen", () => {
     ).toContain("You stopped this reply.");
   });
 
-  it("confirms before deleting the conversation, and says what deletion keeps", async () => {
+  it("deletes the conversation from the header's menu, after a confirmation that says what deletion keeps", async () => {
     let deleted = false;
     stubNetwork((url, method) => {
       if (url === "/api/coach/threads" && method === "GET")
@@ -791,6 +800,15 @@ describe("CoachScreen", () => {
     });
     const user = renderScreen();
 
+    // Out of the composer: nothing destructive sits beside Ask.
+    await screen.findByTestId("coach-question");
+    expect(
+      screen.getByTestId("coach-footer").querySelector('[data-testid="coach-delete"]'),
+    ).toBeNull();
+    const menu = screen.getByTestId("coach-menu");
+    expect(menu.closest("header")).not.toBeNull();
+
+    await user.click(menu);
     await user.click(await screen.findByTestId("coach-delete"));
     expect(screen.getByTestId("coach-delete-confirm").textContent).toContain(
       "stay exactly as they are",
@@ -798,13 +816,15 @@ describe("CoachScreen", () => {
     // Nothing has been asked of the server yet.
     expect(calls.some((call) => call.method === "DELETE")).toBe(false);
 
-    await user.click(screen.getByTestId("coach-delete-confirm-button"));
+    await user.click(screen.getByTestId("coach-delete-confirm-confirm"));
     await waitFor(() => {
       expect(calls.some((call) => call.method === "DELETE")).toBe(true);
     });
     await waitFor(() => {
       expect(screen.getByTestId("coach-empty")).toBeTruthy();
     });
+    // The menu went with the conversation; focus waits in the box for the next.
+    await waitFor(() => expect(document.activeElement).toBe(input()));
   });
 
   it("puts a question starter in the box rather than sending it", async () => {
@@ -1029,5 +1049,211 @@ describe("the /coach route bridge", () => {
     expect(screen.queryByTestId("coach-route-loading")).toBeNull();
     expect(document.querySelectorAll("main, [role='main']")).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Kai");
+  });
+});
+
+describe("when a turn ends", () => {
+  const CYCLE = "01936b3c-0000-7000-8000-00000000a021";
+  const PLANNED = "01936b3c-0000-7000-8000-00000000a022";
+  const EXERCISE = "01936b3c-0000-7000-8000-00000000a023";
+  const bundle = (targetLoad: number) => ({
+    exerciseId: EXERCISE,
+    sets: 3,
+    repMin: 8,
+    repMax: 12,
+    targetLoad,
+    targetDurationSeconds: null,
+  });
+  const proposal = (after = 47.5) => ({
+    proposalId: "01936b3c-0000-7000-8000-00000000a024",
+    requestId: REQUEST,
+    kind: "edit",
+    cycleId: CYCLE,
+    expectedRevision: 3,
+    contextHash: "a".repeat(64),
+    reason: "Every set hit the top of the range.",
+    preview: {
+      kind: "edit",
+      cycleId: CYCLE,
+      expectedRevision: 3,
+      contextHash: "a".repeat(64),
+      unit: "kg",
+      changes: [
+        {
+          plannedExerciseId: PLANNED,
+          dayOffset: 1,
+          exerciseName: "Lateral Raise",
+          mode: "permission",
+          before: bundle(45),
+          after: bundle(after),
+          why: null,
+        },
+      ],
+      warnings: [],
+    },
+  });
+
+  function stubProposalTurn(offer: unknown) {
+    stubNetwork((url, method) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: [thread()] });
+      if (url === `/api/coach/threads/${THREAD}/messages` && method === "POST")
+        return json({ replayed: false, message: reply("Go up."), proposal: offer });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({
+          thread: thread(),
+          messages: [question("Heavier?"), reply("Go up.")],
+        });
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+  }
+
+  it("says once that the coach answered", async () => {
+    stubOneTurn("Squats first.");
+    const user = renderScreen();
+
+    await user.type(input(), "What now?");
+    await user.click(send());
+
+    await waitFor(() =>
+      expect(screen.getByTestId("coach-status").textContent).toBe("Kai answered."),
+    );
+  });
+
+  it("says the coach proposed a change, shrinks the composer and offers a jump to the decision", async () => {
+    stubProposalTurn(proposal());
+    const user = renderScreen();
+
+    // Nothing waiting: the full composer and no jump.
+    await screen.findByTestId("coach-question");
+    expect(input().rows).toBe(3);
+    expect(screen.queryByTestId("coach-review-jump")).toBeNull();
+
+    await user.type(input(), "Heavier?");
+    await user.click(send());
+
+    await screen.findByTestId("coach-proposal");
+    await waitFor(() =>
+      expect(screen.getByTestId("coach-status").textContent).toBe(
+        "Kai proposed a change.",
+      ),
+    );
+    expect(input().rows).toBe(1);
+    expect(screen.getByTestId("coach-footer").hasAttribute("data-reviewing")).toBe(
+      true,
+    );
+
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    await user.click(screen.getByTestId("coach-review-jump"));
+
+    expect(document.activeElement).toBe(screen.getByTestId("coach-proposal-approve"));
+    expect(scrolled).toHaveBeenCalled();
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
+  it("asks for no review when the proposal changes nothing", async () => {
+    stubProposalTurn(proposal(45));
+    const user = renderScreen();
+
+    await screen.findByTestId("coach-question");
+    await user.type(input(), "Heavier?");
+    await user.click(send());
+
+    await screen.findByTestId("coach-proposal-keep");
+    expect(screen.queryByTestId("coach-review-jump")).toBeNull();
+    expect(input().rows).toBe(3);
+    // Under a card that says no change, the line says an answer came.
+    await waitFor(() =>
+      expect(screen.getByTestId("coach-status").textContent).toBe("Kai answered."),
+    );
+  });
+
+  it("asks for no review when a replayed proposal brings no preview", async () => {
+    stubProposalTurn({ ...proposal(), preview: null });
+    const user = renderScreen();
+
+    await screen.findByTestId("coach-question");
+    await user.type(input(), "Heavier?");
+    await user.click(send());
+
+    await screen.findByTestId("coach-proposal-no-preview");
+    expect(screen.queryByTestId("coach-review-jump")).toBeNull();
+    expect(input().rows).toBe(3);
+    await waitFor(() =>
+      expect(screen.getByTestId("coach-status").textContent).toBe("Kai answered."),
+    );
+  });
+
+  it("jumps to the box that Approve waits on before it jumps to an action", async () => {
+    const DAY = "01936b3c-0000-7000-8000-00000000a025";
+    stubProposalTurn({
+      ...proposal(),
+      kind: "skip",
+      preview: {
+        kind: "skip",
+        cycleId: CYCLE,
+        expectedRevision: 3,
+        contextHash: "a".repeat(64),
+        today: "2026-09-07",
+        previewOnly: true,
+        restDayId: DAY,
+        moves: [
+          {
+            workoutDayId: DAY,
+            name: "Upper",
+            isRest: false,
+            fromDate: "2026-09-07",
+            toDate: "2026-09-08",
+          },
+        ],
+        unavailableDates: ["2026-09-08"],
+        consecutiveWorkouts: [],
+        requiresAvailabilityConfirmation: true,
+      },
+    });
+    const user = renderScreen();
+
+    await screen.findByTestId("coach-question");
+    await user.type(input(), "I am sore.");
+    await user.click(send());
+    await screen.findByTestId("coach-proposal-acknowledge");
+
+    await user.click(screen.getByTestId("coach-review-jump"));
+    expect(document.activeElement).toBe(
+      screen.getByTestId("coach-proposal-acknowledge"),
+    );
+
+    // Ticked, the box has done its part and Approve is the next decision.
+    await user.click(screen.getByTestId("coach-proposal-acknowledge"));
+    await user.click(screen.getByTestId("coach-review-jump"));
+    expect(document.activeElement).toBe(screen.getByTestId("coach-proposal-approve"));
+  });
+
+  it("scrolls a proposal that lands below the fold to its start, not its end", async () => {
+    stubProposalTurn(proposal());
+    const user = renderScreen();
+    await screen.findByTestId("coach-question");
+    const placed = HTMLElement.prototype.getBoundingClientRect;
+    const layout = fakeTranscriptLayout();
+    // The card's head sits 1400px down the content, below the pane once the
+    // question is at the top.
+    const CARD_AT = 1400;
+    measured!.mockImplementation(function (this: HTMLElement) {
+      if (this === layout.scroller) return new DOMRect(0, 0, 400, 400);
+      if (this.dataset.author === "you")
+        return new DOMRect(0, QUESTION_AT - layout.scroller.scrollTop, 400, 60);
+      if (this.dataset.testid === "coach-proposal")
+        return new DOMRect(0, CARD_AT - layout.scroller.scrollTop, 400, 500);
+      return placed.call(this);
+    });
+
+    await user.type(input(), "Heavier?");
+    await user.click(send());
+    await screen.findByTestId("coach-proposal");
+
+    await waitFor(() => {
+      expect(layout.scroller.scrollTop).toBe(CARD_AT - 12);
+    });
   });
 });

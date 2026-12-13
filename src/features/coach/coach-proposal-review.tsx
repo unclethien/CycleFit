@@ -18,11 +18,13 @@ import {
   SkipPreviewDetails,
   StartWithUnmetNote,
   SwapPreviewDetails,
+  UnchangedEditDetails,
 } from "@/features/cycles/plan-change-preview";
 import {
   DraftingProgress,
   type DraftingState,
 } from "@/features/cycles/drafting-progress";
+import { isUnchangedEdit } from "@/features/coach/unchanged-edit";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { toast } from "@/features/ui/sheet-store";
 import { refreshWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
@@ -430,6 +432,49 @@ function KnownProposalReview({
             </div>
           </div>
         ) : null}
+      </section>
+    );
+
+  /*
+   * An option that keeps every value asks for nothing, so it is said as what
+   * stays, with no approval to give. Dismissing it withdraws the recorded
+   * request, the same call No thanks makes, so nothing is left pending.
+   */
+  if (preview?.kind === "edit" && isUnchangedEdit(preview))
+    return (
+      <section
+        className="nx-box nx-merge"
+        data-testid="coach-proposal"
+        data-unchanged=""
+      >
+        <div className="nx-merge-status" data-state={error ? "error" : undefined}>
+          <span className="nx-merge-icon" aria-hidden="true">
+            <Icon name="sparkles" />
+          </span>
+          <div>
+            <h3 className="nx-merge-title">{coachName} suggests no change</h3>
+            {proposal.reason ? (
+              <p className="nx-merge-text" data-testid="coach-proposal-reason">
+                {proposal.reason}
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <div className="nx-merge-acts">
+          <UnchangedEditDetails preview={preview} testId="coach-proposal-keep" />
+          <p className="nx-merge-text">Nothing in your plan changes.</p>
+          <div className="nx-coach-acts">
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => void reject()}
+              data-testid="coach-proposal-dismiss"
+            >
+              Dismiss
+            </Button>
+          </div>
+        </div>
+        <FieldError message={error ?? undefined} testId="coach-proposal-error" />
       </section>
     );
 
