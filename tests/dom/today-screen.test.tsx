@@ -331,7 +331,7 @@ describe("today screen", () => {
     expect(screen.queryByTestId("today-workout-none")).toBeNull();
   });
 
-  it("greets the user by time of day and name, under a date the device wrote", async () => {
+  it("greets the user on a small line above the title, by time of day and name, over a date the device wrote", async () => {
     renderScreen(true);
 
     // The device's clock decides the bucket, here as in the screen; which hour
@@ -348,6 +348,10 @@ describe("today screen", () => {
       ),
     );
     expect(screen.getByTestId("today-greeting-name").textContent).toBe("Planner");
+    // The greeting is a line, not the heading: the heading is the day.
+    expect(screen.getByTestId("today-greeting").tagName).toBe("P");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).not.toContain(phrase);
     await waitFor(() =>
       expect(screen.getByTestId("today-greeting").parentElement?.textContent).toContain(
         new Date().toLocaleDateString(undefined, { weekday: "long" }),
@@ -359,7 +363,8 @@ describe("today screen", () => {
     // The shell is built once and precached (PWA.md §2); a greeting decided by
     // the build machine's hour would mismatch every device that opens it at
     // another hour, and React would throw the tree away. The server render
-    // therefore says only "Today", and the greeting is the client's business.
+    // therefore titles the page "Today" and leaves the greeting line empty;
+    // the greeting, like the day's workout, is the client's business.
     vi.stubGlobal(
       "fetch",
       vi.fn(() => new Promise<Response>(() => {})),
@@ -374,7 +379,8 @@ describe("today screen", () => {
       </TestAccountProvider>,
     );
 
-    expect(html).toContain('data-testid="today-greeting">Today</h1>');
+    expect(html).toContain('data-testid="today-greeting"></p>');
+    expect(html).toContain('data-testid="today-title">Today</h1>');
     expect(html).not.toContain("Good ");
   });
 
@@ -619,6 +625,30 @@ describe("today in four blocks", () => {
       "today-graph",
       "today-status",
     ]);
+  });
+
+  it("titles the page with the day's workout, the greeting a line above it", async () => {
+    renderScreen(true, null, newUser(true), [], { plan: plan() });
+
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Push"),
+    );
+    const title = screen.getByTestId("today-title");
+    const greeting = screen.getByTestId("today-greeting");
+    expect(title.tagName).toBe("H1");
+    expect(greeting.nextElementSibling).toBe(title);
+    expect(greeting.textContent).toContain("Planner");
+  });
+
+  it("titles a rest day as one", async () => {
+    renderScreen(true, null, newUser(true), [], {
+      plan: plan({ isRest: true, name: null, plannedExercises: [] }),
+    });
+
+    expect(await screen.findByTestId("today-workout-rest")).toBeDefined();
+    await waitFor(() =>
+      expect(screen.getByTestId("today-title").textContent).toBe("Rest day"),
+    );
   });
 
   it("still shows the workout when the onboarding status cannot be read, and holds back the check-in", async () => {

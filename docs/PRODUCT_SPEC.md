@@ -490,8 +490,9 @@ and the editor's week groups all read these weeks.
 
 ## 13. Workout experience requirements
 
-- **Today screen** (`/today`): a greeting by time of day and name, then at most
-  four blocks, in this order.
+- **Today screen** (`/today`): the day's workout as the title ("Push", "Rest
+  day") under a small greeting by time of day and name, then at most four
+  blocks, in this order.
   1. The workout slot: today's workout with its estimated minutes, start, "short
      on time" and take rest today, each exercise opening a preview with its
      videos and what was done last time; or the rest-day, nothing-planned and

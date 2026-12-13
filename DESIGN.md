@@ -402,7 +402,7 @@ Every light value is the `-light` key of the same name, switched on `:root[data-
 - **Display** (700, 56px, 1): the running work timer's clock. Nothing else is this big.
 - **Briefing title** (700, 32px, 1.1): the day's name heading the Start tab when there is a workout to start.
 - **Entry title** (700, 28px, 1.15): the heading under the mark on sign-in, register and install.
-- **Today title** (700, 26px, 1.2): the greeting on Today.
+- **Today title** (700, 26px, 1.2): the day's workout on Today ("Push", "Rest day"), under the greeting, which is one Secondary line above it.
 - **Headline** (700, 24px, 1.2): a page's `h1` and the workout header's session name.
 - **Live figure** (700, 22px): a stepper's value and the rest clock.
 - **Numeral** (600, 22px, tabular): a set's weight and reps.

@@ -172,9 +172,18 @@ test.describe("the top safe-area inset", () => {
     );
 
     // The long single-word name breaks inside the word rather than widening
-    // the page: the heading still names the person in full, the screen does
-    // not scroll sideways, and the gear stays on screen beside it.
+    // the page: the greeting line still names the person in full, the screen
+    // does not scroll sideways, and the gear stays on screen beside it.
     expect(await greeting.textContent()).toContain(LONG_WORD_NAME);
+    // The day's workout titles the page under the greeting, however many
+    // lines the name took, and stays on screen too.
+    const greetingBox = await greeting.boundingBox();
+    const titleBox = await page.getByTestId("today-title").boundingBox();
+    if (greetingBox === null || titleBox === null) {
+      throw new Error("the greeting and the title have to be laid out");
+    }
+    expect(titleBox.y).toBeGreaterThanOrEqual(greetingBox.y + greetingBox.height - 1);
+    expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(PHONE.width);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(PHONE.width);

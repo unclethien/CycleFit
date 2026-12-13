@@ -22,6 +22,7 @@ import { useActiveSession } from "@/features/workouts/use-active-session";
 import { shiftDate } from "@/lib/cycles/start-date";
 import { dayDate, formatDateRange } from "@/lib/cycles/describe";
 import { profileToday } from "@/lib/dates/profile-today";
+import { upcomingTitle } from "@/lib/today/title";
 import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
 import type { TodayCompletion } from "@/lib/workouts/active-session";
 import { entryUnitFor, formatLoad, fromKilograms } from "@/lib/workouts/load-units";
@@ -282,9 +283,7 @@ function PlannedCard({
     case "upcoming":
       return (
         <section className="nx-box" data-testid="today-workout-upcoming">
-          <DayHead
-            title={`Your ${card.followsEarlier ? "new plan" : "first cycle"} starts ${dayDate(card.startsOn, 0)}`}
-          />
+          <DayHead title={upcomingTitle(card)} />
           <div className="nx-day-body">
             <p>
               {card.followsEarlier
