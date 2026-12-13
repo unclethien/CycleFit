@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import webpush from "web-push";
+import * as webpush from "web-push";
 
 /**
  * e2e configuration (ARCHITECTURE.md "Testing strategy").
