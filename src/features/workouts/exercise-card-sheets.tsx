@@ -17,10 +17,12 @@ import type {
 
 /**
  * The sheets an exercise box opens from its menu and its diff: the substitute
- * picker, the reason for the target in full, and the demonstration videos. Each
- * is given everything it shows, because a sheet mounts outside the provider of
- * the screen that opened it.
+ * picker, the reason for the target in full, the demonstration videos and the
+ * exercise's details. Each is given everything it shows, because a sheet mounts
+ * outside the provider of the screen that opened it.
  */
+
+type ExerciseDetails = NonNullable<SnapshotExerciseNamePayload["details"]>;
 
 type SubstitutePickerProps = Parameters<typeof SubstitutePicker>[0];
 
@@ -109,6 +111,68 @@ export function openVideosSheet({
           testIdPrefix={`youtube-${logId}`}
         />
       </div>
+      <Button className="w-full" onClick={close}>
+        Done
+      </Button>
+    </div>
+  ));
+}
+
+/**
+ * Whether the saved copy says anything about the exercise in words. A copy
+ * saved before the details were carried has none, and an exercise the catalogue
+ * describes with nothing has nothing to show, so neither offers the sheet.
+ */
+export function hasExerciseDetails(
+  details: SnapshotExerciseNamePayload["details"],
+): details is ExerciseDetails {
+  return (
+    details !== undefined &&
+    (details.description !== null ||
+      details.primaryMuscles.length > 0 ||
+      details.secondaryMuscles.length > 0 ||
+      details.equipment.length > 0)
+  );
+}
+
+/**
+ * What the catalogue says about the exercise, from the workout's saved copy:
+ * its description when it has one, the muscles it works and the equipment it
+ * takes. Read from this phone, so it opens with no connection; the full page
+ * with everything else is the library's.
+ */
+export function openExerciseDetails({
+  name,
+  details,
+}: {
+  name: string;
+  details: ExerciseDetails;
+}): void {
+  const facts: [string, readonly string[]][] = [
+    ["Main muscles", details.primaryMuscles],
+    ["Also works", details.secondaryMuscles],
+    ["Equipment", details.equipment],
+  ];
+  openSheet((close) => (
+    <div data-testid="exercise-details-sheet" className="grid gap-3">
+      <h3>{name}</h3>
+      {details.description === null ? null : (
+        <p className="text-[length:var(--nx-fs-secondary)] leading-normal">
+          {details.description}
+        </p>
+      )}
+      <dl className="grid gap-2">
+        {facts.map(([label, values]) =>
+          values.length === 0 ? null : (
+            <div key={label}>
+              <dt className="text-[length:var(--nx-fs-secondary)] text-nx-muted">
+                {label}
+              </dt>
+              <dd>{values.join(", ")}</dd>
+            </div>
+          ),
+        )}
+      </dl>
       <Button className="w-full" onClick={close}>
         Done
       </Button>
