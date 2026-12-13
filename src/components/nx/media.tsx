@@ -34,14 +34,19 @@ type Size = "full" | "mini";
  * The size choice lives in `localStorage` because it is about the screen in
  * hand, not the account. When storage refuses (private browsing) the choice
  * is kept in memory, so the control still works until the app closes.
+ *
+ * Null until a choice is made, so the logger can start compact without that
+ * default ever being written down as a choice: Minimize and Expand are the
+ * only things that store one.
  */
 const sizeStore = (() => {
   const listeners = new Set<() => void>();
-  let fallback: Size = "full";
+  let fallback: Size | null = null;
 
-  const read = (): Size => {
+  const read = (): Size | null => {
     try {
-      return window.localStorage.getItem(SIZE_KEY) === "mini" ? "mini" : "full";
+      const stored = window.localStorage.getItem(SIZE_KEY);
+      return stored === "mini" || stored === "full" ? stored : null;
     } catch {
       return fallback;
     }
@@ -68,7 +73,14 @@ const sizeStore = (() => {
 })();
 
 /** The server cannot know the device's choice and renders the default. */
-const serverSize = (): Size => "full";
+const serverSize = (): Size | null => null;
+
+/**
+ * The logger's size before any choice: compact. The demo is there for the
+ * lifter who wants a reminder, and a full-size picture above the sets pushes
+ * the set being performed down the screen on every exercise for everyone else.
+ */
+const LOGGER_DEFAULT: Size = "mini";
 
 /** The phone asking for less motion: the animation then starts on its still frame. */
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
@@ -101,7 +113,10 @@ export type MediaProps = {
   alt: string;
   /** Half size, for grouped exercises sharing the screen. */
   compact?: boolean;
-  /** Adds the size control the workout screen offers. */
+  /**
+   * Adds the size control the workout screen offers, and starts compact until
+   * the device has chosen a size.
+   */
   minimizable?: boolean;
   testId?: string;
 };
@@ -117,6 +132,9 @@ export function Media({
   // Until the user taps, it plays unless the phone asks for reduced motion and
   // a still frame exists to show instead.
   const [tapped, setTapped] = useState<boolean | null>(null);
+  // The address that failed to load, and how many times the lifter asked again.
+  const [failed, setFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const reduced = useSyncExternalStore(subscribeMotion, readMotion, serverMotion);
   const chosen = useSyncExternalStore(sizeStore.subscribe, sizeStore.read, serverSize);
   const playing = tapped ?? !(reduced && Boolean(imagePath));
@@ -125,8 +143,33 @@ export function Media({
   // snapshot an older build cached, and either can carry `undefined`.
   if (!gifPath) return null;
 
-  const size: Size = minimizable ? chosen : "full";
-  const shown = playing ? gifPath : imagePath || gifPath;
+  const size: Size = minimizable ? (chosen ?? LOGGER_DEFAULT) : "full";
+  const src = mediaUrl(playing ? gifPath : imagePath || gifPath);
+  const action = playing ? "Pause" : "Play";
+
+  /*
+   * A file that did not arrive (offline before it was ever cached, or gone
+   * from the volume) is one line, not a white square with controls for a
+   * picture that is not there. It asks again only when tapped: a retry on a
+   * timer would keep a phone with no signal busy for nothing.
+   */
+  if (failed === src) {
+    return (
+      <p className="nx-media-failed" data-testid={testId && `${testId}-failed`}>
+        <span>Demo unavailable.</span>
+        <button
+          type="button"
+          className="nx-link"
+          onClick={() => {
+            setFailed(null);
+            setAttempt(attempt + 1);
+          }}
+        >
+          Retry
+        </button>
+      </p>
+    );
+  }
 
   return (
     <div
@@ -135,28 +178,37 @@ export function Media({
       data-size={size}
       data-testid={testId}
     >
+      {/* Named from the action the hint shows, so the name starts with the
+          words on screen; it says Play or Pause, so it carries no pressed
+          state that would say the same thing a second way. */}
       <button
         type="button"
         className="nx-media-play"
-        aria-pressed={!playing}
-        aria-label={playing ? `Pause ${alt}` : `Play ${alt}`}
+        aria-label={`${action} ${alt}`}
         onClick={() => setTapped(!playing)}
       >
         {/* eslint-disable-next-line @next/next/no-img-element --
             next/image would re-encode the animation to a still format, and
             these are user-data URLs. The file is already its display size. */}
         <img
-          src={mediaUrl(shown)}
+          // A new element per attempt, so a retry is a new request.
+          key={attempt}
+          ref={(image) => {
+            // A failure before hydration fires no event React can hear.
+            if (image?.complete && image.naturalWidth === 0) setFailed(src);
+          }}
+          src={src}
           alt={alt}
           width={180}
           height={180}
           loading="lazy"
           decoding="async"
+          onError={() => setFailed(src)}
         />
         {size === "full" && (
           <span className="nx-media-hint" aria-hidden="true">
             <Icon name={playing ? "pause" : "play"} />
-            {playing ? "Tap to pause" : "Tap to play"}
+            {action}
           </span>
         )}
       </button>

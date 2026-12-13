@@ -1260,6 +1260,42 @@
   .nx-media[data-size="mini"] .nx-media-play {
     width: 64px;
   }
+  /* Compact, the logger's default: the picture and its size control share
+     one line, so the demo costs the set table 64px and not a stacked picture
+     and button. */
+  .nx-media[data-size="mini"] {
+    grid-auto-flow: column;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+  }
+  /* Phone landscape in the logger: the demo collapses to one touch-sized
+     picture, still a tap to play or pause, and the size control goes, since a
+     larger picture would leave no set on a 390px-tall screen. The choice
+     stays stored for the phone held upright. */
+  @media (max-height: 480px) {
+    .nx-workout:not(.nx-brief) .nx-media-play {
+      width: 44px;
+    }
+    .nx-workout:not(.nx-brief) .nx-media > .nx-btn,
+    .nx-workout:not(.nx-brief) .nx-media-hint {
+      display: none;
+    }
+    .nx-workout:not(.nx-brief) .nx-ex-media {
+      padding-block: 4px;
+    }
+  }
+  /* A file that did not arrive: one line in the square's place. */
+  .nx-media-failed {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    column-gap: 8px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
   .nx-media-hint {
     position: absolute;
     left: 6px;
