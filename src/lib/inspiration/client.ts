@@ -183,8 +183,19 @@ export async function getInspiration(
   return inspiration;
 }
 
-export async function postInspirationUrl(url: string): Promise<InspirationListItem> {
-  const { inspiration } = await sendJson(itemResponseSchema, inspirations(), { url });
+/**
+ * A link, with the title the person typed for it when there is one. A title
+ * left blank is not sent, so the link's own title stands.
+ */
+export async function postInspirationUrl(
+  url: string,
+  title: string | null = null,
+): Promise<InspirationListItem> {
+  const { inspiration } = await sendJson(
+    itemResponseSchema,
+    inspirations(),
+    title === null ? { url } : { url, title },
+  );
   return inspiration;
 }
 
