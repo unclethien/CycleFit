@@ -309,7 +309,14 @@ describe("substituting an exercise", () => {
     const swap = ops.find((op) => op.kind === "substitute_exercise");
 
     expect(swap?.entityId).toBe(logId);
-    expect(swap?.payload).toEqual({ exerciseId: CANDIDATE_A, reason: "" });
+    expect(swap?.payload).toEqual({
+      exerciseId: CANDIDATE_A,
+      reason: "",
+      substitutedAt: expect.any(String),
+    });
+    // Stamped at the tap on the clock a tick uses, so the two compare.
+    const { substitutedAt } = swap?.payload as { substitutedAt: string };
+    expect(Math.abs(Date.parse(substitutedAt) - Date.now())).toBeLessThan(60_000);
     expect(swap?.queueGroup).toBe(`session:${sessionId}`);
   });
 
@@ -525,6 +532,7 @@ describe("substituting an exercise", () => {
       expect(ops.find((op) => op.kind === "substitute_exercise")?.payload).toEqual({
         exerciseId: CANDIDATE_B,
         reason: "Rack was taken",
+        substitutedAt: expect.any(String),
       });
     });
 
@@ -582,8 +590,12 @@ describe("substituting an exercise", () => {
       .map((op) => op.payload);
 
     expect(payloads).toEqual([
-      { exerciseId: CANDIDATE_A, reason: "Rack was taken" },
-      { exerciseId: CANDIDATE_B, reason: "" },
+      {
+        exerciseId: CANDIDATE_A,
+        reason: "Rack was taken",
+        substitutedAt: expect.any(String),
+      },
+      { exerciseId: CANDIDATE_B, reason: "", substitutedAt: expect.any(String) },
     ]);
   });
 
