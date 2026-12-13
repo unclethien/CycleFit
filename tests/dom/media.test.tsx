@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -7,13 +7,15 @@ import { Media, Thumb, mediaUrl } from "@/components/nx";
 /**
  * The exercise animation and its thumbnail.
  *
- * Three things are worth pinning and the rest is CSS. That a paused animation
+ * Four things are worth pinning and the rest is CSS. That a paused animation
  * really swaps to the still — the only way to stop motion next to a set you are
- * about to perform. That the size choice survives a remount, because the whole
- * point of putting it in `localStorage` is that a workout scrolls through many
- * exercises and the choice is made once. And that an exercise with no media
- * renders the placeholder rather than a broken image, which is the case for
- * 3,195 of the 3,240 exercises in the catalog.
+ * about to perform. That the logger opens it compact, and that a size chosen
+ * there survives a remount, because the whole point of putting it in
+ * `localStorage` is that a workout scrolls through many exercises and the
+ * choice is made once. That a file which does not arrive becomes one line with
+ * a retry rather than an empty square. And that an exercise with no media
+ * renders nothing rather than a broken image, which is the case for 3,195 of
+ * the 3,240 exercises in the catalog.
  */
 
 const GIF = "exercises/018f9c3a-0000-7000-8000-000000000001/7455efa-0001-abc.gif";
@@ -50,7 +52,7 @@ describe("Media", () => {
     await user.click(screen.getByRole("button", { name: "Pause Barbell Bench Press" }));
 
     expect(animation().getAttribute("src")).toBe(`/media/${IMAGE}`);
-    expect(screen.getByText("Tap to play")).toBeDefined();
+    expect(screen.getByText("Play")).toBeDefined();
 
     await user.click(screen.getByRole("button", { name: "Play Barbell Bench Press" }));
 
@@ -78,32 +80,114 @@ describe("Media", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("offers no size control unless it is asked for", () => {
-    render(<Media gifPath={GIF} imagePath={IMAGE} alt="Barbell Bench Press" />);
+  it("offers no size control unless it is asked for, and keeps the full size", () => {
+    render(
+      <Media gifPath={GIF} imagePath={IMAGE} alt="Barbell Bench Press" testId="m" />,
+    );
 
     expect(screen.queryByRole("button", { name: "Minimize" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Expand" })).toBeNull();
+    // The library and the exercise page are where someone came to look.
+    expect(screen.getByTestId("m").dataset.size).toBe("full");
   });
 
-  it("remembers the chosen size across a remount", async () => {
+  it("opens compact in the logger before any size is chosen, and stores nothing for it", () => {
+    render(
+      <Media
+        gifPath={GIF}
+        imagePath={IMAGE}
+        alt="Barbell Bench Press"
+        minimizable
+        testId="m"
+      />,
+    );
+
+    expect(screen.getByTestId("m").dataset.size).toBe("mini");
+    expect(screen.getByRole("button", { name: "Expand" })).toBeDefined();
+    // The hint goes with the space: at 64px there is no room for a caption.
+    expect(screen.queryByText("Pause")).toBeNull();
+    expect(window.localStorage.getItem("cyclefit.gifSize")).toBeNull();
+  });
+
+  it("remembers an expanded and a minimized size across a remount", async () => {
     const user = userEvent.setup();
     const view = render(
       <Media gifPath={GIF} imagePath={IMAGE} alt="Barbell Bench Press" minimizable />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Minimize" }));
+    await user.click(screen.getByRole("button", { name: "Expand" }));
 
-    expect(window.localStorage.getItem("cyclefit.gifSize")).toBe("mini");
-    // The hint goes with the space: at 84px there is no room for a caption.
-    expect(screen.queryByText("Tap to pause")).toBeNull();
+    expect(window.localStorage.getItem("cyclefit.gifSize")).toBe("full");
+    expect(screen.getByText("Pause")).toBeDefined();
 
     view.unmount();
+    const again = render(
+      <Media gifPath={GIF} imagePath={IMAGE} alt="Barbell Bench Press" minimizable />,
+    );
+
+    // A workout scrolls through many exercises. Asking for a size once has to
+    // mean it, or the control is worse than not having one.
+    await user.click(screen.getByRole("button", { name: "Minimize" }));
+    expect(window.localStorage.getItem("cyclefit.gifSize")).toBe("mini");
+
+    again.unmount();
     render(
       <Media gifPath={GIF} imagePath={IMAGE} alt="Barbell Bench Press" minimizable />,
     );
 
-    // A workout scrolls through many exercises. Asking for a small animation
-    // once has to mean it, or the control is worse than not having one.
     expect(screen.getByRole("button", { name: "Expand" })).toBeDefined();
+  });
+
+  it("is named from the action it shows, with no pressed state beside it", async () => {
+    const user = userEvent.setup();
+    render(<Media gifPath={GIF} imagePath={IMAGE} alt="Barbell Bench Press" />);
+
+    const button = screen.getByRole("button", { name: "Pause Barbell Bench Press" });
+    const visible = button.querySelector(".nx-media-hint")!.textContent!;
+    expect(visible).toBe("Pause");
+    expect(button.getAttribute("aria-label")!.startsWith(visible)).toBe(true);
+    expect(button.hasAttribute("aria-pressed")).toBe(false);
+
+    await user.click(button);
+
+    const paused = screen.getByRole("button", { name: "Play Barbell Bench Press" });
+    expect(paused.querySelector(".nx-media-hint")!.textContent).toBe("Play");
+    expect(paused.hasAttribute("aria-pressed")).toBe(false);
+  });
+
+  it("replaces a file that did not arrive with one line that retries on a tap", async () => {
+    const user = userEvent.setup();
+    render(
+      <Media
+        gifPath={GIF}
+        imagePath={IMAGE}
+        alt="Barbell Bench Press"
+        minimizable
+        testId="m"
+      />,
+    );
+
+    const first = animation();
+    fireEvent.error(first);
+
+    // No square, no play control and no size control for a picture that is
+    // not there: one line, and the way to ask again.
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Pause|Play|Expand/ })).toBeNull();
+    const line = screen.getByTestId("m-failed");
+    expect(line.textContent).toBe("Demo unavailable.Retry");
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    // A new element, so the browser asks for the file again.
+    const second = animation();
+    expect(second).not.toBe(first);
+    expect(second.getAttribute("src")).toBe(`/media/${GIF}`);
+    expect(screen.queryByTestId("m-failed")).toBeNull();
+
+    // Still unavailable: the line comes back, and nothing retries by itself.
+    fireEvent.error(second);
+    expect(screen.getByTestId("m-failed")).toBeDefined();
   });
 
   it("carries the size the stylesheet sizes on", async () => {
@@ -121,12 +205,12 @@ describe("Media", () => {
 
     const wrapper = screen.getByTestId("card-media");
     expect(wrapper.dataset.compact).toBe("true");
-    expect(wrapper.dataset.size).toBe("full");
+    expect(wrapper.dataset.size).toBe("mini");
 
-    await user.click(screen.getByRole("button", { name: "Minimize" }));
+    await user.click(screen.getByRole("button", { name: "Expand" }));
 
     expect(wrapper.dataset.compact).toBe("true");
-    expect(wrapper.dataset.size).toBe("mini");
+    expect(wrapper.dataset.size).toBe("full");
   });
 
   it("keeps working when localStorage is unavailable", async () => {
