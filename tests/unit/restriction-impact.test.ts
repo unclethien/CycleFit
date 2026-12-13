@@ -127,7 +127,7 @@ describe("summarizeRestrictionImpact", () => {
 });
 
 describe("formatRestrictionImpactSentence", () => {
-  it("formats zero, one and multiple kept-out exercises in the present tense", () => {
+  it("says a restriction keeps no exercises out right now, and counts one or more in the present tense", () => {
     expect(
       formatRestrictionImpactSentence({
         patternSlug: "vertical-push",
@@ -135,7 +135,7 @@ describe("formatRestrictionImpactSentence", () => {
         excludedCount: 0,
         exampleNames: [],
       }),
-    ).toBe("No overhead pressing keeps 0 exercises out of your plans.");
+    ).toBe("No overhead pressing keeps no exercises out of your plans right now.");
 
     expect(
       formatRestrictionImpactSentence({

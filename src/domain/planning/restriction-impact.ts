@@ -101,10 +101,15 @@ export function summarizeRestrictionImpact(
 
 /** Present-tense sentence for a draft plan showing what a restriction keeps out. */
 export function formatRestrictionImpactSentence(item: RestrictionImpactItem): string {
+  // A restriction can match nothing the lifter could be given today, for
+  // example when no exercise of that pattern uses their equipment.
+  if (item.excludedCount === 0) {
+    return `${item.label} keeps no exercises out of your plans right now.`;
+  }
   const noun = item.excludedCount === 1 ? "exercise" : "exercises";
   const base = `${item.label} keeps ${String(item.excludedCount)} ${noun} out of your plans`;
 
-  if (item.excludedCount === 0 || item.exampleNames.length === 0) {
+  if (item.exampleNames.length === 0) {
     return `${base}.`;
   }
   if (item.exampleNames.length === 1) {
