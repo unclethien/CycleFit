@@ -683,6 +683,56 @@ describe("a correction left unapplied at the other exits", () => {
     expect(await opKinds()).toEqual(["edit_set"]);
   });
 
+  it("queues an applied correction once, when the queue cannot be re-read and another is refused", async () => {
+    await cache(
+      snapshot({
+        setCount: 3,
+        done: [
+          { loadKg: "60", reps: 5 },
+          { loadKg: "60", reps: 5 },
+        ],
+      }),
+    );
+    renderLogger();
+
+    const [first, second] = [setIds[0]!, setIds[1]!];
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-reps-${first}`, "7");
+    await retype(`set-reps-${second}`, "6 x");
+    // Neither the re-read nor the drain tells the screen what was queued, so
+    // the row still shows the correction it has just stored.
+    const engine = getSyncEngine(userId)!;
+    vi.spyOn(engine, "refreshState").mockRejectedValue(new Error("queue read failed"));
+    const drain = vi.spyOn(engine, "triggerDrain").mockResolvedValue({
+      sent: 0,
+      reauthRequired: false,
+      failedGroups: [],
+      retryGroups: [],
+    });
+
+    await userEvent.click(screen.getByTestId("finish-workout"));
+    await userEvent.click(await screen.findByTestId("pending-edits-apply"));
+    await screen.findByTestId(`set-error-${second}`);
+    expect(input(`set-reps-${first}`).value).toBe("7");
+    expect(screen.queryByTestId("finish-form")).toBeNull();
+
+    await retype(`set-reps-${second}`, "6");
+    await userEvent.click(screen.getByTestId("finish-workout"));
+
+    const question = await screen.findByTestId("pending-edits");
+    expect(within(question).getByRole("heading").textContent).toBe(
+      "Apply your change to set 2 of Bench Press?",
+    );
+    drain.mockRestore();
+    await userEvent.click(screen.getByTestId("pending-edits-apply"));
+
+    await screen.findByTestId("finish-form");
+    const edits = (await listAllOps(getOfflineDb(userId))).filter(
+      (op) => op.kind === "edit_set",
+    );
+    expect(edits.map((op) => op.entityId)).toEqual([first, second]);
+  });
+
   it("stays put when the question is closed without an answer", async () => {
     await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
     renderLogger();
