@@ -3223,6 +3223,26 @@
   .nx-startbar > .nx-field-error {
     margin: 0;
   }
+  /* In place of Start while another plan runs: which plan, until when, and
+     the way to it. */
+  .nx-start-blocked {
+    display: grid;
+    gap: 4px;
+  }
+  .nx-start-blocked > p {
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.45;
+  }
+  .nx-start-blocked-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    justify-self: start;
+    min-height: 44px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 600;
+    color: var(--nx-now);
+  }
   .nx-dayedit-empty {
     padding: 12px;
     font-size: var(--nx-fs-secondary);

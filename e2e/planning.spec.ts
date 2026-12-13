@@ -573,6 +573,7 @@ test.describe("onboarding and planning", () => {
 
       await card.click();
       await expect(page.getByTestId("cycle-locked-notice")).toBeVisible();
+      const runningUrl = page.url();
       // Sessions are logged against these rows; editing them would orphan real
       // training history.
       await expect(page.getByTestId("save-cycle")).toHaveCount(0);
@@ -582,12 +583,14 @@ test.describe("onboarding and planning", () => {
       await page.getByTestId("save-cycle").click();
       await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
 
-      await page.getByTestId("activate-cycle").click();
-
-      // The partial unique index is the arbiter, and its violation reaches the
-      // user as a conflict rather than a fault.
-      await expect(page.getByTestId("activate-error")).toBeVisible();
-      await expect(page.getByTestId("activate-error")).toContainText("active cycle");
+      // Start is not offered at all: the screen says which plan is running,
+      // until when, and goes to it. (The partial unique index still refuses a
+      // start that reaches the server anyway.)
+      await expect(page.getByTestId("activate-cycle")).toHaveCount(0);
+      await expect(page.getByTestId("activate-cycle-top")).toHaveCount(0);
+      await expect(page.getByTestId("start-blocked")).toContainText("runs until");
+      await page.getByTestId("start-blocked-link").click();
+      await expect(page).toHaveURL(runningUrl, { timeout: 20_000 });
     } finally {
       await authenticator.dispose();
     }
