@@ -113,21 +113,50 @@ export function toDraft(entry: SetEntry): Draft {
 }
 
 /**
- * The typed text as an entry. `nullableNumber` answers null for an empty cell
- * and for a half-typed number such as `135.`, so neither can be recorded as a
- * value the user did not mean.
+ * A cell's text as a number, or null when it holds none.
+ *
+ * A comma reads as the decimal point, as it does in every other number box of
+ * the app (`cleanNumberText`): many locales' decimal keypads offer only a
+ * comma, and "60,5" is a weight, not a typo. Anything else `Number` cannot
+ * read is null here too, and `unreadableCells` says which those are, so a row
+ * can refuse them rather than store them as nothing.
  */
+export function cellNumber(text: string): number | null {
+  const trimmed = text.trim();
+  const point = /^[^.,]*,[^.,]*$/.test(trimmed) ? trimmed.replace(",", ".") : trimmed;
+  return nullableNumber(point);
+}
+
+/** The typed text as an entry; an empty or unreadable cell holds no value. */
 export function toEntry(draft: Draft): SetEntry {
   const entry = emptyEntry();
   for (const field of MEASURED_FIELDS) {
-    entry[field] = nullableNumber(draft[field]);
+    entry[field] = cellNumber(draft[field]);
   }
   return entry;
 }
 
+/** The cells among `fields` with nothing typed in them. */
+export function blankCells(
+  draft: Draft,
+  fields: readonly MeasuredField[],
+): MeasuredField[] {
+  return fields.filter((field) => draft[field].trim() === "");
+}
+
+/** The cells among `fields` holding text that is not a number. */
+export function unreadableCells(
+  draft: Draft,
+  fields: readonly MeasuredField[],
+): MeasuredField[] {
+  return fields.filter(
+    (field) => draft[field].trim() !== "" && cellNumber(draft[field]) === null,
+  );
+}
+
 /** A measurement one step up or down, never below zero. Only offered once the cell has a value. */
 export function stepped(text: string, size: number, direction: 1 | -1): string {
-  const from = nullableNumber(text) ?? 0;
+  const from = cellNumber(text) ?? 0;
   return formatLoad(Math.max(0, Math.round((from + direction * size) * 100) / 100));
 }
 
