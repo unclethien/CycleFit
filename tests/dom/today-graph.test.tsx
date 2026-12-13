@@ -228,7 +228,7 @@ describe("the month labels over the squares", () => {
     vi.useRealTimers();
   });
 
-  it("aligns a month that opens in the last two columns inward, so it never runs past the box", async () => {
+  it("leaves a month that opens in the last two columns unlabelled, where it would crowd the label before it", async () => {
     // Wednesday 9 December: the last column is the week from Monday the 7th,
     // which opens December.
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -239,14 +239,30 @@ describe("the month labels over the squares", () => {
     await waitFor(() =>
       expect(graph.querySelectorAll(".nx-graph-month").length).toBe(26),
     );
-    const months = [...graph.querySelectorAll(".nx-graph-month")];
-    expect(months.at(-1)?.textContent).toBe("Dec");
-    expect(months.at(-1)?.hasAttribute("data-end")).toBe(true);
-    expect(months.at(-2)?.hasAttribute("data-end")).toBe(true);
-    // Every earlier label keeps the room to its right and reads as before.
-    expect(months.slice(0, -2).some((month) => month.hasAttribute("data-end"))).toBe(
-      false,
+    const months = [...graph.querySelectorAll(".nx-graph-month")].map(
+      (month) => month.textContent,
     );
+    expect(months.at(-1)).toBe("");
+    expect(months.at(-2)).toBe("");
+    // November keeps its label, and with it the room to its right.
+    expect(months.filter((month) => month !== "").at(-1)).toBe("Nov");
+  });
+
+  it("labels a month that opens three columns from the end", async () => {
+    // Wednesday 23 December: the week from Monday the 7th, which opens
+    // December, is now third from the end.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 23, 12));
+    renderGraph();
+
+    const graph = await screen.findByTestId("today-graph");
+    await waitFor(() =>
+      expect(graph.querySelectorAll(".nx-graph-month").length).toBe(26),
+    );
+    const months = [...graph.querySelectorAll(".nx-graph-month")].map(
+      (month) => month.textContent,
+    );
+    expect(months.at(-3)).toBe("Dec");
   });
 });
 

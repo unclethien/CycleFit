@@ -464,6 +464,94 @@ test.describe("world stylesheet", () => {
     expect(await offsetOf("loose")).toBe("2px");
   });
 
+  test("the graph's month labels stay clear of each other and inside the box at 320 and 375 px", async ({
+    page,
+  }) => {
+    for (const width of [320, 375]) {
+      await page.setViewportSize({ width, height: 812 });
+      const layout = await page.evaluate(() => {
+        const MONTHS = [
+          "Jan",
+          "Feb",
+          "Mar",
+          "Apr",
+          "May",
+          "Jun",
+          "Jul",
+          "Aug",
+          "Sep",
+          "Oct",
+          "Nov",
+          "Dec",
+        ];
+        const COLUMNS = 26;
+        // Today leaves the last two columns unlabelled; every other column
+        // can open a month, and months open four or five columns apart.
+        const LAST_LABELLED = COLUMNS - 3;
+        const holder = document.createElement("div");
+        holder.className = "nx-page";
+        const column = '<span class="nx-graph-month"></span>' + "<i></i>".repeat(7);
+        holder.innerHTML = `
+          <section class="nx-graph">
+            <div class="nx-graph-box">
+              <div class="nx-graph-grid">
+                <span></span>${'<span class="nx-graph-day"></span>'.repeat(7)}
+                ${column.repeat(COLUMNS)}
+              </div>
+            </div>
+          </section>`;
+        document.body.prepend(holder);
+        const labels = Array.from(
+          holder.querySelectorAll<HTMLElement>(".nx-graph-month"),
+        );
+        const box = holder.querySelector<HTMLElement>(".nx-graph-box")!;
+        const inside =
+          box.getBoundingClientRect().right -
+          Number.parseFloat(getComputedStyle(box).borderRightWidth);
+        const textBox = (el: HTMLElement) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getBoundingClientRect();
+        };
+        const widest = MONTHS.reduce(
+          (wide, month) => {
+            labels[0]!.textContent = month;
+            const w = textBox(labels[0]!).width;
+            labels[0]!.textContent = wide.month;
+            return w > textBox(labels[0]!).width ? { month } : wide;
+          },
+          { month: MONTHS[0]! },
+        ).month;
+
+        let tightest = Infinity;
+        let furthest = -Infinity;
+        for (let later = 4; later <= LAST_LABELLED; later++) {
+          for (const apart of [4, 5]) {
+            if (later - apart < 0) continue;
+            labels.forEach((el) => (el.textContent = ""));
+            labels[later - apart]!.textContent = widest;
+            labels[later]!.textContent = widest;
+            const earlier = textBox(labels[later - apart]!);
+            const next = textBox(labels[later]!);
+            tightest = Math.min(tightest, next.left - earlier.right);
+            furthest = Math.max(furthest, next.right);
+          }
+        }
+        holder.remove();
+        return { widest, tightest, roomAtEnd: inside - furthest };
+      });
+
+      expect(
+        layout.tightest,
+        `${layout.widest} beside ${layout.widest} at ${String(width)} px`,
+      ).toBeGreaterThanOrEqual(4);
+      expect(
+        layout.roomAtEnd,
+        `the last label's room inside the border at ${String(width)} px`,
+      ).toBeGreaterThanOrEqual(2);
+    }
+  });
+
   test("ships one stylesheet", async ({ page }) => {
     const sheets = await page.locator('link[rel="stylesheet"]').count();
     expect(sheets).toBe(1);
