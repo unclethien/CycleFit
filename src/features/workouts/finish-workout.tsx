@@ -8,7 +8,7 @@ import { useController, useForm } from "react-hook-form";
 import { Icon } from "@/components/icon";
 import { Button, FieldError, TextField } from "@/components/nx";
 import { FivePointScaleField, SCALE_COPY } from "@/features/forms/five-point-scale";
-import { dismissActionToast, toast } from "@/features/ui/sheet-store";
+import { dismissActionToast, openSheet, toast } from "@/features/ui/sheet-store";
 import { abandonWorkout, finishWorkout } from "@/features/workouts/session-operations";
 import {
   deferredSlotIdsOf,
@@ -31,10 +31,10 @@ import { clearRepsOnly } from "@/features/workouts/set-row-fields";
 import type { SnapshotActiveSessionPayload } from "@/lib/workouts/snapshot";
 import {
   clockLabel,
-  completedSetCount,
   elapsedSeconds,
   endAtLastSetOffer,
   formatElapsed,
+  setTally,
   volumeKg,
   type PersonalRecord,
 } from "@/lib/workouts/workout-summary";
@@ -43,6 +43,11 @@ import {
  * Ending the workout (PRODUCT_SPEC §27 journey 13): finishing, as a summary
  * with two optional questions and one button, and abandoning, which names its
  * consequence and asks again because there is no un-abandon.
+ *
+ * The finish sheet is the one way to end a workout: Finish is its main action,
+ * and leaving without finishing (Discard with nothing logged, Abandon with
+ * something) is its secondary one, so the workout header carries a single
+ * labelled Finish and no second way out beside Home.
  *
  * Both write through the queue like every mutation in the logger, so a
  * workout can end in a gym with no signal (OFFLINE_SYNC.md §4). Neither claims
@@ -141,10 +146,17 @@ export function FinishSheet({
   unit,
   zone = null,
   misses = [],
+  offerLeave = false,
   engine,
   db,
   close,
 }: EndProps & {
+  /**
+   * Whether the sheet carries the way out without finishing. The logger's
+   * does, being its only one; Today's forgotten-workout card has its own
+   * Abandon button beside End workout and leaves this off.
+   */
+  offerLeave?: boolean;
   /** Every exercise whose best load beat the previous session. */
   records: readonly PersonalRecord[];
   /**
@@ -174,8 +186,11 @@ export function FinishSheet({
   /*
    * Counted over the projection on screen, not the plan: this is the last
    * moment a set that was tapped and failed to record can still be noticed.
+   * One statement of it, done against planned, so finishing early says what
+   * is being left.
    */
-  const completedSets = completedSetCount(session);
+  const { done: completedSets, total: plannedSets } = setTally(session.exerciseLogs);
+  const discard = completedSets === 0;
   const volume = fromKilograms(volumeKg(session), unit);
   const deferred = deferredWork(session);
 
@@ -233,9 +248,7 @@ export function FinishSheet({
         <h3>Done for today?</h3>
         <p className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted">
           <span data-testid="finish-set-count">
-            {completedSets === 1
-              ? "1 set logged"
-              : `${String(completedSets)} sets logged`}
+            {setCountCopy(completedSets, plannedSets)}
           </span>
           {/*
             The work this session set aside on purpose, named as the user
@@ -288,10 +301,6 @@ export function FinishSheet({
           <dd data-testid="finish-volume">
             {volume === 0 ? "—" : `${formatLoad(volume)} ${unit}`}
           </dd>
-        </div>
-        <div>
-          <dt>Sets</dt>
-          <dd>{completedSets}</dd>
         </div>
         <div>
           <dt>PRs</dt>
@@ -394,7 +403,11 @@ export function FinishSheet({
 
       <FieldError message={form.formState.errors.root?.message} testId="finish-error" />
 
-      <div className="grid gap-2">
+      {/*
+        Held at the foot of the sheet while the questions above scroll, so
+        neither answer is ever cut off by a short screen.
+      */}
+      <div className="nx-finish-actions grid gap-2">
         <Button
           type="submit"
           variant="primary"
@@ -414,8 +427,48 @@ export function FinishSheet({
           Keep going
         </Button>
       </div>
+
+      {/*
+        The way out without finishing, last and apart, under its own name and
+        behind its own confirmation. Not a header icon beside Home any more,
+        where a sweaty thumb aiming for one found the other.
+      */}
+      {offerLeave ? (
+        <Button
+          variant="danger"
+          size="sm"
+          className="nx-finish-leave"
+          disabled={busy}
+          data-testid="abandon-workout"
+          onClick={() => {
+            openSheet(
+              (closeConfirm) => (
+                <AbandonConfirm
+                  session={session}
+                  engine={engine}
+                  db={db}
+                  close={closeConfirm}
+                  onEnded={close}
+                  discard={discard}
+                />
+              ),
+              { kind: "center" },
+            );
+          }}
+        >
+          {discard ? "Discard workout" : "Abandon workout"}
+        </Button>
+      ) : null}
     </form>
   );
+}
+
+/** "4 sets logged" once everything is in; "4 of 6 sets logged" before. */
+function setCountCopy(done: number, planned: number): string {
+  const sets = (count: number) => (count === 1 ? "set" : "sets");
+  return done >= planned
+    ? `${String(done)} ${sets(done)} logged`
+    : `${String(done)} of ${String(planned)} ${sets(planned)} logged`;
 }
 
 /**
@@ -428,8 +481,13 @@ export function AbandonConfirm({
   engine,
   db,
   close,
+  onEnded,
   discard,
-}: EndProps & { discard: boolean }) {
+}: EndProps & {
+  discard: boolean;
+  /** Closes what this confirmation was opened over, once the workout has ended. */
+  onEnded?: () => void;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -453,7 +511,10 @@ export function AbandonConfirm({
         setBusy(false);
       },
       failure: "This device could not record that. The workout is still open.",
-      close,
+      close: () => {
+        close();
+        onEnded?.();
+      },
       push: (href) => router.push(href),
     });
   }

@@ -511,25 +511,23 @@ test.describe("ending a workout with no network, and what that does to its day",
       const cycleId = await buildAndActivateCycle(page);
       const firstRow = await startWorkoutThenGoOffline(page, context);
 
-      // Nothing logged yet, so the header offers to discard.
-      await expect(page.getByTestId("abandon-workout")).toHaveAttribute(
-        "aria-label",
-        "Discard workout",
-      );
+      // Nothing logged yet, so the Finish sheet offers to discard.
+      await page.getByTestId("finish-workout").click();
+      await expect(page.getByTestId("abandon-workout")).toHaveText("Discard workout");
+      await page.getByTestId("finish-cancel").click();
+      await expect(page.getByTestId("finish-form")).toHaveCount(0);
 
       await field(firstRow, "load").fill("60");
       await field(firstRow, "reps").fill("8");
       await firstRow.getByTestId(/^complete-set-/).click();
 
-      // One set on the phone: the header counts it and now says Abandon.
+      // One set on the phone: the header counts it and the sheet now says Abandon.
       await expect(page.getByTestId("workout-sync-label")).toHaveText(
         "Offline · 1 change on this phone",
         { timeout: 20_000 },
       );
-      await expect(page.getByTestId("abandon-workout")).toHaveAttribute(
-        "aria-label",
-        "Abandon workout",
-      );
+      await page.getByTestId("finish-workout").click();
+      await expect(page.getByTestId("abandon-workout")).toHaveText("Abandon workout");
       await page.getByTestId("abandon-workout").click();
       await expect(page.getByTestId("abandon-confirm")).toContainText(
         "Everything you logged is kept",
@@ -560,10 +558,8 @@ test.describe("ending a workout with no network, and what that does to its day",
       const cycleId = await buildAndActivateCycle(page);
       await startWorkoutThenGoOffline(page, context);
 
-      await expect(page.getByTestId("abandon-workout")).toHaveAttribute(
-        "aria-label",
-        "Discard workout",
-      );
+      await page.getByTestId("finish-workout").click();
+      await expect(page.getByTestId("abandon-workout")).toHaveText("Discard workout");
       await page.getByTestId("abandon-workout").click();
       await expect(page.getByTestId("abandon-confirm")).toContainText(
         "Nothing was logged. This day stays open to swap or train.",

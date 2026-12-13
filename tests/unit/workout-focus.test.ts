@@ -4,7 +4,7 @@ import {
   applyWalkOrder,
   blockSetProgress,
   currentEntryLogId,
-  focusPositionLabel,
+  focusPosition,
   initialFocusIndex,
   moveInWalk,
   resolveFocusIndex,
@@ -59,6 +59,31 @@ describe("counting a unit's sets", () => {
     });
 
     expect(blockSetProgress(superset)).toEqual({ done: 3, total: 4 });
+  });
+
+  it("counts a one-sided set once, done only when both sides are", () => {
+    const unilateral = {
+      key: "u",
+      group: null,
+      label: null,
+      entries: [
+        {
+          log: {
+            id: "u-0",
+            setLogs: [
+              { completed: true, setNumber: 1, side: "left" },
+              { completed: true, setNumber: 1, side: "right" },
+              { completed: true, setNumber: 2, side: "left" },
+              { completed: false, setNumber: 2, side: "right" },
+            ],
+          },
+          planned: null,
+          partnerLabel: null,
+        },
+      ],
+    } as unknown as WorkoutBlock;
+
+    expect(blockSetProgress(unilateral)).toEqual({ done: 1, total: 2 });
   });
 
   it("reports nothing to do for a unit with no sets", () => {
@@ -181,20 +206,24 @@ describe("holding the choice while the session moves", () => {
 });
 
 describe("naming the unit", () => {
-  it("numbers an ungrouped exercise against the units, not the exercises", () => {
-    expect(focusPositionLabel(block({ key: "a", sets: [[false]] }), 2, 7)).toBe(
-      "Exercise 3 of 7",
-    );
+  it("numbers an ungrouped exercise against the walk's units, without calling them exercises", () => {
+    expect(focusPosition(block({ key: "a", sets: [[false]] }), 2, 7)).toEqual({
+      position: "3 of 7",
+      unit: null,
+    });
   });
 
-  it("names a superset by its label and its size", () => {
+  it("puts the position first and names the group after it", () => {
     const superset = block({
       key: "a",
       sets: [[false], [false]],
       group: { kind: "superset", label: "A" },
     });
 
-    expect(focusPositionLabel(superset, 0, 3)).toBe("Superset A · 2 exercises");
+    expect(focusPosition(superset, 2, 3)).toEqual({
+      position: "3 of 3",
+      unit: "Superset A",
+    });
   });
 
   it("calls a circuit a circuit, and copes with a label that was cleared", () => {
@@ -204,7 +233,10 @@ describe("naming the unit", () => {
       group: { kind: "circuit", label: "" },
     });
 
-    expect(focusPositionLabel(circuit, 0, 2)).toBe("Circuit · 3 exercises");
+    expect(focusPosition(circuit, 0, 2)).toEqual({
+      position: "1 of 2",
+      unit: "Circuit",
+    });
   });
 });
 

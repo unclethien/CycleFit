@@ -1395,9 +1395,10 @@
     background: var(--nx-bg);
     border-bottom: 1px solid var(--nx-border);
   }
-  /* A field reached by keyboard comes to rest under the stuck header. 108px
-     covers the title row, time note and status line (the plain header is about
-     79px). A header that grows past that publishes its own height. */
+  /* A field reached by keyboard comes to rest under the stuck header. The
+     header publishes its measured height (`workout-header.tsx`), so a wrapped
+     title, the time note or a Review button are cleared too; 108px, the title
+     row with the time note and status line, holds until it has. */
   html:has(.nx-workhdr) {
     scroll-padding-top: calc(var(--sat) + var(--nx-workhdr-height, 108px));
   }
@@ -1406,25 +1407,39 @@
     align-items: flex-start;
     gap: 4px;
   }
-  /* The title's box is the row's full height, so its top edge is the header's
-     padding edge and its text still centres on the two buttons. */
+  /* The title's box is at least the row's height, so its text centres on the
+     buttons. A name too long for a narrow phone wraps to a second line rather
+     than shrinking to its first letter, and the count follows it. */
   .nx-workhdr-title {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: 0 8px;
     flex: 1 1 auto;
     min-width: 0;
+    min-height: 44px;
     padding-left: 2px;
   }
   .nx-workhdr-title h1 {
     min-width: 0;
     font-size: var(--nx-fs-headline);
-    line-height: 44px;
+    line-height: 1.2;
     font-weight: 700;
     letter-spacing: -0.01em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    /* Words stay whole; only a word longer than the line itself is broken. */
+    overflow-wrap: break-word;
+    hyphens: auto;
+  }
+  /* Beside the clock and a labelled Finish a 320px phone leaves the name about
+     110px, where the headline size would put one word on each line. */
+  @media (max-width: 359px) {
+    .nx-workhdr-title h1 {
+      font-size: var(--nx-fs-title);
+    }
+  }
+  /* The one action on the right, labelled; it never gives up its word. */
+  .nx-workhdr-finish {
+    flex: none;
   }
   .nx-workhdr-clock {
     flex: none;
@@ -1510,13 +1525,24 @@
     padding: 0 4px;
     text-align: center;
   }
+  /* The position always shows whole; only the group's name after it may be
+     cut short on a narrow phone. */
   .nx-focusbar-title {
+    display: flex;
+    justify-content: center;
+    gap: 0.3em;
     font-size: var(--nx-fs-box-head);
     font-weight: 600;
     line-height: 1.3;
+    white-space: nowrap;
+  }
+  .nx-focusbar-pos {
+    flex: none;
+  }
+  .nx-focusbar-unit {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   /* ------------------------------------------------ workout list sheet -- */
@@ -1805,9 +1831,21 @@
     background: transparent;
     box-shadow: none;
   }
-  /* The way on sits at the far end, away from the Add set it must not be mistaken for. */
-  .nx-ex-foot .nx-btn[data-variant="primary"] {
-    margin-left: auto;
+  /* The way on from a finished exercise, outside the folding body so a fold
+     keeps it. At the far end, away from the Add set it must not be mistaken
+     for. */
+  .nx-ex-onward {
+    display: flex;
+    justify-content: flex-end;
+    padding: 2px 4px;
+    border-top: 1px solid var(--nx-border);
+  }
+  /* The cue to a superset partner: the "now" tone, as a button to go there.
+     Always in the card for its live region, so it takes room only with one. */
+  .nx-ex-cue:not(:empty) {
+    padding: 4px 8px;
+    background: var(--nx-now-tint);
+    border-bottom: 1px solid var(--nx-border);
   }
   .nx-ex-error {
     margin-top: 6px;
@@ -2253,6 +2291,10 @@
   .nx-tally > div:nth-child(-n + 2) {
     border-bottom: 1px solid var(--nx-border);
   }
+  /* An odd one out takes the whole last row rather than half of it. */
+  .nx-tally > div:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
   .nx-tally dt {
     font-size: var(--nx-fs-caption);
     font-weight: 600;
@@ -2269,6 +2311,23 @@
   }
   .nx-finish-pr > .icn {
     color: var(--nx-ok-fg);
+  }
+  /* Finish and Keep going stay at the foot of the sheet while the questions
+     scroll under them, so a short phone never cuts either one off. */
+  .nx-finish-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin: 0 -16px;
+    padding: 8px 16px calc(8px + var(--sab));
+    background: var(--nx-bg);
+    border-top: 1px solid var(--nx-border);
+  }
+  /* The way out without finishing: apart, plain and last. */
+  .nx-finish-leave {
+    justify-self: center;
+    background: transparent;
+    box-shadow: none;
   }
   .nx-bw-read {
     display: flex;
