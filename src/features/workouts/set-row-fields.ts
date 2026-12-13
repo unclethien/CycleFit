@@ -169,11 +169,18 @@ export function fieldTestId(field: MeasuredField): string {
  * The exercises of one workout whose lifter chose "Log reps only", so the
  * weightless-set question is asked once per exercise and not on every set.
  *
+ * Kept per exercise log AND the exercise performed in it: a swap puts another
+ * exercise in the slot, and the choice made for the old one says nothing about
+ * the new one, so the question asks again.
+ *
  * `sessionStorage`, keyed by the workout's id, for the reason the walk order
  * is kept there (`walk-order-storage.ts`): it is a preference for this
- * workout, not a record of it. A reload keeps it; the next workout asks again.
+ * workout, not a record of it. A reload keeps it; ending the workout removes
+ * it (`clearRepsOnly`), and the next workout asks again.
  */
 const repsOnlyKey = (sessionId: string): string => `cyclefit:reps-only:${sessionId}`;
+const repsOnlyEntry = (exerciseLogId: string, exerciseId: string): string =>
+  `${exerciseLogId}:${exerciseId}`;
 
 function repsOnlyStore(): Storage | null {
   try {
@@ -196,19 +203,37 @@ function readRepsOnly(sessionId: string): string[] {
   }
 }
 
-export function choseRepsOnly(sessionId: string, exerciseLogId: string): boolean {
-  return readRepsOnly(sessionId).includes(exerciseLogId);
+export function choseRepsOnly(
+  sessionId: string,
+  exerciseLogId: string,
+  exerciseId: string,
+): boolean {
+  return readRepsOnly(sessionId).includes(repsOnlyEntry(exerciseLogId, exerciseId));
 }
 
-export function rememberRepsOnly(sessionId: string, exerciseLogId: string): void {
+export function rememberRepsOnly(
+  sessionId: string,
+  exerciseLogId: string,
+  exerciseId: string,
+): void {
   const chosen = readRepsOnly(sessionId);
-  if (chosen.includes(exerciseLogId)) return;
+  const entry = repsOnlyEntry(exerciseLogId, exerciseId);
+  if (chosen.includes(entry)) return;
   try {
     repsOnlyStore()?.setItem(
       repsOnlyKey(sessionId),
-      JSON.stringify([...chosen, exerciseLogId]),
+      JSON.stringify([...chosen, entry]),
     );
   } catch {
     // Full or blocked storage only means the question is asked again.
+  }
+}
+
+/** Forgets the workout's choices once it has ended. */
+export function clearRepsOnly(sessionId: string): void {
+  try {
+    repsOnlyStore()?.removeItem(repsOnlyKey(sessionId));
+  } catch {
+    // Nothing stored can outlive the tab anyway.
   }
 }

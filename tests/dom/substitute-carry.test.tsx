@@ -263,6 +263,24 @@ describe("weights after a swap", () => {
     await waitFor(() => expect(loadCell(first).value).toBe(""));
   });
 
+  it('asks again on the substitute after "Log reps only" on the exercise swapped out', async () => {
+    await writeSnapshot(getOfflineDb(userId), snapshot(0));
+    renderLogger();
+    const [first, second] = setIds;
+
+    await waitFor(() => expect(loadCell(first).value).toBe("60"));
+    await userEvent.clear(loadCell(first));
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+    await userEvent.click(await screen.findByTestId(`no-weight-${first}-reps-only`));
+    await waitFor(() => expect(screen.queryByTestId(`no-weight-${first}`)).toBeNull());
+
+    await swapToDumbbellBench();
+    await userEvent.click(screen.getByTestId(`complete-set-${second}`));
+
+    // The choice was made for the barbell; the dumbbells are asked about anew.
+    expect(await screen.findByTestId(`no-weight-${second}`)).toBeDefined();
+  });
+
   it("still asks about a set with no weight on the substitute, once per exercise", async () => {
     await writeSnapshot(getOfflineDb(userId), snapshot(1));
     renderLogger();
