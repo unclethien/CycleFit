@@ -5054,7 +5054,10 @@
     align-items: center;
     padding: 0 12px;
   }
+  /* The name spans the whole card: a long one would otherwise wrap inside
+     the first column the rows below hand on. */
   .nx-recgroup-head {
+    display: block;
     padding-top: 10px;
     font-size: var(--nx-fs-row-title);
     font-weight: 600;
