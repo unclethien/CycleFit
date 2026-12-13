@@ -95,16 +95,22 @@ describe("chipOf", () => {
 });
 
 describe("describeTarget", () => {
-  it("reads a weighted target as load × reps in the prescription's unit", () => {
-    expect(describeTarget({ ...base, weight: 65, reps: 8 })).toBe("65 kg × 8");
+  it("reads a weighted target as reps then load, in the prescription's unit, as every screen does", () => {
+    expect(describeTarget({ ...base, weight: 65, reps: 8 })).toBe("8 reps · 65 kg");
+    expect(describeTarget({ ...base, weight: 65, reps: 8, sets: 4 })).toBe(
+      "4 × 8 · 65 kg",
+    );
     expect(describeTarget({ ...base, unit: "lb", weight: 132.5, reps: 6 })).toBe(
-      "132.5 lb × 6",
+      "6 reps · 132.5 lb",
+    );
+    expect(describeTarget({ ...base, weight: 65, reps: 8, sets: 4 }, "spoken")).toBe(
+      "4 sets of 8 at 65 kilograms",
     );
   });
 
   it("reads bodyweight work by its reps and sets, never as zero load", () => {
     expect(describeTarget({ ...base, weight: 0, reps: 9 })).toBe("9 reps");
-    expect(describeTarget({ ...base, weight: 0, reps: 8, sets: 4 })).toBe("4 × 8 reps");
+    expect(describeTarget({ ...base, weight: 0, reps: 8, sets: 4 })).toBe("4 × 8");
   });
 
   it("reads a hold by its seconds", () => {

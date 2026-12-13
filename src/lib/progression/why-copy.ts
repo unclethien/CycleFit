@@ -9,7 +9,7 @@ import {
   SOURCE_NAMED_SESSIONS,
   type RowHistorySource,
 } from "@/domain/progression/starting-load";
-import { formatLoad } from "@/lib/workouts/load-units";
+import { formatTarget, type TargetForm } from "@/lib/workouts/target-copy";
 
 /**
  * The words for a prescription. The engine hands back a template and its
@@ -156,25 +156,24 @@ export function chipOf(
 }
 
 /**
- * The target in one line — "65 kg × 8", "4 × 12", "50 s holds" — for the sheet
+ * The target in one line — "4 × 8 · 65 kg", "4 × 12", "3 × 50 s" — for the sheet
  * that explains the why. Null when the prescription names no number (a first
  * session, or a hold whose numbers come from what was lifted last time), so
  * the sheet does not print an empty target.
  */
-export function describeTarget(prescription: PrescriptionCopyInput): string | null {
+export function describeTarget(
+  prescription: PrescriptionCopyInput,
+  form: TargetForm = "compact",
+): string | null {
   const { weight, reps, sets, seconds, unit } = prescription;
-  const loaded = weight !== null && weight > 0;
-  const target =
-    seconds !== null
-      ? `${seconds} s`
-      : loaded && reps !== null
-        ? `${formatLoad(weight)} ${unit} × ${reps}`
-        : loaded
-          ? `${formatLoad(weight)} ${unit}`
-          : reps !== null
-            ? `${reps} reps`
-            : null;
-
-  if (target === null) return sets === null ? null : `${sets} sets`;
-  return sets === null ? target : `${sets} × ${target}`;
+  return formatTarget(
+    {
+      sets,
+      reps: seconds === null ? reps : null,
+      seconds,
+      load: weight,
+    },
+    unit,
+    form,
+  );
 }

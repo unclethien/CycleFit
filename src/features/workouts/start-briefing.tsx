@@ -4,17 +4,17 @@ import { useMemo } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
+import { TargetText } from "@/components/target-text";
 import { RestTodayControl } from "@/features/today/rest-today-control";
 import { useStartToday } from "@/features/today/use-start-today";
 import {
   dayMeta,
   exerciseName,
   openExercisePreview,
+  openingTarget,
   orderedExercises,
-  setsAndReps,
   StaleDayNotice,
   startLabel,
-  targetLoad,
 } from "@/features/today/workout-card";
 import { useProfileNow } from "@/features/today/use-profile-day";
 import { WorkoutDurationControl } from "@/features/today/workout-duration-control";
@@ -31,14 +31,11 @@ import {
   type PrescriptionCopyInput,
 } from "@/lib/progression/why-copy";
 import { entryUnitFor } from "@/lib/workouts/load-units";
-import { sidesFor } from "@/lib/workouts/modality";
-import { openingTargets } from "@/lib/workouts/materialize-session";
 import {
   cycleDayCountOf,
   type SnapshotTodayPlanPayload,
   type WorkoutSnapshotPayload,
 } from "@/lib/workouts/snapshot";
-import { targetLine } from "@/lib/workouts/target-copy";
 import { offersFreestyle } from "@/lib/workouts/today-card";
 
 /**
@@ -80,29 +77,18 @@ export function StartBriefing({
   } = startToday;
   const unit = entryUnitFor(snapshot?.preferences.unitSystem ?? "imperial");
 
-  const rows = useMemo(() => {
-    const laterality = new Map(exerciseNames.map((row) => [row.id, row.laterality]));
-    return orderedExercises(plan).map((exercise) => {
-      const load = targetLoad(exercise, unit);
-      // What the logger opens with, which is the engine's target where it set
-      // one; the plan's own line when no set shares a number worth printing.
-      const side = laterality.get(exercise.exerciseId);
-      const line =
-        targetLine({ sets: openingTargets(exercise, side) }, unit) ??
-        [setsAndReps(exercise), load]
-          .filter((part): part is string => part !== null)
-          .join(" · ");
-      // A one-sided set is one set done on each side, as the logger says it.
-      const target =
-        sidesFor(side).length === 2 && line !== "" ? `${line} · each side` : line;
-      return {
+  const rows = useMemo(
+    () =>
+      orderedExercises(plan).map((exercise) => ({
         exercise,
         name: exerciseName(exercise, exerciseNames),
         prescription: exercise.prescription ?? null,
-        target,
-      };
-    });
-  }, [plan, exerciseNames, unit]);
+        // What the logger opens with, in the words Today and the logger use.
+        target: openingTarget(exercise, exerciseNames, unit),
+        spoken: openingTarget(exercise, exerciseNames, unit, "spoken"),
+      })),
+    [plan, exerciseNames, unit],
+  );
 
   const dayCount = cycleDayCountOf(plan);
   // The strip draws nothing for a day outside the cycle; neither does its line.
@@ -182,7 +168,7 @@ export function StartBriefing({
                 )}
               </div>
               <ul className="nx-daylist" data-testid="today-exercise-list">
-                {rows.map(({ exercise, name, prescription, target }) => {
+                {rows.map(({ exercise, name, prescription, target, spoken }) => {
                   const chip = prescription === null ? null : chipOf(prescription);
                   return (
                     <li key={exercise.id}>
@@ -211,7 +197,7 @@ export function StartBriefing({
                                 {chip}
                               </span>
                             )}
-                            <span>{target}</span>
+                            <TargetText text={target} spoken={spoken} />
                           </span>
                         </span>
                         <Icon name="chevronRight" />

@@ -4,6 +4,7 @@ import type { Ref } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button, Media } from "@/components/nx";
+import { TargetText } from "@/components/target-text";
 import { ItemMenu, type ItemMenuAction } from "@/components/ui/item-menu";
 import type { ExerciseLog } from "@/features/workouts/exercise-card-types";
 import { revealSetRow } from "@/features/workouts/reveal-unit";
@@ -40,6 +41,7 @@ export function ExerciseHead({
   partnerName,
   verdict,
   headTarget,
+  headTargetSpoken,
   finished,
   folded,
   onToggleFold,
@@ -54,6 +56,8 @@ export function ExerciseHead({
   /** The engine's verdict pill, or null when there is none. */
   verdict: { kind: PrescriptionKind; label: string } | null;
   headTarget: string;
+  /** The same line for a screen reader, in words. */
+  headTargetSpoken: string;
   finished: boolean;
   folded: boolean;
   onToggleFold: () => void;
@@ -100,7 +104,7 @@ export function ExerciseHead({
             className="nx-ex-sub tabular-nums"
             data-testid={`exercise-target-${logId}`}
           >
-            {headTarget}
+            <TargetText text={headTarget} spoken={headTargetSpoken} />
           </p>
         )}
       </div>
