@@ -1481,6 +1481,15 @@ describe("approving a plan drafted from a review", () => {
     expect(await activateCycle(userId, outcome.cycleId)).toEqual({
       ok: false,
       reason: "invalid",
+      problems: [
+        expect.objectContaining({
+          dayIndex: null,
+          plannedExerciseId: null,
+          reason: expect.stringContaining(
+            "review this plan was drafted from has changed",
+          ),
+        }),
+      ],
     });
     expect((await cycleRow(outcome.cycleId)).status).toBe("draft");
     expect((await draftsOf())[0]?.status).toBe("draft");
