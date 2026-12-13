@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 
 import { Button } from "@/components/nx";
 
@@ -444,7 +445,10 @@ export function settlePendingSetEdits(): Promise<boolean> {
           }}
           onApply={() => {
             answered = true;
-            close();
+            // Closed at once, so focus is back on the exit that asked before a
+            // row's slipped-digit check opens: that check hands focus back to
+            // whatever held it when it opened.
+            flushSync(close);
             void (async () => {
               for (const edit of pending) {
                 if (!(await edit.apply())) {
