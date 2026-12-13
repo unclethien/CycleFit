@@ -4744,16 +4744,68 @@
   .nx-imp-name .nx-row-mark {
     color: var(--nx-muted);
   }
-  /* What the day asked for sits back; what was done reads at full strength. */
-  .nx-settarget .nx-row-title {
+  /* A workout's record: one row per set, what was done at full strength and
+     the target it was given sitting back beside it. A narrow screen wraps the
+     target under the result rather than cutting either short. */
+  .nx-setrecords {
+    display: grid;
+  }
+  .nx-setrecord {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-setrecord:last-child {
+    border-bottom: 0;
+  }
+  .nx-setrecord-set {
+    flex: none;
+    min-width: 5.5rem;
     font-size: var(--nx-fs-secondary);
-    font-weight: 400;
     color: var(--nx-muted);
   }
-  .nx-settarget .nx-row-value {
+  .nx-setrecord-pair {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    column-gap: 12px;
+    row-gap: 2px;
+    min-width: 0;
+  }
+  .nx-setrecord-value {
+    font-size: var(--nx-fs-row-title);
+    overflow-wrap: anywhere;
+  }
+  .nx-setrecord-goal {
+    font-size: var(--nx-fs-secondary);
+    color: var(--nx-muted);
+    overflow-wrap: anywhere;
+  }
+  /* The word that names a part, "Target", "Planned", "Performed": said in
+     text, so the difference never rests on colour alone. */
+  .nx-setpart-key {
+    font-size: var(--nx-fs-caption);
+    font-weight: 600;
     color: var(--nx-muted);
   }
-  .nx-row [data-state="missed"] {
+  .nx-setpart + .nx-setpart {
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-setpart-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    padding: 10px 12px 0;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 500;
+  }
+  .nx-setrecord [data-state="missed"] {
     color: var(--nx-muted);
     font-style: italic;
   }
