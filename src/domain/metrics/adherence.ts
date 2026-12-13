@@ -1,4 +1,5 @@
 import { countsAsTrained } from "@/domain/workouts/trained-session";
+import { setTally } from "@/lib/workouts/workout-summary";
 import {
   completedSessionsInWindow,
   sessionsInWindow,
@@ -63,10 +64,10 @@ export function computeAdherence(input: ReviewCycleInput): AdherenceMetrics {
       session.status === "abandoned" &&
       countsAsTrained({
         status: session.status,
-        completedSets: session.exerciseLogs.reduce(
-          (total, log) => total + log.sets.filter((set) => set.completed).length,
-          0,
-        ),
+        // Sets, not rows: a one-sided set counts once both sides are done.
+        completedSets: setTally(
+          session.exerciseLogs.map((log) => ({ setLogs: log.sets })),
+        ).done,
       }),
   ).length;
 
