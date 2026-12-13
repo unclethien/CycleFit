@@ -660,5 +660,79 @@ test.describe("a ticked set shows its stored values", () => {
         await authenticator.dispose();
       }
     });
+
+    test("holds Finish and Keep going on the finish sheet's bottom edge, with nothing under them, at 320 px", async ({
+      page,
+    }) => {
+      const authenticator = await addVirtualAuthenticator(page);
+
+      try {
+        await page.setViewportSize({ width: 320, height: 568 });
+        await register(page, "Short Finisher");
+        await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+        await fillAboutYou(page);
+        await fillYourWeek(page, { weekdays: [1, 3] });
+        await fillEquipment(page);
+        await submitOnboarding(page);
+        await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
+        await buildAndActivateCycle(page);
+
+        await expect(page.getByTestId("today-workout")).toBeVisible({
+          timeout: 20_000,
+        });
+        await page.getByTestId("start-workout").click();
+        await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
+        const first = page.getByTestId(/^set-row-/).first();
+        await expect(field(first, "load")).toBeVisible({ timeout: 20_000 });
+        await check(first).click();
+        await expect(check(first)).toHaveText("Done", { timeout: 20_000 });
+
+        await page.getByTestId("finish-workout").click();
+        await expect(page.getByTestId("finish-form")).toBeVisible();
+        const sheet = page.locator(".nx-sheet");
+        const actions = page.locator(".nx-finish-actions");
+        // Measured once the sheet has risen into place.
+        await sheet.evaluate((element) =>
+          Promise.all(
+            element
+              .getAnimations()
+              .map((animation) => animation.finished.catch(() => null)),
+          ),
+        );
+        // The questions are taller than the sheet here, which is what makes
+        // the actions stick at all.
+        expect(
+          await sheet.evaluate(
+            (element) => element.scrollHeight > element.clientHeight,
+          ),
+        ).toBe(true);
+
+        // Not held off the edge by the sheet's own padding, where the last
+        // question showed through below Keep going.
+        const bottomGap = async () => {
+          const sheetBox = (await sheet.boundingBox())!;
+          const actionsBox = (await actions.boundingBox())!;
+          return sheetBox.y + sheetBox.height - (actionsBox.y + actionsBox.height);
+        };
+        await expect.poll(bottomGap).toBeLessThanOrEqual(1);
+        if (CAPTURE_DIR) {
+          await page.screenshot({
+            path: `${CAPTURE_DIR}/finish-sheet-with-sets-320.png`,
+          });
+        }
+
+        // The way out without finishing is still last, under the actions.
+        await sheet.evaluate((element) => {
+          element.scrollTo({ top: element.scrollHeight, behavior: "instant" });
+        });
+        const leave = page.getByTestId("abandon-workout");
+        await expect(leave).toBeInViewport();
+        expect((await leave.boundingBox())!.y).toBeGreaterThan(
+          (await actions.boundingBox())!.y,
+        );
+      } finally {
+        await authenticator.dispose();
+      }
+    });
   });
 });
