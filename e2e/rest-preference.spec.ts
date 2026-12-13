@@ -23,6 +23,22 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
  */
 
 test.describe.configure({ mode: "serial", timeout: 120_000 });
+
+/** Every plan with its status, revision and planned days, to compare whole. */
+async function readPlans(): Promise<unknown[]> {
+  const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+  try {
+    const { rows } = await pool.query(
+      `select c.id, c.status, c.revision, c.starts_on, c.ends_on,
+              (select count(*)::int from workout_days d where d.cycle_id = c.id) as days
+         from training_cycles c
+        order by c.id`,
+    );
+    return rows;
+  } finally {
+    await pool.end();
+  }
+}
 test.use({
   timezoneId: "America/Chicago",
   extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.restPreference),
@@ -90,6 +106,9 @@ test.describe("rest preference", () => {
         await pool.end();
       }
 
+      // The draft plan as it stands before setup is edited from Settings.
+      const plansBefore = await readPlans();
+
       // --- and reopening training setup from Settings opens in edit mode -----
       await page.goto("/settings");
       await expect(page.getByTestId("training-setup-link")).toBeVisible({
@@ -121,15 +140,9 @@ test.describe("rest preference", () => {
       await page.getByTestId("save-onboarding").click();
       await expect(page).toHaveURL(/\/settings/, { timeout: 20_000 });
 
-      const verifyPool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
-      try {
-        const { rows } = await verifyPool.query<{ count: string }>(
-          "select count(*)::text as count from training_cycles",
-        );
-        expect(rows[0]?.count).toBe("1");
-      } finally {
-        await verifyPool.end();
-      }
+      // Saving setup neither generated a plan nor touched the draft.
+      expect(plansBefore).toHaveLength(1);
+      expect(await readPlans()).toEqual(plansBefore);
     } finally {
       await authenticator.dispose();
     }
