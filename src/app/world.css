@@ -4293,6 +4293,15 @@
   .nx-note[data-tone="error"] {
     color: var(--nx-danger);
   }
+  /* A failed request said in one line, with the way to ask again at its end. */
+  .nx-note.nx-retryline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-block: 4px;
+  }
   /* The square at the start of an exercise row and in the detail header.
      The dataset's stills are drawn on white, so a real picture sits on white
      in both themes; the placeholder is a dumbbell on the raised ground. */
