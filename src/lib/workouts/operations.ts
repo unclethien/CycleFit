@@ -165,6 +165,17 @@ const clearableSetMeasurements = setMeasurements.extend({
 
 export type SetMeasurementCorrection = z.infer<typeof clearableSetMeasurements>;
 
+/**
+ * Whether a correction leaves the set with no load: it clears a load and names
+ * none. The unit a load was typed in then describes nothing and goes with it,
+ * so no export shows "kg" beside an empty weight. A row has one load column
+ * for its variant, so clearing the one named clears the set's load.
+ */
+export function clearsLoad(payload: SetMeasurementCorrection): boolean {
+  const loads = [payload.loadKg, payload.addedLoadKg, payload.assistedLoadKg];
+  return loads.includes(null) && loads.every((value) => value == null);
+}
+
 /** A set row as the client materializes it when the workout begins. */
 const plannedSetLog = setMeasurements.extend({
   id: uuid,

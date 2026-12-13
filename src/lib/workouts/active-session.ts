@@ -23,10 +23,11 @@
  */
 import { sessionSnapshotFrom } from "@/lib/workouts/materialize-session";
 import type { PendingOp } from "@/lib/offline/db";
-import type {
-  OperationOf,
-  SetMeasurementCorrection,
-  SetMeasurements,
+import {
+  clearsLoad,
+  type OperationOf,
+  type SetMeasurementCorrection,
+  type SetMeasurements,
 } from "@/lib/workouts/operations";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
@@ -528,6 +529,8 @@ function measurementPatch(payload: SetMeasurementCorrection): Partial<SetLog> {
   if (payload.rir !== undefined) patch.rir = payload.rir;
   if (payload.effortScale !== undefined) patch.effortScale = payload.effortScale;
   if (payload.entryUnit !== undefined) patch.entryUnit = payload.entryUnit;
+  // A cleared load takes its unit with it, as the server does.
+  else if (clearsLoad(payload)) patch.entryUnit = null;
 
   return patch;
 }
