@@ -561,6 +561,23 @@ describe("the rest between sets", () => {
     expect(screen.getByTestId("rest-timer")).toBeTruthy();
   });
 
+  it("names the minus and plus 15 buttons starting with the words they show", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await openRestActions();
+
+    const less = screen.getByTestId("rest-subtract");
+    const more = screen.getByTestId("rest-add");
+    expect(less.textContent).toBe("−15 s");
+    expect(more.textContent).toBe("+15 s");
+    expect(less.getAttribute("aria-label")).toBe("−15 seconds rest");
+    expect(more.getAttribute("aria-label")).toBe("+15 seconds rest");
+    expect(screen.getByRole("button", { name: "−15 seconds rest" })).toBe(less);
+    expect(screen.getByRole("button", { name: "+15 seconds rest" })).toBe(more);
+  });
+
   it("takes fifteen seconds off from the revealed actions", async () => {
     await cache(snapshot());
     renderLogger();

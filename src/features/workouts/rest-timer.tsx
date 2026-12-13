@@ -239,23 +239,23 @@ export function RestTimerContent({
 
       {open ? (
         <div className="nx-restbar-acts" id="rest-actions">
+          {/* The sign is the word: "−15 s" says what the tap does, and the
+              name starts with it so a spoken "−15" finds the button. */}
           <Button
             size="sm"
-            icon="minus"
             data-testid="rest-subtract"
-            aria-label={`Take ${ADJUST_SECONDS} seconds off the rest`}
+            aria-label={`−${ADJUST_SECONDS} seconds rest`}
             onClick={() => change({ addedSeconds: addedSeconds - ADJUST_SECONDS })}
           >
-            {ADJUST_SECONDS}s
+            {`−${ADJUST_SECONDS} s`}
           </Button>
           <Button
             size="sm"
-            icon="plus"
             data-testid="rest-add"
-            aria-label={`Add ${ADJUST_SECONDS} seconds to the rest`}
+            aria-label={`+${ADJUST_SECONDS} seconds rest`}
             onClick={() => change({ addedSeconds: addedSeconds + ADJUST_SECONDS })}
           >
-            {ADJUST_SECONDS}s
+            {`+${ADJUST_SECONDS} s`}
           </Button>
           <Button
             size="sm"

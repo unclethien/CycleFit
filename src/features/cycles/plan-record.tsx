@@ -183,6 +183,17 @@ function RecordDay({
                     note != null && Number(exercise.targetLoadKg) === note.loadKg
                       ? note.text
                       : null;
+                  const targetLine = exerciseLine(
+                    exercise,
+                    unitSystem,
+                    "No targets set",
+                  );
+                  const strategyLabel =
+                    strategy === "manual"
+                      ? null
+                      : (PROGRESSION_STRATEGY_LABELS[
+                          strategy as keyof typeof PROGRESSION_STRATEGY_LABELS
+                        ] ?? strategy);
 
                   return (
                     <li
@@ -208,13 +219,9 @@ function RecordDay({
                         }
                         subtitle={
                           <>
-                            {exerciseLine(exercise, unitSystem, "No targets set")}
-                            {strategy === "manual" ? null : (
-                              <span className="nx-label">
-                                {PROGRESSION_STRATEGY_LABELS[
-                                  strategy as keyof typeof PROGRESSION_STRATEGY_LABELS
-                                ] ?? strategy}
-                              </span>
+                            {targetLine}
+                            {strategyLabel === null ? null : (
+                              <span className="nx-label">{strategyLabel}</span>
                             )}
                             {sourceLine === null ? null : (
                               <span
@@ -227,7 +234,17 @@ function RecordDay({
                           </>
                         }
                         accessory="chevron"
-                        aria-label={`${exercise.exerciseName}, details`}
+                        // The words the row shows, in order and kept apart, so
+                        // the name starts with the exercise and carries its
+                        // target rather than hiding it behind "details".
+                        aria-label={[
+                          exercise.exerciseName,
+                          targetLine,
+                          strategyLabel,
+                          sourceLine,
+                        ]
+                          .filter((part) => part !== null)
+                          .join(", ")}
                         onClick={() =>
                           onOpen(
                             openSheet((close) => (
