@@ -29,8 +29,10 @@ import { parseNumeric } from "@/lib/numeric";
  *
  * A completed set reads its stored values and nothing else. Its check vouches
  * for what was recorded, so a cell left empty stays empty rather than showing
- * a target or a carried weight that is not in the log. The prescription sits above last time because it was computed FROM
- * last time: showing 60 again when the engine said 65 would be the engine not
+ * a target or a carried weight that is not in the log.
+ *
+ * The prescription sits above last time because it was computed FROM last
+ * time: showing 60 again when the engine said 65 would be the engine not
  * existing. It names only what it has an opinion on — a first session or a
  * switched-off strategy names nothing and the row reads as before.
  *

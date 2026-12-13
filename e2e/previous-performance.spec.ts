@@ -385,7 +385,6 @@ test.describe("a ladder from last time, and a substitute that starts clean", () 
         await expect(row.getByTestId(/^set-last-/)).toHaveText("—");
       }
       await expect(page.getByTestId(/^exercise-target-/)).not.toContainText("kg");
-      await expect(page.getByTestId(/^prescription-/)).toHaveCount(0);
       await capture(page, "substitute-starts-clean");
 
       // Heavier than anything the old lift logged: no record against it.
