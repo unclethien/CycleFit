@@ -15,10 +15,7 @@ import { Sheets } from "@/features/ui/sheets";
 import { dayDate } from "@/lib/cycles/describe";
 import { MAX_START_OFFSET_DAYS, shiftDate } from "@/lib/cycles/start-date";
 import { todayLocalDate } from "@/lib/dates/local-date";
-import {
-  ONBOARDING_DRAFT_KEY,
-  writeOnboardingDraft,
-} from "@/lib/onboarding/draft-storage";
+import { ONBOARDING_DRAFT_KEY } from "@/lib/onboarding/draft-storage";
 import { onboardingSchema } from "@/lib/onboarding/profile";
 import { settingsKeys } from "@/lib/query/keys";
 import type { OnboardingState } from "@/server/repositories/profile";
@@ -1706,18 +1703,15 @@ describe("step focus, scroll and session draft", () => {
   });
 
   it("ignores a draft stored by another account", async () => {
-    writeOnboardingDraft(
-      {
-        step: 2,
-        values: {
-          primaryGoal: "Someone else's private goal",
-          restrictions: [{ description: "Someone else's knee injury" }],
-        },
-      },
-      "account-a",
-    );
-    document.cookie = "cyclefit_user=account-b; path=/";
+    const user = userEvent.setup();
+    // Account A leaves a real draft behind, started from the same saved answers.
+    document.cookie = "cyclefit_user=account-a; path=/";
+    const first = renderForm();
+    await user.type(screen.getByTestId("goal-input"), "Someone else's private goal");
+    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).not.toBeNull();
+    first.unmount();
 
+    document.cookie = "cyclefit_user=account-b; path=/";
     renderForm();
 
     expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 1 of 4");
@@ -1777,5 +1771,138 @@ describe("editing training setup from Settings", () => {
         { description: "No overhead pressing", movementPatternSlug: "vertical-push" },
       ],
     });
+  });
+});
+
+describe("the stored draft and the saved answers", () => {
+  const SAVED: OnboardingState = {
+    ...BLANK_STATE,
+    onboardedAt: new Date("2026-10-01T00:00:00Z"),
+    unitSystem: "metric",
+    heightCm: 180,
+    bodyweightKg: 82,
+    bodyweightMeasuredOn: todayLocalDate(),
+    primaryGoal: "Build strength",
+    trainingExperience: "intermediate",
+    availableDays: [1, 3, 5],
+    workoutsPerWeek: 3,
+    maxWorkoutMinutes: 60,
+    equipmentSlugs: ["barbell", "dumbbell"],
+    restrictions: [],
+  };
+
+  beforeEach(() => {
+    document.cookie = "cyclefit_user=account-1; path=/";
+  });
+
+  it("stores nothing when setup sections are only looked at", async () => {
+    const user = userEvent.setup();
+    renderForm(SAVED, WAITING_PACE, undefined, "settings");
+
+    await user.click(screen.getByTestId("setup-section-2"));
+    await user.click(screen.getByTestId("setup-section-3"));
+    await user.click(screen.getByTestId("setup-section-0"));
+
+    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).toBeNull();
+  });
+
+  it("forgets the draft when an answer is changed back to the saved one", async () => {
+    const user = userEvent.setup();
+    renderForm(SAVED, WAITING_PACE, undefined, "settings");
+
+    const goal = screen.getByTestId<HTMLInputElement>("goal-input");
+    await user.clear(goal);
+    await user.type(goal, "Run a half marathon");
+    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).not.toBeNull();
+
+    await user.clear(goal);
+    await user.type(goal, "Build strength");
+    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).toBeNull();
+  });
+
+  it("drops a draft once the saved answers it started from have changed", async () => {
+    const user = userEvent.setup();
+    const first = renderForm(SAVED, WAITING_PACE, undefined, "settings");
+
+    const goal = screen.getByTestId<HTMLInputElement>("goal-input");
+    await user.clear(goal);
+    await user.type(goal, "Unsaved wizard goal");
+    first.unmount();
+
+    // Settings saved a newer goal in the meantime; the wizard opens on it.
+    renderForm(
+      { ...SAVED, primaryGoal: "Run a half marathon" },
+      WAITING_PACE,
+      undefined,
+      "settings",
+    );
+
+    expect(screen.getByTestId<HTMLInputElement>("goal-input").value).toBe(
+      "Run a half marathon",
+    );
+    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).toBeNull();
+  });
+
+  it("opens on a draft with wrongly typed answers using the saved ones instead", async () => {
+    const user = userEvent.setup();
+    const first = renderForm(SAVED, WAITING_PACE, undefined, "settings");
+    const goal = screen.getByTestId<HTMLInputElement>("goal-input");
+    await user.clear(goal);
+    await user.type(goal, "Unsaved wizard goal");
+    first.unmount();
+
+    const stored = JSON.parse(
+      window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY) ?? "{}",
+    ) as { step: number; values: Record<string, unknown> };
+    stored.step = 2;
+    stored.values = { ...stored.values, equipmentSlugs: null, restrictions: "old" };
+    window.sessionStorage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify(stored));
+
+    renderForm(SAVED, WAITING_PACE, undefined, "settings");
+
+    expect(screen.getByTestId("onboarding-step").textContent).toBe("Equipment");
+    expect(
+      screen.getByTestId("pick-equipment-barbell").getAttribute("aria-pressed"),
+    ).toBe("true");
+    await user.click(screen.getByTestId("setup-section-0"));
+    expect(screen.getByTestId<HTMLInputElement>("goal-input").value).toBe(
+      "Unsaved wizard goal",
+    );
+  });
+
+  it("turns a restriction on a pattern that no longer exists into a note, and drops unknown equipment", async () => {
+    const user = userEvent.setup();
+    renderForm(
+      {
+        ...SAVED,
+        equipmentSlugs: ["barbell", "retired-gear"],
+        restrictions: [
+          { description: "No weird move", movementPatternSlug: "removed-pattern" },
+          { description: "No overhead pressing", movementPatternSlug: "vertical-push" },
+        ],
+      },
+      WAITING_PACE,
+      undefined,
+      "settings",
+    );
+
+    await user.click(screen.getByTestId("setup-section-2"));
+    expect(
+      screen.getByTestId("selected-restriction-patterns").textContent,
+    ).not.toContain("removed-pattern");
+    expect(
+      screen.getByTestId<HTMLInputElement>("restriction-description-0").value,
+    ).toBe("No weird move");
+
+    await user.click(screen.getByTestId("setup-section-3"));
+    await user.click(screen.getByTestId("save-onboarding"));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/settings"));
+    const body = sent[0]?.body as { equipmentSlugs: unknown; restrictions: unknown };
+    expect(body.equipmentSlugs).toEqual(["barbell"]);
+    expect(body.restrictions).toEqual([
+      { description: "No weird move" },
+      { description: "No overhead pressing", movementPatternSlug: "vertical-push" },
+    ]);
   });
 });

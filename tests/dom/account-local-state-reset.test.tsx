@@ -357,7 +357,7 @@ describe("account-local state across an owner change", () => {
   it("clears the stored onboarding draft when the account owner changes", async () => {
     setCookie("user-a");
     writeOnboardingDraft(
-      { step: 2, values: { primaryGoal: "Ann's draft goal" } },
+      { step: 2, basis: "saved", values: { primaryGoal: "Ann's draft goal" } },
       "user-a",
     );
     expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).not.toBeNull();

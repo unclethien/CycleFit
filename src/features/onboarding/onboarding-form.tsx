@@ -35,6 +35,7 @@ import { useGenerateFirstCycle } from "@/lib/cycles/generate";
 import { startDateIssue } from "@/lib/cycles/start-date";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import {
+  answersFingerprint,
   clearOnboardingDraft,
   readOnboardingDraft,
   readOnboardingDraftText,
@@ -211,6 +212,49 @@ function defaultValuesFor(
   };
 }
 
+/**
+ * Keeps only the equipment and movement patterns the catalogue still holds.
+ *
+ * A slug the catalogue no longer lists cannot be shown, so it could never be
+ * unticked, and the server refuses a save that names it. A restriction tied to
+ * such a pattern keeps its words as a note, as the database does when a pattern
+ * is removed.
+ */
+function withinCatalogs(
+  values: Partial<OnboardingInput>,
+  catalogs: OnboardingCatalogs,
+): Partial<OnboardingInput> {
+  const equipment = new Set(catalogs.equipment.map((item) => item.slug));
+  const patterns = new Set(catalogs.movementPatterns.map((pattern) => pattern.slug));
+  return {
+    ...values,
+    ...(values.equipmentSlugs === undefined
+      ? {}
+      : {
+          equipmentSlugs: values.equipmentSlugs.filter((slug) => equipment.has(slug)),
+        }),
+    ...(values.restrictions === undefined
+      ? {}
+      : {
+          restrictions: values.restrictions.map(
+            ({ description, movementPatternSlug }) =>
+              movementPatternSlug !== undefined && patterns.has(movementPatternSlug)
+                ? { description, movementPatternSlug }
+                : { description },
+          ),
+        }),
+  };
+}
+
+/** The saved answers as the form shows them, before any draft is laid over. */
+function savedAnswersFor(
+  state: OnboardingState,
+  today: string,
+  catalogs: OnboardingCatalogs,
+): Partial<OnboardingInput> {
+  return withinCatalogs(defaultValuesFor(state, today), catalogs);
+}
+
 type OnboardingFormProps = {
   state: OnboardingState;
   catalogs: OnboardingCatalogs;
@@ -240,7 +284,17 @@ export function OnboardingForm(props: OnboardingFormProps) {
   );
   const [opened, setOpened] = useState<{ draft: OnboardingDraft | null } | null>(null);
   if (opened === null && text !== undefined) {
-    setOpened({ draft: readOnboardingDraft(undefined, text) });
+    const stored = readOnboardingDraft(undefined, text);
+    /**
+     * A draft started from answers that have been saved over since, from
+     * Settings or another tab, is dropped: the answers saved later win.
+     */
+    const basis = answersFingerprint(
+      savedAnswersFor(props.state, todayLocalDate(), props.catalogs),
+    );
+    const current = stored !== null && stored.basis === basis ? stored : null;
+    if (stored !== null && current === null) clearOnboardingDraft();
+    setOpened({ draft: current });
   }
   const draft = opened?.draft ?? null;
   return (
@@ -264,13 +318,15 @@ function OnboardingWizard({
   const isSettingsEdit = mode === "settings";
 
   const today = todayLocalDate();
+  const saved = savedAnswersFor(state, today, catalogs);
+  const basis = answersFingerprint(saved);
 
   const form = useForm<OnboardingInput, unknown, Onboarding>({
     resolver: zodResolver(onboardingSchema),
     // Seeded from what was saved last time so re-opening onboarding edits the
     // existing answers. A blank form here would submit blanks over them.
     // A stored draft is laid over them: it is what this tab typed since.
-    defaultValues: { ...defaultValuesFor(state, today), ...draft?.values },
+    defaultValues: { ...saved, ...withinCatalogs(draft?.values ?? {}, catalogs) },
   });
 
   const [step, setStep] = useState(draft?.step ?? 0);
@@ -297,12 +353,8 @@ function OnboardingWizard({
   const [recovering, setRecovering] = useState(false);
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
   const previousStepRef = useRef(step);
-  /**
-   * The draft is written only once something differs from what the page opened
-   * with: opening the wizard and leaving it untouched stores nothing.
-   */
-  const draftTouchedRef = useRef(draft !== null);
-  const openedWith = useRef<string | null>(null);
+  /** Set once the answers are on the server: nothing is worth keeping after. */
+  const savedRef = useRef(false);
 
   /**
    * Aborted when this screen unmounts. The landing is a mutation, and a
@@ -319,18 +371,21 @@ function OnboardingWizard({
     };
   }, []);
 
-  // Every answer, the step and the start date are mirrored to the stored draft,
-  // tagged with the account the cookie names.
+  /**
+   * The answers, the step and the start date are mirrored to the stored draft,
+   * tagged with the account the cookie names, but only while an answer or the
+   * start date differs from what is saved. Moving between steps alone stores
+   * nothing, and changing an answer back to the saved one removes the draft.
+   */
   const watched = useWatch({ control: form.control });
   useEffect(() => {
-    if (!draftTouchedRef.current) {
-      const snapshot = JSON.stringify(watched);
-      openedWith.current ??= snapshot;
-      if (snapshot === openedWith.current && step === 0 && startsOn === today) return;
-      draftTouchedRef.current = true;
-    }
-    writeOnboardingDraft({ step, startsOn, values: form.getValues() });
-  }, [form, watched, step, startsOn, today]);
+    if (savedRef.current) return;
+    const changed =
+      answersFingerprint(form.getValues()) !== basis || startsOn !== today;
+    if (changed)
+      writeOnboardingDraft({ step, startsOn, basis, values: form.getValues() });
+    else clearOnboardingDraft();
+  }, [form, watched, step, startsOn, today, basis]);
 
   // Move focus to the step heading and scroll to the top on every step change.
   useEffect(() => {
@@ -419,9 +474,8 @@ function OnboardingWizard({
       }),
     onSuccess: (_saved, submitted) => {
       // The answers are on the server now; a stored copy would only go stale.
+      savedRef.current = true;
       clearOnboardingDraft();
-      draftTouchedRef.current = false;
-      openedWith.current = null;
       /**
        * Prime the status key rather than only invalidating it.
        *
