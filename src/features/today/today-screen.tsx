@@ -12,6 +12,7 @@ import {
   useEndedCycle,
   type ListedCycle,
 } from "@/features/reviews/ended-cycle-card";
+import { NEEDS_CONNECTION, useServerUnreachable } from "@/features/offline/online-only";
 import { CheckinSection } from "@/features/today/checkin-form";
 import { TodayGraph } from "@/features/today/today-graph";
 import { TodayStatusRow } from "@/features/today/today-status-row";
@@ -151,6 +152,8 @@ export function TodayScreen() {
   }, [needsOnboarding, router]);
 
   const hour = useDeviceHour();
+  // Settings only loads online; while the server is out of reach the gear says so.
+  const unreachable = useServerUnreachable();
 
   /*
    * With the redirect under way the screen has nothing on it to press: the
@@ -209,7 +212,8 @@ export function TodayScreen() {
         <Link
           href="/settings"
           className="nx-iconbtn"
-          aria-label="Settings"
+          aria-label={unreachable ? `Settings, ${NEEDS_CONNECTION}` : "Settings"}
+          data-needs-connection={unreachable || undefined}
           data-testid="settings-link"
         >
           <Icon name="gear" />

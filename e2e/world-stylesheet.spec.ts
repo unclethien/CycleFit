@@ -335,6 +335,82 @@ test.describe("world stylesheet", () => {
     }
   });
 
+  test("a tab that needs a connection reads quieter and keeps its label at 4.5:1 in every theme", async ({
+    page,
+  }) => {
+    const measured = await page.evaluate(
+      ({ themes, accents }) => {
+        const nav = document.createElement("nav");
+        nav.className = "nx-tabbar";
+        nav.innerHTML = `
+          <div class="nx-tabbar-row">
+            <a class="nx-tab" href="#"><svg class="icn" viewBox="0 0 24 24"></svg><span>Today</span></a>
+            <a class="nx-tab" href="#" data-needs-connection="true"><svg class="icn" viewBox="0 0 24 24"></svg><span>Plan</span><span class="sr-only">, needs connection</span></a>
+            <a class="nx-tab" href="#" aria-current="page" data-needs-connection="true"><svg class="icn" viewBox="0 0 24 24"></svg><span>Stats</span><span class="sr-only">, needs connection</span></a>
+          </div>`;
+        document.body.append(nav);
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+        const paint = (layers: string[]) => {
+          ctx.clearRect(0, 0, 1, 1);
+          for (const layer of layers) {
+            ctx.fillStyle = layer;
+            ctx.fillRect(0, 0, 1, 1);
+          }
+          return [...ctx.getImageData(0, 0, 1, 1).data];
+        };
+        const channel = (c: number) => {
+          const v = c / 255;
+          return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        };
+        const luminance = ([r, g, b]: number[]) =>
+          0.2126 * channel(r!) + 0.7152 * channel(g!) + 0.0722 * channel(b!);
+        const ratio = (fg: string, bg: string) => {
+          const back = paint([bg]);
+          const front = paint([bg, fg]);
+          const [hi, lo] = [luminance(front), luminance(back)].sort((x, y) => y - x);
+          return (hi! + 0.05) / (lo! + 0.05);
+        };
+
+        const root = document.documentElement;
+        const tabs = [...nav.querySelectorAll<HTMLElement>(".nx-tab")];
+        const result: { combo: string; label: string; ratio: number }[] = [];
+        let quieter = true;
+        for (const theme of themes) {
+          for (const accent of accents) {
+            root.dataset.theme = theme;
+            root.dataset.accent = accent;
+            const ground = getComputedStyle(nav).backgroundColor;
+            for (const tab of tabs.slice(1)) {
+              const label = tab.querySelector("span")!;
+              result.push({
+                combo: `${theme}/${accent}`,
+                label: label.textContent ?? "",
+                ratio:
+                  Math.round(ratio(getComputedStyle(label).color, ground) * 100) / 100,
+              });
+            }
+            // Quieter: the marked tab's icon is drawn fainter than an unmarked one's.
+            const plain = getComputedStyle(tabs[0]!.querySelector("svg")!).color;
+            const marked = getComputedStyle(tabs[1]!.querySelector("svg")!).color;
+            if (ratio(marked, ground) >= ratio(plain, ground)) quieter = false;
+          }
+        }
+        nav.remove();
+        return { result, quieter };
+      },
+      { themes: [...THEMES], accents: [...ACCENTS] },
+    );
+
+    expect(measured.quieter).toBe(true);
+    expect(
+      measured.result
+        .filter((m) => m.ratio < 4.5)
+        .map((m) => `${m.combo} ${m.label}: ${String(m.ratio)}`),
+    ).toEqual([]);
+  });
+
   test("a ring inside a clipping container is drawn inside its control", async ({
     page,
   }) => {

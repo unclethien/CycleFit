@@ -610,6 +610,12 @@
   .nx-tab[aria-current="page"] .icn {
     --icon-stroke: 2;
   }
+  /* A tab whose page only loads online, while the server is out of reach:
+     the icon goes faint and the label keeps its readable colour, so it reads
+     quieter and stays legible. Still a link: the signal can lag. */
+  .nx-tab[data-needs-connection] .icn {
+    color: var(--nx-faint);
+  }
   .nx-tab-pill {
     display: grid;
     place-items: center;
@@ -2425,6 +2431,11 @@
   }
   .nx-todayhdr > .nx-iconbtn {
     margin: -4px -10px 0 0;
+  }
+  /* Settings only loads online: while the server is out of reach the gear
+     reads quieter, and its name says why. */
+  .nx-todayhdr > .nx-iconbtn[data-needs-connection] {
+    color: var(--nx-faint);
   }
   .nx-today {
     display: grid;
@@ -5831,6 +5842,15 @@
   }
   .nx-offline {
     min-height: 100dvh;
+  }
+  /* A link to a page that only loads online, while the server is out of
+     reach: a quiet word after its text, outside the underline. */
+  .nx-needs-connection {
+    display: inline-block;
+    margin-left: 6px;
+    font-size: var(--nx-fs-caption);
+    font-weight: 500;
+    color: var(--nx-muted);
   }
   a.nx-btn {
     text-decoration: none;

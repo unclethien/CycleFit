@@ -782,6 +782,54 @@ describe("a plan cut for another day", () => {
   });
 });
 
+describe("links to pages that only load online", () => {
+  const finished = {
+    sessionId: "01936b3c-0000-7000-8000-0000000000ab",
+    endedAt: "2026-08-29T16:00:00.000Z",
+  };
+
+  it("say they need a connection while the server is out of reach, and still go", async () => {
+    loseSignal();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    await writeSnapshot(
+      getOfflineDb(userId),
+      snapshot(plan({ completedToday: finished })),
+    );
+    renderCard();
+
+    const view = await screen.findByTestId("today-done-view");
+    await waitFor(() => expect(view.textContent).toContain("Needs connection"));
+    // The name a screen reader hears says it too, and the link is still a link.
+    expect(view.textContent).toBe("View workout Needs connection");
+    expect(view.getAttribute("href")).toBe(`/history/${finished.sessionId}`);
+  });
+
+  it("say nothing extra while the server answers", async () => {
+    stubServer(snapshot(plan({ completedToday: finished })));
+    renderCard();
+
+    const view = await screen.findByTestId("today-done-view");
+    expect(view.textContent).toBe("View workout");
+    expect(screen.queryByTestId("needs-connection")).toBeNull();
+  });
+
+  it("mark the way to plan a cycle when nothing is planned and the phone is offline", async () => {
+    loseSignal();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    await writeSnapshot(getOfflineDb(userId), snapshot(null));
+    renderCard();
+
+    const link = await screen.findByTestId("today-plan-link");
+    await waitFor(() => expect(link.textContent).toContain("Needs connection"));
+  });
+});
+
 describe("a plan that was built and never started", () => {
   const draft = {
     id: "01936b3c-0000-7000-8000-0000000000d1",
