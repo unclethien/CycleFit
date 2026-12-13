@@ -58,9 +58,10 @@ function bringNextSetClear(dock: HTMLElement, exerciseLogId: string): void {
   );
   if (!open || open.closest("[hidden]") !== null) return;
   const line = open.querySelector<HTMLElement>(".nx-set-line") ?? open;
-  const overlap =
-    line.getBoundingClientRect().bottom -
-    (dock.getBoundingClientRect().top - CLEARANCE);
+  // Where the dock is laid out, not where its rise into place has it drawn
+  // this frame, which is up to 24px lower; it is fixed, so this is measured
+  // from the top of the screen.
+  const overlap = line.getBoundingClientRect().bottom - (dock.offsetTop - CLEARANCE);
   if (overlap <= 0) return;
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   window.scrollBy({ top: overlap, behavior: still ? "auto" : "smooth" });
