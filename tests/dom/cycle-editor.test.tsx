@@ -2631,6 +2631,19 @@ describe("when Start is not on offer", () => {
     );
   });
 
+  it("says a running plan whose last day has passed ended, rather than that it runs", () => {
+    renderWithRunning(startableDraft(), { endsOn: "2026-09-20", goal: "Base" });
+
+    expect(screen.queryByTestId("activate-cycle")).toBeNull();
+    const note = screen.getByTestId("start-blocked").textContent ?? "";
+    expect(note).toContain("Your current plan, “Base”, ended on Sun, Sep 20");
+    expect(note).toContain("still the active plan");
+    expect(note).not.toContain("runs until");
+    expect(
+      screen.getByTestId("start-blocked").querySelector("a")?.getAttribute("href"),
+    ).toBe(`/plan/${RUNNING_ID}`);
+  });
+
   it("tells the planned successor it can start once its predecessor ends", () => {
     renderWithRunning(
       { ...startableDraft(), previousCycleId: RUNNING_ID },

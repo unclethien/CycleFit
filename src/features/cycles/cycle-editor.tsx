@@ -658,6 +658,7 @@ export function CycleEditor({
           kind: "running",
           plan: blockedBy,
           successor: previousCycleId === blockedBy.id,
+          ended: today > blockedBy.endsOn,
         }
       : hasExercise
         ? { kind: "open" }
