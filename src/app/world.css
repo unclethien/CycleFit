@@ -711,13 +711,22 @@
   }
 
   /* -------------------------------------------------------------- toast -- */
+  /* Placed from the fixed furniture: over the tab bar where it shows, and over
+     whatever is docked on it (the briefing's Start, the Settings save bar).
+     Centred with auto margins rather than a half-width shift, which would cap
+     its width at half the screen and break a short line in two. */
   .nx-toast {
     position: fixed;
-    left: 50%;
-    bottom: calc(var(--bottom-nav-height) + 40px + var(--sab));
+    left: 0;
+    right: 0;
+    bottom: calc(
+      var(--nx-tabbar-clearance) + max(var(--nx-dock-clearance), 32px) + 8px
+    );
     z-index: 200;
+    width: fit-content;
     max-width: min(88vw, 420px);
-    transform: translate(-50%, 4px);
+    margin-inline: auto;
+    transform: translateY(4px);
     padding: 10px 14px;
     font-size: var(--nx-fs-secondary);
     font-weight: 500;
@@ -736,7 +745,7 @@
   }
   .nx-toast[data-shown="true"] {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: none;
   }
   .nx-toast:empty {
     padding: 0;
@@ -1260,6 +1269,42 @@
   .nx-media[data-size="mini"] .nx-media-play {
     width: 64px;
   }
+  /* Compact, the logger's default: the picture and its size control share
+     one line, so the demo costs the set table 64px and not a stacked picture
+     and button. */
+  .nx-media[data-size="mini"] {
+    grid-auto-flow: column;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+  }
+  /* Phone landscape in the logger: the demo collapses to one touch-sized
+     picture, still a tap to play or pause, and the size control goes, since a
+     larger picture would leave no set on a 390px-tall screen. The choice
+     stays stored for the phone held upright. */
+  @media (max-height: 480px) {
+    .nx-workout:not(.nx-brief) .nx-media-play {
+      width: 44px;
+    }
+    .nx-workout:not(.nx-brief) .nx-media > .nx-btn,
+    .nx-workout:not(.nx-brief) .nx-media-hint {
+      display: none;
+    }
+    .nx-workout:not(.nx-brief) .nx-ex-media {
+      padding-block: 4px;
+    }
+  }
+  /* A file that did not arrive: one line in the square's place. */
+  .nx-media-failed {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    column-gap: 8px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
   .nx-media-hint {
     position: absolute;
     left: 6px;
@@ -1401,6 +1446,18 @@
      row with the time note and status line, holds until it has. */
   html:has(.nx-workhdr) {
     scroll-padding-top: calc(var(--sat) + var(--nx-workhdr-height, 108px));
+  }
+  /* Phone landscape: a stuck header would hold over a quarter of a 390px
+     screen, so it scrolls away with the page and the set rows get the
+     height. It is still the first thing on the page, a scroll to the top
+     away, and nothing is stuck for a scrolled-to field to clear. */
+  @media (max-height: 480px) {
+    .nx-workhdr {
+      position: static;
+    }
+    html:has(.nx-workhdr) {
+      --nx-workhdr-height: 0px;
+    }
   }
   .nx-workhdr-bar {
     display: flex;
@@ -2254,6 +2311,13 @@
     font-weight: 600;
     line-height: 1.35;
     color: var(--nx-muted);
+  }
+  /* The side held on a one-sided lift, in the text colour: both sides look
+     the same on the clock, so this line is what tells them apart. */
+  .nx-worktimer-side {
+    display: block;
+    font-size: var(--nx-fs-body);
+    color: var(--nx-fg);
   }
   .nx-worktimer-clock {
     font-size: var(--nx-fs-display);
@@ -6633,8 +6697,14 @@ body.resting .app-shell {
   padding-bottom: calc(var(--bottom-nav-height) + 128px);
 }
 
-/* A toast raised while the rest dock is up (a PR on the set that started
-   the rest) floats above the dock instead of over its clock. */
-body.resting .nx-toast {
-  bottom: calc(var(--bottom-nav-height) + 136px + var(--sab));
+/* In the logger the toast sits on the rest dock's top edge, which the dock
+   publishes as `--nx-restbar-height` while it is up (`timer-bar.tsx`), and on
+   the screen's edge when no dock is up. Not on the room the logger reserves
+   for the dock: that reserve allows for the dock's open actions, and a toast
+   floated that high lands on the set rows above a closed dock, the set just
+   taken back among them. Unlayered, so it wins over the rule above. */
+html:has(.nx-workout:not(.nx-brief)) .nx-toast {
+  bottom: calc(
+    var(--nx-tabbar-clearance) + max(var(--nx-restbar-height, 0px) + 8px, 40px)
+  );
 }

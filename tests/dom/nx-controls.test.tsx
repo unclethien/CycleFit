@@ -465,10 +465,13 @@ describe("Media", () => {
     }
   });
 
-  it("remembers a minimized size across remounts, in the key the library shares", async () => {
+  it("remembers a chosen size across remounts, in the key the library shares", async () => {
     const { unmount } = render(
       <Media gifPath={GIF} imagePath={STILL} alt="Squat" minimizable testId="media" />,
     );
+    // Compact until a size is chosen.
+    expect(screen.getByTestId("media").getAttribute("data-size")).toBe("mini");
+    await userEvent.click(screen.getByRole("button", { name: "Expand" }));
     await userEvent.click(screen.getByRole("button", { name: "Minimize" }));
     expect(window.localStorage.getItem("cyclefit.gifSize")).toBe("mini");
     expect(screen.getByTestId("media").getAttribute("data-size")).toBe("mini");
@@ -482,5 +485,6 @@ describe("Media", () => {
       fireEvent.click(screen.getByRole("button", { name: "Expand" }));
     });
     expect(screen.getByTestId("media").getAttribute("data-size")).toBe("full");
+    expect(window.localStorage.getItem("cyclefit.gifSize")).toBe("full");
   });
 });
