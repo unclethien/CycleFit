@@ -893,9 +893,9 @@ describe("a correction left in a done set while something else is saved", () => 
     expect(input(`set-reps-${first}`).value).toBe("7");
   }
 
+  // Abandon lives in the sheet Finish opens, so Finish is its exit too.
   it.each([
     ["Finish", "finish-workout"],
-    ["Abandon", "abandon-workout"],
     ["Back to Today", "leave-workout"],
   ])(
     "is still asked about at %s after its set's feel is tapped",
