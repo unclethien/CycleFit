@@ -46,7 +46,7 @@ import {
   steppedFields,
   toDraft,
   toEntry,
-  unreadableCells,
+  cellProblems,
   type Draft,
   type StoppedWork,
 } from "@/features/workouts/set-row-fields";
@@ -70,6 +70,7 @@ import {
   MEASURED_FIELDS,
   previousSetFor,
   setEntryFor,
+  tickedSinceSwap,
   type MeasuredField,
   type SetEntry,
 } from "@/lib/workouts/set-entry";
@@ -303,6 +304,14 @@ export const SetRow = memo(function SetRow({
   /** The weight cell, which "Add weight" opens with the number pad. */
   const loadInput = useRef<HTMLInputElement>(null);
   const touched = useRef(new Set<MeasuredField>());
+  /*
+   * The cells as they were last written to the queue, until the stored set
+   * reads back. Till then the row still looks edited, and a correction it has
+   * written is not offered to an exit again, or a later Apply would queue it
+   * twice. Forgotten once the stored set changes, so a correction the server
+   * later refuses is asked about again.
+   */
+  const written = useRef<string | null>(null);
 
   useEffect(() => {
     const last = seeded.current;
@@ -310,6 +319,7 @@ export const SetRow = memo(function SetRow({
     seeded.current = { storedKey, prefilledKey };
 
     if (last.storedKey !== storedKey) {
+      written.current = null;
       touched.current.clear();
       setDraft(toDraft(prefilled));
       return;
@@ -378,6 +388,7 @@ export const SetRow = memo(function SetRow({
       setBusy(false);
       return false;
     }
+    written.current = draftKey;
 
     // Re-read the queue before releasing the check, so the status shown next
     // comes from what the engine actually holds. Released whatever the read
@@ -402,8 +413,17 @@ export const SetRow = memo(function SetRow({
    * waiting for its tap. Nothing is filed per keystroke: history is never
    * silently modified, so an edit is a deliberate, ledgered act. Compared over
    * this modality's own fields only.
+   *
+   * A cell holding text that is not a number counts too, even where the set
+   * holds nothing for it: read as no value it would match, and a tap would
+   * take the tick back and an exit leave without a word, dropping what was
+   * typed. As a correction it reaches the refusal that says what to fix.
    */
-  const dirty = set.completed && entryDiffers(entry, prefilled, variant);
+  const fields = variant.fields.filter(isMeasured);
+  const problems = cellProblems(draft, fields, unit);
+  const draftKey = MEASURED_FIELDS.map((field) => draft[field]).join("|");
+  const dirty =
+    set.completed && (entryDiffers(entry, prefilled, variant) || problems.length > 0);
   const loadStep = loadIncrement({ unitSystem });
   const timeable = variantHasField(variant, "duration");
   const checkState = set.completed ? (dirty ? "edit" : "done") : "todo";
@@ -442,17 +462,17 @@ export const SetRow = memo(function SetRow({
   }
 
   /**
-   * Refuses a save while a cell holds text that is not a number ("60..5",
-   * "60 kg"), saying so on the line. Stored as nothing it would erase the
-   * value the set holds, or record a set without the number the lifter meant.
+   * Refuses a save while a cell holds what a set cannot: text that is not a
+   * number ("60..5", "60 kg"), or a number outside the cell's limits (a
+   * negative weight, half a rep). Stored as nothing the text would erase the
+   * value the set holds, and a number out of range would fail in the queue as
+   * if the device were at fault; said on the line, it is the lifter's to fix.
    * True when it refused.
    */
-  function refusedUnreadable(): boolean {
-    const [field] = unreadableCells(draft, variant.fields.filter(isMeasured));
-    if (field === undefined) return false;
-    setError(
-      `${FIELD_LABELS[field](unit)} holds “${draft[field].trim()}”, which is not a number. Correct it to save this set.`,
-    );
+  function refusedProblem(): boolean {
+    const [first] = problems;
+    if (first === undefined) return false;
+    setError(`${first.problem} Correct it to save this set.`);
     return true;
   }
 
@@ -510,7 +530,7 @@ export const SetRow = memo(function SetRow({
       return;
     }
 
-    if (refusedUnreadable()) return;
+    if (refusedProblem()) return;
 
     if (!set.completed && entryIsBlank(entry, variant)) {
       openConfirm({
@@ -607,13 +627,19 @@ export const SetRow = memo(function SetRow({
    * "Change it" or closed, which is what a caller waiting on it needs to know.
    */
   function checkThenStore(recorded: SetEntry): Promise<boolean> {
-    if (refusedUnreadable()) return Promise.resolve(false);
+    if (refusedProblem()) return Promise.resolve(false);
     const question = loadToConfirm({
       entry: recorded,
       variant,
       unit,
       historyKg: loadHistoryKg,
-      todayBestKg: todayBestKg(siblings, set.id, variant),
+      // Only what was ticked on this exercise: a set ticked before a swap
+      // was another lift's weight, and would raise the bar this one is held to.
+      todayBestKg: todayBestKg(
+        siblings.filter((other) => tickedSinceSwap(other, carryAfterMs)),
+        set.id,
+        variant,
+      ),
     });
     if (question === null) return store(recorded);
 
@@ -650,7 +676,7 @@ export const SetRow = memo(function SetRow({
    * No state, so registering never re-renders the card.
    */
   useEffect(() => {
-    if (!dirty) {
+    if (!dirty || written.current === draftKey) {
       clearPendingSetEdit(set.id);
       return;
     }
@@ -671,6 +697,7 @@ export const SetRow = memo(function SetRow({
       discard: () => {
         clearPendingSetEdit(set.id);
         touched.current.clear();
+        setError(null);
         setDraft(toDraft(prefilled));
       },
     });
@@ -682,16 +709,19 @@ export const SetRow = memo(function SetRow({
    * cell by the adjustment above, so the same render that carries it records
    * the set. Once per stop, whatever re-renders follow.
    *
-   * It skips the questions `record` asks, which is safe only while no timed
-   * variant has a load cell: a write carries only the cells its variant shows,
-   * so a stop can never save a load. A variant that times a loaded set would
-   * have to ask here as well.
+   * A cell it cannot store is refused first, as a tap would refuse it: the
+   * stopped time stays in its cell and the set waits for the lifter to fix
+   * the other. It skips the questions `record` asks, which is safe only while
+   * no timed variant has a load cell: a write carries only the cells its
+   * variant shows, so a stop can never save a load. A variant that times a
+   * loaded set would have to ask here as well.
    */
   const completedStop = useRef("");
   useEffect(() => {
     if (stoppedWork === null || !stoppedWork.complete || set.completed) return;
     if (completedStop.current === stopKey) return;
     completedStop.current = stopKey;
+    if (refusedProblem()) return;
     void store(entry);
     // `store` and `entry` are of the render that carried the stop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -703,6 +733,8 @@ export const SetRow = memo(function SetRow({
     // Typing into an unticked set is working on it by hand: "Tick again" would
     // file what the line held when it was unticked over what is typed now.
     if (!set.completed) dismissToastKey(untickToastKey);
+    // What the line said was about the cells as they were; a change answers it.
+    if (error !== null) setError(null);
     touched.current.add(field);
     setDraft((current) => ({ ...current, [field]: value }));
   };
@@ -725,8 +757,6 @@ export const SetRow = memo(function SetRow({
         ? "No weight"
         : `Add ${unit}`
       : null;
-  const fields = variant.fields.filter(isMeasured);
-  const unreadable = unreadableCells(draft, fields);
   /*
    * How the set felt is asked only where the modality records an effort, and
    * only once a working set is ticked: the engine ignores warm-ups, so they
@@ -802,7 +832,9 @@ export const SetRow = memo(function SetRow({
                 data-hint={emptyHint(field) === null ? undefined : "true"}
                 data-testid={testIdFor(field)}
                 aria-invalid={
-                  error !== null && unreadable.includes(field) ? true : undefined
+                  error !== null && problems.some((cell) => cell.field === field)
+                    ? true
+                    : undefined
                 }
                 disabled={busy}
                 value={draft[field]}
