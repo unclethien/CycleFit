@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,9 +13,10 @@ import {
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { Toast } from "@/features/ui/toast";
+import { sessionQueueGroup } from "@/features/workouts/start-workout";
 import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
-import { listAllOps } from "@/lib/offline/queue";
+import { enqueueOperation, listAllOps } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 import { TestAccountProvider } from "../fixtures/account-provider";
@@ -444,6 +445,117 @@ describe("a cell holding text that is not a number", () => {
     expect(screen.queryByTestId(`set-error-${first}`)).toBeNull();
   });
 
+  it("keeps the refusal while the cell is still wrong, tied to that cell", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60 kg");
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+    await screen.findByTestId(`set-error-${first}`);
+
+    await userEvent.type(input(`set-load-${first}`), "s");
+    await userEvent.type(input(`set-reps-${first}`), "{backspace}5");
+
+    const load = input(`set-load-${first}`);
+    expect(load.getAttribute("aria-invalid")).toBe("true");
+    const [about, reason] = load.getAttribute("aria-describedby")!.split(" ");
+    expect(about).toBe(`set-about-${first}`);
+    expect(document.getElementById(reason!)?.textContent).toBe(
+      "Load (kg) holds “60 kgs”, which is not a number. Correct it to save this set.",
+    );
+    expect(screen.getByTestId(`set-error-${first}`).textContent).toBe(
+      "Load (kg) holds “60 kgs”, which is not a number. Correct it to save this set.",
+    );
+    // The reps cell is fine, and says nothing about the weight.
+    const reps = input(`set-reps-${first}`);
+    expect(reps.getAttribute("aria-invalid")).toBeNull();
+    expect(reps.getAttribute("aria-describedby")).toBe(`set-about-${first}`);
+  });
+
+  it("marks only the cells still wrong, and goes once every cell is right", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60 kg");
+    await retype(`set-reps-${first}`, "5.5");
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+
+    expect((await screen.findByTestId(`set-error-${first}`)).textContent).toBe(
+      "Load (kg) holds “60 kg”, which is not a number. Correct it to save this set. " +
+        "Reps takes a whole number. Correct it to save this set.",
+    );
+    expect(input(`set-load-${first}`).getAttribute("aria-invalid")).toBe("true");
+    expect(input(`set-reps-${first}`).getAttribute("aria-invalid")).toBe("true");
+
+    await retype(`set-load-${first}`, "62.5");
+    expect(input(`set-load-${first}`).getAttribute("aria-invalid")).toBeNull();
+    expect(screen.getByTestId(`set-error-${first}`).textContent).toBe(
+      "Reps takes a whole number. Correct it to save this set.",
+    );
+
+    await retype(`set-reps-${first}`, "6");
+    expect(screen.queryByTestId(`set-error-${first}`)).toBeNull();
+    expect(input(`set-reps-${first}`).getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("announces a refusal once for each refused tap, not on each keystroke", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60 kg");
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+
+    const said = await screen.findByTestId(`set-refusal-${first}`);
+    expect(said.getAttribute("role")).toBe("alert");
+    expect(said.textContent).toBe(
+      "Load (kg) holds “60 kg”, which is not a number. Correct it to save this set.",
+    );
+    // The line on screen follows the cell, so it is no live region.
+    expect(screen.getByTestId(`set-error-${first}`).getAttribute("role")).toBeNull();
+
+    await userEvent.type(input(`set-load-${first}`), "s");
+    expect(screen.queryByTestId(`set-refusal-${first}`)).toBeNull();
+
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+    expect((await screen.findByTestId(`set-refusal-${first}`)).textContent).toBe(
+      "Load (kg) holds “60 kgs”, which is not a number. Correct it to save this set.",
+    );
+  });
+
+  it("takes the refusal away when the stored set changes underneath and resets the cells", async () => {
+    await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60 kg");
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+    await screen.findByTestId(`set-error-${first}`);
+
+    // Another correction of the same set lands, as one from elsewhere would.
+    await enqueueOperation(getOfflineDb(userId), {
+      operation: {
+        operationId: newOperationId(),
+        kind: "edit_set",
+        entityId: first,
+        payload: { reps: 8 },
+      },
+      queueGroup: sessionQueueGroup(sessionId),
+    });
+    await act(() => getSyncEngine(userId)!.refreshState());
+
+    await waitFor(() => expect(input(`set-reps-${first}`).value).toBe("8"));
+    expect(input(`set-load-${first}`).value).toBe("60");
+    expect(screen.queryByTestId(`set-error-${first}`)).toBeNull();
+    expect(input(`set-load-${first}`).getAttribute("aria-invalid")).toBeNull();
+  });
+
   it("reads a decimal comma as the decimal point", async () => {
     await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
     renderLogger();
@@ -753,5 +865,133 @@ describe("a correction left unapplied at the other exits", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(screen.queryByTestId("finish-form")).toBeNull();
     expect(input(`set-reps-${first}`).value).toBe("8");
+  });
+});
+
+/*
+ * A correction typed into a done set stays the lifter's to apply or discard
+ * whatever else is saved meanwhile: how the set felt, another set, the pain
+ * flag, a set added or removed. None of those carries the cells, so none may
+ * take the correction off the exits' list.
+ */
+describe("a correction left in a done set while something else is saved", () => {
+  async function correctFirstSet(): Promise<string> {
+    await cache(snapshot({ setCount: 3, done: [{ loadKg: "60", reps: 5 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-reps-${first}`, "7");
+    return first;
+  }
+
+  async function askedAbout(first: string): Promise<void> {
+    const question = await screen.findByTestId("pending-edits");
+    expect(within(question).getByRole("heading").textContent).toBe(
+      "Apply your change to set 1 of Bench Press?",
+    );
+    expect(input(`set-reps-${first}`).value).toBe("7");
+  }
+
+  it.each([
+    ["Finish", "finish-workout"],
+    ["Abandon", "abandon-workout"],
+    ["Back to Today", "leave-workout"],
+  ])(
+    "is still asked about at %s after its set's feel is tapped",
+    async (_exit, exit) => {
+      const first = await correctFirstSet();
+
+      await userEvent.click(screen.getByTestId(`feel-${first}-hard`));
+      await waitFor(async () => expect(await opKinds()).toEqual(["edit_set"]));
+      const [feel] = await listAllOps(getOfflineDb(userId));
+      expect(feel?.payload).not.toHaveProperty("reps");
+
+      await userEvent.click(screen.getByTestId(exit));
+
+      await askedAbout(first);
+      expect(navigation.followed).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [
+      "another set is ticked",
+      "complete_set",
+      async () => {
+        await userEvent.click(screen.getByTestId(`complete-set-${setIds[1]!}`));
+      },
+    ],
+    [
+      "the pain flag is set",
+      "flag_pain",
+      async () => {
+        await userEvent.click(screen.getByTestId(`menu-${logId}`));
+        await userEvent.click(await screen.findByTestId(`pain-${logId}`));
+      },
+    ],
+    [
+      "a set is added",
+      "add_set",
+      async () => {
+        await userEvent.click(screen.getByTestId(`add-set-${logId}`));
+      },
+    ],
+    [
+      "a set still to do is removed",
+      "remove_set",
+      async () => {
+        await userEvent.click(screen.getByTestId(`menu-${logId}`));
+        await userEvent.click(await screen.findByTestId(`remove-set-${setIds[2]!}`));
+      },
+    ],
+  ])("is still asked about at Finish after %s", async (_what, kind, save) => {
+    const first = await correctFirstSet();
+
+    await save();
+    await waitFor(async () => expect(await opKinds()).toEqual([kind]));
+
+    await userEvent.click(screen.getByTestId("finish-workout"));
+
+    await askedAbout(first);
+  });
+
+  it("is asked about again once the set it was stored on reads back as before", async () => {
+    const first = await correctFirstSet();
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+    await waitFor(async () => expect(await opKinds()).toEqual(["edit_set"]));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`complete-set-${first}`).getAttribute("data-state"),
+      ).toBe("done"),
+    );
+
+    // The stored correction is gone again (the server refused it): the set
+    // reads back at 5 reps.
+    await getOfflineDb(userId).pendingOps.clear();
+    await act(() => getSyncEngine(userId)!.refreshState());
+    await waitFor(() => expect(input(`set-reps-${first}`).value).toBe("5"));
+
+    await retype(`set-reps-${first}`, "7");
+    await userEvent.click(screen.getByTestId("finish-workout"));
+
+    await askedAbout(first);
+  });
+
+  it("is still asked about after a save of it that failed", async () => {
+    const first = await correctFirstSet();
+    vi.spyOn(getOfflineDb(userId), "transaction").mockRejectedValueOnce(
+      new Error("disk full") as never,
+    );
+
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+    expect((await screen.findByTestId(`set-error-${first}`)).textContent).toBe(
+      "This device could not store that set. Nothing was recorded.",
+    );
+    expect(await opKinds()).toEqual([]);
+
+    await userEvent.click(screen.getByTestId("finish-workout"));
+
+    await askedAbout(first);
   });
 });

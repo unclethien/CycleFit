@@ -235,6 +235,15 @@ export const SetRow = memo(function SetRow({
   const { engine, db } = useSyncHandles();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /*
+   * A save refused because a cell cannot be stored: what the refusal said,
+   * for screen readers to hear once, or null once a cell has changed since.
+   * The marks and the visible message follow the cells themselves while a
+   * refusal stands (`shownProblems`), so they stay until the cells are valid.
+   */
+  const [refusal, setRefusal] = useState<{ said: string | null; count: number } | null>(
+    null,
+  );
 
   const prefilled = setEntryFor({
     set,
@@ -305,11 +314,13 @@ export const SetRow = memo(function SetRow({
   const loadInput = useRef<HTMLInputElement>(null);
   const touched = useRef(new Set<MeasuredField>());
   /*
-   * The cells as they were last written to the queue, until the stored set
-   * reads back. Till then the row still looks edited, and a correction it has
-   * written is not offered to an exit again, or a later Apply would queue it
-   * twice. Forgotten once the stored set changes, so a correction the server
-   * later refuses is asked about again.
+   * The cells as a save of them last wrote them to the queue, until the
+   * stored set reads back. Till then the row still looks edited, and a
+   * correction it has written is not offered to an exit again, or a later
+   * Apply would queue it twice. Only a save that carries the cells sets it: a
+   * feel tap or an untick writes none of them, and a correction typed before
+   * it is still the lifter's to apply. Forgotten once the stored set changes,
+   * so cells typed again after that are offered again.
    */
   const written = useRef<string | null>(null);
 
@@ -359,6 +370,8 @@ export const SetRow = memo(function SetRow({
   async function write(
     action: (database: NonNullable<typeof db>) => Promise<unknown>,
     onStored?: () => void,
+    /** The cells this write stores, for a write that carries them (`written`). */
+    cells?: string,
   ): Promise<boolean> {
     if (busy) return false;
 
@@ -388,7 +401,7 @@ export const SetRow = memo(function SetRow({
       setBusy(false);
       return false;
     }
-    written.current = draftKey;
+    if (cells !== undefined) written.current = cells;
 
     // Re-read the queue before releasing the check, so the status shown next
     // comes from what the engine actually holds. Released whatever the read
@@ -421,6 +434,11 @@ export const SetRow = memo(function SetRow({
    */
   const fields = variant.fields.filter(isMeasured);
   const problems = cellProblems(draft, fields, unit);
+  // Gone once every cell can be stored, however that came about: typed right,
+  // put back to the stored values, or reset by a stored set that changed.
+  if (refusal !== null && problems.length === 0) setRefusal(null);
+  const shownProblems = refusal === null ? [] : problems;
+  const problemIdFor = (field: MeasuredField): string => `set-error-${set.id}-${field}`;
   const draftKey = MEASURED_FIELDS.map((field) => draft[field]).join("|");
   const dirty =
     set.completed && (entryDiffers(entry, prefilled, variant) || problems.length > 0);
@@ -458,6 +476,7 @@ export const SetRow = memo(function SetRow({
       () => {
         if (!set.completed) announceRecord(recorded);
       },
+      draftKey,
     );
   }
 
@@ -470,9 +489,12 @@ export const SetRow = memo(function SetRow({
    * True when it refused.
    */
   function refusedProblem(): boolean {
-    const [first] = problems;
-    if (first === undefined) return false;
-    setError(`${first.problem} Correct it to save this set.`);
+    if (problems.length === 0) return false;
+    setError(null);
+    setRefusal((last) => ({
+      said: problems.map((cell) => cell.problem).join(" "),
+      count: (last?.count ?? 0) + 1,
+    }));
     return true;
   }
 
@@ -699,6 +721,7 @@ export const SetRow = memo(function SetRow({
         clearPendingSetEdit(set.id);
         touched.current.clear();
         setError(null);
+        setRefusal(null);
         setDraft(toDraft(prefilled));
       },
     });
@@ -734,8 +757,10 @@ export const SetRow = memo(function SetRow({
     // Typing into an unticked set is working on it by hand: "Tick again" would
     // file what the line held when it was unticked over what is typed now.
     if (!set.completed) dismissToastKey(untickToastKey);
-    // What the line said was about the cells as they were; a change answers it.
+    // A failed write was about the cells as they were; a change answers it.
+    // A refusal stays while a cell is still wrong, but is said only once.
     if (error !== null) setError(null);
+    if (refusal?.said) setRefusal({ ...refusal, said: null });
     touched.current.add(field);
     setDraft((current) => ({ ...current, [field]: value }));
   };
@@ -828,14 +853,16 @@ export const SetRow = memo(function SetRow({
                 type="text"
                 inputMode="decimal"
                 aria-label={labelFor(field)}
-                aria-describedby={aboutId}
+                aria-describedby={
+                  shownProblems.some((cell) => cell.field === field)
+                    ? `${aboutId} ${problemIdFor(field)}`
+                    : aboutId
+                }
                 placeholder={emptyHint(field) ?? "—"}
                 data-hint={emptyHint(field) === null ? undefined : "true"}
                 data-testid={testIdFor(field)}
                 aria-invalid={
-                  error !== null && problems.some((cell) => cell.field === field)
-                    ? true
-                    : undefined
+                  shownProblems.some((cell) => cell.field === field) ? true : undefined
                 }
                 disabled={busy}
                 value={draft[field]}
@@ -931,7 +958,22 @@ export const SetRow = memo(function SetRow({
         />
       ) : null}
 
-      {error ? (
+      {shownProblems.length > 0 ? (
+        /*
+         * Not a live region: it follows the cells as they are typed, and a
+         * screen reader would read it out on every keystroke. Each cell names
+         * its own line as its description instead, and the refusal is
+         * announced once, below.
+         */
+        <p className="nx-set-note nx-set-error" data-testid={`set-error-${set.id}`}>
+          {shownProblems.map((cell, index) => (
+            <span key={cell.field} id={problemIdFor(cell.field)}>
+              {index > 0 ? " " : ""}
+              {cell.problem}
+            </span>
+          ))}
+        </p>
+      ) : error ? (
         <p
           role="alert"
           className="nx-set-note nx-set-error"
@@ -939,6 +981,17 @@ export const SetRow = memo(function SetRow({
         >
           {error}
         </p>
+      ) : null}
+      {/* Keyed by the refusal, so a second refused tap is announced again. */}
+      {refusal?.said ? (
+        <span
+          key={refusal.count}
+          role="alert"
+          className="sr-only"
+          data-testid={`set-refusal-${set.id}`}
+        >
+          {refusal.said}
+        </span>
       ) : null}
     </li>
   );

@@ -2017,6 +2017,11 @@
   .nx-set-input:disabled {
     opacity: 0.5;
   }
+  /* A cell the row refused to store: a dashed ring, so it is not colour alone. */
+  .nx-set-input[aria-invalid="true"] {
+    outline: 2px dashed var(--nx-danger);
+    outline-offset: -2px;
+  }
   /* A line still ahead reads as the plan, quieter than one being typed. */
   .nx-set[data-completed="false"][data-open="false"] .nx-set-input {
     font-weight: 500;
@@ -2221,6 +2226,7 @@
   .nx-set-note {
     display: block;
     padding: 0 12px 8px 46px;
+    overflow-wrap: anywhere;
     font-size: var(--nx-fs-caption);
     line-height: 1.35;
     color: var(--nx-muted);
@@ -6425,6 +6431,14 @@
   .nx-set-input:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;
+  }
+  /* Still dashed when focused: the ring says what is wrong, focus says where. */
+  .nx-set-input[aria-invalid="true"] {
+    outline: 2px dashed CanvasText;
+    outline-offset: -2px;
+  }
+  .nx-set-input[aria-invalid="true"]:focus-visible {
+    outline-color: Highlight;
   }
   .nx-btn {
     border: 1px solid ButtonText;
