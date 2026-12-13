@@ -22,9 +22,9 @@ describe("setup summary", () => {
     ).toBe("5 ft 10 in · 176.35 lb");
   });
 
-  it("leaves unanswered parts out rather than printing blanks", () => {
+  it("leaves unanswered parts out and reports bodyweight only when no equipment is chosen", () => {
     expect(aboutYouSummary({ unitSystem: "metric", primaryGoal: "" })).toBe("");
-    expect(equipmentSummary({})).toBe("0 items · no restrictions");
+    expect(equipmentSummary({})).toBe("Bodyweight only · no restrictions");
   });
 
   it("names the days in week order, whatever order they were picked in", () => {
@@ -55,22 +55,42 @@ describe("setup summary", () => {
     );
   });
 
-  it("counts only restrictions that say something", () => {
+  it("shows movement patterns under Kept out of your plans and free text under Notes", () => {
     expect(
       equipmentSummary({
         equipmentSlugs: ["barbell"],
         restrictions: [{ description: "no overhead" }, { description: " " }],
       }),
-    ).toBe("1 item · 1 restriction");
+    ).toBe("1 item · Notes: no overhead");
+
+    expect(
+      equipmentSummary({
+        equipmentSlugs: ["barbell", "dumbbell"],
+        restrictions: [
+          {
+            description: "No overhead pressing",
+            movementPatternSlug: "vertical-push",
+          },
+          { description: "Left wrist feels tight" },
+        ],
+      }),
+    ).toBe(
+      "2 items · Kept out of your plans: Overhead pressing · Notes: Left wrist feels tight",
+    );
   });
 
   it("uses singular forms for counts of one", () => {
     expect(
       equipmentSummary({
         equipmentSlugs: ["barbell"],
-        restrictions: [{ description: "no overhead" }],
+        restrictions: [
+          {
+            description: "No overhead pressing",
+            movementPatternSlug: "vertical-push",
+          },
+        ],
       }),
-    ).toBe("1 item · 1 restriction");
+    ).toBe("1 item · Kept out of your plans: Overhead pressing");
 
     expect(
       yourWeekSummary({
@@ -91,13 +111,19 @@ describe("setup summary", () => {
     ).toBe("Mon Wed Fri · 2 a week · 45 min");
   });
 
-  it("leaves equipment blank for zero items", () => {
+  it("reports Bodyweight only when zero items or only bodyweight is selected", () => {
     expect(
       equipmentSummary({
         equipmentSlugs: [],
         restrictions: [],
       }),
-    ).toBe("0 items · no restrictions");
+    ).toBe("Bodyweight only · no restrictions");
+    expect(
+      equipmentSummary({
+        equipmentSlugs: ["bodyweight"],
+        restrictions: [],
+      }),
+    ).toBe("Bodyweight only · no restrictions");
   });
 
   it("adds the cardio block only when it was asked for and the session has room", () => {

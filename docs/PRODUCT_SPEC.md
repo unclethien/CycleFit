@@ -182,6 +182,19 @@ reaches the very next plan. If the lifting would not leave room, the lifting is
 trimmed from its end rather than the cardio. [`cardio-block.ts`](../src/domain/planning/cardio-block.ts)
 owns the placement rules and the row's exact shape.
 
+**Movement restrictions and notes.** Only chosen movement patterns filter
+exercises out of generated plans. Onboarding's equipment step separates the
+two: "Movements to keep out of your plans" offers plain examples that select
+real catalog movement-pattern slugs alongside a pattern picker showing plain
+names before biomechanics terms, while free-text notes are labelled as notes
+("Recorded only, does not filter.") and are never parsed or matched
+automatically. Both the onboarding review step and the setup summary list
+filtering patterns under "Kept out of your plans" and free-text entries under
+"Notes". On a draft plan, the app reports how many otherwise-eligible
+exercises each active movement-pattern restriction keeps out of the lifter's
+plans, with plain examples computed on load from the lifter's current
+equipment, visible exercises and restricted patterns.
+
 **The shape of a planned day.** Generated plans are written the way a personal
 trainer writes a session. A day runs compound, then the same muscle from other
 angles, then isolation; the opening lifts are four sets pyramided 15, 12, 10, 10
