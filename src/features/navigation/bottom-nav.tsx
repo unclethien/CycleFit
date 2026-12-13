@@ -151,12 +151,13 @@ function TabLink({
       href={tab.href}
       className="nx-tab"
       aria-current={current ? "page" : undefined}
+      // The visible label leads the name, so a voice command by the label still lands.
+      aria-label={marked ? `${tab.label}, ${NEEDS_CONNECTION}` : undefined}
       data-needs-connection={marked || undefined}
       data-testid={tab.testId}
     >
       <Icon name={tab.icon} />
       <span>{tab.label}</span>
-      {marked ? <span className="sr-only">, {NEEDS_CONNECTION}</span> : null}
       <TabPending />
     </Link>
   );
