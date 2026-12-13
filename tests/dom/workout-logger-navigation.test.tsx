@@ -225,6 +225,19 @@ afterEach(() => {
 });
 
 describe("moving to another exercise", () => {
+  // The header sticks in a phone held upright. The test DOM does not load the
+  // stylesheet, so the rule is added here.
+  let sticky: HTMLStyleElement;
+  beforeEach(() => {
+    sticky = document.createElement("style");
+    sticky.textContent = ".nx-workhdr { position: sticky; }";
+    document.head.append(sticky);
+  });
+
+  afterEach(() => {
+    sticky.remove();
+  });
+
   it("leaves the screen and focus alone when the workout opens", async () => {
     await renderLogger();
 

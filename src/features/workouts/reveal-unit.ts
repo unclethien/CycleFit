@@ -59,7 +59,7 @@ export function revealUnit(root: HTMLElement): void {
   if (focusIsLost())
     unit.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
 
-  const header = root.querySelector<HTMLElement>(".nx-workhdr");
+  const header = stuckHeader(root);
   const headerBottom = header?.getBoundingClientRect().bottom ?? 0;
   const headTop = unit.getBoundingClientRect().top;
   if (headTop >= headerBottom && headTop <= window.innerHeight * COMFORT_BAND) return;
@@ -90,7 +90,7 @@ export function revealOnward(scope: HTMLElement, control: HTMLElement): void {
 
   control.focus({ preventScroll: true });
 
-  const header = document.querySelector<HTMLElement>(".nx-workhdr");
+  const header = stuckHeader(document);
   const headerBottom = header?.getBoundingClientRect().bottom ?? 0;
   const bottomClearance =
     parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
@@ -116,7 +116,7 @@ export function revealSetRow(setId: string): void {
     .querySelector<HTMLElement>("input:not([disabled]), button:not([disabled])")
     ?.focus({ preventScroll: true });
 
-  const header = document.querySelector<HTMLElement>(".nx-workhdr");
+  const header = stuckHeader(document);
   const headerBottom = header?.getBoundingClientRect().bottom ?? 0;
   const bottomClearance =
     parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
@@ -126,7 +126,22 @@ export function revealSetRow(setId: string): void {
   scrollUnder(row, header);
 }
 
-/** Scrolls the page so `anchor`'s top edge sits just under the sticky header. */
+/**
+ * The workout header, while it covers the top of the screen. On a short screen
+ * (a phone held sideways) the stylesheet lets it scroll away with the page, and
+ * then nothing covers the top: what is in view is measured from the viewport.
+ */
+function stuckHeader(root: ParentNode): HTMLElement | null {
+  const header = root.querySelector<HTMLElement>(".nx-workhdr");
+  return header !== null && getComputedStyle(header).position === "sticky"
+    ? header
+    : null;
+}
+
+/**
+ * Scrolls the page so `anchor`'s top edge sits just under the sticky header,
+ * or just under the top of the screen when no header is stuck there.
+ */
 function scrollUnder(anchor: HTMLElement, header: HTMLElement | null): void {
   const anchorTop = anchor.getBoundingClientRect().top;
   const clearance = (header?.getBoundingClientRect().height ?? 0) + GAP_PX;
