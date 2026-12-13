@@ -378,6 +378,38 @@ describe("a cell holding text that is not a number", () => {
     expect(await opKinds()).toEqual([]);
   });
 
+  it("refuses text typed into a done set's empty cell rather than taking the tick back", async () => {
+    await cache(snapshot({ done: [{ loadKg: null, reps: 8 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60 kg");
+    await userEvent.click(screen.getByTestId(`complete-set-${first}`));
+
+    expect((await screen.findByTestId(`set-error-${first}`)).textContent).toBe(
+      "Load (kg) holds “60 kg”, which is not a number. Correct it to save this set.",
+    );
+    expect(screen.getByTestId(`set-row-${first}`).getAttribute("data-completed")).toBe(
+      "true",
+    );
+    expect(await opKinds()).toEqual([]);
+  });
+
+  it("asks at Finish about text typed into a done set's empty cell", async () => {
+    await cache(snapshot({ done: [{ loadKg: null, reps: 8 }] }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await screen.findByTestId(`set-row-${first}`);
+    await retype(`set-load-${first}`, "60 kg");
+    await userEvent.click(screen.getByTestId("finish-workout"));
+
+    await screen.findByTestId("pending-edits");
+    expect(screen.queryByTestId("finish-form")).toBeNull();
+    expect(await opKinds()).toEqual([]);
+  });
+
   it("reads a decimal comma as the decimal point", async () => {
     await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
     renderLogger();
