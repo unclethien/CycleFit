@@ -1289,6 +1289,59 @@ describe("the escape hatch", () => {
     expect(await countPendingOps(db)).toBe(0);
   });
 
+  it("is reachable again once a discard leaves nothing waiting behind a network failure", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new Error("Failed to fetch"));
+    const stuck = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const engine = engineFor(db, remote);
+    await engine.drain();
+    expect(engine.getState().reachable).toBe(false);
+
+    await engine.discard(stuck.opId);
+
+    expect(engine.getState().pendingCount).toBe(0);
+    expect(engine.getState().reachable).toBe(true);
+  });
+
+  it("is reachable again once discarding a session leaves nothing waiting", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new Error("Failed to fetch"));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    await enqueueOperation(db, { operation: editSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+    await engine.drain();
+    expect(engine.getState().reachable).toBe(false);
+
+    await engine.discardGroup("session-a");
+
+    expect(engine.getState().reachable).toBe(true);
+  });
+
+  it("keeps reporting a network failure while other work still waits after a discard", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new Error("Failed to fetch"));
+    remote.willAnswer(new Error("Failed to fetch"));
+    const stuck = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    await enqueueOperation(db, { operation: checkin(), queueGroup: "checkin" });
+    const engine = engineFor(db, remote);
+    await engine.drain();
+    expect(engine.getState().reachable).toBe(false);
+
+    await engine.discard(stuck.opId);
+
+    expect(engine.getState().pendingCount).toBe(1);
+    expect(engine.getState().reachable).toBe(false);
+  });
+
   it("discards a whole session's remaining queue", async () => {
     const db = freshDb();
     const remote = server();
@@ -1417,6 +1470,31 @@ describe("triggers", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(50);
     expect(remote.sent).toHaveLength(2);
+  });
+
+  it("reports the loss of connection as soon as the browser does, and stops listening when stopped", async () => {
+    const db = freshDb();
+    let online = true;
+    const engine = engineFor(db, { ...server(), isOnline: () => online });
+    const stop = engine.start();
+    await vi.waitFor(() => expect(engine.getState().initialized).toBe(true));
+    expect(engine.getState().reachable).toBe(true);
+
+    online = false;
+    window.dispatchEvent(new Event("offline"));
+    await vi.waitFor(() => expect(engine.getState().reachable).toBe(false));
+
+    online = true;
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => expect(engine.getState().reachable).toBe(true));
+
+    stop();
+    const listener = vi.fn();
+    engine.subscribe(listener);
+    online = false;
+    window.dispatchEvent(new Event("offline"));
+    await vi.advanceTimersByTimeAsync(50);
+    expect(listener).not.toHaveBeenCalled();
   });
 
   it("does not drain when the app went to the background", async () => {
