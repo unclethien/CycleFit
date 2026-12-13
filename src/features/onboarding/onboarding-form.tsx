@@ -4,20 +4,28 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { useForm, useWatch, type UseFormReturn } from "react-hook-form";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useForm,
+  useWatch,
+  type FieldErrors,
+  type UseFormReturn,
+} from "react-hook-form";
 
 import { Button } from "@/components/nx";
 import { PlanWaiting, type PlanWaitingMood } from "@/features/onboarding/plan-waiting";
 import {
   aboutYouSummary,
-  equipmentSummary,
+  equipmentChoiceSummary,
+  keptOutPatternLabels,
+  restrictionNoteTexts,
   yourWeekSummary,
 } from "@/features/onboarding/setup-summary";
 import { AboutYouStep } from "@/features/onboarding/steps/about-you-step";
 import { EquipmentStep } from "@/features/onboarding/steps/equipment-step";
 import { StartStep } from "@/features/onboarding/steps/start-step";
 import { YourWeekStep } from "@/features/onboarding/steps/your-week-step";
+import { openSheet } from "@/features/ui/sheet-store";
 import {
   awaitWrittenCycle,
   mayHaveLandedAnyway,
@@ -26,6 +34,14 @@ import {
 import { useGenerateFirstCycle } from "@/lib/cycles/generate";
 import { startDateIssue } from "@/lib/cycles/start-date";
 import { todayLocalDate } from "@/lib/dates/local-date";
+import {
+  answersFingerprint,
+  clearOnboardingDraft,
+  readOnboardingDraft,
+  readOnboardingDraftText,
+  type OnboardingDraft,
+  writeOnboardingDraft,
+} from "@/lib/onboarding/draft-storage";
 import {
   onboardingSchema,
   type Onboarding,
@@ -43,10 +59,13 @@ import type { EquipmentOption } from "@/server/repositories/taxonomy";
  *
  * Four steps over one form. The steps are client-side navigation and nothing
  * else: there is a single `useForm`, a single `onboardingSchema` and a single
- * `PUT` fired from the last step, so a half-finished wizard still writes
- * nothing and the write stays idempotent — `PUT` replaces the whole answer.
- * There is no draft store either; a refresh restarts at step one with an empty
- * form, which costs the typing and keeps one source of truth for the answers.
+ * `PUT` fired from the last step, so a half-finished wizard writes nothing to
+ * the server and the write stays idempotent — `PUT` replaces the whole answer.
+ *
+ * Unsubmitted answers are mirrored to `sessionStorage` tagged with the current
+ * account's cookie id so a refresh does not discard them, and cleared on save,
+ * sign-out or account change. The server stays the one source of truth: the
+ * draft is only what this tab typed and has not sent yet.
  *
  * Validation runs through `onboardingSchema`, the same module the Route Handler
  * re-validates with (§6). The client copy is a courtesy to the person typing;
@@ -55,6 +74,10 @@ import type { EquipmentOption } from "@/server/repositories/taxonomy";
  *
  * The start date is the one value on screen that is not part of that schema: it
  * describes the cycle generated after the profile is saved, not the profile.
+ *
+ * When a lifter who already has a running or draft plan arrives from Settings
+ * (`mode === "settings"`), steps can be opened in any order, the start-date
+ * card is hidden, and saving returns to Settings without generating a plan.
  */
 
 /**
@@ -67,6 +90,7 @@ import type { EquipmentOption } from "@/server/repositories/taxonomy";
 const STEPS = [
   {
     title: "About you",
+    settingsTitle: "About you",
     fields: [
       "unitSystem",
       "heightCm",
@@ -77,6 +101,7 @@ const STEPS = [
   },
   {
     title: "Your week",
+    settingsTitle: "Your week",
     fields: [
       "availableDays",
       "workoutsPerWeek",
@@ -85,10 +110,19 @@ const STEPS = [
       "restPreference",
     ],
   },
-  { title: "Equipment", fields: ["equipmentSlugs", "restrictions"] },
-  { title: "Start", fields: ["noveltyPreference"] },
+  {
+    title: "Equipment",
+    settingsTitle: "Equipment",
+    fields: ["equipmentSlugs", "restrictions"],
+  },
+  {
+    title: "Start",
+    settingsTitle: "Variety",
+    fields: ["noveltyPreference"],
+  },
 ] as const satisfies readonly {
   title: string;
+  settingsTitle: string;
   fields: readonly (keyof OnboardingInput)[];
 }[];
 
@@ -96,6 +130,8 @@ export type OnboardingCatalogs = {
   equipment: EquipmentOption[];
   movementPatterns: { id: string; name: string; slug: string }[];
 };
+
+export type OnboardingMode = "first-run" | "settings";
 
 /**
  * How the waiting screen keeps time.
@@ -124,54 +160,186 @@ function asSentence(message: string): string {
   return /[.!?…]$/.test(text) ? text : `${text}.`;
 }
 
-export function OnboardingForm({
-  state,
-  catalogs,
-  pace = WAITING_PACE,
-}: {
+/**
+ * The generic text `fetchJson` falls back to when a response carries no message
+ * of its own. That text stays as it is because the sync engine matches it; this
+ * screen recognises it instead and says what happened in plain words.
+ */
+const GENERIC_HTTP_FAILURE = /^Request failed \(\d+\)$/;
+
+/**
+ * Turns a low-level transport or gateway error into a plain sentence while
+ * keeping a specific server message, which already says what went wrong.
+ */
+function planningFailureText(error: Error): string {
+  const text = error.message.trim();
+  if (error instanceof TypeError || text === "" || GENERIC_HTTP_FAILURE.test(text)) {
+    return "We could not build your plan. Check your connection and try again.";
+  }
+  return asSentence(text);
+}
+
+function defaultValuesFor(
+  state: OnboardingState,
+  today: string,
+): Partial<OnboardingInput> {
+  return {
+    unitSystem: state.unitSystem,
+    noveltyPreference: state.noveltyPreference,
+    primaryGoal: state.primaryGoal ?? "",
+    trainingExperience: state.trainingExperience ?? "beginner",
+    ...(state.heightCm === null ? {} : { heightCm: state.heightCm }),
+    /**
+     * The weight is seeded only from a reading taken today. Saving this form
+     * stamps today's date on whatever weight it carries, so a returning user
+     * changing their schedule must not re-file a month-old number as today's.
+     */
+    ...(state.bodyweightKg === null || state.bodyweightMeasuredOn !== today
+      ? {}
+      : { bodyweightKg: state.bodyweightKg }),
+    availableDays: state.availableDays ?? [],
+    workoutsPerWeek: state.workoutsPerWeek ?? null,
+    maxWorkoutMinutes: state.maxWorkoutMinutes ?? 60,
+    includeCardio: state.includeCardio,
+    restPreference: state.restPreference,
+    equipmentSlugs: state.equipmentSlugs,
+    restrictions: state.restrictions.map((restriction) => ({
+      description: restriction.description,
+      ...(restriction.movementPatternSlug === null
+        ? {}
+        : { movementPatternSlug: restriction.movementPatternSlug }),
+    })),
+  };
+}
+
+/**
+ * Keeps only the equipment and movement patterns the catalogue still holds.
+ *
+ * A slug the catalogue no longer lists cannot be shown, so it could never be
+ * unticked, and the server refuses a save that names it. A restriction tied to
+ * such a pattern keeps its words as a note, as the database does when a pattern
+ * is removed.
+ */
+function withinCatalogs(
+  values: Partial<OnboardingInput>,
+  catalogs: OnboardingCatalogs,
+): Partial<OnboardingInput> {
+  const equipment = new Set(catalogs.equipment.map((item) => item.slug));
+  const patterns = new Set(catalogs.movementPatterns.map((pattern) => pattern.slug));
+  return {
+    ...values,
+    ...(values.equipmentSlugs === undefined
+      ? {}
+      : {
+          equipmentSlugs: values.equipmentSlugs.filter((slug) => equipment.has(slug)),
+        }),
+    ...(values.restrictions === undefined
+      ? {}
+      : {
+          restrictions: values.restrictions.map(
+            ({ description, movementPatternSlug }) =>
+              movementPatternSlug !== undefined && patterns.has(movementPatternSlug)
+                ? { description, movementPatternSlug }
+                : { description },
+          ),
+        }),
+  };
+}
+
+/** The saved answers as the form shows them, before any draft is laid over. */
+function savedAnswersFor(
+  state: OnboardingState,
+  today: string,
+  catalogs: OnboardingCatalogs,
+): Partial<OnboardingInput> {
+  return withinCatalogs(defaultValuesFor(state, today), catalogs);
+}
+
+type OnboardingFormProps = {
   state: OnboardingState;
   catalogs: OnboardingCatalogs;
   pace?: WaitingPace;
+  mode?: OnboardingMode;
+};
+
+/** Session storage sends no event within its own tab, so there is nothing to hear. */
+function subscribeToNothing(): () => void {
+  return () => undefined;
+}
+
+/**
+ * Opens the wizard on the answers this tab typed before a refresh, if any.
+ *
+ * The server cannot see session storage, so the page is rendered and hydrated
+ * without a draft (`undefined` below), and the first client render reads the
+ * stored text. That first reading is kept: the draft the wizard writes as the
+ * lifter types must never remount it. When a draft for this account was found,
+ * the wizard mounts again on it before anyone has touched the page.
+ */
+export function OnboardingForm(props: OnboardingFormProps) {
+  const text = useSyncExternalStore<string | null | undefined>(
+    subscribeToNothing,
+    readOnboardingDraftText,
+    () => undefined,
+  );
+  const [opened, setOpened] = useState<{ draft: OnboardingDraft | null } | null>(null);
+  if (opened === null && text !== undefined) {
+    const stored = readOnboardingDraft(undefined, text);
+    /**
+     * A draft started from answers that have been saved over since, from
+     * Settings or another tab, is dropped: the answers saved later win.
+     */
+    const basis = answersFingerprint(
+      savedAnswersFor(props.state, todayLocalDate(), props.catalogs),
+    );
+    const current = stored !== null && stored.basis === basis ? stored : null;
+    if (stored !== null && current === null) clearOnboardingDraft();
+    setOpened({ draft: current });
+  }
+  const draft = opened?.draft ?? null;
+  return (
+    <OnboardingWizard
+      key={draft === null ? "fresh" : "restored"}
+      {...props}
+      draft={draft}
+      draftRead={opened !== null}
+    />
+  );
+}
+
+function OnboardingWizard({
+  state,
+  catalogs,
+  pace = WAITING_PACE,
+  mode = "first-run",
+  draft,
+  draftRead,
+}: OnboardingFormProps & {
+  draft: OnboardingDraft | null;
+  /**
+   * Whether the stored draft has been read yet. Until it has, the page is the
+   * server's paint being hydrated, and its untouched answers would otherwise
+   * remove the draft it is about to open on.
+   */
+  draftRead: boolean;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const isSettingsEdit = mode === "settings";
 
   const today = todayLocalDate();
+  const saved = savedAnswersFor(state, today, catalogs);
+  const basis = answersFingerprint(saved);
 
   const form = useForm<OnboardingInput, unknown, Onboarding>({
     resolver: zodResolver(onboardingSchema),
     // Seeded from what was saved last time so re-opening onboarding edits the
     // existing answers. A blank form here would submit blanks over them.
-    defaultValues: {
-      unitSystem: state.unitSystem,
-      noveltyPreference: state.noveltyPreference,
-      primaryGoal: state.primaryGoal ?? "",
-      trainingExperience: state.trainingExperience ?? "beginner",
-      ...(state.heightCm === null ? {} : { heightCm: state.heightCm }),
-      /**
-       * The weight is seeded only from a reading taken today. Saving this form
-       * stamps today's date on whatever weight it carries, so a returning user
-       * changing their schedule must not re-file a month-old number as today's.
-       */
-      ...(state.bodyweightKg === null || state.bodyweightMeasuredOn !== today
-        ? {}
-        : { bodyweightKg: state.bodyweightKg }),
-      availableDays: state.availableDays ?? [],
-      workoutsPerWeek: state.workoutsPerWeek ?? null,
-      maxWorkoutMinutes: state.maxWorkoutMinutes ?? 60,
-      includeCardio: state.includeCardio,
-      restPreference: state.restPreference,
-      equipmentSlugs: state.equipmentSlugs,
-      restrictions: state.restrictions.map((restriction) => ({
-        description: restriction.description,
-        ...(restriction.movementPatternSlug === null
-          ? {}
-          : { movementPatternSlug: restriction.movementPatternSlug }),
-      })),
-    },
+    // A stored draft is laid over them: it is what this tab typed since.
+    defaultValues: { ...saved, ...withinCatalogs(draft?.values ?? {}, catalogs) },
   });
 
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(draft?.step ?? 0);
   /**
    * Errors stay quiet until a step has been refused once, and that step then
    * validates as you type. Cleared on every move so the next step starts quiet.
@@ -183,7 +351,7 @@ export function OnboardingForm({
    * after it, which passed their checks on the way there.
    */
   const [editing, setEditing] = useState(false);
-  const [startsOn, setStartsOn] = useState(today);
+  const [startsOn, setStartsOn] = useState(draft?.startsOn ?? today);
   const [startsOnIssue, setStartsOnIssue] = useState<string | null>(null);
   const sending = useRef(false);
   /**
@@ -193,6 +361,11 @@ export function OnboardingForm({
    */
   const [slow, setSlow] = useState(false);
   const [recovering, setRecovering] = useState(false);
+  const stepHeadingRef = useRef<HTMLHeadingElement>(null);
+  const previousStepRef = useRef(step);
+  /** Set once the answers are on the server: nothing is worth keeping after. */
+  const savedRef = useRef(false);
+
   /**
    * Aborted when this screen unmounts. The landing is a mutation, and a
    * mutation runs on after the component that started it has gone; without
@@ -207,6 +380,30 @@ export function OnboardingForm({
       controller.abort();
     };
   }, []);
+
+  /**
+   * The answers, the step and the start date are mirrored to the stored draft,
+   * tagged with the account the cookie names, but only while an answer or the
+   * start date differs from what is saved. Moving between steps alone stores
+   * nothing, and changing an answer back to the saved one removes the draft.
+   */
+  const watched = useWatch({ control: form.control });
+  useEffect(() => {
+    if (!draftRead || savedRef.current) return;
+    const changed =
+      answersFingerprint(form.getValues()) !== basis || startsOn !== today;
+    if (changed)
+      writeOnboardingDraft({ step, startsOn, basis, values: form.getValues() });
+    else clearOnboardingDraft();
+  }, [form, watched, step, startsOn, today, basis, draftRead]);
+
+  // Move focus to the step heading and scroll to the top on every step change.
+  useEffect(() => {
+    if (previousStepRef.current === step) return;
+    previousStepRef.current = step;
+    window.scrollTo(0, 0);
+    stepHeadingRef.current?.focus({ preventScroll: true });
+  }, [step]);
 
   const generate = useGenerateFirstCycle();
 
@@ -286,6 +483,9 @@ export function OnboardingForm({
         body: JSON.stringify({ ...input, timezone: deviceTimeZone() ?? undefined }),
       }),
     onSuccess: (_saved, submitted) => {
+      // The answers are on the server now; a stored copy would only go stale.
+      savedRef.current = true;
+      clearOnboardingDraft();
       /**
        * Prime the status key rather than only invalidating it.
        *
@@ -314,14 +514,71 @@ export function OnboardingForm({
   const busy = save.isPending || land.isPending;
   const last = STEPS.length - 1;
 
+  function advanceFromStep(): void {
+    setRefused(false);
+    setStep(editing ? last : step + 1);
+    setEditing(false);
+  }
+
+  function confirmBodyweightOnly(): void {
+    const hasBodyweightInCatalog = catalogs.equipment.some(
+      (item) => item.slug === "bodyweight",
+    );
+    openSheet(
+      (close) => (
+        <div className="grid gap-4" data-testid="bodyweight-confirm-dialog">
+          <div>
+            <h3>Plan with bodyweight exercises only?</h3>
+            <p className="text-[length:var(--nx-fs-secondary)] leading-normal text-nx-muted">
+              You have not chosen any equipment. Pick the gear you can reach, or
+              continue with bodyweight exercises only.
+            </p>
+          </div>
+          <div className="grid gap-2">
+            <Button
+              variant="primary"
+              className="w-full"
+              onClick={close}
+              data-autofocus
+              data-testid="bodyweight-confirm-choose"
+            >
+              Choose equipment
+            </Button>
+            <Button
+              variant="ghost"
+              className="w-full"
+              onClick={() => {
+                if (hasBodyweightInCatalog) {
+                  form.setValue("equipmentSlugs", ["bodyweight"], {
+                    shouldValidate: false,
+                  });
+                }
+                close();
+                advanceFromStep();
+              }}
+              data-testid="bodyweight-confirm-continue"
+            >
+              Bodyweight only
+            </Button>
+          </div>
+        </div>
+      ),
+      { kind: "center", title: "Plan with bodyweight exercises only?" },
+    );
+  }
+
   async function goNext(): Promise<void> {
     if (!(await form.trigger(STEPS[step]!.fields))) {
       setRefused(true);
       return;
     }
-    setRefused(false);
-    setStep(editing ? last : step + 1);
-    setEditing(false);
+
+    if (step === 2 && (form.getValues("equipmentSlugs") ?? []).length === 0) {
+      confirmBodyweightOnly();
+      return;
+    }
+
+    advanceFromStep();
   }
 
   function goBack(): void {
@@ -331,6 +588,42 @@ export function OnboardingForm({
     setRefused(false);
     setEditing(false);
     setStep(step - 1);
+  }
+
+  function jumpToStep(target: number): void {
+    if (target === step) return;
+    form.clearErrors(STEPS[step]!.fields);
+    setRefused(false);
+    setEditing(false);
+    setStep(target);
+  }
+
+  async function retryPlanning(): Promise<void> {
+    if (sending.current || isSettingsEdit) return;
+
+    const issue = startDateIssue(startsOn, today);
+    setStartsOnIssue(issue);
+    if (issue !== null) return;
+
+    sending.current = true;
+    try {
+      await land.mutateAsync(startsOn);
+    } catch {
+      // Error surfaces through `land.error`.
+    } finally {
+      sending.current = false;
+    }
+  }
+
+  function onInvalid(fieldErrors: FieldErrors<OnboardingInput>): void {
+    const errorStep = STEPS.findIndex((entry) =>
+      entry.fields.some((field) => field in fieldErrors),
+    );
+    if (errorStep !== -1 && errorStep !== step) {
+      setRefused(true);
+      setEditing(false);
+      setStep(errorStep);
+    }
   }
 
   async function submit(values: Onboarding): Promise<void> {
@@ -343,13 +636,23 @@ export function OnboardingForm({
 
     // Re-checked here because a typed date bypasses the field's min and max in
     // several browsers, and because the server refuses the same date anyway.
-    const issue = startDateIssue(startsOn, today);
-    setStartsOnIssue(issue);
-    if (issue !== null) return;
+    // Editing setup from Settings generates nothing, so it has no date.
+    if (!isSettingsEdit) {
+      const issue = startDateIssue(startsOn, today);
+      setStartsOnIssue(issue);
+      if (issue !== null) return;
+    }
 
     sending.current = true;
     try {
       await save.mutateAsync(values);
+      // Editing setup leaves every plan as it is: the answers are saved and
+      // the lifter goes back to where they came from.
+      if (isSettingsEdit) {
+        if (leaving.current?.signal.aborted) return;
+        router.push("/settings");
+        return;
+      }
       // Landing is its own mutation so that its slower, failable half reports
       // separately: the profile is already saved and must not read as lost.
       await land.mutateAsync(startsOn);
@@ -391,40 +694,101 @@ export function OnboardingForm({
       ) : null}
 
       {landFailed ? (
-        <p
-          className="nx-box-text"
+        <div
+          className="nx-box-text nx-planning-error"
           data-tone="error"
           role="alert"
           data-testid="planning-error"
         >
-          {asSentence(land.error.message)} Your answers are saved. Try again, or{" "}
-          <Link className="nx-textlink" href="/plan/new">
-            plan manually
-          </Link>{" "}
-          instead.
-        </p>
+          <p>{planningFailureText(land.error)} Your answers are saved.</p>
+          <div className="nx-planning-error-actions">
+            <Button
+              type="button"
+              // Plain: the box already ends in one primary button, and Retry
+              // sits above it.
+              size="sm"
+              disabled={busy}
+              onClick={() => void retryPlanning()}
+              data-testid="retry-planning"
+            >
+              Retry
+            </Button>
+            <span>
+              Or{" "}
+              <Link className="nx-textlink" href="/plan/new">
+                plan manually
+              </Link>{" "}
+              instead.
+            </span>
+          </div>
+        </div>
       ) : null}
     </>
   );
+
+  const currentStepTitle = isSettingsEdit
+    ? STEPS[step]!.settingsTitle
+    : STEPS[step]!.title;
 
   return (
     <main className="nx-page">
       <header className="nx-pagehdr">
         <div>
           <h1>
-            {state.onboardedAt === null ? "Set up CycleFit" : "Your training setup"}
+            {state.onboardedAt === null && !isSettingsEdit
+              ? "Set up CycleFit"
+              : "Your training setup"}
           </h1>
-          <p className="nx-pagehdr-sub">
-            Enough to plan a cycle around you. You can change any of it later in{" "}
-            <Link className="nx-textlink" href="/settings">
-              Settings
-            </Link>
-            .
-          </p>
+          {isSettingsEdit ? (
+            <p className="nx-pagehdr-sub" data-testid="setup-edit-notice">
+              Your current plan stays as it is. New plans use this setup.{" "}
+              <Link className="nx-textlink" href="/settings">
+                Back to Settings
+              </Link>
+              .
+            </p>
+          ) : (
+            <p className="nx-pagehdr-sub">
+              Enough to plan a cycle around you. You can change any of it later in{" "}
+              <Link className="nx-textlink" href="/settings">
+                Settings
+              </Link>
+              .
+            </p>
+          )}
         </div>
       </header>
 
-      {land.isPending ? null : (
+      {land.isPending ? null : isSettingsEdit ? (
+        <div className="nx-setup-edit-head">
+          <nav
+            aria-label="Training setup sections"
+            className="nx-setup-sections"
+            data-testid="setup-section-list"
+          >
+            {STEPS.map((entry, index) => (
+              <button
+                key={entry.settingsTitle}
+                type="button"
+                className="nx-setup-section-btn"
+                aria-current={index === step ? "step" : undefined}
+                onClick={() => jumpToStep(index)}
+                data-testid={`setup-section-${String(index)}`}
+              >
+                {entry.settingsTitle}
+              </button>
+            ))}
+          </nav>
+          <h2
+            ref={stepHeadingRef}
+            tabIndex={-1}
+            className="nx-setup-step-heading"
+            data-testid="onboarding-step"
+          >
+            {currentStepTitle}
+          </h2>
+        </div>
+      ) : (
         <div className="nx-setup-prog">
           <ol aria-hidden="true">
             {STEPS.map((entry, index) => (
@@ -434,9 +798,9 @@ export function OnboardingForm({
               />
             ))}
           </ol>
-          <p data-testid="onboarding-step">
-            Step {step + 1} of {STEPS.length} · {STEPS[step]!.title}
-          </p>
+          <h2 ref={stepHeadingRef} tabIndex={-1} data-testid="onboarding-step">
+            Step {step + 1} of {STEPS.length} · {currentStepTitle}
+          </h2>
         </div>
       )}
 
@@ -471,7 +835,7 @@ export function OnboardingForm({
           // from an earlier step, hence the guard.
           event.preventDefault();
           if (step < last) return;
-          void form.handleSubmit(submit)(event);
+          void form.handleSubmit(submit, onInvalid)(event);
         }}
       >
         {land.isPending ? <PlanWaiting mood={mood} /> : null}
@@ -487,6 +851,7 @@ export function OnboardingForm({
             startsOn={startsOn}
             today={today}
             error={startsOnIssue}
+            showStartDate={!isSettingsEdit}
             onStartsOnChange={(value) => {
               setStartsOn(value);
               setStartsOnIssue(null);
@@ -533,7 +898,11 @@ export function OnboardingForm({
                 disabled={busy}
                 data-testid="save-onboarding"
               >
-                {save.isPending ? "Saving…" : "Generate my plan"}
+                {save.isPending
+                  ? "Saving…"
+                  : isSettingsEdit
+                    ? "Save training setup"
+                    : "Generate my plan"}
               </Button>
             </div>
           </SetupAnswers>
@@ -560,11 +929,14 @@ function SetupAnswers({
   children: React.ReactNode;
 }) {
   const answers = useWatch({ control: form.control }) as Partial<OnboardingInput>;
-  const lines = [
-    aboutYouSummary(answers),
-    yourWeekSummary(answers),
-    equipmentSummary(answers),
-  ];
+  const keptOut = keptOutPatternLabels(answers);
+  const notes = restrictionNoteTexts(answers);
+  const equipmentLine =
+    keptOut.length === 0 && notes.length === 0
+      ? `${equipmentChoiceSummary(answers)} · no restrictions`
+      : equipmentChoiceSummary(answers);
+
+  const lines = [aboutYouSummary(answers), yourWeekSummary(answers), equipmentLine];
 
   return (
     <section className="nx-box nx-setup-answers" data-testid="onboarding-answers">
@@ -576,6 +948,22 @@ function SetupAnswers({
             <span className="nx-row-main">
               <span className="nx-row-title">{STEPS[index]!.title}</span>
               <span className="nx-row-sub">{line}</span>
+              {index === 2 && keptOut.length > 0 ? (
+                <span
+                  className="nx-row-sub nx-setup-answers-detail"
+                  data-testid="answers-kept-out"
+                >
+                  <strong>Kept out of your plans:</strong> {keptOut.join(", ")}
+                </span>
+              ) : null}
+              {index === 2 && notes.length > 0 ? (
+                <span
+                  className="nx-row-sub nx-setup-answers-detail"
+                  data-testid="answers-notes"
+                >
+                  <strong>Notes:</strong> {notes.join("; ")}
+                </span>
+              ) : null}
             </span>
             <Button
               variant="ghost"

@@ -11,6 +11,10 @@ import { forgetOfflineDb, getOfflineDb } from "@/lib/offline/db";
 import { enqueueOperation, listAllOps } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 import {
+  ONBOARDING_DRAFT_KEY,
+  writeOnboardingDraft,
+} from "@/lib/onboarding/draft-storage";
+import {
   allowDocumentReplacement,
   answerSession,
   documentReplacements,
@@ -475,6 +479,25 @@ describe("signing out", () => {
       expect(seen).toHaveLength(1);
       expect(seen[0]?.body).toBeUndefined();
       expect(documentReplacements()).toEqual(["/login"]);
+    });
+
+    it("clears a stored onboarding draft on confirmed sign-out", async () => {
+      allowDocumentReplacement();
+      stubLogout("ended");
+      await renderSignedIn();
+      writeOnboardingDraft(
+        { step: 1, basis: "saved", values: { primaryGoal: "Private draft goal" } },
+        owner,
+      );
+      expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).not.toBeNull();
+
+      let result: Awaited<ReturnType<typeof signOut>> | undefined;
+      await act(async () => {
+        result = await signOut();
+      });
+
+      expect(result).toEqual({ signedOut: true });
+      expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).toBeNull();
     });
   });
 });
