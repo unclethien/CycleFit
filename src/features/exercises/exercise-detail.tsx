@@ -116,27 +116,9 @@ export function ExerciseDetailView({
           </div>
         ) : null}
 
-        {/* First, because it is the one thing here the reader can change, and
-            it decides whether the next review offers to rotate the movement out. */}
-        <ExercisePreferenceToggle
-          exerciseId={exercise.id}
-          favorite={preference.favorite}
-          disliked={preference.disliked}
-        />
-
-        {exercise.description ? (
-          <p className="nx-exnote">{exercise.description}</p>
-        ) : null}
-
-        <Section title="Details">
-          {facts.map(([label, value]) => (
-            <Row key={label} title={label} value={value} />
-          ))}
-        </Section>
-
         {/* What the movement looks like answers the first question, and makes
-            the muscles below easier to read. Most exercises have no animation,
-            and then nothing renders here at all. */}
+            the muscles below easier to read, so the page opens with it. Most
+            exercises have no animation, and then nothing renders here at all. */}
         {media.gifPath !== null ? (
           <figure className="nx-exfigure">
             <Media
@@ -163,6 +145,19 @@ export function ExerciseDetailView({
               />
             ))}
           </Section>
+        ) : null}
+
+        {/* After the demo and the muscles, which answer what the reader came
+            for. The one thing here the reader can change, and it decides
+            whether the next review offers to rotate the movement out. */}
+        <ExercisePreferenceToggle
+          exerciseId={exercise.id}
+          favorite={preference.favorite}
+          disliked={preference.disliked}
+        />
+
+        {exercise.description ? (
+          <p className="nx-exnote">{exercise.description}</p>
         ) : null}
 
         {exercise.equipment.length > 0 ? (
@@ -261,6 +256,17 @@ export function ExerciseDetailView({
             testId="detail-youtube-search"
           />
         </Section>
+
+        {/* The catalogue's taxonomy, for whoever asks: folded and closed, so
+            it never stands between the reader and the movement. */}
+        {facts.length > 0 ? (
+          <details className="nx-box nx-fold" data-testid="detail-facts">
+            <summary className="nx-box-head">Details</summary>
+            {facts.map(([label, value]) => (
+              <Row key={label} title={label} value={value} />
+            ))}
+          </details>
+        ) : null}
 
         {/* The workbook's licence asks for attribution on every row that came
             from it (docs/DATA_SOURCES.md): leaving this out breaks the licence. */}
