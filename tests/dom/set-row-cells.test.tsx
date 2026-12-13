@@ -320,3 +320,32 @@ describe("a number a set cannot hold", () => {
     expect(op?.payload).toMatchObject({ durationSeconds: 600, inclinePct: -2.5 });
   });
 });
+
+describe("stopping the work timer and completing the set", () => {
+  it("refuses a cell it cannot store, keeping the stopped time in its cell", async () => {
+    await cache(snapshot({ modality: "cardio" }));
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setId}`);
+    await retype("distance", "500 m");
+    await userEvent.click(screen.getByTestId(`work-toggle-${setId}`));
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 45_000);
+    await userEvent.click(screen.getByTestId("work-stop-complete"));
+
+    expect((await screen.findByTestId(`set-error-${setId}`)).textContent).toBe(
+      "Distance (m) holds “500 m”, which is not a number. Correct it to save this set.",
+    );
+    expect(cell("duration").value).toBe("45");
+    expect(screen.getByTestId(`set-row-${setId}`).getAttribute("data-completed")).toBe(
+      "false",
+    );
+    expect(await opKinds()).toEqual([]);
+
+    await retype("distance", "500");
+    await tick();
+
+    await waitFor(async () => expect(await opKinds()).toEqual(["complete_set"]));
+    const [op] = await listAllOps(getOfflineDb(userId));
+    expect(op?.payload).toMatchObject({ durationSeconds: 45, distanceM: 500 });
+  });
+});
