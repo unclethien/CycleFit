@@ -95,13 +95,6 @@ function ActionRow({
               </p>
             ))}
         </div>
-        {/* A blocked move sits inside the disclosure that already says it is
-            not on offer, so only a ready one carries a status. */}
-        {action.blocked ? null : (
-          <span className="nx-label" data-tone="ok">
-            Ready
-          </span>
-        )}
       </div>
       {candidates.length === 0 ? null : (
         <ul
@@ -169,13 +162,9 @@ export function ReviewActions({
         >
           <h2 className="nx-box-head">{ALLOWED_ACTION_SCOPE_LABELS[group.scope]}</h2>
           {group.ready.length === 0 ? null : (
-            <>
-              <div className="nx-ledger-colrow" aria-hidden="true">
-                <span>Move</span>
-                <span>Status</span>
-              </div>
-              <ul>{group.ready.map(row)}</ul>
-            </>
+            /* Every move here is on offer and none is ranked above another,
+               so none carries a badge: the blocked ones sit in the fold below. */
+            <ul>{group.ready.map(row)}</ul>
           )}
           {group.blocked.length === 0 ? null : (
             <details
