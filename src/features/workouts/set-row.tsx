@@ -691,16 +691,19 @@ export const SetRow = memo(function SetRow({
    * cell by the adjustment above, so the same render that carries it records
    * the set. Once per stop, whatever re-renders follow.
    *
-   * It skips the questions `record` asks, which is safe only while no timed
-   * variant has a load cell: a write carries only the cells its variant shows,
-   * so a stop can never save a load. A variant that times a loaded set would
-   * have to ask here as well.
+   * A cell it cannot store is refused first, as a tap would refuse it: the
+   * stopped time stays in its cell and the set waits for the lifter to fix
+   * the other. It skips the questions `record` asks, which is safe only while
+   * no timed variant has a load cell: a write carries only the cells its
+   * variant shows, so a stop can never save a load. A variant that times a
+   * loaded set would have to ask here as well.
    */
   const completedStop = useRef("");
   useEffect(() => {
     if (stoppedWork === null || !stoppedWork.complete || set.completed) return;
     if (completedStop.current === stopKey) return;
     completedStop.current = stopKey;
+    if (refusedProblem()) return;
     void store(entry);
     // `store` and `entry` are of the render that carried the stop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
