@@ -823,6 +823,8 @@ describe("CoachScreen", () => {
     await waitFor(() => {
       expect(screen.getByTestId("coach-empty")).toBeTruthy();
     });
+    // The menu went with the conversation; focus waits in the box for the next.
+    await waitFor(() => expect(document.activeElement).toBe(input()));
   });
 
   it("puts a question starter in the box rather than sending it", async () => {
@@ -1161,6 +1163,71 @@ describe("when a turn ends", () => {
     await screen.findByTestId("coach-proposal-keep");
     expect(screen.queryByTestId("coach-review-jump")).toBeNull();
     expect(input().rows).toBe(3);
+    // Under a card that says no change, the line says an answer came.
+    await waitFor(() =>
+      expect(screen.getByTestId("coach-status").textContent).toBe("Kai answered."),
+    );
+  });
+
+  it("asks for no review when a replayed proposal brings no preview", async () => {
+    stubProposalTurn({ ...proposal(), preview: null });
+    const user = renderScreen();
+
+    await screen.findByTestId("coach-question");
+    await user.type(input(), "Heavier?");
+    await user.click(send());
+
+    await screen.findByTestId("coach-proposal-no-preview");
+    expect(screen.queryByTestId("coach-review-jump")).toBeNull();
+    expect(input().rows).toBe(3);
+    await waitFor(() =>
+      expect(screen.getByTestId("coach-status").textContent).toBe("Kai answered."),
+    );
+  });
+
+  it("jumps to the box that Approve waits on before it jumps to an action", async () => {
+    const DAY = "01936b3c-0000-7000-8000-00000000a025";
+    stubProposalTurn({
+      ...proposal(),
+      kind: "skip",
+      preview: {
+        kind: "skip",
+        cycleId: CYCLE,
+        expectedRevision: 3,
+        contextHash: "a".repeat(64),
+        today: "2026-09-07",
+        previewOnly: true,
+        restDayId: DAY,
+        moves: [
+          {
+            workoutDayId: DAY,
+            name: "Upper",
+            isRest: false,
+            fromDate: "2026-09-07",
+            toDate: "2026-09-08",
+          },
+        ],
+        unavailableDates: ["2026-09-08"],
+        consecutiveWorkouts: [],
+        requiresAvailabilityConfirmation: true,
+      },
+    });
+    const user = renderScreen();
+
+    await screen.findByTestId("coach-question");
+    await user.type(input(), "I am sore.");
+    await user.click(send());
+    await screen.findByTestId("coach-proposal-acknowledge");
+
+    await user.click(screen.getByTestId("coach-review-jump"));
+    expect(document.activeElement).toBe(
+      screen.getByTestId("coach-proposal-acknowledge"),
+    );
+
+    // Ticked, the box has done its part and Approve is the next decision.
+    await user.click(screen.getByTestId("coach-proposal-acknowledge"));
+    await user.click(screen.getByTestId("coach-review-jump"));
+    expect(document.activeElement).toBe(screen.getByTestId("coach-proposal-approve"));
   });
 
   it("scrolls a proposal that lands below the fold to its start, not its end", async () => {
