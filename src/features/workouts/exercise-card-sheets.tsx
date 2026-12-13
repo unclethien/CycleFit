@@ -126,13 +126,35 @@ export function openVideosSheet({
 export function hasExerciseDetails(
   details: SnapshotExerciseNamePayload["details"],
 ): details is ExerciseDetails {
-  return (
-    details !== undefined &&
-    (details.description !== null ||
-      details.primaryMuscles.length > 0 ||
-      details.secondaryMuscles.length > 0 ||
-      details.equipment.length > 0)
-  );
+  if (details === undefined) return false;
+  const shown = shownDetails(details);
+  return shown.description !== null || shown.facts.length > 0;
+}
+
+/**
+ * What of the saved details is worth drawing: text that is not blank, and
+ * each list with its blank entries left out and only when something is left.
+ */
+function shownDetails(details: ExerciseDetails): {
+  description: string | null;
+  facts: [string, string][];
+} {
+  const description = details.description?.trim() ?? "";
+  const lists: [string, readonly string[]][] = [
+    ["Main muscles", details.primaryMuscles],
+    ["Also works", details.secondaryMuscles],
+    ["Equipment", details.equipment],
+  ];
+  const facts = lists
+    .map(([label, values]): [string, string] => [
+      label,
+      values
+        .map((value) => value.trim())
+        .filter((value) => value !== "")
+        .join(", "),
+    ])
+    .filter(([, values]) => values !== "");
+  return { description: description === "" ? null : description, facts };
 }
 
 /**
@@ -148,31 +170,27 @@ export function openExerciseDetails({
   name: string;
   details: ExerciseDetails;
 }): void {
-  const facts: [string, readonly string[]][] = [
-    ["Main muscles", details.primaryMuscles],
-    ["Also works", details.secondaryMuscles],
-    ["Equipment", details.equipment],
-  ];
+  const { description, facts } = shownDetails(details);
   openSheet((close) => (
     <div data-testid="exercise-details-sheet" className="grid gap-3">
       <h3>{name}</h3>
-      {details.description === null ? null : (
+      {description === null ? null : (
         <p className="text-[length:var(--nx-fs-secondary)] leading-normal">
-          {details.description}
+          {description}
         </p>
       )}
-      <dl className="grid gap-2">
-        {facts.map(([label, values]) =>
-          values.length === 0 ? null : (
+      {facts.length === 0 ? null : (
+        <dl className="grid gap-2">
+          {facts.map(([label, values]) => (
             <div key={label}>
               <dt className="text-[length:var(--nx-fs-secondary)] text-nx-muted">
                 {label}
               </dt>
-              <dd>{values.join(", ")}</dd>
+              <dd>{values}</dd>
             </div>
-          ),
-        )}
-      </dl>
+          ))}
+        </dl>
+      )}
       <Button className="w-full" onClick={close}>
         Done
       </Button>
