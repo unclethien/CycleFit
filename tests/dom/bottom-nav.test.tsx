@@ -38,6 +38,14 @@ vi.mock("next/link", () => ({
   ),
 }));
 
+// Whether the sync engine can reach the server: the one signal the bar reads
+// to mark the tabs whose pages only load online.
+const sync = vi.hoisted(() => ({ reachable: true }));
+vi.mock("@/features/offline/sync-engine-provider", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useSyncEngine: () => ({ state: { reachable: sync.reachable } }),
+}));
+
 vi.mock("@/lib/auth/user-cookie", () => ({
   readUserIdCookie: () => cookieUserId,
 }));
@@ -80,6 +88,7 @@ beforeEach(() => {
   cookieUserId = "user-1";
   activeSession = null;
   linkPending = false;
+  sync.reachable = true;
 });
 
 describe("bottom nav", () => {
@@ -213,5 +222,38 @@ describe("bottom nav", () => {
     expect(screen.getByTestId("nav-start").getAttribute("data-recording")).toBe(
       "false",
     );
+  });
+});
+
+describe("the tabs whose pages only load online", () => {
+  const ONLINE_ONLY = ["nav-plan", "nav-stats", "library-link"];
+  const OFFLINE_READY = ["nav-today", "nav-start"];
+
+  it("say they need a connection while the server is out of reach, and stay links", () => {
+    sync.reachable = false;
+    renderNav();
+
+    for (const id of ONLINE_ONLY) {
+      const tab = screen.getByTestId(id);
+      expect(tab.hasAttribute("data-needs-connection")).toBe(true);
+      expect(tab.textContent).toMatch(/, needs connection$/);
+      expect(tab.getAttribute("href")).not.toBeNull();
+    }
+    // Today and the workout open offline, so they carry no mark.
+    for (const id of OFFLINE_READY) {
+      const tab = screen.getByTestId(id);
+      expect(tab.hasAttribute("data-needs-connection")).toBe(false);
+      expect(tab.textContent).not.toContain("needs connection");
+    }
+    // The words are for the accessible name; the visible label stays the tab's.
+    const hidden = screen.getByTestId("nav-plan").querySelector(".sr-only");
+    expect(hidden?.textContent).toBe(", needs connection");
+  });
+
+  it("carry no mark while the server answers", () => {
+    renderNav();
+
+    expect(document.querySelectorAll("[data-needs-connection]")).toHaveLength(0);
+    expect(screen.getByTestId("nav-plan").textContent).toBe("Plan");
   });
 });

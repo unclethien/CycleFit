@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
+import { OnlineOnlyLink } from "@/features/offline/online-only";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { CatchUpCard } from "@/features/today/catch-up-card";
 import { RestTodayControl } from "@/features/today/rest-today-control";
@@ -290,9 +291,13 @@ function PlannedCard({
                 ? "No planned workout until then. Your new plan is ready to look over."
                 : "Nothing to log until then. Your plan is ready to look over."}
             </p>
-            <Link href="/plan" className="nx-link" data-testid="today-plan-link">
+            <OnlineOnlyLink
+              href="/plan"
+              className="nx-link"
+              data-testid="today-plan-link"
+            >
               View your plan
-            </Link>
+            </OnlineOnlyLink>
           </div>
         </section>
       );
@@ -316,13 +321,13 @@ function PlannedCard({
               ].join(" · ")}
             </p>
             <p>Start it and today’s workout shows up here.</p>
-            <Link
+            <OnlineOnlyLink
               href={`/plan/${card.draft.id}`}
               className="nx-link"
               data-testid="today-draft-link"
             >
               Review and start
-            </Link>
+            </OnlineOnlyLink>
           </div>
         </section>
       );
@@ -333,9 +338,13 @@ function PlannedCard({
           <DayHead title="Nothing planned today" />
           <div className="nx-day-body">
             <p>Build a cycle and today’s workout shows up here.</p>
-            <Link href="/plan" className="nx-link" data-testid="today-plan-link">
+            <OnlineOnlyLink
+              href="/plan"
+              className="nx-link"
+              data-testid="today-plan-link"
+            >
               Plan a cycle
-            </Link>
+            </OnlineOnlyLink>
           </div>
         </section>
       );
@@ -356,12 +365,12 @@ function PlannedCard({
               Your recovered workout is saved. You do not need to repeat it on its moved
               date.
             </p>
-            <Link
+            <OnlineOnlyLink
               href={`/history/${card.plan.completedSessionId ?? ""}`}
               className="nx-link"
             >
               View workout
-            </Link>
+            </OnlineOnlyLink>
           </div>
         </section>
       );
@@ -470,13 +479,13 @@ function DoneToday({
               : ""}
           </p>
           {completion.queued ? null : (
-            <Link
+            <OnlineOnlyLink
               href={`/history/${completion.sessionId}`}
               className="nx-link"
               data-testid="today-done-view"
             >
               View workout
-            </Link>
+            </OnlineOnlyLink>
           )}
         </div>
       </div>

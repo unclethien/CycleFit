@@ -461,6 +461,30 @@ describe("today screen", () => {
     expect(screen.queryByTestId("cycle-ended")).toBeNull();
   });
 
+  it("names the settings button as needing a connection while the server is out of reach", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      renderScreen(true);
+
+      const gear = await screen.findByTestId("settings-link");
+      await waitFor(() =>
+        expect(gear.getAttribute("aria-label")).toBe("Settings, needs connection"),
+      );
+      expect(gear.hasAttribute("data-needs-connection")).toBe(true);
+      expect(gear.getAttribute("href")).toBe("/settings");
+    } finally {
+      online.mockRestore();
+    }
+  });
+
+  it("names the settings button plainly while the server answers", async () => {
+    renderScreen(true);
+
+    const gear = await screen.findByTestId("settings-link");
+    expect(gear.getAttribute("aria-label")).toBe("Settings");
+    expect(gear.hasAttribute("data-needs-connection")).toBe(false);
+  });
+
   it("stays put when the status cannot be read", async () => {
     renderScreen("error");
 
