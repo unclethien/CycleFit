@@ -29,6 +29,13 @@ const GRAPH_WEEKS = 26;
 /** Mon, Wed and Fri label their rows; the others stay blank, as on Stats. */
 const DAY_LABELS = ["Mon", "", "Wed", "", "Fri", "", ""];
 
+/**
+ * A month label is wider than its column and reads on into the next ones. In
+ * the last two columns there is no room left for that, so those labels end at
+ * their column's edge and read inward instead of across the box's border.
+ */
+const INWARD_MONTH_COLUMNS = 2;
+
 /** The grid's shape before the counts arrive: every day at level 0. */
 const EMPTY_DAYS: HeatmapDay[] = [];
 
@@ -106,8 +113,14 @@ export function TodayGraph({ enabled }: { enabled: boolean }) {
               {label}
             </span>
           ))}
-          {grid.columns.map((column) => [
-            <span key={`m-${column.cells[0]?.date ?? ""}`} className="nx-graph-month">
+          {grid.columns.map((column, index) => [
+            <span
+              key={`m-${column.cells[0]?.date ?? ""}`}
+              className="nx-graph-month"
+              data-end={
+                index >= grid.columns.length - INWARD_MONTH_COLUMNS || undefined
+              }
+            >
               {column.monthLabel}
             </span>,
             ...column.cells.map((cell) => (
@@ -163,22 +176,32 @@ function CycleHeading({ position }: { position: CyclePosition }) {
       <span data-testid="cycle-day">
         {day} of {days}
       </span>
+      {/*
+        Each trailing item is one unbreakable unit with its dot, its icon and
+        its words; the space before it is the only place a line may break.
+      */}
       {sessions > 0 ? (
-        <span className="nx-graph-title-more">
-          <span aria-hidden="true"> · </span>
-          <span data-testid="cycle-sessions">
-            {sessions} {sessions === 1 ? "session" : "sessions"}
+        <>
+          {" "}
+          <span className="nx-graph-title-more">
+            <span aria-hidden="true">· </span>
+            <span data-testid="cycle-sessions">
+              {sessions} {sessions === 1 ? "session" : "sessions"}
+            </span>
           </span>
-        </span>
+        </>
       ) : null}
       {streak > 0 ? (
-        <span className="nx-graph-title-more">
-          <span aria-hidden="true"> · </span>
-          <span data-testid="cycle-streak">
-            <Icon name="flame" />
-            {streak}-week streak
+        <>
+          {" "}
+          <span className="nx-graph-title-more">
+            <span aria-hidden="true">· </span>
+            <span data-testid="cycle-streak">
+              <Icon name="flame" />
+              {streak}-week streak
+            </span>
           </span>
-        </span>
+        </>
       ) : null}
     </h2>
   );

@@ -2499,8 +2499,11 @@
   .nx-graph-title-more {
     font-weight: 400;
     color: var(--nx-muted);
+    white-space: nowrap;
   }
+  /* Inline, so the flame sits on its streak's line instead of breaking it. */
   .nx-graph-title-more .icn {
+    display: inline-block;
     margin-right: 4px;
     vertical-align: -0.125em;
     font-size: var(--nx-icon-sm);
@@ -2565,6 +2568,12 @@
   }
   .nx-graph-month {
     padding-bottom: 3px;
+  }
+  /* The last columns have no room to their right: the label ends at its
+     column's edge and runs inward, never across the box's border. */
+  .nx-graph-month[data-end] {
+    display: flex;
+    justify-content: flex-end;
   }
   .nx-graph-day {
     display: flex;

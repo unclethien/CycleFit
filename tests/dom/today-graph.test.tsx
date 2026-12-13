@@ -223,6 +223,33 @@ describe("the training graph on today", () => {
   });
 });
 
+describe("the month labels over the squares", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("aligns a month that opens in the last two columns inward, so it never runs past the box", async () => {
+    // Wednesday 9 December: the last column is the week from Monday the 7th,
+    // which opens December.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 9, 12));
+    renderGraph();
+
+    const graph = await screen.findByTestId("today-graph");
+    await waitFor(() =>
+      expect(graph.querySelectorAll(".nx-graph-month").length).toBe(26),
+    );
+    const months = [...graph.querySelectorAll(".nx-graph-month")];
+    expect(months.at(-1)?.textContent).toBe("Dec");
+    expect(months.at(-1)?.hasAttribute("data-end")).toBe(true);
+    expect(months.at(-2)?.hasAttribute("data-end")).toBe(true);
+    // Every earlier label keeps the room to its right and reads as before.
+    expect(months.slice(0, -2).some((month) => month.hasAttribute("data-end"))).toBe(
+      false,
+    );
+  });
+});
+
 describe("the cycle position in the graph's heading", () => {
   it("says the day and the sessions done, from the snapshot, in the heading", async () => {
     renderGraph({
@@ -241,6 +268,29 @@ describe("the cycle position in the graph's heading", () => {
     expect(screen.getByTestId("cycle-day").textContent).toBe("6 of 14");
     expect(screen.getByTestId("cycle-sessions").textContent).toBe("4 sessions");
     expect(screen.getByTestId("cycle-streak").textContent).toContain("2-week streak");
+  });
+
+  it("keeps each trailing item whole: the flame stays with its streak, the dot with what follows it", async () => {
+    renderGraph({
+      plan: { dayOffset: 5, progress: { sessionsDone: 4, streakWeeks: 2 } },
+    });
+
+    const streak = await screen.findByTestId("cycle-streak");
+    // One unit per trailing item, holding its separator, its icon and its
+    // words, so a line can break only before the dot and never inside it.
+    const unit = streak.closest(".nx-graph-title-more");
+    expect(unit).not.toBeNull();
+    expect(unit?.textContent).toBe("· 2-week streak");
+    expect(unit?.querySelector("svg")?.parentElement).toBe(streak);
+    const sessions = screen
+      .getByTestId("cycle-sessions")
+      .closest(".nx-graph-title-more");
+    expect(sessions?.textContent).toBe("· 4 sessions");
+    // The space a line may break at sits between the units, outside them.
+    expect(unit?.previousSibling?.textContent).toBe(" ");
+    expect(screen.getByTestId("cycle-progress").textContent).toBe(
+      "Day 6 of 14 · 4 sessions · 2-week streak",
+    );
   });
 
   it("counts a first cycle's days on its own length, through its last day", async () => {
