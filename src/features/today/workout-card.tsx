@@ -466,7 +466,6 @@ function DoneToday({
     snapshot?.exerciseNames ?? [],
     { repeat: true, zone },
   );
-  const { state } = useSyncEngine();
   const unreachable = useServerUnreachable();
   const holdId = useId();
   // The repeat is built from this phone's copy of the plan, which only learns
@@ -474,8 +473,10 @@ function DoneToday({
   // the refresh after it has landed. Started before that, its "Last" would be
   // the workout before. Online that is a moment's wait. Offline it would be a
   // wait for a connection, and logging offline never waits for one, so there
-  // the repeat starts from the copy the phone has.
-  const held = !unreachable && (completion.queued || state.snapshotStale);
+  // the repeat starts from the copy the phone has. Only a finish still on
+  // this phone holds it: once the server's copy says the day is done, that
+  // copy already knows the workout, whatever a later refresh does.
+  const held = !unreachable && completion.queued;
 
   return (
     <section className="grid gap-2" data-testid="today-workout-done">
