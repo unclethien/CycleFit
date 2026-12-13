@@ -82,13 +82,15 @@ export function WorkoutExerciseList({
   function card(
     entry: WorkoutEntry,
     /** The partner whose turn it is and its next open set, inside a group. */
-    turn: { entry: WorkoutEntry; setId: string } | null,
+    turn: ReturnType<typeof turnIn>,
     joined: boolean,
     /** Only an ungrouped block is its own row; a group's wrapper carries these. */
     unitOptions: {
       hidden?: boolean;
       advance?: (() => void) | null;
       finish?: (() => void) | null;
+      /** Where the card stands among its group's partners, top first. */
+      index?: number;
     } = {},
   ) {
     /**
@@ -115,7 +117,11 @@ export function WorkoutExerciseList({
       entry.log.id !== anchorLogId ||
       turn.entry.log.id === entry.log.id
         ? null
-        : { name: nameFor(turn.entry.log.exerciseId), setId: turn.setId };
+        : {
+            name: nameFor(turn.entry.log.exerciseId),
+            setId: turn.setId,
+            up: turn.index < (unitOptions.index ?? 0),
+          };
 
     return (
       <ExerciseCard
@@ -138,6 +144,7 @@ export function WorkoutExerciseList({
         partnerName={entry.partnerName}
         cueName={cue?.name ?? null}
         cueSetId={cue?.setId ?? null}
+        cueUp={cue?.up ?? false}
         retired={exercise?.retired ?? false}
         joinedToPrevious={joined}
         sessionId={sessionId}
@@ -208,6 +215,7 @@ export function WorkoutExerciseList({
                   // Once, on the last partner: the unit is finished together.
                   advance: last ? advance : null,
                   finish: last ? finish : null,
+                  index: entryIndex,
                 });
               })}
             </ol>
@@ -223,9 +231,12 @@ export function WorkoutExerciseList({
  * lowest-numbered open set (`currentEntryLogId`), which after the last partner
  * of a round is the first one again. Null once the group is done.
  */
-function turnIn(block: WorkoutBlock): { entry: WorkoutEntry; setId: string } | null {
+function turnIn(
+  block: WorkoutBlock,
+): { entry: WorkoutEntry; setId: string; index: number } | null {
   const logId = currentEntryLogId(block);
-  const entry = block.entries.find((each) => each.log.id === logId);
+  const index = block.entries.findIndex((each) => each.log.id === logId);
+  const entry = block.entries[index];
   if (entry === undefined) return null;
 
   const open = entry.log.setLogs
@@ -235,5 +246,5 @@ function turnIn(block: WorkoutBlock): { entry: WorkoutEntry; setId: string } | n
         lowest === null || set.setNumber < lowest.setNumber ? set : lowest,
       null,
     );
-  return open === null ? null : { entry, setId: open.id };
+  return open === null ? null : { entry, setId: open.id, index };
 }

@@ -78,12 +78,15 @@ export function revealUnit(root: HTMLElement): void {
  * when it is not already on screen the folded card's head comes to rest under
  * the header, with the control right below it.
  *
- * Only when focus was lost with the folding body, or is still in this card: a
- * fold caused by a tick somewhere else must not take focus from that tick.
+ * Only when focus was lost with the folding body, or is still in `scope` (the
+ * card, or the superset holding it): a fold caused by a tick somewhere else
+ * must not take focus from that tick. The control may also be the cue to a
+ * superset partner, for a partner that folds with no way on of its own.
  */
-export function revealOnward(card: HTMLElement, control: HTMLElement): void {
+export function revealOnward(scope: HTMLElement, control: HTMLElement): void {
   const active = document.activeElement;
-  if (!focusIsLost() && (active === null || !card.contains(active))) return;
+  if (!focusIsLost() && (active === null || !scope.contains(active))) return;
+  const card = control.closest<HTMLElement>(".nx-ex") ?? scope;
 
   control.focus({ preventScroll: true });
 
