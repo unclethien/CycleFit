@@ -1912,4 +1912,14 @@ describe("the stored draft and the saved answers", () => {
       { description: "No overhead pressing", movementPatternSlug: "vertical-push" },
     ]);
   });
+
+  it("reads a pattern pill's plain name and catalogue term as two words apart", async () => {
+    const user = userEvent.setup();
+    renderForm(SAVED, WAITING_PACE, undefined, "settings");
+
+    await user.click(screen.getByTestId("setup-section-2"));
+    expect(
+      screen.getByTestId("pick-restriction-pattern-vertical-push").textContent,
+    ).toBe("Overhead pressing Vertical Push");
+  });
 });

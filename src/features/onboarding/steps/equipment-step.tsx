@@ -209,6 +209,8 @@ export function EquipmentStep({
                 >
                   <span>
                     <span className="nx-pattern-pick-primary">{formatted.primary}</span>
+                    {/* Read aloud and copied as two words, not one run-on name. */}
+                    {formatted.secondary ? " " : null}
                     {formatted.secondary ? (
                       <span className="nx-pattern-pick-secondary">
                         {formatted.secondary}
