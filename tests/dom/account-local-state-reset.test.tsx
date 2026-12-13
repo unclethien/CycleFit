@@ -228,9 +228,10 @@ describe("account-local state across an owner change", () => {
     await answerSession(A);
 
     act(() => {
+      // The route first: arriving on it closes the panel, so it is opened after.
+      enterCoachRoute({ userId: "user-a", coachName: "Kai", aiEnabled: true });
       openCoach("cycle-a");
       setCoachProposalPending(true);
-      enterCoachRoute({ userId: "user-a", coachName: "Kai", aiEnabled: true });
     });
     expect(getCoachPanel().open).toBe(true);
     expect(sessionStorage.getItem("cyclefit.coach-panel")).not.toBeNull();

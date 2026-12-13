@@ -1898,13 +1898,119 @@ describe("CoachProposalReview, the coach's direct edits", () => {
     });
   });
 
-  it("keeps the computed-option wording and button for an edit the coach only picked", () => {
+  it("keeps the computed-option wording for a real change, with the decision after the comparison", () => {
     renderReview(editProposal());
 
     expect(screen.queryByTestId("coach-proposal-edit-note")).toBeNull();
     expect(screen.queryByTestId("plan-edit-line")).toBeNull();
-    expect(screen.getByTestId("coach-proposal-approve").textContent).toBe(
-      "Apply this change",
+    const approve = screen.getByTestId("coach-proposal-approve");
+    expect(approve.textContent).toBe("Apply this change");
+    // One before and after pair for the one thing that changes, read first.
+    expect(screen.getByTestId("plan-edit-before-load").textContent).toBe("60 kg");
+    expect(screen.getByTestId("plan-edit-after-load").textContent).toBe("62.5 kg");
+    const diff = screen.getByTestId("coach-proposal-diff");
+    for (const action of [approve, screen.getByTestId("coach-proposal-reject")])
+      expect(
+        diff.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+  });
+});
+
+describe("a proposal that changes nothing", () => {
+  const keep = (
+    mode = "permission",
+    overrides: Partial<ReturnType<typeof bundle>> = {},
+  ): KnownCoachProposal =>
+    editProposal({
+      preview: {
+        kind: "edit",
+        cycleId: CYCLE,
+        expectedRevision: 3,
+        contextHash: HASH,
+        unit: "kg",
+        changes: [
+          {
+            plannedExerciseId: PLANNED,
+            dayOffset: 2,
+            exerciseName: "Lateral Raise",
+            mode,
+            before: { ...bundle(45), repMin: 8, repMax: 12 },
+            after: { ...bundle(45), repMin: 8, repMax: 12, ...overrides },
+            why: null,
+          },
+        ],
+        warnings: [],
+      },
+    } as Partial<KnownCoachProposal>);
+
+  it.each(["permission", "coach_targets"])(
+    "says what stays for a %s option, and asks for no approval",
+    (mode) => {
+      renderReview(keep(mode));
+
+      expect(screen.getByTestId("coach-proposal-keep").textContent).toBe(
+        "Keep Lateral Raise at 3 × 8–12, 45 kg",
+      );
+      expect(screen.getByTestId("coach-proposal").textContent).not.toContain(
+        "The exercise changes",
+      );
+      expect(screen.queryByTestId("coach-proposal-approve")).toBeNull();
+      expect(screen.queryByText("Apply this change")).toBeNull();
+      expect(screen.getByTestId("coach-proposal-dismiss").textContent).toBe("Dismiss");
+    },
+  );
+
+  it("withdraws the pending request when dismissed", async () => {
+    const settled = vi.fn();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CoachProposalReview proposal={keep()} coachName="Kai" onSettled={settled} />
+      </QueryClientProvider>,
     );
+
+    await userEvent.setup().click(screen.getByTestId("coach-proposal-dismiss"));
+
+    await waitFor(() => expect(settled).toHaveBeenCalledWith("rejected"));
+    expect(calls.find((call) => call.path === "/cancel")?.body).toEqual({
+      requestId: REQUEST,
+    });
+    expect(calls.some((call) => call.path === "/apply")).toBe(false);
+  });
+
+  it("still shows a change when one value moves", () => {
+    renderReview(keep("permission", { targetLoad: 47.5 }));
+
+    expect(screen.queryByTestId("coach-proposal-keep")).toBeNull();
+    expect(screen.getByTestId("coach-proposal-approve")).toBeTruthy();
+  });
+
+  it("does not say the exercise changes on an unchanged row beside a real one", () => {
+    const proposal = keep();
+    const preview = proposal.preview as { changes: unknown[] };
+    preview.changes.push({
+      plannedExerciseId: "01936b3c-0000-7000-8000-0000000000e2",
+      dayOffset: 3,
+      exerciseName: "Back Squat",
+      mode: "permission",
+      before: bundle(60),
+      after: bundle(62.5),
+      why: null,
+    });
+    renderReview(proposal);
+
+    const diff = screen.getByTestId("coach-proposal-diff").textContent ?? "";
+    expect(diff).not.toContain("The exercise changes");
+    expect(diff).toContain("Its sets, reps and load stay as they are.");
+    expect(screen.getByTestId("coach-proposal-approve")).toBeTruthy();
+  });
+
+  it("still asks before removing an exercise, even with equal bundles", () => {
+    renderReview(keep("remove_exercise"));
+
+    expect(screen.queryByTestId("coach-proposal-keep")).toBeNull();
+    expect(screen.getByTestId("coach-proposal-approve")).toBeTruthy();
   });
 });
