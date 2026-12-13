@@ -186,7 +186,8 @@ export const ExerciseCard = memo(function ExerciseCard({
     () => plannedForDisplay(slotPlanned, { exerciseId }),
     [slotPlanned, exerciseId],
   );
-  const snapshot = targetSnapshotForDisplay(log);
+  // Reps a swapped-out exercise earned give way to the slot's plan.
+  const snapshot = targetSnapshotForDisplay(log, { planned: slotPlanned });
   // A weight ticked on the exercise swapped out never carries onto this one.
   const carryAfterMs = carryAfterFor(log);
   /**
