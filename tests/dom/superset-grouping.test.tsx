@@ -577,6 +577,24 @@ describe("the nudge and the way on when a partner folds", () => {
     expect(onScreen(finish)).toBe(true);
     await waitFor(() => expect(document.activeElement).toBe(finish));
   });
+
+  it("leaves focus on the tick that ended the group when an earlier partner folds", async () => {
+    await cache(snapshot({ rows: PAIR }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    const tick = screen.getByTestId(`complete-set-${setIds[1]}`);
+    await userEvent.click(tick);
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`exercise-${logIds[0]}`).getAttribute("data-folded"),
+      ).toBe("true"),
+    );
+    expect(await screen.findByTestId(`feel-${setIds[1]}-right`)).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(document.activeElement).toBe(tick);
+  });
 });
 
 describe("the cue's arrow", () => {

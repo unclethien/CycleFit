@@ -1002,6 +1002,20 @@ describe("one-sided sets", () => {
     expect(days[0]?.volumeKg).toBe(750);
   });
 
+  it("leaves a day off the activity grid when no set on it is whole", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(3),
+      sets: [
+        { setNumber: 1, side: "left", loadKg: "50.00", reps: 5 },
+        { setNumber: 1, side: "right", completed: false, loadKg: "50.00", reps: 5 },
+      ],
+    });
+
+    expect(await readHeatmap(userId, dayAgo(30))).toEqual([]);
+  });
+
   it("counts each set once against the muscles it trained", async () => {
     await logSession({
       userId,
