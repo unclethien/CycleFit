@@ -801,7 +801,7 @@ describe("the row on Today", () => {
       renderRow();
 
       expect((await screen.findByTestId("today-plan-stale")).textContent).toContain(
-        "Couldn't refresh today's plan after syncing",
+        "Couldn't refresh today's plan after saving",
       );
       fireEvent.click(screen.getByTestId("today-plan-refresh"));
 

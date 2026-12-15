@@ -167,7 +167,7 @@ function planStaleStatus(stale: boolean): TodayStatus | null {
   if (!stale) return null;
   return {
     kind: "plan",
-    message: "Couldn't refresh today's plan after syncing. It may be out of date.",
+    message: "Couldn't refresh today's plan after saving. It may be out of date.",
     tone: "warn",
   };
 }

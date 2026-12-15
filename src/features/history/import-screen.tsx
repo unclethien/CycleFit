@@ -1269,7 +1269,7 @@ export function ImportScreen({
         <div>
           <h1>Import a workout history</h1>
           <p className="nx-pagehdr-sub">
-            A CSV export from Strong. Every row is imported, queued for a name or
+            A CSV export from Strong. Every row is imported, waiting for a name or
             reported. None is dropped.
           </p>
         </div>
