@@ -131,10 +131,12 @@ const AMBIGUOUS_MARK = /^(-?)([1-9]\d{0,2})[.,](\d{3})$/;
 
 /**
  * "1,000,000", "1.000,5" or "1,000.5": groups of three that only a thousands
- * mark makes, then at most a decimal part after the other mark. Read one way
- * only, but still not taken: the cell asks for the number without the mark.
+ * mark makes, every group after the same mark, then at most a decimal part
+ * after the other one. Read one way only, but still not taken: the cell asks
+ * for the number without the mark. Groups that swap marks ("1.000,200.300")
+ * are no number at all.
  */
-const GROUPED = /^(-?[1-9]\d{0,2}(?:([.,])\d{3})+)(?:([.,])(\d+))?$/;
+const GROUPED = /^(-?[1-9]\d{0,2}([.,])\d{3}(?:\2\d{3})*)(?:([.,])(\d+))?$/;
 
 /**
  * How a number typed with a thousands mark could be meant, or null when it

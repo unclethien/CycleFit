@@ -29,4 +29,9 @@ describe("the coach bubble", () => {
       /--nx-bubble-clearance:\s*84px/,
     );
   });
+
+  it("is cleared once, by the page column: the shell pads nothing more for it", () => {
+    expect(declarations(".nx-page")).toContain("var(--nx-bubble-clearance)");
+    expect(CSS).not.toMatch(/#coach-bubble[^{}]*\.app-shell\s*\{/);
+  });
 });
