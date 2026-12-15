@@ -404,7 +404,7 @@ function percentagePrescription(args: {
       weight: target,
       reps,
       why: [
-        "{0} % of a {1} {2} {3} is {4} {2}. The first session sets the baseline.",
+        "{0} % of a {1} {2} {3} is {4} {2}. The first workout sets the baseline.",
         share,
         reference,
         unit,
@@ -443,7 +443,7 @@ function percentagePrescription(args: {
       weight,
       reps,
       why: [
-        "Missed {0} sessions at {1} %. The {2} goes back to {3} {4}, so {5} {4} today.",
+        "Missed {0} workouts at {1} %. The {2} goes back to {3} {4}, so {5} {4} today.",
         stalls,
         share,
         noun,
@@ -617,7 +617,7 @@ function volumePrescription(args: {
       sets: start,
       reps,
       why: [
-        "Stalled {0} sessions. Back to {1} sets at {2} {3}.",
+        "Stalled {0} workouts. Back to {1} sets at {2} {3}.",
         stalls,
         start,
         deloaded,
@@ -826,7 +826,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
     return {
       policy,
       kind: "first",
-      why: ["Nothing logged yet. This session sets the baseline."],
+      why: ["Nothing logged yet. This workout sets the baseline."],
     };
   }
 
@@ -850,7 +850,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
         kind: "deload",
         seconds,
         why: [
-          "Short {0} sessions in a row. Back off to {1}s and build up again.",
+          "Short {0} workouts in a row. Back off to {1}s and build up again.",
           stalls,
           seconds,
         ],
@@ -998,7 +998,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
         kind: "deload",
         weight: deloaded,
         reps: bottom,
-        why: ["Stalled {0} sessions. Deload to {1} {2}.", stalls, deloaded, unit],
+        why: ["Stalled {0} workouts. Deload to {1} {2}.", stalls, deloaded, unit],
       };
     }
     const aim = doubleHoldReps(config, last);
@@ -1043,7 +1043,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
       why:
         stalls > 1
           ? [
-              "Missed reps {0} sessions running. Reset to {1} {2} and work back up.",
+              "Missed reps {0} workouts running. Reset to {1} {2} and work back up.",
               stalls,
               deloaded,
               unit,

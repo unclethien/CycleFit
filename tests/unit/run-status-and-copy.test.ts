@@ -96,9 +96,9 @@ describe("statusTone() label tone", () => {
 });
 
 describe("statusLabel() label text", () => {
-  it('says "Queued" for pending entries without needsUpload', () => {
+  it('says "Waiting" for pending entries without needsUpload', () => {
     expect(statusLabel(entry({ status: "pending", needsUpload: false }))).toBe(
-      "Queued",
+      "Waiting",
     );
   });
 
@@ -129,7 +129,7 @@ describe("statusLabel() label text", () => {
   });
 
   it("prioritizes needsUpload over status", () => {
-    // needsUpload is true, status is pending — should say "Needs upload", not "Queued"
+    // needsUpload is true, status is pending — should say "Needs upload", not "Waiting"
     expect(statusLabel(entry({ status: "pending", needsUpload: true }))).toBe(
       "Needs upload",
     );

@@ -234,7 +234,7 @@ describe("coverageProblems", () => {
 
     expect(errors).toEqual([]);
     expect(warnings).toEqual([
-      "A 30-minute session leaves no room for triceps on push days.",
+      "A 30-minute workout leaves no room for triceps on push days.",
     ]);
   });
 
@@ -248,7 +248,7 @@ describe("coverageProblems", () => {
       "Push A is a push day with no shoulders, and push days train chest, shoulders and triceps.",
     ]);
     expect(warnings).toEqual([
-      "A 30-minute session leaves no room for triceps on push days.",
+      "A 30-minute workout leaves no room for triceps on push days.",
     ]);
   });
 
@@ -266,7 +266,7 @@ describe("coverageProblems", () => {
 
     expect(errors).toEqual([]);
     expect(warnings).toEqual([
-      "A 120-minute session leaves no room for traps on pull days.",
+      "A 120-minute workout leaves no room for traps on pull days.",
     ]);
   });
 

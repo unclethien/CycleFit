@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, FieldError } from "@/components/nx";
+import { TargetText } from "@/components/target-text";
 import { useExercisePreference } from "@/features/exercises/use-exercise-preference";
 import { statusChip, TREND_METRIC_LABELS } from "@/features/reviews/action-copy";
 import { feelOfAverage } from "@/domain/progression/effort";
@@ -11,6 +12,7 @@ import type {
 } from "@/lib/reviews/contract";
 import { formatLoad, fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
 import { FEEL_WORDS } from "@/lib/workouts/set-summary";
+import { formatTarget, type Target } from "@/lib/workouts/target-copy";
 
 /**
  * One exercise's fortnight, as a row of the exercises table: its name and
@@ -121,7 +123,7 @@ export function ReviewExerciseCard({
           trend.unit === null ||
           trend.first === null ||
           trend.last === null ? (
-            "Not enough sessions to show a trend."
+            "Not enough workouts to show a trend."
           ) : (
             <>
               {TREND_METRIC_LABELS[trend.metric]}{" "}
@@ -133,17 +135,26 @@ export function ReviewExerciseCard({
 
         <p data-testid={`review-target-${exercise.exerciseId}`}>
           <strong>Target:</strong>{" "}
-          {exercise.capturedTarget
-            ? `${exercise.capturedTarget.sets} sets × ${exercise.capturedTarget.seconds !== null ? `${exercise.capturedTarget.seconds}s` : `${exercise.capturedTarget.reps} reps`} (captured at start)`
-            : exercise.targetEvaluation === "non-evaluable"
-              ? "Captured targets are mixed, manual or inherited; progression is not graded."
-              : "Unknown historical target; progression uses the current plan as a legacy fallback."}
+          {exercise.capturedTarget ? (
+            <TargetText
+              text={formatTarget(reviewTarget(exercise.capturedTarget), unit) ?? "—"}
+              spoken={formatTarget(
+                reviewTarget(exercise.capturedTarget),
+                unit,
+                "spoken",
+              )}
+            />
+          ) : exercise.targetEvaluation === "non-evaluable" ? (
+            "These sets had targets of their own or set by hand, so this review does not score the lift."
+          ) : (
+            "This lift’s targets were not saved with its workouts, so the review reads today’s plan instead."
+          )}
         </p>
 
         {exercise.latestCompletion ? (
           <p data-testid={`review-completed-target-${exercise.exerciseId}`}>
-            <strong>Completed:</strong> {exercise.latestCompletion.sets} intended sets
-            last session
+            <strong>Completed:</strong> {exercise.latestCompletion.sets} planned sets
+            last workout
             {exercise.latestCompletion.min !== null
               ? ` · ${exercise.latestCompletion.min}${exercise.latestCompletion.max !== exercise.latestCompletion.min ? `–${exercise.latestCompletion.max}` : ""} ${exercise.latestCompletion.unit}`
               : ""}
@@ -187,4 +198,17 @@ export function ReviewExerciseCard({
       </div>
     </section>
   );
+}
+
+/** The review's record of a lift's last captured sets, for `formatTarget`. */
+function reviewTarget(captured: {
+  sets: number;
+  reps: number | null;
+  seconds: number | null;
+}): Target {
+  return {
+    sets: captured.sets,
+    reps: captured.seconds === null ? captured.reps : null,
+    seconds: captured.seconds,
+  };
 }

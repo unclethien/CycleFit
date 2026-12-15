@@ -221,7 +221,7 @@ describe("row link accessibility", () => {
     const statusElement = document.getElementById(statusId!);
     const stepElement = document.getElementById(stepId!);
 
-    expect(statusElement?.textContent).toBe("Queued");
+    expect(statusElement?.textContent).toBe("Waiting");
     expect(stepElement?.textContent).toBe("No exercises found yet");
   });
 });

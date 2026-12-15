@@ -612,7 +612,7 @@ export function templateFirstCycle(
     warn("No training days were available, so this cycle is all rest.");
   }
   if (pool.length === 0) {
-    warn("No exercises matched the equipment on hand, so no sessions were planned.");
+    warn("No exercises matched the equipment on hand, so no workouts were planned.");
   }
 
   // Week one only. Every later date copies the day on the same weekday, so the
@@ -655,19 +655,19 @@ export function templateFirstCycle(
 
     if (template.kind && trimmed.droppedGroups.length > 0) {
       warn(
-        `A ${String(profile.maxWorkoutMinutes)}-minute session leaves no room for ${listOf(trimmed.droppedGroups)} on ${KIND_LABEL[template.kind]} days.`,
+        `A ${String(profile.maxWorkoutMinutes)}-minute workout leaves no room for ${listOf(trimmed.droppedGroups)} on ${KIND_LABEL[template.kind]} days.`,
       );
     }
 
     if (trimmed.day.exercises.length === 0 && profile.workoutsPerWeek != null) {
       throw new UnsupportedScheduleError(
-        `The current template cannot fill ${String(profile.workoutsPerWeek)} workouts per week with your available exercises and ${String(profile.maxWorkoutMinutes)}-minute limit. Review your equipment, restrictions, session time, or requested frequency in Settings, then generate again.`,
+        `The current template cannot fill ${String(profile.workoutsPerWeek)} workouts per week with your available exercises and ${String(profile.maxWorkoutMinutes)}-minute limit. Review your equipment, restrictions, workout length, or requested frequency in Settings, then generate again.`,
       );
     }
 
     if (blocks.length > 0 && trimmed.day.exercises.length === 0) {
       warn(
-        `A ${String(profile.maxWorkoutMinutes)}-minute session is too short for a full workout, so some days are rest.`,
+        `A ${String(profile.maxWorkoutMinutes)}-minute limit is too short for a full workout, so some days are rest.`,
       );
     }
 
@@ -900,6 +900,6 @@ function summarize(label: string, sessionsPerWeek: number): string {
   if (sessionsPerWeek === 0) return REST_CYCLE_SUMMARY;
 
   const sessions =
-    sessionsPerWeek === 1 ? "one session" : `${String(sessionsPerWeek)} sessions`;
-  return `Your first cycle of ${label} training, ${sessions} a week. Each week repeats the same sessions, so every session has a number to beat.`;
+    sessionsPerWeek === 1 ? "one workout" : `${String(sessionsPerWeek)} workouts`;
+  return `Your first cycle of ${label} training, ${sessions} a week. Each week repeats the same workouts, so every workout has a number to beat.`;
 }

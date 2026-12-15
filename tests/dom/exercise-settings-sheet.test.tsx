@@ -381,7 +381,7 @@ describe("exercise settings sheet", () => {
     await user.click(screen.getByTestId("exercise-settings-done-0-0"));
 
     expect(screen.getByTestId("exercise-row-0-0").textContent).toContain(
-      "Double progression",
+      "Reps, then weight",
     );
 
     const exercise = await savedExercise(user);

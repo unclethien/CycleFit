@@ -236,7 +236,7 @@ describe("inspiration inbox", () => {
     ]);
 
     expect(screen.getByTestId(`inspiration-status-${QUEUED}`).textContent).toBe(
-      "Queued",
+      "Waiting",
     );
     expect(screen.getByTestId(`inspiration-status-${ANALYSING}`).textContent).toBe(
       "Analysing",

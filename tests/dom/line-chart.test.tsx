@@ -145,7 +145,7 @@ describe("<LineChart />", () => {
     render(<LineChart points={[at(0, 100), at(7, 110)]} unit="kg" />);
 
     expect(screen.getByRole("img").getAttribute("aria-label")).toBe(
-      "2 sessions plotted in kg",
+      "2 workouts plotted in kg",
     );
   });
 });

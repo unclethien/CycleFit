@@ -582,7 +582,7 @@ describe("review screen", () => {
     );
   });
 
-  it("compares captured and completed targets from the same last session", async () => {
+  it("compares the target and what was completed in the same last workout, in the words every screen uses", async () => {
     const view = review();
     view.metrics.exercises = [
       exercise({
@@ -597,10 +597,13 @@ describe("review screen", () => {
     });
     expect(
       (await screen.findByTestId(`review-target-${BENCH_ID}`)).textContent,
-    ).toContain("3 sets × 50s (captured at start)");
+    ).toContain("3 × 50 s");
+    expect(
+      (await screen.findByTestId(`review-target-${BENCH_ID}`)).textContent,
+    ).not.toContain("captured");
     expect(
       screen.getByTestId(`review-completed-target-${BENCH_ID}`).textContent,
-    ).toContain("2 intended sets last session · 45–50 s");
+    ).toContain("2 planned sets last workout · 45–50 s");
     expect(screen.getByTestId(`review-sets-${BENCH_ID}`).textContent).toContain("11");
   });
 
@@ -758,7 +761,7 @@ describe("review screen", () => {
 
     const card = await screen.findByTestId(`review-exercise-${BENCH_ID}`);
     expect(within(card).getByTestId(`review-trend-${BENCH_ID}`).textContent).toBe(
-      "Not enough sessions to show a trend.",
+      "Not enough workouts to show a trend.",
     );
     expect(within(card).getByTestId(`review-effort-${BENCH_ID}`).textContent).toBe(
       "Not rated",

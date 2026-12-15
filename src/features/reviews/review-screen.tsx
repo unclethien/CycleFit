@@ -87,7 +87,7 @@ function ReviewBody({
         </div>
         {review.metrics.exercises.length === 0 ? (
           <p className="nx-review-body" data-testid="review-no-exercises">
-            No completed sessions to measure. Nothing was logged against this cycle.
+            No finished workouts to measure. Nothing was logged against this cycle.
           </p>
         ) : (
           review.metrics.exercises.map((exercise) => (
