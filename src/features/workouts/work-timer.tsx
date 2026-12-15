@@ -105,9 +105,14 @@ export function WorkTimerSheet({
           {hasTarget && state.isOver ? "Target reached" : `Working on ${exerciseName}`}
         </span>
         {sideName === null ? null : (
-          <span className="nx-worktimer-side" data-testid="work-side">
-            {`${sideName} side${hasTarget ? ` · ${formatRest(targetSeconds)}` : ""}`}
-          </span>
+          <>
+            {/* Two lines on screen, two phrases when read: the break is CSS,
+                which text read aloud does not see. */}
+            <span className="sr-only">. </span>
+            <span className="nx-worktimer-side" data-testid="work-side">
+              {`${sideName} side${hasTarget ? ` · ${formatRest(targetSeconds)}` : ""}`}
+            </span>
+          </>
         )}
       </p>
       <p className="nx-worktimer-clock tabular-nums" data-testid="work-elapsed">

@@ -19,11 +19,14 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 /**
  * Where the logger puts things on a real screen, which jsdom cannot draw.
  *
- * Phone held sideways (844 × 390): the open set's check is in view the moment
- * the workout opens and while the rest dock is up, with the workout header
- * scrolling away rather than holding a third of the height, and the exercise
- * demo opening at its compact size. Upright: the "Tick again" toast sits on
- * the rest dock and never over the set being worked on.
+ * Phone held sideways (844 × 390 and 667 × 375): the open set's line and check
+ * are in view the moment the workout opens, with the workout header scrolling
+ * away rather than holding a third of the height, the exercise demo opening
+ * at its compact size, and the "Exercise 1 of 2" bar a two-exercise day shows.
+ * While resting, at those sizes and at 568 × 320, the next set's line sits
+ * above the dock and the question about the set just ticked stays in view.
+ * Upright: the "Tick again" toast sits on the rest dock and never over the set
+ * being worked on.
  *
  * One journey, because every step needs the workout the one before started.
  */
@@ -47,11 +50,18 @@ const GIF = Buffer.from(
   "base64",
 );
 const EXERCISE = "Bench Variation 00";
+const PARTNER = "Bench Variation 01";
+
+/** The demo's row, which only this spec writes; deleting first makes a rerun clean. */
+async function forgetDemo(pool: Pool): Promise<void> {
+  await pool.query("delete from exercise_media where storage_path = $1", [GIF_PATH]);
+}
 
 test.beforeAll(async () => {
   const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
   try {
     await resetIdentity(pool);
+    await forgetDemo(pool);
     await pool.query(
       `insert into exercise_media (id, exercise_id, kind, storage_path, mime)
        select gen_random_uuid(), id, 'gif', $1, 'image/gif' from exercises where name = $2`,
@@ -64,8 +74,16 @@ test.beforeAll(async () => {
   await writeFile(join(MEDIA_ROOT, GIF_PATH), GIF);
 });
 
+// The row goes with the file, so no later spec in the run is handed a demo
+// whose file is gone.
 test.afterAll(async () => {
-  await rm(join(MEDIA_ROOT, MEDIA_DIRECTORY), { recursive: true, force: true });
+  const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+  try {
+    await forgetDemo(pool);
+  } finally {
+    await pool.end();
+    await rm(join(MEDIA_ROOT, MEDIA_DIRECTORY), { recursive: true, force: true });
+  }
 });
 
 async function onboard(page: Page): Promise<void> {
@@ -77,7 +95,10 @@ async function onboard(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
 }
 
-/** A cycle whose first day is one exercise of four sets. */
+/**
+ * A cycle whose first day is two exercises, so the logger shows one at a time
+ * under its "Exercise 1 of 2" bar: five sets of the first, the one walked here.
+ */
 async function buildAndActivateCycle(page: Page): Promise<void> {
   await page.goto("/plan/new");
   await expect(page.getByTestId("cycle-form")).toBeVisible();
@@ -85,14 +106,16 @@ async function buildAndActivateCycle(page: Page): Promise<void> {
   await page.getByTestId("cycle-goal-input").fill("Logger layout");
   await page.getByTestId("day-name-0").fill("Bench day");
 
-  await page.getByTestId("add-exercise-0").click();
-  await page.getByTestId("exercise-search-input").fill(EXERCISE);
-  const match = page.getByRole("button", { name: new RegExp(EXERCISE) });
-  await expect(match).toBeVisible({ timeout: 10_000 });
-  await match.click();
+  for (const name of [EXERCISE, PARTNER]) {
+    await page.getByTestId("add-exercise-0").click();
+    await page.getByTestId("exercise-search-input").fill(name);
+    const match = page.getByRole("button", { name: new RegExp(name) });
+    await expect(match).toBeVisible({ timeout: 10_000 });
+    await match.click();
+  }
 
   await page.getByTestId("exercise-row-0-0").click();
-  await page.getByTestId("sets-0-0-value").fill("4");
+  await page.getByTestId("sets-0-0-value").fill("5");
   await page.getByTestId("rep-min-0-0-value").fill("5");
   await page.getByTestId("rep-max-0-0-value").fill("8");
   await page.getByTestId("exercise-settings-done-0-0").click();
@@ -110,6 +133,30 @@ function field(row: Locator, name: "load" | "reps"): Locator {
 
 function check(row: Locator): Locator {
   return row.getByTestId(/^complete-set-/);
+}
+
+/** The row's main line: its number, its fields and its check. */
+function line(row: Locator): Locator {
+  return row.locator(".nx-set-line");
+}
+
+/** The "How did it feel?" question under a ticked row. */
+async function feel(page: Page, row: Locator): Promise<Locator> {
+  const id = (await row.getAttribute("data-testid"))!.replace("set-row-", "");
+  return page.getByTestId(`feel-${id}`);
+}
+
+/** Once a smooth scroll has come to rest. */
+async function settled(page: Page): Promise<void> {
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const before = window.scrollY;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        return window.scrollY === before;
+      }),
+    )
+    .toBe(true);
 }
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -148,11 +195,14 @@ test("the open set stays in view sideways, and the undo toast sits on the rest d
     await page.getByTestId("start-workout").click();
     await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
 
-    const rows = page.getByTestId(/^set-row-/);
-    await expect(rows).toHaveCount(4, { timeout: 20_000 });
+    // The first exercise's rows; the second card is in the page but hidden.
+    const card = page.getByTestId(/^exercise-[0-9a-f-]{36}$/).first();
+    const rows = card.getByTestId(/^set-row-/);
+    await expect(rows).toHaveCount(5, { timeout: 20_000 });
     await expect(rows.first().getByRole("textbox", { name: "Load (kg)" })).toBeVisible({
       timeout: 20_000,
     });
+    await expect(page.getByTestId("focus-position")).toContainText("1 of 2");
 
     // The demo opens compact in the logger, and sideways it is one small
     // picture with no size control: there is no height for a larger one.
@@ -164,31 +214,52 @@ test("the open set stays in view sideways, and the undo toast sits on the rest d
     // The header scrolls away with the page instead of holding the top.
     await expect(page.locator(".nx-workhdr")).toHaveCSS("position", "static");
 
+    await expectInView(page, line(rows.first()));
+    await expectInView(page, check(rows.first()));
+    // And at this size the whole open set, its steppers included.
+    await expectInView(page, rows.first());
+
+    // A smaller phone, opened afresh.
+    await page.setViewportSize({ width: 667, height: 375 });
+    await page.reload();
+    await expect(rows.first().getByRole("textbox", { name: "Load (kg)" })).toBeVisible({
+      timeout: 20_000,
+    });
+    await expectInView(page, line(rows.first()));
     await expectInView(page, check(rows.first()));
 
-    // Resting: the next open set's check is still in view and clear of the dock.
-    await field(rows.first(), "load").fill("60");
-    await field(rows.first(), "reps").fill("6");
-    await check(rows.first()).click();
-    await expect(check(rows.first())).toHaveText("Done", { timeout: 20_000 });
+    // Resting, at three sideways sizes: the next set's line is clear of the
+    // dock, and the question about the set just ticked is still on screen.
     const dock = page.getByTestId("timer-bar");
-    await expect(dock).toBeVisible();
+    const sizes = [
+      { width: 667, height: 375 },
+      { width: 844, height: 390 },
+      { width: 568, height: 320 },
+    ];
+    for (const [index, size] of sizes.entries()) {
+      await page.setViewportSize(size);
+      const ticked = rows.nth(index);
+      await field(ticked, "load").fill("60");
+      await field(ticked, "reps").fill("6");
+      await check(ticked).click();
+      await expect(check(ticked)).toHaveText("Done", { timeout: 20_000 });
+      await expect(dock).toBeVisible();
+      await settled(page);
 
-    // The page glides the open set clear of the dock as the rest starts.
-    const next = rows.nth(1);
-    await expect
-      .poll(async () => {
-        const { y, height } = await box(check(next));
-        return y >= 0 && y + height <= (await box(dock)).y;
-      })
-      .toBe(true);
-    await expectInView(page, check(next));
+      const next = rows.nth(index + 1);
+      await expectInView(page, line(next));
+      expect(
+        (await box(line(next))).y + (await box(line(next))).height,
+      ).toBeLessThanOrEqual((await box(dock)).y);
+      await expectInView(page, await feel(page, ticked));
+    }
 
     // Upright again, the way back to the full size is there.
     await page.setViewportSize({ width: 375, height: 812 });
     await expect(demo.getByRole("button", { name: "Expand" })).toBeVisible();
 
-    // Take the second set back while the first one's rest runs.
+    // Take the fourth set back while the third one's rest runs.
+    const next = rows.nth(3);
     await field(next, "load").fill("60");
     await field(next, "reps").fill("6");
     await check(next).click();
