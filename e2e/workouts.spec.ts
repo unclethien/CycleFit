@@ -660,6 +660,18 @@ test.describe("a ticked set shows its stored values", () => {
         await authenticator.dispose();
       }
     });
+  });
+
+  // Registration is open only to the first account, so this one starts afresh too.
+  test.describe("the finish sheet on a short phone", () => {
+    test.beforeAll(async () => {
+      const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+      try {
+        await resetIdentity(pool);
+      } finally {
+        await pool.end();
+      }
+    });
 
     test("holds Finish and Keep going on the finish sheet's bottom edge, with nothing under them, at 320 px", async ({
       page,
