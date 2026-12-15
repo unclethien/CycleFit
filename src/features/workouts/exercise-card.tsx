@@ -365,8 +365,7 @@ export const ExerciseCard = memo(function ExerciseCard({
    */
   const capturedReason = snapshot?.reason ?? null;
   const targetReason =
-    capturedReason === null ||
-    (chip !== null && isCapturedReason(capturedReason, prescription?.why))
+    capturedReason === null || isCapturedReason(capturedReason, prescription?.why)
       ? null
       : capturedReason;
 

@@ -27,8 +27,8 @@ const base: PrescriptionCopyInput = {
 
 describe("renderWhy", () => {
   it("fills every slot from the arguments, in order", () => {
-    expect(renderWhy(["Stalled {0} sessions. Deload to {1} {2}.", 3, 55, "kg"])).toBe(
-      "Stalled 3 sessions. Deload to 55 kg.",
+    expect(renderWhy(["Stalled {0} workouts. Deload to {1} {2}.", 3, 55, "kg"])).toBe(
+      "Stalled 3 workouts. Deload to 55 kg.",
     );
   });
 
@@ -46,8 +46,8 @@ describe("renderWhy", () => {
   it("has nothing to say for no template", () => {
     expect(renderWhy(null)).toBeNull();
     expect(renderWhy(undefined)).toBeNull();
-    expect(renderWhy(["Nothing logged yet. This session sets the baseline."])).toBe(
-      "Nothing logged yet. This session sets the baseline.",
+    expect(renderWhy(["Nothing logged yet. This workout sets the baseline."])).toBe(
+      "Nothing logged yet. This workout sets the baseline.",
     );
   });
 
@@ -73,7 +73,7 @@ describe("KIND_CHIP", () => {
 describe("chipOf", () => {
   const stall = {
     kind: "deload",
-    why: ["Stalled {0} sessions. Deload to {1} {2}.", 3, 55, "kg"],
+    why: ["Stalled {0} workouts. Deload to {1} {2}.", 3, 55, "kg"],
   } as const;
   const drop = { kind: "deload", why: [FEEL_DROP_WHY, 2.5, "kg"] } as const;
 
@@ -144,7 +144,7 @@ describe("startingLoadCopy", () => {
 
   it("names the exercise when only other days supplied the weight", () => {
     expect(startingLoadCopy({ kind: "any_day", sessions: 4 }, names)).toBe(
-      "From your recent Barbell row sessions",
+      "From your recent Barbell row workouts",
     );
   });
 });
@@ -177,7 +177,7 @@ describe("a pain hold frozen before the wording changed", () => {
 describe("a reason frozen with the em-dash wording", () => {
   it("renders as the current sentence, with its arguments", () => {
     expect(renderWhy(["Stalled {0} sessions — deload to {1} {2}.", 3, 55, "kg"])).toBe(
-      "Stalled 3 sessions. Deload to 55 kg.",
+      "Stalled 3 workouts. Deload to 55 kg.",
     );
     expect(
       renderWhy(["Your last set felt hard — same weight until it feels right."]),
@@ -215,18 +215,18 @@ describe("a reason frozen with the em-dash wording", () => {
 
 describe("isCapturedReason", () => {
   it("matches the sentence the workout froze, in the current wording or the old one", () => {
-    const current = ["Stalled {0} sessions. Deload to {1} {2}.", 3, 55, "kg"] as const;
+    const current = ["Stalled {0} workouts. Deload to {1} {2}.", 3, 55, "kg"] as const;
     const old = ["Stalled {0} sessions — deload to {1} {2}.", 3, 55, "kg"] as const;
 
-    expect(isCapturedReason("Stalled 3 sessions. Deload to 55 kg.", current)).toBe(
+    expect(isCapturedReason("Stalled 3 workouts. Deload to 55 kg.", current)).toBe(
       true,
     );
     expect(isCapturedReason("Stalled 3 sessions — deload to 55 kg.", old)).toBe(true);
-    expect(isCapturedReason("Stalled 3 sessions. Deload to 55 kg.", old)).toBe(true);
+    expect(isCapturedReason("Stalled 3 workouts. Deload to 55 kg.", old)).toBe(true);
   });
 
   it("is false for a reason of its own, and when there is nothing to compare", () => {
-    const why = ["Stalled {0} sessions. Deload to {1} {2}.", 3, 55, "kg"] as const;
+    const why = ["Stalled {0} workouts. Deload to {1} {2}.", 3, 55, "kg"] as const;
     expect(isCapturedReason("Your own target", why)).toBe(false);
     expect(isCapturedReason(null, why)).toBe(false);
     expect(isCapturedReason("Your own target", null)).toBe(false);

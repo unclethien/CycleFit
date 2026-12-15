@@ -5,6 +5,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MANUAL_SET_SEQUENCE_REASON } from "@/domain/workouts/planned-set-prescription";
 import { AppSyncProvider } from "@/features/offline/app-sync-provider";
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
 import { resetUi } from "@/features/ui/sheet-store";
@@ -440,6 +441,33 @@ describe("a started exercise's header", () => {
     const sheet = await screen.findByTestId(`why-sheet-${id}`);
     expect(sheet.textContent?.split(reason)).toHaveLength(2);
     expect(sheet.textContent).not.toContain("—");
+  });
+
+  it("gives sets with targets of their own their reason once, in a lifter's words", async () => {
+    // A workout started before the wording changed: the old sentence is both
+    // the engine's reason and the one frozen beside the target.
+    const old =
+      "Individual warm-up or varying set targets use manual progression so one repeated target cannot replace the sequence.";
+    const { payload, id } = await started(
+      snapshot({
+        policy: "off",
+        kind: "off",
+        unit: "kg",
+        weight: null,
+        reps: null,
+        sets: null,
+        seconds: null,
+        why: [old],
+      }),
+    );
+    const log = payload.activeSession!.exerciseLogs[0]!;
+    log.targetSnapshot = { ...log.targetSnapshot!, reason: old };
+    await renderSnapshot(payload);
+
+    await userEvent.click(await screen.findByTestId(`why-${id}`));
+    const sheet = await screen.findByTestId(`why-sheet-${id}`);
+    expect(sheet.textContent?.split(MANUAL_SET_SEQUENCE_REASON)).toHaveLength(2);
+    expect(sheet.textContent).not.toMatch(/manual progression/i);
   });
 
   it("does not repeat the target in a notice under the header", async () => {

@@ -3,7 +3,7 @@ import { z } from "zod";
 // Twenty logical sets fit the existing forty-row operation cap on both sides.
 export const MAX_PRESCRIBED_SETS = 20;
 export const MANUAL_SET_SEQUENCE_REASON =
-  "Individual warm-up or varying set targets use manual progression so one repeated target cannot replace the sequence.";
+  "These sets have targets of their own. You set each one yourself; the app will not raise them for you.";
 
 export const plannedSetSchema = z.strictObject({
   setNumber: z.int().min(1).max(MAX_PRESCRIBED_SETS),
