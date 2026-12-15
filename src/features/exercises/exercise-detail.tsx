@@ -68,10 +68,10 @@ export function ExerciseDetailView({
   const media = splitMedia(exercise);
 
   const facts = [
-    ["Modality", exercise.modality],
+    ["Type", exercise.modality],
     ["Difficulty", exercise.difficulty],
     ["Mechanics", exercise.mechanics],
-    ["Laterality", exercise.laterality],
+    ["Sides", exercise.laterality],
     ["Category", exercise.category],
     ["Body region", exercise.bodyRegion],
     ["Posture", exercise.posture],
@@ -276,7 +276,7 @@ export function ExerciseDetailView({
             testId="detail-source"
             footer={
               exercise.source.license
-                ? `Licence: ${exercise.source.license}`
+                ? `Licence: ${withoutRepoPath(exercise.source.license)}`
                 : undefined
             }
           >
@@ -336,4 +336,12 @@ function OutboundRow({
       <Icon name="link" />
     </a>
   );
+}
+
+/**
+ * The imported licence names a file in this repository ("see docs/…") for the
+ * people who run the app. A lifter cannot open it, so the page leaves it off.
+ */
+function withoutRepoPath(license: string): string {
+  return license.replace(/\s*[—–-]\s*see docs\/\S+$/u, "");
 }

@@ -60,7 +60,7 @@ describe("review explanations", () => {
       "Back Squat hit every set last cycle, so the weight goes up to 4 sets of 8–12 at 62.5 kg.",
     );
     expect(explain("stalled", { exerciseName: "Back Squat", stallCount: 3 })).toBe(
-      "Back Squat has not moved for 3 sessions, so something about it is worth changing.",
+      "Back Squat has not moved for 3 workouts, so something about it is worth changing.",
     );
     expect(explain("soreness_high", { soreness: 4.25 })).toBe(
       "Soreness averaged 4.3 out of 5 this cycle, so an extra easy day is worth taking.",
@@ -85,13 +85,13 @@ describe("review explanations", () => {
 
   it("says how little history there is in the singular and the plural", () => {
     expect(explain("insufficient_history", { sessions: 0 })).toContain(
-      "no completed session in this cycle",
+      "no finished workout in this cycle",
     );
     expect(explain("insufficient_history", { sessions: 1 })).toContain(
-      "only 1 completed session in this cycle",
+      "only 1 finished workout in this cycle",
     );
     expect(explain("insufficient_history", { sessions: 3 })).toContain(
-      "only 3 completed sessions in this cycle",
+      "only 3 finished workouts in this cycle",
     );
   });
 

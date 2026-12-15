@@ -238,7 +238,7 @@ export function LineChart({
         role="img"
         aria-label={
           label ??
-          `${String(points.length)} sessions plotted${unit ? ` in ${unit}` : ""}`
+          `${String(points.length)} workouts plotted${unit ? ` in ${unit}` : ""}`
         }
       >
         {fill ? (

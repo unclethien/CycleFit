@@ -138,7 +138,7 @@ export function StartBriefing({
                   </div>
                 ) : null}
                 <div>
-                  <dt>Session</dt>
+                  <dt>Workout</dt>
                   <dd data-testid="start-cycle-session">
                     {sessionsDone + 1} this cycle
                   </dd>
@@ -291,7 +291,7 @@ function kindSummary(
     stepDown > 0
       ? `${String(stepDown)} ${stepDown === 1 ? "step" : "steps"} down`
       : null,
-    first > 0 ? `${String(first)} first ${first === 1 ? "session" : "sessions"}` : null,
+    first > 0 ? `${String(first)} new` : null,
   ].filter((part): part is string => part !== null);
   return parts.length === 0 ? null : parts.join(" · ");
 }
