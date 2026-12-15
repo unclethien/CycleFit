@@ -79,8 +79,8 @@ export function revealUnit(root: HTMLElement): void {
  * the header, with the control right below it.
  *
  * Only when focus was lost with the folding body, or is still in `scope` (the
- * card, or the superset holding it): a fold caused by a tick somewhere else
- * must not take focus from that tick. The control may also be the cue to a
+ * folding card): a fold caused by a tick somewhere else, a superset partner's
+ * included, must not take focus from that tick. The control may also be the cue to a
  * superset partner, for a partner that folds with no way on of its own.
  */
 export function revealOnward(scope: HTMLElement, control: HTMLElement): void {
