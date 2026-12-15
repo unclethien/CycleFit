@@ -1,12 +1,13 @@
 import { EXERCISE_GROUP_KIND_LABELS } from "@/lib/cycles/labels";
 import type { ExerciseGroupKind } from "@/lib/cycles/plan-input";
-import {
-  entryUnitFor,
-  formatLoad,
-  fromKilograms,
-  type UnitSystem,
-} from "@/lib/workouts/load-units";
+import { entryUnitFor, type UnitSystem } from "@/lib/workouts/load-units";
+import { sidesFor } from "@/lib/workouts/modality";
 import { formatRest } from "@/lib/workouts/rest-timer";
+import {
+  formatTarget,
+  plannedTarget,
+  type TargetForm,
+} from "@/lib/workouts/target-copy";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 
 /**
@@ -25,7 +26,10 @@ export type DescribedExercise = {
   targetLoadKg?: number | null | undefined;
   targetAssistedLoadKg?: number | null | undefined;
   targetDurationSeconds?: number | null | undefined;
+  targetDistanceM?: number | string | null | undefined;
   restSeconds?: number | null | undefined;
+  /** The exercise's sides: one-sided work is done on each side. */
+  laterality?: string | null | undefined;
 };
 
 /** A timed target is one with a duration and no rep range at all. */
@@ -40,60 +44,35 @@ export function isTimedTarget(exercise: DescribedExercise): boolean {
 /**
  * `3 × 8–12 · 60 kg · rest 1:30`, dropping whatever is not set.
  *
- * Loads are stored in kilograms and read back in the user's own unit, so the
- * row says the same number the exercise sheet shows. `empty` is what a row with
- * no targets says: the editor invites a tap, a read-only view cannot.
+ * The target is written by `formatTarget`, the same words Today, the briefing
+ * and the logger use, one-sided work "each side" as they say it; rest follows
+ * it, and a rest of zero (a superset partner
+ * going straight into the next) reads "no rest". Loads are stored in
+ * kilograms and read back in the user's own unit, so the row says the same
+ * number the exercise sheet shows. `empty` is what a row with no targets says:
+ * the editor invites a tap, a read-only view cannot. `form` "spoken" is the
+ * row for a screen reader.
  */
 export function exerciseLine(
   exercise: DescribedExercise,
   unitSystem: UnitSystem = "metric",
   empty = "Tap to set targets",
+  form: TargetForm = "compact",
 ): string {
-  const parts: string[] = [];
-  const sets = exercise.sets ?? null;
-
-  if (exercise.plannedSets) {
-    parts.push(
-      exercise.plannedSets.items
-        .map(
-          (set) =>
-            `${set.role === "warmup" ? "W " : ""}${set.reps === null ? `${set.durationSeconds} s` : `${set.reps} reps`}${set.tempo ? ` @ ${set.tempo}` : ""}`,
-        )
-        .join(" / "),
-    );
-  } else if (isTimedTarget(exercise)) {
-    const hold = `${exercise.targetDurationSeconds} s`;
-    parts.push(sets === null ? hold : `${sets} × ${hold}`);
-  } else {
-    const min = exercise.repMin ?? null;
-    const max = exercise.repMax ?? null;
-    const reps =
-      min !== null && max !== null
-        ? min === max
-          ? `${min}`
-          : `${min}–${max}`
-        : min !== null
-          ? `${min}+`
-          : max !== null
-            ? `up to ${max}`
-            : null;
-
-    if (sets !== null && reps !== null) parts.push(`${sets} × ${reps}`);
-    else if (sets !== null) parts.push(sets === 1 ? "1 set" : `${sets} sets`);
-    else if (reps !== null) parts.push(`${reps} reps`);
-  }
-
   const unit = entryUnitFor(unitSystem);
-  const load = (kg: number) => `${formatLoad(fromKilograms(kg, unit))} ${unit}`;
-  if (exercise.targetLoadKg != null) parts.push(load(exercise.targetLoadKg));
-  if (exercise.targetAssistedLoadKg != null) {
-    parts.push(`${load(exercise.targetAssistedLoadKg)} assist`);
-  }
+  const eachSide = sidesFor(exercise.laterality).length === 2;
+  const target = formatTarget(plannedTarget(exercise, unit, { eachSide }), unit, form);
+  const parts = target === null ? [] : [target];
+
   if (exercise.restSeconds != null) {
-    parts.push(`rest ${formatRest(exercise.restSeconds)}`);
+    parts.push(
+      exercise.restSeconds === 0
+        ? "no rest"
+        : `rest ${formatRest(exercise.restSeconds)}`,
+    );
   }
 
-  return parts.length === 0 ? empty : parts.join(" · ");
+  return parts.length === 0 ? empty : parts.join(form === "compact" ? " · " : ", ");
 }
 
 function utcDate(localDate: string): Date | null {

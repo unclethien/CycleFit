@@ -14,6 +14,7 @@ import {
   ExerciseFoot,
   ExerciseHead,
   ExerciseMedia,
+  ExerciseCue,
   ExerciseNotes,
   ExerciseOnward,
   SetColumnHeadings,
@@ -32,11 +33,16 @@ import { useExerciseCardWrites } from "@/features/workouts/use-exercise-card-wri
 import {
   capturedTargetFor,
   previousSummaryCopy,
-  substituteRepRange,
+  planRepRange,
   targetLine,
   targetSnapshotForDisplay,
 } from "@/lib/workouts/target-copy";
-import { chipOf, isCapturedReason, renderWhy } from "@/lib/progression/why-copy";
+import {
+  chipOf,
+  currentReason,
+  isCapturedReason,
+  renderWhy,
+} from "@/lib/progression/why-copy";
 import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
 import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modality";
 import { plannedForDisplay } from "@/lib/workouts/planned-exercise";
@@ -74,11 +80,17 @@ const MAX_SETS_PER_EXERCISE = 40;
 const COMPACT_FIELD_LIMIT = 3;
 
 /**
- * The one tempo the planned sets agree on, or null when they differ or there
- * is none: shown once on the exercise rather than under every set.
+ * The one tempo the planned working sets agree on, or null when they differ or
+ * there is none: shown once on the exercise rather than under every set. A
+ * warm-up without a tempo does not hide it, as on Plan; with no working sets,
+ * the warm-ups' tempo is the exercise's.
  */
 function sharedTempo(planned: PlannedExercise | null): string | null {
-  const tempos = new Set(planned?.plannedSets?.items.map((item) => item.tempo));
+  const items = planned?.plannedSets?.items ?? [];
+  const working = items.filter((item) => item.role !== "warmup");
+  const tempos = new Set(
+    (working.length > 0 ? working : items).map((item) => item.tempo),
+  );
   const [only] = tempos;
   return tempos.size === 1 && only ? only : null;
 }
@@ -103,6 +115,7 @@ export const ExerciseCard = memo(function ExerciseCard({
   partnerName = null,
   cueName = null,
   cueSetId = null,
+  cueUp = false,
   retired = false,
   joinedToPrevious = false,
   unitHidden = false,
@@ -148,6 +161,8 @@ export const ExerciseCard = memo(function ExerciseCard({
    */
   cueName?: string | null;
   cueSetId?: string | null;
+  /** Whether the partner the cue goes to lies above this card. */
+  cueUp?: boolean;
   /** The library has retired this exercise; the plan still carries it. */
   retired?: boolean;
   /** Inside a superset, every partner after the first is joined by a `+`. */
@@ -299,17 +314,30 @@ export const ExerciseCard = memo(function ExerciseCard({
   /*
    * When the card folds by itself (its last tick rated, or a tick that asks no
    * rating), focus would be left in the hidden body and the way on could be
-   * below the screen. It is handed to Next, or Finish on the last exercise.
-   * Not on mount, and not when the lifter folded the card with its button.
+   * below the screen. It is handed to Next, or Finish on the last exercise, or
+   * else to the cue to the partner whose turn it is. A superset finished on an
+   * earlier partner, after the last one had already folded, keeps its way on
+   * in that last card: focus goes there. Only focus left in this card moves: a
+   * partner that folds because another partner's tick ended the group leaves
+   * focus on that tick. Not on mount, and not when the lifter folded the card
+   * with its button.
    */
   const card = useRef<HTMLLIElement>(null);
   const onward = useRef<HTMLButtonElement>(null);
+  const cueButton = useRef<HTMLButtonElement>(null);
   const wasFolded = useRef(folded);
   useEffect(() => {
     const foldedNow = folded && !wasFolded.current && foldChoice === null;
     wasFolded.current = folded;
-    if (!foldedNow || card.current === null || onward.current === null) return;
-    revealOnward(card.current, onward.current);
+    if (!foldedNow || card.current === null) return;
+    const group = card.current.closest<HTMLElement>(".nx-group");
+    const control =
+      onward.current ??
+      cueButton.current ??
+      group?.querySelector<HTMLElement>(".nx-ex-onward button") ??
+      null;
+    if (control === null) return;
+    revealOnward(card.current, control);
   }, [folded, foldChoice]);
 
   const previous = planned?.previousPerformance ?? null;
@@ -345,23 +373,19 @@ export const ExerciseCard = memo(function ExerciseCard({
   const canRemove = sets.length > sides.length && lastSetRowIds.length > 0;
 
   const tempo = variantHasField(variant, "reps") ? sharedTempo(planned) : null;
-  const headTarget = [
-    targetLine(snapshot, unit, substituteRepRange(log, slotPlanned)),
-    tempo && `Tempo ${tempo}`,
-    sides.length === 2 && "each side",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const headTarget =
+    targetLine(snapshot, unit, planRepRange(slotPlanned), "compact", tempo) ?? "";
+  const headTargetSpoken =
+    targetLine(snapshot, unit, planRepRange(slotPlanned), "spoken", tempo) ?? "";
 
   /*
    * The start froze the engine's reason into the target, so it is usually the
    * why line's own words. A reason of its own (a manual target, say) is read
    * in the same sheet, after the engine's.
    */
-  const capturedReason = snapshot?.reason ?? null;
+  const capturedReason = currentReason(snapshot?.reason);
   const targetReason =
-    capturedReason === null ||
-    (chip !== null && isCapturedReason(capturedReason, prescription?.why))
+    capturedReason === null || isCapturedReason(capturedReason, prescription?.why)
       ? null
       : capturedReason;
 
@@ -468,12 +492,21 @@ export const ExerciseCard = memo(function ExerciseCard({
               : { kind: prescription.kind, label: chip }
           }
           headTarget={headTarget}
+          headTargetSpoken={headTargetSpoken}
           finished={finished}
           folded={folded}
           onToggleFold={() => {
             setFoldChoice(!folded);
           }}
           menuActions={menuActions}
+        />
+
+        <ExerciseCue
+          logId={log.id}
+          name={cueName}
+          setId={cueSetId}
+          upward={cueUp}
+          buttonRef={cueButton}
         />
 
         <div className="nx-ex-body" hidden={folded}>
@@ -501,15 +534,7 @@ export const ExerciseCard = memo(function ExerciseCard({
             }}
           />
 
-          <ExerciseNotes
-            log={log}
-            retired={retired}
-            cue={
-              cueName === null || cueSetId === null
-                ? null
-                : { name: cueName, setId: cueSetId }
-            }
-          />
+          <ExerciseNotes log={log} retired={retired} />
 
           {compact ? (
             <SetColumnHeadings

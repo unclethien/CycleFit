@@ -395,6 +395,31 @@ describe("adherence", () => {
     expect(adherence.abandonedWorkouts).toBe(2);
   });
 
+  it("does not count a workout left with only one side of a set ticked as abandoned", () => {
+    const input = baseline();
+    const oneSide = exerciseLog({
+      exerciseId: SQUAT,
+      plannedExerciseId: "squat-10",
+      sets: [{ done: true }, { done: false }],
+    });
+    // The left and right rows of a one-sided set share its number, and the
+    // set is done only once both sides are.
+    const cutShort = session({
+      id: "s7",
+      workoutDayId: "day-10",
+      startedAt: "2026-09-04T17:00:00Z",
+      status: "abandoned",
+      logs: [
+        { ...oneSide, sets: oneSide.sets.map((set) => ({ ...set, setNumber: 1 })) },
+      ],
+    });
+    const adherence = computeAdherence({
+      ...input,
+      sessions: [...input.sessions, cutShort],
+    });
+    expect(adherence.abandonedWorkouts).toBe(1);
+  });
+
   it("counts a day completed twice only once", () => {
     const input = baseline();
     const repeat = session({

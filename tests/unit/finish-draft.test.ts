@@ -282,7 +282,7 @@ describe("finishDraft", () => {
     const twice = finishDraft(once, short, THIN_POOL, 10, { fill: false });
 
     expect(once.warnings).toEqual([
-      "Cardio was left off: it needs a session of at least 75 minutes, and yours is 60.",
+      "Cardio was left off: it needs a workout of at least 75 minutes, and yours is 60.",
     ]);
     expect(twice.warnings).toEqual(once.warnings);
   });

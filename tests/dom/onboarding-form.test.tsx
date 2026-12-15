@@ -1544,7 +1544,7 @@ describe("cardio after lifting", () => {
 
     expect(cardioSwitch().hasAttribute("disabled")).toBe(true);
     expect(cardioSwitch().getAttribute("aria-checked")).toBe("false");
-    expect(cardioFooter()).toContain("Needs a session of at least 75 minutes");
+    expect(cardioFooter()).toContain("Needs a workout of at least 75 minutes");
 
     await setMinutes(user, 80);
 

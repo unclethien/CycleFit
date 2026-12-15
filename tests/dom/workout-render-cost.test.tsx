@@ -30,8 +30,9 @@ vi.mock("next/link", () => ({
 
 /**
  * `setEntryFor` runs once per set-row render and `targetLine` once per
- * exercise-card render, so counting calls to them counts renders of each
- * without instrumenting the components.
+ * exercise-card render for the line it shows (and once more for the words a
+ * screen reader hears, which is not counted), so counting calls to them counts
+ * renders of each without instrumenting the components.
  */
 const renders = vi.hoisted(() => ({ rows: 0, cards: 0 }));
 
@@ -50,7 +51,7 @@ vi.mock("@/lib/workouts/target-copy", async (importOriginal) => {
   return {
     ...actual,
     targetLine: (...args: Parameters<typeof actual.targetLine>) => {
-      renders.cards += 1;
+      if ((args[3] ?? "compact") === "compact") renders.cards += 1;
       return actual.targetLine(...args);
     },
   };

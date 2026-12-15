@@ -66,6 +66,10 @@ function snapshot(options: {
   rounds?: number | null;
   /** Sets per exercise; one by default. */
   setCount?: number;
+  /** Sets for each exercise in turn, where they differ. */
+  setCounts?: number[];
+  /** Every partner's modality; strength by default. */
+  modality?: "strength" | "timed";
 }): WorkoutSnapshotPayload {
   const { rows } = options;
   const exerciseIds = rows.map(() => newOperationId());
@@ -73,8 +77,10 @@ function snapshot(options: {
 
   logIds = rows.map(() => newOperationId());
   const setCount = options.setCount ?? 1;
-  roundSetIds = rows.map(() =>
-    Array.from({ length: setCount }, () => newOperationId()),
+  const setsOf = (index: number) => options.setCounts?.[index] ?? setCount;
+  const modality = options.modality ?? "strength";
+  roundSetIds = rows.map((_, index) =>
+    Array.from({ length: setsOf(index) }, () => newOperationId()),
   );
   setIds = roundSetIds.map((ids) => ids[0]!);
 
@@ -148,13 +154,13 @@ function snapshot(options: {
         position: index,
         groupId: row.groupPosition === null ? null : GROUP_ID,
         groupPosition: row.groupPosition,
-        sets: setCount,
-        repMin: 8,
+        sets: setsOf(index),
+        repMin: modality === "timed" ? null : 8,
         repMax: null,
         targetLoadKg: null,
         targetRir: null,
         targetRpe: null,
-        targetDurationSeconds: null,
+        targetDurationSeconds: modality === "timed" ? 30 : null,
         targetDistanceM: null,
         targetAssistedLoadKg: null,
         restSeconds: 120,
@@ -167,7 +173,7 @@ function snapshot(options: {
     exerciseNames: rows.map((row, index) => ({
       id: exerciseIds[index]!,
       name: row.name,
-      modality: "strength",
+      modality,
       laterality: "bilateral",
       substitutionFor: [],
       mediaGifPath: null,
@@ -495,5 +501,116 @@ describe("the nudge to the next partner", () => {
     await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
 
     expect(screen.queryByTestId(`cue-${logIds[0]}`)).toBeNull();
+  });
+});
+
+/** Whether anything above the element hides it. */
+function onScreen(element: HTMLElement): boolean {
+  for (
+    let node: HTMLElement | null = element;
+    node !== null;
+    node = node.parentElement
+  ) {
+    if (node.hidden) return false;
+  }
+  return true;
+}
+
+describe("the nudge and the way on when a partner folds", () => {
+  it("keeps the cue in sight and hands it focus when a partner folds on the final round", async () => {
+    await cache(snapshot({ rows: PAIR, setCount: 2 }));
+    renderLogger();
+
+    await userEvent.click(
+      await screen.findByTestId(`complete-set-${roundSetIds[0]![0]}`),
+    );
+    await userEvent.click(screen.getByTestId(`complete-set-${roundSetIds[1]![0]}`));
+    await userEvent.click(screen.getByTestId(`complete-set-${roundSetIds[0]![1]}`));
+    await userEvent.click(
+      await screen.findByTestId(`feel-${roundSetIds[0]![1]}-right`),
+    );
+
+    const card = screen.getByTestId(`exercise-${logIds[0]}`);
+    await waitFor(() => expect(card.getAttribute("data-folded")).toBe("true"));
+    const cue = screen.getByTestId(`cue-${logIds[0]}`);
+    expect(cue.textContent).toBe("Next: Dumbbell row");
+    expect(onScreen(cue)).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(cue));
+  });
+
+  it("keeps the cue in sight when a timed partner folds on its tick", async () => {
+    await cache(snapshot({ rows: PAIR, modality: "timed" }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+
+    const card = screen.getByTestId(`exercise-${logIds[0]}`);
+    await waitFor(() => expect(card.getAttribute("data-folded")).toBe("true"));
+    const cue = await screen.findByTestId(`cue-${logIds[0]}`);
+    expect(onScreen(cue)).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(cue));
+  });
+
+  it("hands focus to the way on when the group finishes on a partner before the last", async () => {
+    await cache(snapshot({ rows: PAIR, setCounts: [2, 1] }));
+    renderLogger();
+
+    await userEvent.click(
+      await screen.findByTestId(`complete-set-${roundSetIds[0]![0]}`),
+    );
+    await userEvent.click(screen.getByTestId(`complete-set-${roundSetIds[1]![0]}`));
+    await userEvent.click(
+      await screen.findByTestId(`feel-${roundSetIds[1]![0]}-right`),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`exercise-${logIds[1]}`).getAttribute("data-folded"),
+      ).toBe("true"),
+    );
+
+    await userEvent.click(screen.getByTestId(`complete-set-${roundSetIds[0]![1]}`));
+    await userEvent.click(
+      await screen.findByTestId(`feel-${roundSetIds[0]![1]}-right`),
+    );
+
+    const finish = await screen.findByTestId(`card-finish-${logIds[1]}`);
+    expect(onScreen(finish)).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(finish));
+  });
+
+  it("leaves focus on the tick that ended the group when an earlier partner folds", async () => {
+    await cache(snapshot({ rows: PAIR }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    const tick = screen.getByTestId(`complete-set-${setIds[1]}`);
+    await userEvent.click(tick);
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`exercise-${logIds[0]}`).getAttribute("data-folded"),
+      ).toBe("true"),
+    );
+    expect(await screen.findByTestId(`feel-${setIds[1]}-right`)).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(document.activeElement).toBe(tick);
+  });
+});
+
+describe("the cue's arrow", () => {
+  const UP = "m5.6 14.6 6.4-6.2 6.4 6.2";
+  const arrow = (cue: HTMLElement) => cue.querySelector("svg path")?.getAttribute("d");
+
+  it("points down to a partner below and up to a partner above", async () => {
+    await cache(snapshot({ rows: PAIR, setCount: 2 }));
+    renderLogger();
+
+    await userEvent.click(
+      await screen.findByTestId(`complete-set-${roundSetIds[0]![0]}`),
+    );
+    expect(arrow(await screen.findByTestId(`cue-${logIds[0]}`))).not.toBe(UP);
+
+    await userEvent.click(screen.getByTestId(`complete-set-${roundSetIds[1]![0]}`));
+    expect(arrow(await screen.findByTestId(`cue-${logIds[1]}`))).toBe(UP);
   });
 });

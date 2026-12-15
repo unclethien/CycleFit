@@ -4,6 +4,7 @@ import type { Ref } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button, Media } from "@/components/nx";
+import { TargetText } from "@/components/target-text";
 import { ItemMenu, type ItemMenuAction } from "@/components/ui/item-menu";
 import type { ExerciseLog } from "@/features/workouts/exercise-card-types";
 import { revealSetRow } from "@/features/workouts/reveal-unit";
@@ -40,6 +41,7 @@ export function ExerciseHead({
   partnerName,
   verdict,
   headTarget,
+  headTargetSpoken,
   finished,
   folded,
   onToggleFold,
@@ -54,6 +56,8 @@ export function ExerciseHead({
   /** The engine's verdict pill, or null when there is none. */
   verdict: { kind: PrescriptionKind; label: string } | null;
   headTarget: string;
+  /** The same line for a screen reader, in words. */
+  headTargetSpoken: string;
   finished: boolean;
   folded: boolean;
   onToggleFold: () => void;
@@ -100,7 +104,7 @@ export function ExerciseHead({
             className="nx-ex-sub tabular-nums"
             data-testid={`exercise-target-${logId}`}
           >
-            {headTarget}
+            <TargetText text={headTarget} spoken={headTargetSpoken} />
           </p>
         )}
       </div>
@@ -202,15 +206,9 @@ export function ExerciseDiff({
 export function ExerciseNotes({
   log,
   retired,
-  cue,
 }: {
   log: Pick<ExerciseLog, "id" | "painFlag" | "substituted" | "substitutionReason">;
   retired: boolean;
-  /**
-   * The way to the partner whose turn it is, shown only right after a set was
-   * completed: its name, and the set its row is for.
-   */
-  cue: { name: string; setId: string } | null;
 }) {
   return (
     <>
@@ -241,26 +239,48 @@ export function ExerciseNotes({
           {log.substitutionReason ? `: ${log.substitutionReason}` : null}
         </p>
       ) : null}
-
-      {/*
-        Announced: the user has just tapped a check and may be watching the
-        rest bar. A button, because the partner's row is usually below the
-        screen: one tap goes there instead of a long scroll between efforts.
-      */}
-      <div className="nx-ex-cue" aria-live="polite">
-        {cue === null ? null : (
-          <Button
-            variant="tinted"
-            size="sm"
-            trailingIcon="chevronDown"
-            data-testid={`cue-${log.id}`}
-            onClick={() => revealSetRow(cue.setId)}
-          >
-            {`Next: ${cue.name}`}
-          </Button>
-        )}
-      </div>
     </>
+  );
+}
+
+/**
+ * The way to the superset partner whose turn it is, shown only right after a
+ * set was completed: its name, and the set its row is for.
+ *
+ * Under the card's head and outside its folding body, so a partner that folds
+ * on its last set keeps the way to the next one. Announced: the user has just
+ * tapped a check and may be watching the rest bar. A button, because the
+ * partner's row is usually off the screen: one tap goes there instead of a long
+ * scroll between efforts. Its arrow points the way the row lies.
+ */
+export function ExerciseCue({
+  logId,
+  name,
+  setId,
+  upward,
+  buttonRef,
+}: {
+  logId: string;
+  name: string | null;
+  setId: string | null;
+  upward: boolean;
+  buttonRef: Ref<HTMLButtonElement>;
+}) {
+  return (
+    <div className="nx-ex-cue" aria-live="polite">
+      {name === null || setId === null ? null : (
+        <Button
+          ref={buttonRef}
+          variant="tinted"
+          size="sm"
+          trailingIcon={upward ? "chevronUp" : "chevronDown"}
+          data-testid={`cue-${logId}`}
+          onClick={() => revealSetRow(setId)}
+        >
+          {`Next: ${name}`}
+        </Button>
+      )}
+    </div>
   );
 }
 

@@ -1396,6 +1396,19 @@
     .nx-workout:not(.nx-brief) .nx-ex-media {
       padding-block: 4px;
     }
+    /* The bars above the first set close up, so the open set's steppers fit
+       under them on a 390px-tall screen too. The head keeps its 44px buttons. */
+    .nx-workout:not(.nx-brief) .nx-focusbar {
+      margin-bottom: 4px;
+    }
+    .nx-workout:not(.nx-brief) .nx-ex-head {
+      padding-block: 4px;
+    }
+    /* A folded head is one line: with less padding its buttons would hang
+       past the card's edge and be clipped, so they reach 4px less. */
+    .nx-workout:not(.nx-brief) .nx-ex-head > :is(.nx-iconbtn, .nx-ex-fold) {
+      margin-block: -4px;
+    }
   }
   /* A file that did not arrive: one line in the square's place. */
   .nx-media-failed {
@@ -1557,9 +1570,13 @@
   @media (max-height: 480px) {
     .nx-workhdr {
       position: static;
+      margin-bottom: 4px;
+      padding-bottom: 6px;
     }
     html:has(.nx-workhdr) {
       --nx-workhdr-height: 0px;
+      /* Outright as well: an inline height on the root outranks the line above. */
+      scroll-padding-top: var(--sat);
     }
   }
   .nx-workhdr-bar {
@@ -1997,7 +2014,8 @@
   .nx-ex-onward {
     display: flex;
     justify-content: flex-end;
-    padding: 2px 4px;
+    /* Room for the 2px focus ring 2px out from the button: the card clips. */
+    padding: 6px;
     border-top: 1px solid var(--nx-border);
   }
   /* The cue to a superset partner: the "now" tone, as a button to go there.
@@ -2486,15 +2504,23 @@
     color: var(--nx-ok-fg);
   }
   /* Finish and Keep going stay at the foot of the sheet while the questions
-     scroll under them, so a short phone never cuts either one off. */
+     scroll under them, so a short phone never cuts either one off.
+     A sticky box stops at its scroll container's padding, so the negative
+     inset carries it down over that padding to the container's own edge, and
+     nothing shows under it. Only the bottom sheet meets the home indicator;
+     the centred dialog has no safe area to clear. */
   .nx-finish-actions {
     position: sticky;
-    bottom: 0;
+    bottom: -16px;
     z-index: 1;
     margin: 0 -16px;
-    padding: 8px 16px calc(8px + var(--sab));
+    padding: 8px 16px;
     background: var(--nx-bg);
     border-top: 1px solid var(--nx-border);
+  }
+  .nx-sheet .nx-finish-actions {
+    bottom: calc(-1 * (20px + var(--sab)));
+    padding-bottom: calc(8px + var(--sab));
   }
   /* The way out without finishing: apart, plain and last. */
   .nx-finish-leave {
@@ -6854,8 +6880,25 @@
     stroke: Highlight;
   }
   .nx-gymtype[aria-pressed="true"] > .nx-gymtype-name,
-  .nx-gymtype[aria-pressed="true"] > .nx-gymtype-hint {
+  .nx-gymtype[aria-pressed="true"] > .nx-gymtype-hint,
+  .nx-pattern-pick[aria-pressed="true"] .nx-pattern-pick-secondary {
     color: HighlightText;
+  }
+  /* Setup's section tabs are outlined, and the one being edited marked, with
+     inset shadows; the day a plan is open on is marked with a fill alone. */
+  .nx-setup-section-btn {
+    border: 1px solid ButtonText;
+  }
+  .nx-setup-section-btn[aria-current="step"] {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .nx-daynav-day[aria-current="location"] {
+    border-left-color: Highlight;
+  }
+  .nx-daypick-day[aria-current="location"] {
+    border-inline-start: 3px solid Highlight;
   }
   .nx-tab-pill {
     background: Highlight;
@@ -6892,7 +6935,8 @@
   :is(
     .nx-tab[aria-current="page"],
     .nx-seg > button[aria-pressed="true"],
-    .nx-facet[aria-pressed="true"]
+    .nx-facet[aria-pressed="true"],
+    .nx-setup-section-btn[aria-current="step"]
   ):focus-visible {
     outline: 2px solid HighlightText;
     outline-offset: -2px;
@@ -6955,7 +6999,8 @@
     .nx-pick[aria-pressed="true"] > span,
     .nx-facet[aria-pressed="true"],
     .nx-scale-cells > button[aria-pressed="true"],
-    .nx-seg > button[aria-pressed="true"]
+    .nx-seg > button[aria-pressed="true"],
+    .nx-setup-section-btn[aria-current="step"]
   ),
   :is(
       .nx-btn[data-variant="primary"]:not(:disabled, [aria-disabled="true"]),
@@ -6967,18 +7012,12 @@
       .nx-pick[aria-pressed="true"] > span,
       .nx-facet[aria-pressed="true"],
       .nx-scale-cells > button[aria-pressed="true"],
-      .nx-seg > button[aria-pressed="true"]
+      .nx-seg > button[aria-pressed="true"],
+      .nx-setup-section-btn[aria-current="step"]
     )
     * {
     forced-color-adjust: none;
   }
-}
-
-/* The coach bubble floats 68px above the tab bar; the page scrolls clear of
-   it so the last line of a screen is never under it. `:where` keeps this
-   below the rest dock's rule, which reserves more. */
-body:has(:where(#coach-bubble:not([hidden]))) .app-shell {
-  padding-bottom: calc(var(--bottom-nav-height) + 84px);
 }
 
 /* The logger hides the tab bar (`BottomNav`). Its height goes with it, so the

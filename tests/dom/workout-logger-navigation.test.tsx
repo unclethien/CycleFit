@@ -225,6 +225,19 @@ afterEach(() => {
 });
 
 describe("moving to another exercise", () => {
+  // The header sticks in a phone held upright. The test DOM does not load the
+  // stylesheet, so the rule is added here.
+  let sticky: HTMLStyleElement;
+  beforeEach(() => {
+    sticky = document.createElement("style");
+    sticky.textContent = ".nx-workhdr { position: sticky; }";
+    document.head.append(sticky);
+  });
+
+  afterEach(() => {
+    sticky.remove();
+  });
+
   it("leaves the screen and focus alone when the workout opens", async () => {
     await renderLogger();
 
@@ -424,5 +437,16 @@ describe("the header's measured height", () => {
     sticky.textContent = ".nx-workhdr { position: sticky; }";
     breakpoint?.();
     expect(published()).toBe("100px");
+  });
+
+  it("is never negative, even before the header has a height to measure", async () => {
+    await renderLogger();
+
+    // A notch inset larger than the header's measured box: a first layout
+    // pass before the header's own content has a size.
+    sticky.textContent = ".nx-workhdr { position: sticky; padding-top: 52px; }";
+    headerHeight = 0;
+    for (const fire of observers) fire();
+    expect(published()).toBe("0px");
   });
 });

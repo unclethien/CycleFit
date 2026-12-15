@@ -164,7 +164,8 @@ describe("today's workout card", () => {
     // card keeps its own heading.
     expect(screen.getByRole("heading", { level: 2, name: /Lower A/ })).toBeDefined();
     expect(screen.getByText("Back Squat")).toBeDefined();
-    expect(screen.getByText("3 × 5-8")).toBeDefined();
+    // The range with an en dash, as Plan, the briefing and the logger write it.
+    expect(screen.getByText("3 × 5–8")).toBeDefined();
   });
 
   it("writes the session to the queue before it navigates", async () => {
@@ -472,10 +473,22 @@ describe("today's workout card", () => {
       const rowLine = screen
         .getByTestId("today-exercise-list")
         .querySelector(".nx-daylist-what")?.textContent;
-      expect(rowLine).toMatch(/^3 × 5-8 · .+ lb$/);
+      expect(rowLine).toMatch(/^3 × 5–8 · .+ lb$/);
       expect(within(sheet).getByTestId("exercise-preview-target").textContent).toBe(
         rowLine,
       );
+      // And says it in the words the row does, not its symbols.
+      const rowSpoken = screen
+        .getByTestId("today-exercise-list")
+        .querySelector(".nx-daylist-what")
+        ?.getAttribute("aria-label");
+      expect(rowSpoken).toMatch(/^3 sets of 5 to 8 at .+ pounds$/);
+      expect(
+        within(sheet)
+          .getByTestId("exercise-preview-target")
+          .querySelector('[role="img"]')
+          ?.getAttribute("aria-label"),
+      ).toBe(rowSpoken);
       expect(within(sheet).getByTestId("exercise-preview-media")).toBeDefined();
       expect(
         within(sheet).getByTestId("exercise-preview-previous").textContent,

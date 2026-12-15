@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Media } from "@/components/nx";
+import { TargetText } from "@/components/target-text";
 import { YoutubeLinks } from "@/features/exercises/youtube-links";
 import { OnlineOnlyLink, useServerUnreachable } from "@/features/offline/online-only";
 import {
@@ -34,6 +35,7 @@ export function ExercisePreview({
   row,
   name,
   target,
+  spoken,
   unit,
   close,
 }: {
@@ -43,6 +45,8 @@ export function ExercisePreview({
   name: string;
   /** The line of the row that opened it, "3 × 8 · 135 lb", so the two read alike. */
   target: string;
+  /** The same line in words, for a screen reader. */
+  spoken: string;
   unit: EntryUnit;
   close: () => void;
 }) {
@@ -65,7 +69,7 @@ export function ExercisePreview({
           className="text-[length:var(--nx-fs-secondary)] text-nx-muted tabular-nums"
           data-testid="exercise-preview-target"
         >
-          {target}
+          <TargetText text={target} spoken={spoken} />
         </p>
       </div>
 

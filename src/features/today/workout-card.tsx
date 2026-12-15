@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState } from "r
 
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
+import { TargetText } from "@/components/target-text";
 import { OnlineOnlyLink, useServerUnreachable } from "@/features/offline/online-only";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { CatchUpCard } from "@/features/today/catch-up-card";
@@ -26,7 +27,16 @@ import { profileToday } from "@/lib/dates/profile-today";
 import { upcomingTitle, workoutName } from "@/lib/today/title";
 import { readProfileTimeZone } from "@/lib/offline/workout-readiness";
 import type { TodayCompletion } from "@/lib/workouts/active-session";
-import { entryUnitFor, formatLoad, fromKilograms } from "@/lib/workouts/load-units";
+import { entryUnitFor } from "@/lib/workouts/load-units";
+import { openingTargets } from "@/lib/workouts/materialize-session";
+import { sidesFor } from "@/lib/workouts/modality";
+import {
+  formatTarget,
+  plannedTarget,
+  planRepRange,
+  targetLine,
+  type TargetForm,
+} from "@/lib/workouts/target-copy";
 import { plannedExerciseFor, sessionPlanFor } from "@/lib/workouts/planned-exercise";
 import {
   offersFreestyle,
@@ -706,16 +716,21 @@ function PlannedDay({
         <DayHead title={workoutName(today.name)} meta={meta} />
         <ul className="nx-daylist" data-testid="today-exercise-list">
           {shown.map((exercise, index) => {
-            const load = targetLoad(exercise, unit);
             const name = exerciseName(exercise, exerciseNames);
-            const target = [setsAndReps(exercise), load]
-              .filter((part): part is string => part !== null)
-              .join(" · ");
+            const target = openingTarget(exercise, exerciseNames, unit);
+            const spoken = openingTarget(exercise, exerciseNames, unit, "spoken");
             const revealed = listOpen && index === FOLD_AFTER;
             // A row opens the exercise before anything starts: the one place
             // Today shows what a movement looks like and what it did last time.
             const preview = (): void => {
-              openExercisePreview({ exercise, exerciseNames, name, target, unit });
+              openExercisePreview({
+                exercise,
+                exerciseNames,
+                name,
+                target,
+                spoken,
+                unit,
+              });
             };
             return (
               <li key={exercise.id}>
@@ -727,10 +742,11 @@ function PlannedDay({
                   onClick={preview}
                 >
                   <span className="nx-daylist-name">{name}</span>
-                  <span className="nx-daylist-what tabular-nums">
-                    <span>{setsAndReps(exercise)}</span>
-                    {load === null ? null : <span> · {load}</span>}
-                  </span>
+                  <TargetText
+                    className="nx-daylist-what tabular-nums"
+                    text={target}
+                    spoken={spoken}
+                  />
                   <Icon name="chevronRight" />
                 </button>
               </li>
@@ -842,12 +858,14 @@ export function openExercisePreview({
   exerciseNames,
   name,
   target,
+  spoken,
   unit,
 }: {
   exercise: PlannedExercise;
   exerciseNames: WorkoutSnapshotPayload["exerciseNames"];
   name: string;
   target: string;
+  spoken: string;
   unit: "kg" | "lb";
 }): void {
   const row = exerciseNames.find((entry) => entry.id === exercise.exerciseId) ?? null;
@@ -857,6 +875,7 @@ export function openExercisePreview({
       row={row}
       name={name}
       target={target}
+      spoken={spoken}
       unit={unit}
       close={close}
     />
@@ -910,29 +929,33 @@ export function exerciseName(
   );
 }
 
-/** "3 × 8", "3 × 6-8", "3 × 45 s", or "3 sets" when the plan names no target. */
-export function setsAndReps(exercise: PlannedExercise): string {
-  const sets = String(exercise.sets ?? 1);
-  const { repMin, repMax, targetDurationSeconds } = exercise;
-
-  if (repMin === null && repMax === null) {
-    return targetDurationSeconds === null
-      ? `${sets} sets`
-      : `${sets} × ${String(targetDurationSeconds)} s`;
-  }
-  if (repMin === null || repMax === null || repMin === repMax) {
-    return `${sets} × ${String(repMin ?? repMax)}`;
-  }
-  return `${sets} × ${String(repMin)}-${String(repMax)}`;
-}
-
-/** The planned load in the user's unit, or null when the plan sets none. */
-export function targetLoad(
+/**
+ * The target a planned exercise opens with today, as Today's list, the
+ * briefing and the logger's header all write it: the sets the logger starts
+ * on (the engine's target where it set one, else the plan's), the plan's rep
+ * range while the reps are still its start, and "each side" for one-sided
+ * work. The plan row's own line when no set names a number, and "" when the
+ * plan names nothing at all.
+ */
+export function openingTarget(
   exercise: PlannedExercise,
+  exerciseNames: WorkoutSnapshotPayload["exerciseNames"],
   unit: "kg" | "lb",
-): string | null {
-  if (exercise.targetLoadKg === null) return null;
-  const kg = Number(exercise.targetLoadKg);
-  if (!Number.isFinite(kg) || kg <= 0) return null;
-  return `${formatLoad(fromKilograms(kg, unit))} ${unit}`;
+  form: TargetForm = "compact",
+): string {
+  const side = exerciseNames.find((row) => row.id === exercise.exerciseId)?.laterality;
+  return (
+    targetLine(
+      { sets: openingTargets(exercise, side) },
+      unit,
+      planRepRange(exercise),
+      form,
+    ) ??
+    formatTarget(
+      plannedTarget(exercise, unit, { eachSide: sidesFor(side).length === 2 }),
+      unit,
+      form,
+    ) ??
+    ""
+  );
 }
