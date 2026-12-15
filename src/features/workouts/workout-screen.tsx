@@ -85,7 +85,7 @@ export function WorkoutScreen() {
   if (account.ownerId === null) {
     return (
       <Shell>
-        <p className="text-[15px] text-nx-muted">
+        <p className="text-[length:var(--nx-fs-secondary)] text-nx-muted">
           {account.status === "checking" ? "Loading…" : "Sign in to see your workout."}
         </p>
       </Shell>
@@ -299,7 +299,9 @@ function ActiveWorkout() {
   if (isPending) {
     return (
       <Shell>
-        <p className="text-[15px] text-nx-muted">Loading your workout…</p>
+        <p className="text-[length:var(--nx-fs-secondary)] text-nx-muted">
+          Loading your workout…
+        </p>
       </Shell>
     );
   }

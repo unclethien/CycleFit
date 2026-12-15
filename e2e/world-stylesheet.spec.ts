@@ -718,6 +718,75 @@ test.describe("type scale", () => {
     }
   });
 
+  test("the roles follow the system text size, up to 135%, and nothing else does", async ({
+    page,
+  }) => {
+    await page.goto("/~offline");
+    // The root's size stands in for the system's: Chromium has no Dynamic Type.
+    const at = (rootPx: string | null) =>
+      page.evaluate((size) => {
+        const root = document.documentElement;
+        if (size === null) root.style.removeProperty("font-size");
+        else root.style.fontSize = size;
+        const holder = document.createElement("div");
+        holder.className = "nx-page";
+        holder.innerHTML = `
+          <p class="nx-row-sub" data-role="secondary">Sub</p>
+          <span class="nx-label" data-role="label">Label</span>
+          <input class="nx-input" data-role="input" />
+          <div class="p-4" data-role="spaced">Spaced</div>`;
+        document.body.append(holder);
+        const font = (role: string) =>
+          parseFloat(
+            getComputedStyle(holder.querySelector(`[data-role="${role}"]`)!).fontSize,
+          );
+        const spaced = holder.querySelector('[data-role="spaced"]')!;
+        const result = {
+          root: parseFloat(getComputedStyle(root).fontSize),
+          body: parseFloat(getComputedStyle(document.body).fontSize),
+          secondary: font("secondary"),
+          label: font("label"),
+          input: font("input"),
+          padding: parseFloat(getComputedStyle(spaced).paddingTop),
+          navHeight: getComputedStyle(root)
+            .getPropertyValue("--bottom-nav-height")
+            .trim(),
+        };
+        holder.remove();
+        return result;
+      }, rootPx);
+
+    // The default: nothing on the root pins it, and every role is its px.
+    const base = await at(null);
+    expect(base).toMatchObject({
+      root: 16,
+      body: 17,
+      secondary: 15,
+      label: 13,
+      input: 17,
+    });
+    expect(base.padding).toBe(16);
+
+    // 125%: every role grows by the same factor, exactly.
+    const larger = await at("20px");
+    expect(larger.body).toBeCloseTo(17 * 1.25, 2);
+    expect(larger.secondary).toBeCloseTo(15 * 1.25, 2);
+    expect(larger.label).toBeCloseTo(13 * 1.25, 2);
+
+    // 200%: each role stops at 135% of its own default.
+    const largest = await at("32px");
+    expect(largest.body).toBeCloseTo(17 * 1.35, 2);
+    expect(largest.label).toBeCloseTo(13 * 1.35, 2);
+    // Spacing and the bars stay in px.
+    expect(largest.padding).toBe(16);
+    expect(largest.navHeight).toBe("56px");
+
+    // Smaller: the text follows, a field never drops under 16px.
+    const smaller = await at("12px");
+    expect(smaller.body).toBeCloseTo(17 * 0.75, 2);
+    expect(smaller.input).toBe(16);
+  });
+
   test.describe("on live screens", () => {
     let page: Page;
 
