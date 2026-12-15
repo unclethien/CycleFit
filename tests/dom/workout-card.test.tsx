@@ -477,6 +477,18 @@ describe("today's workout card", () => {
       expect(within(sheet).getByTestId("exercise-preview-target").textContent).toBe(
         rowLine,
       );
+      // And says it in the words the row does, not its symbols.
+      const rowSpoken = screen
+        .getByTestId("today-exercise-list")
+        .querySelector(".nx-daylist-what")
+        ?.getAttribute("aria-label");
+      expect(rowSpoken).toMatch(/^3 sets of 5 to 8 at .+ pounds$/);
+      expect(
+        within(sheet)
+          .getByTestId("exercise-preview-target")
+          .querySelector('[role="img"]')
+          ?.getAttribute("aria-label"),
+      ).toBe(rowSpoken);
       expect(within(sheet).getByTestId("exercise-preview-media")).toBeDefined();
       expect(
         within(sheet).getByTestId("exercise-preview-previous").textContent,

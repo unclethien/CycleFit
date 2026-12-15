@@ -723,7 +723,14 @@ function PlannedDay({
             // A row opens the exercise before anything starts: the one place
             // Today shows what a movement looks like and what it did last time.
             const preview = (): void => {
-              openExercisePreview({ exercise, exerciseNames, name, target, unit });
+              openExercisePreview({
+                exercise,
+                exerciseNames,
+                name,
+                target,
+                spoken,
+                unit,
+              });
             };
             return (
               <li key={exercise.id}>
@@ -851,12 +858,14 @@ export function openExercisePreview({
   exerciseNames,
   name,
   target,
+  spoken,
   unit,
 }: {
   exercise: PlannedExercise;
   exerciseNames: WorkoutSnapshotPayload["exerciseNames"];
   name: string;
   target: string;
+  spoken: string;
   unit: "kg" | "lb";
 }): void {
   const row = exerciseNames.find((entry) => entry.id === exercise.exerciseId) ?? null;
@@ -866,6 +875,7 @@ export function openExercisePreview({
       row={row}
       name={name}
       target={target}
+      spoken={spoken}
       unit={unit}
       close={close}
     />

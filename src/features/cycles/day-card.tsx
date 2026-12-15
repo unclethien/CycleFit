@@ -508,9 +508,18 @@ export function DayCard({
                               ""
                             ) : (
                               <TargetText
-                                text={exerciseLine(exercise, unitSystem)}
+                                text={exerciseLine(
+                                  {
+                                    ...exercise,
+                                    laterality: lateralities?.get(exercise.exerciseId),
+                                  },
+                                  unitSystem,
+                                )}
                                 spoken={exerciseLine(
-                                  exercise,
+                                  {
+                                    ...exercise,
+                                    laterality: lateralities?.get(exercise.exerciseId),
+                                  },
                                   unitSystem,
                                   undefined,
                                   "spoken",
