@@ -266,6 +266,75 @@ describe("plannedTarget", () => {
       "8 reps @ 3010 / 6 reps @ 2010",
     );
   });
+
+  it("keeps the working sets' tempo when the warm-ups have none", () => {
+    const warmup = {
+      setNumber: 1,
+      role: "warmup" as const,
+      reps: 8,
+      durationSeconds: null,
+      tempo: null,
+    };
+    const warmed = {
+      ...row,
+      plannedSets: {
+        version: 1 as const,
+        items: [
+          warmup,
+          ...[2, 3, 4].map((setNumber) => ({
+            setNumber,
+            role: "working" as const,
+            reps: 8,
+            durationSeconds: null,
+            tempo: "3010",
+          })),
+        ],
+      },
+    };
+    expect(formatTarget(plannedTarget(warmed, "kg"), "kg")).toBe(
+      "3 × 8 · 1 warm-up set · Tempo 3010",
+    );
+  });
+
+  it("lists the tempo per set when the same reps have different tempos", () => {
+    const mixed = {
+      ...row,
+      plannedSets: {
+        version: 1 as const,
+        items: ["3010", "3010", "4010"].map((tempo, index) => ({
+          setNumber: index + 1,
+          role: "working" as const,
+          reps: 8,
+          durationSeconds: null,
+          tempo,
+        })),
+      },
+    };
+    expect(formatTarget(plannedTarget(mixed, "kg"), "kg")).toBe(
+      "8 reps @ 3010 / 8 reps @ 3010 / 8 reps @ 4010",
+    );
+  });
+
+  it("reads a distance row as metres, and not over reps or a hold", () => {
+    const distance = { ...row, repMin: null, repMax: null, targetDistanceM: 400 };
+    expect(formatTarget(plannedTarget(distance, "kg"), "kg")).toBe("4 × 400 m");
+    expect(
+      formatTarget(
+        plannedTarget({ ...distance, targetDistanceM: "400.00" }, "kg"),
+        "kg",
+        "spoken",
+      ),
+    ).toBe("4 sets of 400 metres");
+    expect(
+      formatTarget(plannedTarget({ ...row, targetDistanceM: 400 }, "kg"), "kg"),
+    ).toBe("4 × 10–15");
+    expect(
+      formatTarget(
+        plannedTarget({ ...distance, targetDurationSeconds: 45 }, "kg"),
+        "kg",
+      ),
+    ).toBe("4 × 45 s");
+  });
 });
 
 describe("planRepRange", () => {

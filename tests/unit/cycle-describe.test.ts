@@ -39,6 +39,10 @@ describe("exerciseLine", () => {
     );
   });
 
+  it("reads a distance as metres, as Today and the logger do", () => {
+    expect(exerciseLine({ sets: 4, targetDistanceM: 400 })).toBe("4 × 400 m");
+  });
+
   it("names assistance separately from load, in the word every screen uses", () => {
     expect(
       exerciseLine({ sets: 3, repMin: 6, repMax: 8, targetAssistedLoadKg: 20 }),
