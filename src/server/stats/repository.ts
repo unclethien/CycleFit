@@ -69,14 +69,23 @@ const workingSetOf = (userId: string) =>
  * The tables are named literally, as `completedSetCount()` names them: the
  * inner `set_logs` is aliased, and the outer columns must stay qualified.
  */
-const setCount =
-  () => sql<number>`count(distinct ("set_logs"."exercise_log_id", "set_logs"."set_number"))
-  filter (where not exists (
+const wholeSet = sql`not exists (
     select 1 from "set_logs" side
     where side."exercise_log_id" = "set_logs"."exercise_log_id"
       and side."set_number" = "set_logs"."set_number"
       and not side."completed"
-  ))::int`;
+  )`;
+
+const setCount = () =>
+  sql<number>`count(distinct ("set_logs"."exercise_log_id", "set_logs"."set_number")) filter (where ${wholeSet})::int`;
+
+/**
+ * Workouts by the same rule: one counts on a day only with a whole set on it,
+ * so a workout left with one side of a set ticked does not add to a day that
+ * another workout put on the grid.
+ */
+const sessionCount = () =>
+  sql<number>`count(distinct ${workoutSessions.id}) filter (where ${wholeSet})::int`;
 
 /**
  * The local calendar day a session belongs to.
@@ -146,7 +155,7 @@ export async function readHeatmap(
   const rows = await db
     .select({
       date: localDay,
-      sessions: sql<number>`count(distinct ${workoutSessions.id})::int`,
+      sessions: sessionCount(),
       sets: setCount(),
       volumeKg: sql<number>`coalesce(sum(${setVolumeKg}) filter (where ${countsTowardVolume}), 0)::float8`,
     })

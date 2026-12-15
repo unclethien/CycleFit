@@ -1016,6 +1016,31 @@ describe("one-sided sets", () => {
     expect(await readHeatmap(userId, dayAgo(30))).toEqual([]);
   });
 
+  it("counts only the workouts with a whole set on a day that has one", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(3),
+      sets: [{ setNumber: 1, loadKg: "60.00", reps: 5 }],
+    });
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: new Date(daysAgo(3).getTime() + 60 * 60 * 1000),
+      status: "abandoned",
+      sets: [
+        { setNumber: 1, side: "left", loadKg: "50.00", reps: 5 },
+        { setNumber: 1, side: "right", completed: false, loadKg: "50.00", reps: 5 },
+      ],
+    });
+
+    const days = await readHeatmap(userId, dayAgo(30));
+
+    expect(days).toHaveLength(1);
+    expect(days[0]?.sessions).toBe(1);
+    expect(days[0]?.sets).toBe(1);
+  });
+
   it("counts each set once against the muscles it trained", async () => {
     await logSession({
       userId,
