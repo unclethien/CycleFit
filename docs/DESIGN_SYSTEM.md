@@ -73,15 +73,32 @@ committed). Inside the app, the same mark is `src/components/nx/fortnight-mark.t
   `--nx-fs-input` and the rest from the `:root` block of `src/app/world.css`
   and never writes a literal size; a component's inline size is
   `text-[length:var(--nx-fs-secondary)]`, not `text-[14px]`. Nothing is below
-  13px: the floor holds for every button size, tab label and chip, and
-  `tests/unit/type-scale.test.ts` enforces it. An icon's size is an
-  `--nx-icon-*` token for the same reason.
+  13px at the default text size: the floor holds for every button size, tab
+  label and chip, and `tests/unit/type-scale.test.ts` enforces it. An icon's
+  size is an `--nx-icon-*` token for the same reason.
+- Text follows the system text size (DESIGN.md, the System Text Size Rule).
+  Each `--nx-fs-*` token is written
+  `min(calc(1rem * <px> / var(--nx-type-base)), calc(<px>px * var(--nx-type-cap)))`:
+  `--nx-type-base` is the root's default size as a unitless number (16; 17 in
+  the iPhone and iPad block, where the root is `font: -apple-system-body`) and
+  `--nx-type-cap` is 1.35. The three sizes a text field uses (`input`,
+  `numeral`, `figure`) are wrapped in `max(16px, …)`. Nothing sets a font size
+  on the root, and nothing but text is in `rem`: spacing (Tailwind's
+  `--spacing` is `4px`), icons, the bars and breakpoints are px. A row that
+  pairs a title with a segmented control wraps the control under the title
+  when both no longer fit, rather than widening the page.
+  `tests/unit/type-scale.test.ts` and `e2e/text-size.spec.ts` hold both.
 - The native role and state: `role="switch"` with `aria-checked`, segmented
   cells with `aria-pressed` and arrow-key movement, `role="slider"`, a real
   `<button>` or link for anything tappable.
 - A field's error is a `FieldError` (`role="alert"`), tied to its input with
   `aria-describedby`.
 - A control whose drag must not dismiss a sheet carries `data-nodrag`.
+- The stepper names its own buttons from the field: "Increase <field>" and
+  "Decrease <field>", the field being its `ariaLabel`, else its `label`, with a
+  leading capital lowered ("Reps" gives "Increase reps") unless it starts an
+  acronym, which keeps its capitals. With neither, they are plain "Increase"
+  and "Decrease". A caller passes the field's name, never the buttons'.
 - An option control keeps emitting its `pick-<field>-<value>` test id.
 
 ### 3.1 Shared parts
@@ -206,14 +223,37 @@ timestamp-based, so a clock survives the app being backgrounded
 (`docs/PWA.md`). While the rest dock is up, `body.resting` pads the page so the
 last line scrolls clear of it.
 
+What is fixed on the screen says how much room it takes through custom
+properties on `html` (DESIGN.md, the Fixed Furniture Rule):
+
+- `--nx-tabbar-clearance`: the tab bar's height and the bottom safe area, or
+  the safe area alone where there is no bar or it is hidden.
+- `--nx-dock-clearance`: a dock on the bar. The stylesheet sets it on the
+  logger (more while the rest dock is up) and the Start briefing; the Settings
+  save bar measures itself and sets it inline.
+- `--nx-bubble-clearance`: 84px where the coach bubble shows, else 0.
+
+The one `scroll-padding-bottom` rule on `html` adds the three (with an 8px
+floor for the dock term), and a page that pads its own foot adds the same
+terms. Two more are measured and published inline on `html` only while their
+owner is up, and removed when it goes:
+
+- `--nx-restbar-height`: the rest dock's live height above the bottom safe
+  area, from `timer-bar.tsx`. Only the logger's toast rule reads it, to sit
+  the toast on the dock's top edge.
+- `--nx-workhdr-height`: the workout header's height below the top safe
+  area, from `workout-header.tsx`, read by the page's top scroll padding. The header is
+  sticky except under `max-height: 480px` (a phone held sideways), where it
+  scrolls away; it publishes the height only while it is sticky.
+
 ## 6. Screen grammar
 
 - One `nx-page` column, 560px at most, with the top safe-area inset owned by
   the box that draws the first line.
 - Sentence case everywhere: titles, buttons, labels, box heads.
-- The iOS scale: body 17, a secondary line 15, labels, chips, tabs and
-  captions 13. A set's weight and reps are the 22px tabular numeral in a row at
-  least 56px tall, with a 48px check. A text field is 16px or more so iOS does
+- The iOS scale at the default text size: body 17, a secondary line 15,
+  labels, chips, tabs and captions 13. A set's weight and reps are the 22px
+  tabular numeral in a row at least 56px tall, with a 48px check. A text field is 16px or more so iOS does
   not zoom on focus.
 - `primary` is the one thing to do next, and there is at most one per view. Where a
   screen ends in a decision (a draft plan, a coach proposal, the next cycle), it

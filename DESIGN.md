@@ -375,7 +375,7 @@ A GitHub-like neutral palette with one working ramp, one "now" blue and red held
 - **Pressed grey** (`raised`): the pressed state, pills, counts, tracks, the segmented control's well.
 - **Line** (`border`): every 1px box border, row divider and bar rule.
 - **Ink** (`fg`) and **Secondary ink** (`muted`): text and secondary text; `muted` clears 4.5:1 on every ground.
-- **Faint outline** (`faint`): outlines of empty controls (an unchecked box, an off switch) and scrollbars. Never text.
+- **Faint outline** (`faint`): outlines of empty controls (an unchecked box, an off switch, a text field) and scrollbars, at 3:1 against every ground. Never text.
 - **Backdrop** (`backdrop`): the dim behind a sheet or dialog.
 - **Media ground** (`media-ground`): white behind the exercise animations, which are drawn on white.
 
@@ -399,6 +399,8 @@ Every light value is the `-light` key of the same name, switched on `:root[data-
 
 ### Hierarchy
 
+Each size below is its size at the default system text size. Every one follows the text size the person sets on their device (see the System Text Size Rule).
+
 - **Display** (700, 56px, 1): the running work timer's clock. Nothing else is this big.
 - **Briefing title** (700, 32px, 1.1): the day's name heading the Start tab when there is a workout to start.
 - **Entry title** (700, 28px, 1.15): the heading under the mark on sign-in, register and install.
@@ -418,7 +420,9 @@ Every light value is the `-light` key of the same name, switched on `:root[data-
 
 ### Named Rules
 
-**The iOS Scale Rule.** Text follows the iOS standard: body 17, a secondary line 15, and nothing below 13. Every size is a role token (`--nx-fs-*`, icons `--nx-icon-*`) declared once in the stylesheet's `:root`; a rule or a component reads a token and never writes a literal. A role that has no token yet gets one before it gets a size.
+**The iOS Scale Rule.** Text follows the iOS standard: body 17, a secondary line 15, and nothing below 13 at the default text size. Every size is a role token (`--nx-fs-*`, icons `--nx-icon-*`) declared once in the stylesheet's `:root`; a rule or a component reads a token and never writes a literal. A role that has no token yet gets one before it gets a size.
+
+**The System Text Size Rule.** Text follows the text size the person chose for their device, and nothing changes at the default. Each role token is its default px divided by the root's default size (`--nx-type-base`, 16 in a browser and 17 on iPhone and iPad, where the root takes the Dynamic Type size), in `rem`, so at the default it computes to exactly the px listed above. Each size stops growing at 135% of its default (`--nx-type-cap`): far enough that the largest standard settings read larger, while a set row on a 320px phone still keeps weight, reps and its check on one line; pinch zoom still goes past it. A smaller setting shrinks the text with it, except a text field's own sizes (input, numeral, figure), which never compute below 16px so iOS does not zoom on focus. Only text scales: icons, spacing, radii, hit areas, the bars and breakpoints are px, so a larger setting gives larger words in the same layout. Where larger words no longer fit a line, the line wraps and the page never widens: a settings row's segmented control drops under its title.
 
 **The Sentence Case Rule.** The app uses sentence case throughout: buttons, headings, labels, box heads, tabs. No Title Case, and no uppercase labels.
 
@@ -430,9 +434,11 @@ A single column, `560px` at most, centred, padded 16px at the sides, 8px below t
 
 Boxes stack in the column, typically 12px apart; inside a box, rows are divided by a 1px line and padded 8px to 12px at the sides. Gaps step through 2, 4, 6, 8, 10 and 12px; 8px is the common one.
 
-The tab bar is fixed at the bottom, `bottom-nav-height` tall plus the bottom safe area, five equal columns. While a rest is owed, the rest dock sits on top of it as one strip, and the page pads itself so its last line clears both. The Start tab's briefing docks its Start button there the same way, as the start dock, so the way in is on the first screen however long the day is; its page pads itself and keeps a keyboard's scroll clear of the dock. The workout header is sticky, owns the top safe area itself and publishes its measured height for the page's top scroll padding, so a field reached by keyboard clears a wrapped title or a status line. While a workout is open on the logger the tab bar is hidden and its height is given back, so the rest dock sits at the screen's edge and a mis-tap cannot leave the set being typed; the logger's own ways out are a home icon and one labelled Finish button in its sticky header (the Finish sheet holds Discard and Abandon as its secondary action) and a "Back to Today" link at the foot, and the Start tab's briefing, which has no workout open yet, keeps the bar. The exercise animation holds a square of its own before the file arrives, and is drawn smaller on a short screen so the open set stays above the dock.
+The tab bar is fixed at the bottom, `bottom-nav-height` tall plus the bottom safe area, five equal columns. While a rest is owed, the rest dock sits on top of it as one strip, and the page pads itself so its last line clears both. The Start tab's briefing docks its Start button there the same way, as the start dock, so the way in is on the first screen however long the day is; its page pads itself and keeps a keyboard's scroll clear of the dock. The workout header is sticky, owns the top safe area itself and publishes its measured height for the page's top scroll padding, so a field reached by keyboard clears a wrapped title or a status line. On a short screen (480px tall or less, a phone held sideways) it scrolls away with the page instead, and keeps no reserve. While a workout is open on the logger the tab bar is hidden and its height is given back, so the rest dock sits at the screen's edge and a mis-tap cannot leave the set being typed; the logger's own ways out are a home icon and one labelled Finish button in its sticky header (the Finish sheet holds Discard and Abandon as its secondary action) and a "Back to Today" link at the foot, and the Start tab's briefing, which has no workout open yet, keeps the bar. The exercise animation holds a square of its own before the file arrives, and is drawn smaller on a short screen so the open set stays above the dock.
 
-Wider screens keep the column. At 600px and up the library's facets and lists spread; at 768px the coach panel changes shape and stops being modal; at 1000px sheets become a 640px centred panel with side borders and the dialog widens to 360px. Hover styles apply only where there is a pointer (`hover: hover`); a finger gets the press state instead.
+**The Fixed Furniture Rule.** What is fixed at the bottom of the screen says how much room it takes, and one rule makes the page give it back. The root carries three clearances: the tab bar's (`--nx-tabbar-clearance`, its height and the bottom safe area, or the safe area alone where the bar is hidden), a dock's (`--nx-dock-clearance`, set where a dock sits on the bar: the logger, more while the rest dock is up, the Start tab's briefing and the Settings save bar, which measures itself) and the coach bubble's (`--nx-bubble-clearance`, where the bubble shows). The page's bottom scroll padding adds the three, so a field reached by keyboard is never left under any of them, and a page that pads its foot adds the same terms. A new piece of fixed furniture sets its clearance rather than padding pages of its own.
+
+Wider screens keep the column. At 600px and up the library's facets and lists spread; at 768px the coach panel changes shape and stops being modal; at 1000px sheets become a 640px centred panel with side borders and the dialog widens to 360px, and a plan's days get an index standing to the left of the column, clear of it, marking the day in view and today. Narrower, the same plan has a "Jump to day" bar that sticks under the status bar and opens the days in a sheet. Hover styles apply only where there is a pointer (`hover: hover`); a finger gets the press state instead.
 
 ## Elevation & Depth
 
@@ -487,7 +493,7 @@ Precise and plain: a control looks like a box or a line until it is on, and on i
 
 ### Inputs / Fields
 
-- **Style:** the page ground, 1px line, 6px corners, 44px tall, 17px text, muted placeholder. Text areas start at 88px. Search puts a 16px muted magnifier inside the left edge and its own 44px clear button on the right.
+- **Style:** the page ground, a 1px `faint` line, 6px corners, 44px tall, 17px text, muted placeholder. Text areas start at 88px. Search puts a 16px muted magnifier inside the left edge and its own 44px clear button on the right.
 - **Focus:** the line turns `now` and doubles with an inset 1px ring.
 - **Error / Disabled:** the line turns `danger` with a 15px `danger` message under the field; disabled is half opacity.
 - **Stepper:** header grey, 56px minus and plus cells divided by lines, a 22px bold value and a 13px muted unit; the value's focus is an inset 2px `now` ring.
@@ -585,6 +591,7 @@ Errors say what failed, then what to do, in the same words: "This browser cannot
 - **Do** keep every tappable control at least 44px tall, whatever its type size.
 - **Do** use the ramp only for work done, `now` only for where the user is, and red only for the old value, errors and danger.
 - **Do** draw keyboard focus as the 2px `now` outline at a 2px offset. Inside anything that clips (a box, a day, the stepper, a sheet, a scrolling strip) the ring is drawn inside the control instead: the container sets `--nx-ring-offset: -2px` and every ring reads it. Two kinds of control keep the ring outside: one filled green (the primary button, a pressed scale cell), where blue on the fill is too faint, and one that marks its own selection with an inset ring (the accent swatch, the gym type).
+- **Do** keep every state visible under forced colours (Windows high contrast), which strips fills and inset rings: a done check, a picked option, a trained square, the current tab, an open set and keyboard focus each keep a real border or a `Highlight` fill, and a filled selected state keeps its own label colour so the system does not paint a plate behind it.
 - **Do** write buttons, headings, labels and box heads in sentence case.
 - **Do** set figures proportional inside pages and opt into tabular figures only for numbers that change in place or line up in columns.
 - **Do** make every theme and accent change through the `--nx-*` properties so both themes and all eight accents follow.

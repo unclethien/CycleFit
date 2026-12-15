@@ -540,7 +540,9 @@ historical snapshots are not recoverable through this path.
 
 **exercise_logs** — id (client UUIDv7), session_id FK, planned_exercise_id FK
 nullable, exercise_id FK (performed), position int, substituted bool,
-substitution_reason text, pain_flag bool default false, notes text.
+substitution_reason text, substituted_at timestamptz nullable (the moment of
+the latest swap, empty for a swap saved before it was kept), pain_flag bool
+default false, notes text.
 Immutable performed metadata: exercise_name_snapshot text,
 exercise_slug_snapshot text, exercise_modality_snapshot exercise_modality,
 exercise_laterality_snapshot exercise_laterality. These are populated from the
