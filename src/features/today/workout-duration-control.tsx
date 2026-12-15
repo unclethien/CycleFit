@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 
 import { Button, FieldError, NumberField } from "@/components/nx";
+import { TargetText } from "@/components/target-text";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import type { StartToday } from "@/features/today/use-start-today";
 import {
@@ -20,7 +21,12 @@ import type {
   SnapshotTodayPlanPayload,
   WorkoutSnapshotPayload,
 } from "@/lib/workouts/snapshot";
-import { formatTarget, plannedTarget } from "@/lib/workouts/target-copy";
+import { sidesFor } from "@/lib/workouts/modality";
+import {
+  formatTarget,
+  plannedTarget,
+  type TargetForm,
+} from "@/lib/workouts/target-copy";
 
 /**
  * "I only have 25 minutes" (PRODUCT_SPEC §14 duration chooser).
@@ -398,9 +404,11 @@ function PreviewResult({
           {slotsOf(selection.retainedUnitIds).map((slotId) => (
             <li key={slotId}>
               <span className="nx-daylist-name">{nameOf(slotId)}</span>
-              <span className="nx-daylist-what tabular-nums">
-                {setsAndReps(plan, slotId)}
-              </span>
+              <TargetText
+                className="nx-daylist-what tabular-nums"
+                text={setsAndReps(plan, exerciseNames, slotId)}
+                spoken={setsAndReps(plan, exerciseNames, slotId, "spoken")}
+              />
             </li>
           ))}
         </ul>
@@ -412,9 +420,11 @@ function PreviewResult({
           {slotsOf(selection.deferredUnitIds).map((slotId) => (
             <li key={slotId}>
               <span className="nx-daylist-name">{nameOf(slotId)}</span>
-              <span className="nx-daylist-what tabular-nums">
-                {setsAndReps(plan, slotId)}
-              </span>
+              <TargetText
+                className="nx-daylist-what tabular-nums"
+                text={setsAndReps(plan, exerciseNames, slotId)}
+                spoken={setsAndReps(plan, exerciseNames, slotId, "spoken")}
+              />
             </li>
           ))}
         </ul>
@@ -434,17 +444,25 @@ function PreviewResult({
 
 /**
  * The plan's own sets and reps for one slot, in the words every screen writes
- * a target in. Minutes are the point here, so the load is left out and the
- * unit passed is never written.
+ * a target in, one-sided work "each side". Minutes are the point here, so the
+ * load is left out and the unit passed is never written.
  */
-function setsAndReps(plan: SnapshotTodayPlanPayload, slotId: string): string {
+function setsAndReps(
+  plan: SnapshotTodayPlanPayload,
+  exerciseNames: WorkoutSnapshotPayload["exerciseNames"],
+  slotId: string,
+  form: TargetForm = "compact",
+): string {
   const planned = plan.plannedExercises.find((row) => row.id === slotId);
   if (planned === undefined) return "";
 
+  const laterality = exerciseNames.find(
+    (row) => row.id === planned.exerciseId,
+  )?.laterality;
   const {
     load: _load,
     assistedLoad: _assisted,
     ...amount
-  } = plannedTarget(planned, "kg");
-  return formatTarget(amount, "kg") ?? "";
+  } = plannedTarget(planned, "kg", { eachSide: sidesFor(laterality).length === 2 });
+  return formatTarget(amount, "kg", form) ?? "";
 }

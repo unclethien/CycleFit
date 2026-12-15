@@ -182,6 +182,7 @@ export function StartBriefing({
                             exerciseNames,
                             name,
                             target,
+                            spoken,
                             unit,
                           })
                         }

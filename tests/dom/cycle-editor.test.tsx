@@ -2324,6 +2324,29 @@ describe("a live plan read as a record", () => {
     expect(screen.getByTestId("day-estimate-0")).toBeTruthy();
   });
 
+  it("says one-sided work is done on each side, on the row and in its sheet", async () => {
+    renderEditor(planned("active", { laterality: "unilateral" }));
+
+    const row = screen.getByTestId("exercise-row-0-0");
+    expect(row.textContent).toContain("3 × 8–12 · 60 kg · each side");
+    expect(row.getAttribute("aria-label")).toContain(
+      "3 sets of 8 to 12 at 60 kilograms, each side, rest 1:30",
+    );
+
+    await userEvent.click(row);
+    expect((await screen.findByTestId("plan-exercise-target")).textContent).toContain(
+      "each side",
+    );
+  });
+
+  it("says one-sided work is done on each side in a draft's rows", () => {
+    renderEditor(planned("draft", { laterality: "unilateral" }));
+
+    expect(screen.getByTestId("day-card-0").textContent).toContain(
+      "3 × 8–12 · 60 kg · each side",
+    );
+  });
+
   it("names an exercise row from the words it shows, its target said in words", () => {
     renderEditor(planned());
 

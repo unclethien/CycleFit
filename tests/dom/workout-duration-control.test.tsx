@@ -128,12 +128,15 @@ function plannedExercise(index: number, overrides: Record<string, unknown> = {})
   };
 }
 
+/** Exercises a test makes one-sided; reset before each test. */
+let oneSided = new Set<string>();
+
 function exerciseNames() {
   return EXERCISE.map((id, index) => ({
     id,
     name: NAMES[index]!,
     modality: "strength",
-    laterality: "bilateral",
+    laterality: oneSided.has(id) ? "unilateral" : "bilateral",
     substitutionFor: [],
     mediaGifPath: null,
     mediaImagePath: null,
@@ -268,6 +271,7 @@ async function queued(): Promise<{ kind: string; payload: unknown }[]> {
 }
 
 beforeEach(() => {
+  oneSided = new Set();
   userId = newOperationId();
   router.push.mockClear();
   startFailure.error = null;
@@ -418,6 +422,27 @@ describe("the duration chooser", () => {
     expect(
       screen.getByTestId("workout-duration-result").getAttribute("aria-live"),
     ).toBe("polite");
+  });
+
+  it("writes each row's target as every screen does, one-sided work and the words a reader hears included", async () => {
+    oneSided = new Set([EXERCISE[0]!, EXERCISE[2]!]);
+    renderControl();
+    await previewFor("12");
+
+    const rows = [
+      ...screen
+        .getByTestId("workout-duration-kept")
+        .querySelectorAll(".nx-daylist-what"),
+      ...screen
+        .getByTestId("workout-duration-deferred")
+        .querySelectorAll(".nx-daylist-what"),
+    ];
+    const squat = rows.find((row) => row.textContent?.startsWith("3 × 5–8"));
+    expect(squat?.textContent).toBe("3 × 5–8 · each side");
+    expect(squat?.getAttribute("aria-label")).toBe("3 sets of 5 to 8, each side");
+    expect(rows.filter((row) => row.getAttribute("role") === "img")).toHaveLength(
+      rows.length,
+    );
   });
 
   it("keeps the cardio block and sets the core circuit aside when the proof states cardio last", async () => {

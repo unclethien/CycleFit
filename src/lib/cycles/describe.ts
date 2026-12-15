@@ -1,6 +1,7 @@
 import { EXERCISE_GROUP_KIND_LABELS } from "@/lib/cycles/labels";
 import type { ExerciseGroupKind } from "@/lib/cycles/plan-input";
 import { entryUnitFor, type UnitSystem } from "@/lib/workouts/load-units";
+import { sidesFor } from "@/lib/workouts/modality";
 import { formatRest } from "@/lib/workouts/rest-timer";
 import {
   formatTarget,
@@ -27,6 +28,8 @@ export type DescribedExercise = {
   targetDurationSeconds?: number | null | undefined;
   targetDistanceM?: number | string | null | undefined;
   restSeconds?: number | null | undefined;
+  /** The exercise's sides: one-sided work is done on each side. */
+  laterality?: string | null | undefined;
 };
 
 /** A timed target is one with a duration and no rep range at all. */
@@ -42,7 +45,8 @@ export function isTimedTarget(exercise: DescribedExercise): boolean {
  * `3 × 8–12 · 60 kg · rest 1:30`, dropping whatever is not set.
  *
  * The target is written by `formatTarget`, the same words Today, the briefing
- * and the logger use; rest follows it, and a rest of zero (a superset partner
+ * and the logger use, one-sided work "each side" as they say it; rest follows
+ * it, and a rest of zero (a superset partner
  * going straight into the next) reads "no rest". Loads are stored in
  * kilograms and read back in the user's own unit, so the row says the same
  * number the exercise sheet shows. `empty` is what a row with no targets says:
@@ -56,7 +60,8 @@ export function exerciseLine(
   form: TargetForm = "compact",
 ): string {
   const unit = entryUnitFor(unitSystem);
-  const target = formatTarget(plannedTarget(exercise, unit), unit, form);
+  const eachSide = sidesFor(exercise.laterality).length === 2;
+  const target = formatTarget(plannedTarget(exercise, unit, { eachSide }), unit, form);
   const parts = target === null ? [] : [target];
 
   if (exercise.restSeconds != null) {

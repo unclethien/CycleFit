@@ -39,6 +39,22 @@ describe("exerciseLine", () => {
     );
   });
 
+  it("says one-sided work is done on each side, as Today and the logger do", () => {
+    const row = { sets: 3, repMin: 10, repMax: 10, targetLoadKg: 20, restSeconds: 90 };
+    expect(exerciseLine({ ...row, laterality: "unilateral" })).toBe(
+      "3 × 10 · 20 kg · each side · rest 1:30",
+    );
+    expect(
+      exerciseLine({ ...row, laterality: "unilateral" }, "metric", "", "spoken"),
+    ).toBe("3 sets of 10 at 20 kilograms, each side, rest 1:30");
+    expect(exerciseLine({ ...row, laterality: "bilateral" })).toBe(
+      "3 × 10 · 20 kg · rest 1:30",
+    );
+    expect(exerciseLine({ ...row, laterality: null })).toBe(
+      "3 × 10 · 20 kg · rest 1:30",
+    );
+  });
+
   it("reads a distance as metres, as Today and the logger do", () => {
     expect(exerciseLine({ sets: 4, targetDistanceM: 400 })).toBe("4 × 400 m");
   });
