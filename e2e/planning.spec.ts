@@ -217,7 +217,7 @@ test.describe("onboarding and planning", () => {
       // folding into one sets-by-reps figure. Filling the day toward its
       // minutes may add more sets of ten after it, never change these.
       await expect(page.getByTestId("exercise-row-0-0")).toContainText(
-        "15 reps / 12 reps / 10 reps / 10 reps",
+        "15 / 12 / 10 / 10 reps",
       );
 
       // --- the plan is the user's to change before they agree to it --------
