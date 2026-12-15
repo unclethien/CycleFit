@@ -14,6 +14,7 @@ import {
   ExerciseFoot,
   ExerciseHead,
   ExerciseMedia,
+  ExerciseCue,
   ExerciseNotes,
   ExerciseOnward,
   SetColumnHeadings,
@@ -103,6 +104,7 @@ export const ExerciseCard = memo(function ExerciseCard({
   partnerName = null,
   cueName = null,
   cueSetId = null,
+  cueUp = false,
   retired = false,
   joinedToPrevious = false,
   unitHidden = false,
@@ -148,6 +150,8 @@ export const ExerciseCard = memo(function ExerciseCard({
    */
   cueName?: string | null;
   cueSetId?: string | null;
+  /** Whether the partner the cue goes to lies above this card. */
+  cueUp?: boolean;
   /** The library has retired this exercise; the plan still carries it. */
   retired?: boolean;
   /** Inside a superset, every partner after the first is joined by a `+`. */
@@ -299,17 +303,28 @@ export const ExerciseCard = memo(function ExerciseCard({
   /*
    * When the card folds by itself (its last tick rated, or a tick that asks no
    * rating), focus would be left in the hidden body and the way on could be
-   * below the screen. It is handed to Next, or Finish on the last exercise.
-   * Not on mount, and not when the lifter folded the card with its button.
+   * below the screen. It is handed to Next, or Finish on the last exercise, or
+   * else to the cue to the partner whose turn it is. A superset finished on an
+   * earlier partner, after the last one had already folded, keeps its way on
+   * in that last card: focus goes there. Not on mount, and not when the lifter
+   * folded the card with its button.
    */
   const card = useRef<HTMLLIElement>(null);
   const onward = useRef<HTMLButtonElement>(null);
+  const cueButton = useRef<HTMLButtonElement>(null);
   const wasFolded = useRef(folded);
   useEffect(() => {
     const foldedNow = folded && !wasFolded.current && foldChoice === null;
     wasFolded.current = folded;
-    if (!foldedNow || card.current === null || onward.current === null) return;
-    revealOnward(card.current, onward.current);
+    if (!foldedNow || card.current === null) return;
+    const group = card.current.closest<HTMLElement>(".nx-group");
+    const control =
+      onward.current ??
+      cueButton.current ??
+      group?.querySelector<HTMLElement>(".nx-ex-onward button") ??
+      null;
+    if (control === null) return;
+    revealOnward(group ?? card.current, control);
   }, [folded, foldChoice]);
 
   const previous = planned?.previousPerformance ?? null;
@@ -476,6 +491,14 @@ export const ExerciseCard = memo(function ExerciseCard({
           menuActions={menuActions}
         />
 
+        <ExerciseCue
+          logId={log.id}
+          name={cueName}
+          setId={cueSetId}
+          upward={cueUp}
+          buttonRef={cueButton}
+        />
+
         <div className="nx-ex-body" hidden={folded}>
           {/*
             Minimizable here only: mid-session the animation competes with the
@@ -501,15 +524,7 @@ export const ExerciseCard = memo(function ExerciseCard({
             }}
           />
 
-          <ExerciseNotes
-            log={log}
-            retired={retired}
-            cue={
-              cueName === null || cueSetId === null
-                ? null
-                : { name: cueName, setId: cueSetId }
-            }
-          />
+          <ExerciseNotes log={log} retired={retired} />
 
           {compact ? (
             <SetColumnHeadings

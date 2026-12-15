@@ -231,7 +231,10 @@ function usePublishedHeight(header: RefObject<HTMLElement | null>): void {
       // The padding above the title is the safe area plus 8px; the safe area
       // is the stylesheet's to add, the 8px is the header's own.
       const overNotch = Math.max(0, (parseFloat(style.paddingTop) || 0) - 8);
-      const height = Math.ceil(element.getBoundingClientRect().height - overNotch);
+      const height = Math.max(
+        0,
+        Math.ceil(element.getBoundingClientRect().height - overNotch),
+      );
       root.style.setProperty("--nx-workhdr-height", `${String(height)}px`);
     };
 

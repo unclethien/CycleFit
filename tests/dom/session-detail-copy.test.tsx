@@ -556,3 +556,48 @@ describe("the history detail of a workout logged outside the plan", () => {
     ).toHaveLength(2);
   });
 });
+
+describe("the history detail's status", () => {
+  it("calls a workout cut short with only one side of a set ticked discarded, as the list does", () => {
+    const base = detail();
+    const session: SessionDetail = {
+      ...base,
+      status: "abandoned",
+      completedAt: null,
+      exercises: [
+        {
+          ...base.exercises[0]!,
+          laterality: "unilateral",
+          sets: [
+            logged(1, { reps: 8 }, "left"),
+            logged(1, { completed: false }, "right"),
+          ],
+        },
+      ],
+    };
+
+    render(<SessionDetailScreen session={session} unitSystem="metric" />);
+
+    expect(screen.getByTestId("detail-meta").textContent).toContain("Discarded");
+  });
+
+  it("calls it abandoned once both sides of a set are in", () => {
+    const base = detail();
+    const session: SessionDetail = {
+      ...base,
+      status: "abandoned",
+      completedAt: null,
+      exercises: [
+        {
+          ...base.exercises[0]!,
+          laterality: "unilateral",
+          sets: [logged(1, { reps: 8 }, "left"), logged(1, { reps: 8 }, "right")],
+        },
+      ],
+    };
+
+    render(<SessionDetailScreen session={session} unitSystem="metric" />);
+
+    expect(screen.getByTestId("detail-meta").textContent).toContain("Abandoned");
+  });
+});

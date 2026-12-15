@@ -619,6 +619,64 @@ describe("substituting an exercise", () => {
     );
   });
 
+  /**
+   * A one-sided exercise: every set is a left and a right row sharing its
+   * number, with the right side ticked on the first `rightDone` sets only.
+   */
+  function oneSided(
+    payload: ReturnType<typeof snapshot>,
+    rightDone: number,
+  ): WorkoutSnapshotPayload {
+    const log = payload.activeSession.exerciseLogs[0]!;
+    const setLogs = log.setLogs.flatMap((row, index) => [
+      { ...row, side: "left" as const },
+      {
+        ...row,
+        id: newOperationId(),
+        side: "right" as const,
+        completed: index < rightDone,
+        completedAt: index < rightDone ? row.completedAt : null,
+      },
+    ]);
+    return {
+      ...payload,
+      activeSession: {
+        ...payload.activeSession,
+        exerciseLogs: [{ ...log, setLogs }],
+      },
+    };
+  }
+
+  it("counts a one-sided set once, when both of its sides are in", async () => {
+    await cache(oneSided(snapshot({ completedSets: 3 }), 3));
+    renderLogger();
+    await openPicker();
+
+    expect(screen.getByTestId(`substitute-history-${logId}`).textContent).toBe(
+      "3 sets already recorded here will count for whatever you pick.",
+    );
+  });
+
+  it("says so in plain words when only one side of a set is in", async () => {
+    await cache(oneSided(snapshot({ completedSets: 1 }), 0));
+    renderLogger();
+    await openPicker();
+
+    expect(screen.getByTestId(`substitute-history-${logId}`).textContent).toBe(
+      "One side of a set already recorded here will count for whatever you pick.",
+    );
+  });
+
+  it("names whole sets and a set with one side in apart", async () => {
+    await cache(oneSided(snapshot({ completedSets: 3 }), 2));
+    renderLogger();
+    await openPicker();
+
+    expect(screen.getByTestId(`substitute-history-${logId}`).textContent).toBe(
+      "2 sets and one side of another already recorded here will count for whatever you pick.",
+    );
+  });
+
   it("says nothing about history when no set has been recorded", async () => {
     await cache(snapshot());
     renderLogger();
