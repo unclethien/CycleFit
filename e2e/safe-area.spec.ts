@@ -32,6 +32,11 @@ const HOME_INDICATOR = 34;
 const PAGE_GAP = 8;
 /** `.hdr`'s top margin, inside `.page`'s padding. */
 const HDR_MARGIN = 8;
+/**
+ * The logger header's title row: at least the height of the buttons beside it,
+ * with a title shorter than that centred in it.
+ */
+const TITLE_ROW = 44;
 
 /** A phone, because the inset is a phone's problem and sticky needs a short page. */
 const PHONE = { width: 393, height: 620 };
@@ -220,9 +225,14 @@ test.describe("the top safe-area inset", () => {
 
     // Unscrolled, the negative margin cancels `.page`'s gap and the header's
     // own padding puts it back inside the header's box: the box starts at the
-    // top of the screen and the title sits below the notch.
+    // top of the screen and the title row starts below the notch. A one-line
+    // title is centred in that row, so its own box starts half the difference
+    // between the row and its line lower.
+    const titleHeight = (await title.boundingBox())!.height;
+    const titleTop = INSET + PAGE_GAP + Math.max(0, (TITLE_ROW - titleHeight) / 2);
     expectWithinAPixel(await topOf(header), 0, "the unscrolled header's top edge");
-    expectWithinAPixel(await topOf(title), INSET + PAGE_GAP, "the title's top edge");
+    expectWithinAPixel(await topOf(title), titleTop, "the title's top edge");
+    const restingTop = await topOf(title);
 
     await page.evaluate(() => {
       window.scrollTo(0, document.scrollingElement?.scrollHeight ?? 0);
@@ -237,7 +247,12 @@ test.describe("the top safe-area inset", () => {
     // Stuck at `top: 0` the same padding is what clears the notch, so the title
     // does not move as the header sticks.
     expectWithinAPixel(await topOf(header), 0, "the stuck header's top edge");
-    expectWithinAPixel(await topOf(title), INSET + PAGE_GAP, "the title's top edge");
+    expectWithinAPixel(await topOf(title), titleTop, "the stuck title's top edge");
+    expectWithinAPixel(
+      await topOf(title),
+      restingTop,
+      "the title, before and after sticking",
+    );
   });
 
   test("tabbing through Settings keeps every focused control above the fixed tab bar", async ({

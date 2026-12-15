@@ -2406,15 +2406,23 @@
     color: var(--nx-ok-fg);
   }
   /* Finish and Keep going stay at the foot of the sheet while the questions
-     scroll under them, so a short phone never cuts either one off. */
+     scroll under them, so a short phone never cuts either one off.
+     A sticky box stops at its scroll container's padding, so the negative
+     inset carries it down over that padding to the container's own edge, and
+     nothing shows under it. Only the bottom sheet meets the home indicator;
+     the centred dialog has no safe area to clear. */
   .nx-finish-actions {
     position: sticky;
-    bottom: 0;
+    bottom: -16px;
     z-index: 1;
     margin: 0 -16px;
-    padding: 8px 16px calc(8px + var(--sab));
+    padding: 8px 16px;
     background: var(--nx-bg);
     border-top: 1px solid var(--nx-border);
+  }
+  .nx-sheet .nx-finish-actions {
+    bottom: calc(-1 * (20px + var(--sab)));
+    padding-bottom: calc(8px + var(--sab));
   }
   /* The way out without finishing: apart, plain and last. */
   .nx-finish-leave {
