@@ -246,6 +246,13 @@ describe("isCapturedReason", () => {
       ),
     ).toBe(true);
   });
+
+  it("is false for a reason of its own, and when there is nothing to compare", () => {
+    const why = ["Stalled {0} workouts. Deload to {1} {2}.", 3, 55, "kg"] as const;
+    expect(isCapturedReason("Your own target", why)).toBe(false);
+    expect(isCapturedReason(null, why)).toBe(false);
+    expect(isCapturedReason("Your own target", null)).toBe(false);
+  });
 });
 
 describe("currentReason", () => {
@@ -300,13 +307,6 @@ describe("currentReason", () => {
     );
     expect(currentReason(null)).toBeNull();
     expect(currentReason(undefined)).toBeNull();
-  });
-
-  it("is false for a reason of its own, and when there is nothing to compare", () => {
-    const why = ["Stalled {0} workouts. Deload to {1} {2}.", 3, 55, "kg"] as const;
-    expect(isCapturedReason("Your own target", why)).toBe(false);
-    expect(isCapturedReason(null, why)).toBe(false);
-    expect(isCapturedReason("Your own target", null)).toBe(false);
   });
 });
 
