@@ -291,11 +291,11 @@ describe("the work timer", () => {
     // The live line is read whole, so reaching the target says the side too.
     const live = screen.getByTestId("work-timer").querySelector("[aria-live]")!;
     expect(live.getAttribute("aria-atomic")).toBe("true");
-    expect(live.textContent).toBe("Working on The exerciseLeft side · 0:30");
+    expect(live.textContent).toBe("Working on The exercise. Left side · 0:30");
 
     await jumpTo(Date.now() + 31_000);
 
-    expect(live.textContent).toBe("Target reachedLeft side · 0:30");
+    expect(live.textContent).toBe("Target reached. Left side · 0:30");
   });
 
   it("says no side for a set done with both", async () => {
