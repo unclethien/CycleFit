@@ -256,7 +256,10 @@ Never assume weight×reps. Modalities: strength, bodyweight, timed, distance,
 cardio, unilateral, isometric (extensible). Measurements: load, reps, duration,
 distance, speed, incline, bodyweight, added_load, assisted_load, reps_per_side,
 and how the set felt (the logger saves RIR; RPE only on older history or a CSV import). UI adapts by modality; irrelevant fields never shown. Bodyweight is not
-zero load (supports BW, BW+load, BW−assistance).
+zero load (supports BW, BW+load, BW−assistance). A bodyweight exercise is
+logged in reps: a target held for time on one (a plank set in seconds rather
+than reps) is not offered yet, and only an exercise whose modality is timed
+gets the work timer.
 
 Volume and records read the external load only. **Volume** is the sum of (load +
 added load) × reps over completed working sets, everywhere it is shown: the
@@ -792,7 +795,18 @@ and the editor's week groups all read these weeks.
   of it. No sixth bar slot either way.
   History is the last segment of `/stats` and `/history` redirects to it; one
   workout stays its own route at `/history/[sessionId]` (cards on phone; admin
-  tables on desktop).
+  tables on desktop). A swapped exercise keeps the plan it replaced there: a
+  Planned part names the planned exercise and its targets, and the done sets
+  follow under the exercise each was done on, split at the latest swap's
+  moment (a set ticked at that very moment counts as before it, as the logger
+  reads it). A swap saved before the app kept that moment shows its sets as
+  one list that names no exercise.
+- **A plan's days**: a plan, read or edited, has a way to any of its days
+  without scrolling past the others. On a phone a "Jump to day" bar stays at
+  the top while the plan scrolls and opens a sheet listing every day; from
+  1000px wide an index of the days stands to the left of the column instead,
+  marking the day in view and today. Choosing a day brings its heading into
+  view and puts focus on it.
 - **Stats readings**: Overview shows the training heatmap for its window with
   sessions, sets, volume (external load only, §9) and records set inside that
   same window, plus the standing records timeline — newest first, the category named in words, the
