@@ -72,7 +72,7 @@ export function isCapturedReason(
 /**
  * Where a seeded starting weight came from, in the words the plan review and the
  * logger share: "From your last 3 Pull days" when same-named days supplied it,
- * "From your recent Row sessions" when only another day's sessions of the
+ * "From your recent Row workouts" when only another day's workouts of the
  * exercise did. The count is capped at what the line promises to name.
  */
 export function startingLoadCopy(
@@ -80,7 +80,7 @@ export function startingLoadCopy(
   names: { dayName: string; exerciseName: string },
 ): string {
   if (source.kind === "any_day")
-    return `From your recent ${names.exerciseName} sessions`;
+    return `From your recent ${names.exerciseName} workouts`;
   const count = Math.max(1, Math.min(source.sessions, SOURCE_NAMED_SESSIONS));
   return count === 1
     ? `From your last ${names.dayName} day`
