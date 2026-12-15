@@ -470,6 +470,40 @@ describe("a started exercise's header", () => {
     expect(sheet.textContent).not.toMatch(/manual progression/i);
   });
 
+  it("reads a reason frozen in old words once, beside the engine's reason in new ones", async () => {
+    const { payload, id } = await started();
+    const log = payload.activeSession!.exerciseLogs[0]!;
+    log.targetSnapshot = {
+      ...log.targetSnapshot!,
+      reason: "Top of the rep range in every set — 5 kg more, back to 8 reps.",
+    };
+    await renderSnapshot(payload);
+
+    await userEvent.click(await screen.findByTestId(`why-${id}`));
+    const sheet = await screen.findByTestId(`why-sheet-${id}`);
+    expect(
+      sheet.textContent?.split(
+        "Top of the rep range in every set. 5 kg more, back to 8 reps.",
+      ),
+    ).toHaveLength(2);
+    expect(sheet.textContent).not.toContain("every set — 5 kg");
+  });
+
+  it("reads a reason frozen in old words in new ones when the engine gave no verdict", async () => {
+    const { payload, id } = await started(snapshot(null));
+    const log = payload.activeSession!.exerciseLogs[0]!;
+    log.targetSnapshot = {
+      ...log.targetSnapshot!,
+      reason: "Stalled 3 sessions — deload to 55 kg.",
+    };
+    await renderSnapshot(payload);
+
+    await userEvent.click(await screen.findByTestId(`why-${id}`));
+    const sheet = await screen.findByTestId(`why-sheet-${id}`);
+    expect(sheet.textContent).toContain("Stalled 3 workouts. Deload to 55 kg.");
+    expect(sheet.textContent).not.toMatch(/sessions/i);
+  });
+
   it("does not repeat the target in a notice under the header", async () => {
     const { payload, id } = await started();
     await renderSnapshot(payload);

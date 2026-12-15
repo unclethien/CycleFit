@@ -36,7 +36,12 @@ import {
   targetLine,
   targetSnapshotForDisplay,
 } from "@/lib/workouts/target-copy";
-import { chipOf, isCapturedReason, renderWhy } from "@/lib/progression/why-copy";
+import {
+  chipOf,
+  currentReason,
+  isCapturedReason,
+  renderWhy,
+} from "@/lib/progression/why-copy";
 import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
 import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modality";
 import { plannedForDisplay } from "@/lib/workouts/planned-exercise";
@@ -363,7 +368,7 @@ export const ExerciseCard = memo(function ExerciseCard({
    * why line's own words. A reason of its own (a manual target, say) is read
    * in the same sheet, after the engine's.
    */
-  const capturedReason = snapshot?.reason ?? null;
+  const capturedReason = currentReason(snapshot?.reason);
   const targetReason =
     capturedReason === null || isCapturedReason(capturedReason, prescription?.why)
       ? null
