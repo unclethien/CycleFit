@@ -308,6 +308,19 @@ test("the open set stays in view sideways, and the undo toast sits on the rest d
       });
       expect(drawn).toEqual([true, true]);
     }
+
+    // The way on below the folded card keeps room for its whole focus ring:
+    // 2px of outline 2px out from the button, inside the card that clips it.
+    const onward = card.getByTestId(/^next-exercise-[0-9a-f-]{36}$/);
+    await onward.scrollIntoViewIfNeeded();
+    const onwardBox = await box(onward);
+    const cardBox = await box(card.locator(".nx-box").first());
+    expect(onwardBox.y + onwardBox.height + 4).toBeLessThanOrEqual(
+      cardBox.y + cardBox.height,
+    );
+    expect(onwardBox.x + onwardBox.width + 4).toBeLessThanOrEqual(
+      cardBox.x + cardBox.width,
+    );
   } finally {
     await authenticator.dispose();
   }

@@ -1917,7 +1917,8 @@
   .nx-ex-onward {
     display: flex;
     justify-content: flex-end;
-    padding: 2px 4px;
+    /* Room for the 2px focus ring 2px out from the button: the card clips. */
+    padding: 6px;
     border-top: 1px solid var(--nx-border);
   }
   /* The cue to a superset partner: the "now" tone, as a button to go there.
