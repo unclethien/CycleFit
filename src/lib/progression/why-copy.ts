@@ -1,6 +1,9 @@
 import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/effort";
 import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
-import { currentWhyTemplate } from "@/domain/progression/legacy-why";
+import {
+  LEGACY_WHY_TEMPLATES,
+  currentWhyTemplate,
+} from "@/domain/progression/legacy-why";
 import {
   NON_EVALUABLE_WHY,
   type PrescriptionKind,
@@ -52,12 +55,71 @@ function fillTemplate(template: string, args: readonly (string | number)[]): str
 export function renderWhy(why: Why | null | undefined): string | null {
   if (!why) return null;
   const [template, ...args] = why;
-  return fillTemplate(currentWhyTemplate(template), args);
+  return currentSource(fillTemplate(currentWhyTemplate(template), args));
+}
+
+/**
+ * The starting weight's source as it read before it said workouts. It is an
+ * argument, not a template, so it is reworded where it closes the sentence.
+ */
+const LEGACY_ANY_DAY_SOURCE = /(^|\s)From your recent (.+) sessions\.$/u;
+
+function currentSource(text: string): string {
+  return text.replace(LEGACY_ANY_DAY_SOURCE, "$1From your recent $2 workouts.");
+}
+
+const escapeRegExp = (text: string): string =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * An old template as a pattern for the sentence it filled: each slot is a
+ * group named for it (a slot named twice must repeat its value), and anything
+ * after the closing full stop is the starting weight's source.
+ */
+function legacyPattern(template: string): RegExp {
+  const named = new Set<string>();
+  const body = template
+    .split(/(\{\d+\})/)
+    .map((part) => {
+      const slot = /^\{(\d+)\}$/.exec(part);
+      if (slot === null) return escapeRegExp(part);
+      const name = `s${slot[1] ?? ""}`;
+      if (named.has(name)) return `\\k<${name}>`;
+      named.add(name);
+      return `(?<${name}>.+?)`;
+    })
+    .join("");
+  return new RegExp(`^${body}(?<rest> .+)?$`, "u");
+}
+
+const LEGACY_REASONS = [...LEGACY_WHY_TEMPLATES].map(([legacy, current]) => ({
+  pattern: legacyPattern(legacy),
+  current,
+}));
+
+/**
+ * A reason frozen into a workout as a finished sentence, in today's words. A
+ * workout started before a reason was reworded carries the old sentence, not
+ * its template, so the sentence is matched against each old wording and the
+ * values it held are put into the new one. Anything else comes back as it is.
+ */
+export function currentReason(text: string | null | undefined): string | null {
+  if (text === null || text === undefined) return null;
+  for (const { pattern, current } of LEGACY_REASONS) {
+    const groups = pattern.exec(text)?.groups;
+    if (groups === undefined) continue;
+    const filled = current.replace(
+      /\{(\d+)\}/g,
+      (slot, index: string) => groups[`s${index}`] ?? slot,
+    );
+    return currentSource(`${filled}${groups.rest ?? ""}`);
+  }
+  return currentSource(text);
 }
 
 /**
  * Whether `captured` is the sentence a workout froze for this reason when it
- * started: the current wording, or the wording the template had then, which is
+ * started: the current wording, or any wording the reason had then, which is
  * what an older workout carries.
  */
 export function isCapturedReason(
@@ -66,7 +128,12 @@ export function isCapturedReason(
 ): boolean {
   if (captured === null || captured === undefined || !why) return false;
   const [template, ...args] = why;
-  return captured === renderWhy(why) || captured === fillTemplate(template, args);
+  const shown = renderWhy(why);
+  return (
+    captured === shown ||
+    captured === fillTemplate(template, args) ||
+    currentReason(captured) === shown
+  );
 }
 
 /**
