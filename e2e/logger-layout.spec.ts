@@ -279,6 +279,35 @@ test("the open set stays in view sideways, and the undo toast sits on the rest d
     expect(dockBox.y - (toastBox.y + toastBox.height)).toBeLessThanOrEqual(16);
     // And never over the set it gave back, which is the one open now.
     expect(overlaps(toastBox, await box(next))).toBe(false);
+
+    // Sideways again, with the exercise finished and folded by hand: its one-line
+    // head keeps both buttons whole, 44px tall and drawn to their edges.
+    await page.setViewportSize({ width: 844, height: 390 });
+    for (const index of [3, 4]) {
+      const row = rows.nth(index);
+      await field(row, "load").fill("60");
+      await field(row, "reps").fill("6");
+      await check(row).click();
+      await expect(check(row)).toHaveText("Done", { timeout: 20_000 });
+    }
+    await card.locator(".nx-ex-fold").click();
+    await expect(card).toHaveAttribute("data-folded", "true");
+    for (const button of [
+      card.locator(".nx-ex-head > .nx-ex-fold"),
+      card.locator(".nx-ex-head > .nx-iconbtn"),
+    ]) {
+      await button.scrollIntoViewIfNeeded();
+      expect((await box(button)).height).toBeGreaterThanOrEqual(44);
+      const drawn = await button.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        return [rect.top + 1, rect.bottom - 1].map((y) => {
+          const hit = document.elementFromPoint(x, y);
+          return hit !== null && element.contains(hit);
+        });
+      });
+      expect(drawn).toEqual([true, true]);
+    }
   } finally {
     await authenticator.dispose();
   }
