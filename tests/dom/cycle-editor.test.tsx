@@ -2329,11 +2329,11 @@ describe("a live plan read as a record", () => {
 
     const row = screen.getByTestId("exercise-row-0-0");
     expect(row.getAttribute("aria-label")).toBe(
-      `${SQUAT.name}, 3 sets of 8 to 12 at 60 kilograms, rest 1:30, Double progression`,
+      `${SQUAT.name}, 3 sets of 8 to 12 at 60 kilograms, rest 1:30, Reps, then weight`,
     );
     expect(
       screen.getByRole("button", {
-        name: `${SQUAT.name}, 3 sets of 8 to 12 at 60 kilograms, rest 1:30, Double progression`,
+        name: `${SQUAT.name}, 3 sets of 8 to 12 at 60 kilograms, rest 1:30, Reps, then weight`,
       }),
     ).toBe(row);
   });
@@ -2353,7 +2353,7 @@ describe("a live plan read as a record", () => {
       "3 × 8–12",
     );
     expect(sheet.textContent).toContain("Superset A");
-    expect(sheet.textContent).toContain("Double progression");
+    expect(sheet.textContent).toContain("Reps, then weight");
     expect(sheet.textContent).toContain("Pause on the chest.");
     expect(
       within(sheet)
