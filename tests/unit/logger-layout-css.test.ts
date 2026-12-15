@@ -113,6 +113,25 @@ describe("the logger held sideways", () => {
   it("lets the workout header scroll away, with nothing stuck for a field to clear", () => {
     expect(landscape(".nx-workhdr")).toMatch(/position:\s*static/);
     expect(landscape("html:has(.nx-workhdr)")).toMatch(/--nx-workhdr-height:\s*0px/);
+    // Set outright, so a measured height a script left on the root cannot
+    // bring back room at the top for a header that no longer sticks.
+    expect(landscape("html:has(.nx-workhdr)")).toMatch(
+      /scroll-padding-top:\s*var\(--sat\)\s*;/,
+    );
+  });
+
+  it("keeps a folded card's head buttons inside the card under the tighter head", () => {
+    // 4px of padding each side, and buttons that reach 4px past their box:
+    // a one-line head is then as tall as its 44px buttons, so the card's
+    // clipping edge cuts neither the buttons nor their focus ring.
+    expect(landscape(".nx-workout:not(.nx-brief) .nx-ex-head")).toMatch(
+      /padding-block:\s*4px/,
+    );
+    expect(
+      landscape(
+        ".nx-workout:not(.nx-brief) .nx-ex-head > :is(.nx-iconbtn, .nx-ex-fold)",
+      ),
+    ).toMatch(/margin-block:\s*-4px/);
   });
 
   it("collapses the demo to one touch-sized picture without its size control", () => {

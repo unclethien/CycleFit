@@ -60,6 +60,34 @@ const workingSetOf = (userId: string) =>
   );
 
 /**
+ * Sets, not rows, among the rows `workingSetOf` keeps: a set is one exercise
+ * log's set number, so a one-sided set's left and right rows are one set, and
+ * it counts only once no side of it is left undone. The rule `setTally` and
+ * `completedSetCount()` count by, so Stats and History agree. Volume still sums
+ * the rows: a side that was lifted moved its load.
+ *
+ * The tables are named literally, as `completedSetCount()` names them: the
+ * inner `set_logs` is aliased, and the outer columns must stay qualified.
+ */
+const wholeSet = sql`not exists (
+    select 1 from "set_logs" side
+    where side."exercise_log_id" = "set_logs"."exercise_log_id"
+      and side."set_number" = "set_logs"."set_number"
+      and not side."completed"
+  )`;
+
+const setCount = () =>
+  sql<number>`count(distinct ("set_logs"."exercise_log_id", "set_logs"."set_number")) filter (where ${wholeSet})::int`;
+
+/**
+ * Workouts by the same rule: one counts on a day only with a whole set on it,
+ * so a workout left with one side of a set ticked does not add to a day that
+ * another workout put on the grid.
+ */
+const sessionCount = () =>
+  sql<number>`count(distinct ${workoutSessions.id}) filter (where ${wholeSet})::int`;
+
+/**
  * The local calendar day a session belongs to.
  *
  * Bucketed in the zone the workout was RECORDED in, not the one the reader is
@@ -127,8 +155,8 @@ export async function readHeatmap(
   const rows = await db
     .select({
       date: localDay,
-      sessions: sql<number>`count(distinct ${workoutSessions.id})::int`,
-      sets: sql<number>`count(*)::int`,
+      sessions: sessionCount(),
+      sets: setCount(),
       volumeKg: sql<number>`coalesce(sum(${setVolumeKg}) filter (where ${countsTowardVolume}), 0)::float8`,
     })
     .from(setLogs)
@@ -146,6 +174,10 @@ export async function readHeatmap(
       ),
     )
     .groupBy(localDay)
+    // A day whose ticked rows are only lone sides holds no whole set: it is
+    // not a day with training in it, so its square, the Sessions tile and the
+    // week streak all leave it out alike.
+    .having(sql`${setCount()} > 0`)
     .orderBy(asc(localDay));
 
   return rows.map((row) => ({
@@ -182,7 +214,7 @@ export async function readMuscleLoad(
   const perExercise = db
     .select({
       exerciseId: exerciseLogs.exerciseId,
-      sets: sql<number>`count(*)::int`.as("sets"),
+      sets: setCount().as("sets"),
     })
     .from(setLogs)
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
@@ -624,7 +656,7 @@ export async function readWeeklyVolume(
       weekStart: localWeek.as("week_start"),
       exerciseId: exerciseLogs.exerciseId,
       volumeKg: sql<number>`coalesce(sum(${setVolumeKg}), 0)::float8`.as("volume_kg"),
-      sets: sql<number>`count(*)::int`.as("sets"),
+      sets: setCount().as("sets"),
     })
     .from(setLogs)
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))

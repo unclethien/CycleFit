@@ -395,7 +395,7 @@ export function coverageProblems(
 
     if (unfixable.length > 0) {
       warn(
-        `A ${String(context.profile.maxWorkoutMinutes)}-minute session leaves no room for ${listOf(unfixable)} on ${KIND_LABEL[kind]} days.`,
+        `A ${String(context.profile.maxWorkoutMinutes)}-minute workout leaves no room for ${listOf(unfixable)} on ${KIND_LABEL[kind]} days.`,
       );
     }
 

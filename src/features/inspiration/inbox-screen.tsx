@@ -408,9 +408,8 @@ export function InboxScreen({
               </p>
             ) : (
               <p className="nx-form-note" data-testid="inspiration-ai-off">
-                Analysis is off on this deployment. The media is stored and you name the
-                exercise yourself; matching and the four review outcomes work the same
-                way.
+                Analysis is off on this server. The media is stored and you name the
+                exercise yourself.
               </p>
             )}
 

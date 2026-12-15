@@ -324,8 +324,26 @@ test.describe("forced colours", () => {
         <button class="nx-btn" data-variant="primary" aria-disabled="true"><span>Save</span></button>
         <button class="nx-btn" data-variant="primary"><span>Save</span></button>
         <div class="nx-drafting-track"><div class="nx-drafting-fill"></div></div>
-        <div class="nx-lifts"><button aria-pressed="true"></button><button aria-pressed="false"></button></div>`;
+        <div class="nx-lifts"><button aria-pressed="true"></button><button aria-pressed="false"></button></div>
+        <button class="nx-pick nx-pattern-pick" aria-pressed="true"><span><span class="nx-pattern-pick-primary">Overhead pressing</span> <span class="nx-pattern-pick-secondary">Vertical Push</span></span></button>
+        <nav class="nx-setup-sections"><button class="nx-setup-section-btn" aria-current="step">Schedule</button><button class="nx-setup-section-btn">Review</button></nav>
+        <ol class="nx-daypick"><li><button class="nx-daypick-day" aria-current="location">Day 1</button></li><li><button class="nx-daypick-day">Day 2</button></li></ol>`;
       document.body.append(host);
+      const section = (index: number) => {
+        const style = getComputedStyle(
+          host.querySelectorAll(".nx-setup-section-btn")[index]!,
+        );
+        return {
+          border: Number.parseFloat(style.borderTopWidth),
+          background: style.backgroundColor,
+          plate: style.getPropertyValue("forced-color-adjust"),
+        };
+      };
+      const pickedDay = (index: number) =>
+        Number.parseFloat(
+          getComputedStyle(host.querySelectorAll(".nx-daypick-day")[index]!)
+            .borderInlineStartWidth,
+        );
       const button = (index: number) => {
         const el = host.querySelectorAll<HTMLElement>(".nx-btn")[index]!;
         const style = getComputedStyle(el);
@@ -355,6 +373,13 @@ test.describe("forced colours", () => {
           .backgroundColor,
         selectedLift: lift(0),
         otherLift: lift(1),
+        highlightText: system("HighlightText"),
+        patternTerm: getComputedStyle(host.querySelector(".nx-pattern-pick-secondary")!)
+          .color,
+        currentSection: section(0),
+        otherSection: section(1),
+        currentDay: pickedDay(0),
+        otherDay: pickedDay(1),
       };
       host.remove();
       return result;
@@ -369,6 +394,16 @@ test.describe("forced colours", () => {
     expect(states.draftingBorder).toBeGreaterThan(0);
     expect(states.draftingFill).toBe(states.highlight);
     expect(states.selectedLift).toBeGreaterThan(states.otherLift);
+    // Controls other screens add keep their selected state too: the second
+    // line of a pressed movement pattern, the section of setup being edited
+    // and the day a plan is open on.
+    expect(states.patternTerm).toBe(states.highlightText);
+    expect(states.currentSection.border).toBeGreaterThan(0);
+    expect(states.otherSection.border).toBeGreaterThan(0);
+    expect(states.currentSection.background).toBe(states.highlight);
+    expect(states.otherSection.background).not.toBe(states.highlight);
+    expect(states.currentSection.plate).toBe("none");
+    expect(states.currentDay).toBeGreaterThan(states.otherDay);
   });
   test("says a link needs a connection in the colour of the button it sits in", async ({
     page,

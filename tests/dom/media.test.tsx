@@ -190,6 +190,129 @@ describe("Media", () => {
     expect(screen.getByTestId("m-failed")).toBeDefined();
   });
 
+  it("keeps focus on the demo through a retry, and says once when it fails again", async () => {
+    const user = userEvent.setup();
+    render(
+      <Media
+        gifPath={GIF}
+        imagePath={IMAGE}
+        alt="Barbell Bench Press"
+        minimizable
+        testId="m"
+      />,
+    );
+
+    // Mounted and silent before anything goes wrong, so a later change of its
+    // text is announced rather than missed.
+    const status = screen.getByRole("status");
+    expect(status.getAttribute("aria-live")).toBe("polite");
+    expect(status.textContent).toBe("");
+
+    fireEvent.error(animation());
+    // The first failure is the visible line; nobody asked, so focus stays put
+    // and nothing is said.
+    expect(document.activeElement).toBe(document.body);
+    expect(screen.getByRole("status").textContent).toBe("");
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    // While the file is asked for again, focus rests on the demo's own control.
+    const play = screen.getByRole("button", { name: "Pause Barbell Bench Press" });
+    expect(document.activeElement).toBe(play);
+
+    fireEvent.error(animation());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status.textContent).toBe("Demo still unavailable.");
+
+    // Asked again and arrived: focus is on the control that pauses it, and the
+    // failure is no longer what the region says.
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(status.textContent).toBe("");
+    fireEvent.load(animation());
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Pause Barbell Bench Press" }),
+    );
+  });
+
+  it("leaves focus where the lifter took it when a retry fails after they moved on", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <input aria-label="Reps" />
+        <Media gifPath={GIF} imagePath={IMAGE} alt="Barbell Bench Press" testId="m" />
+      </>,
+    );
+
+    fireEvent.error(animation());
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    // The request hangs; the lifter goes back to typing a set.
+    const reps = screen.getByRole("textbox", { name: "Reps" });
+    reps.focus();
+    fireEvent.error(animation());
+
+    // Said, but the field keeps focus: pulling it to Retry would close the
+    // number pad and scroll the page back to the demo.
+    expect(screen.getByTestId("m-failed")).toBeDefined();
+    expect(screen.getByRole("status").textContent).toBe("Demo still unavailable.");
+    expect(document.activeElement).toBe(reps);
+
+    // And a failure after that one is nobody's retry.
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.load(animation());
+    reps.focus();
+    await user.click(screen.getByRole("button", { name: "Pause Barbell Bench Press" }));
+    reps.focus();
+    fireEvent.error(animation());
+    expect(document.activeElement).toBe(reps);
+  });
+
+  it("moves no focus when a file fails that nobody retried", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Elsewhere</button>
+        <Media gifPath={GIF} imagePath={IMAGE} alt="Barbell Bench Press" testId="m" />
+      </>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Pause Barbell Bench Press" }));
+    // The still frame loads; the lifter moves on to something else.
+    fireEvent.load(animation());
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    elsewhere.focus();
+
+    await user.click(screen.getByRole("button", { name: "Play Barbell Bench Press" }));
+    elsewhere.focus();
+    fireEvent.error(animation());
+
+    expect(screen.getByTestId("m-failed")).toBeDefined();
+    expect(document.activeElement).toBe(elsewhere);
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
+  it("falls back to the animation when the still a pause asks for does not arrive", async () => {
+    const user = userEvent.setup();
+    render(
+      <Media gifPath={GIF} imagePath={IMAGE} alt="Barbell Bench Press" testId="m" />,
+    );
+
+    fireEvent.load(animation());
+    await user.click(screen.getByRole("button", { name: "Pause Barbell Bench Press" }));
+    expect(animation().getAttribute("src")).toBe(`/media/${IMAGE}`);
+
+    fireEvent.error(animation());
+
+    // The animation itself is there, so it stands in for the still exactly as
+    // it does for an exercise that has none, and the control still works.
+    expect(screen.queryByTestId("m-failed")).toBeNull();
+    expect(animation().getAttribute("src")).toBe(`/media/${GIF}`);
+    await user.click(screen.getByRole("button", { name: "Play Barbell Bench Press" }));
+    expect(animation().getAttribute("src")).toBe(`/media/${GIF}`);
+    expect(
+      screen.getByRole("button", { name: "Pause Barbell Bench Press" }),
+    ).toBeDefined();
+  });
+
   it("carries the size the stylesheet sizes on", async () => {
     const user = userEvent.setup();
     render(

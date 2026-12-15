@@ -69,7 +69,7 @@ describe("individual planned sets", () => {
         sets: 2,
         progressionStrategy: "linear",
       }),
-    ).toMatch(/manual progression/);
+    ).toMatch(/You set each one yourself/);
     expect(
       plannedSetsIssue({
         plannedSets: sequence,

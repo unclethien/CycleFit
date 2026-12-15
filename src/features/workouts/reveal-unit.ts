@@ -59,7 +59,7 @@ export function revealUnit(root: HTMLElement): void {
   if (focusIsLost())
     unit.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
 
-  const header = root.querySelector<HTMLElement>(".nx-workhdr");
+  const header = stuckHeader(root);
   const headerBottom = header?.getBoundingClientRect().bottom ?? 0;
   const headTop = unit.getBoundingClientRect().top;
   if (headTop >= headerBottom && headTop <= window.innerHeight * COMFORT_BAND) return;
@@ -78,16 +78,19 @@ export function revealUnit(root: HTMLElement): void {
  * when it is not already on screen the folded card's head comes to rest under
  * the header, with the control right below it.
  *
- * Only when focus was lost with the folding body, or is still in this card: a
- * fold caused by a tick somewhere else must not take focus from that tick.
+ * Only when focus was lost with the folding body, or is still in `scope` (the
+ * folding card): a fold caused by a tick somewhere else, a superset partner's
+ * included, must not take focus from that tick. The control may also be the cue to a
+ * superset partner, for a partner that folds with no way on of its own.
  */
-export function revealOnward(card: HTMLElement, control: HTMLElement): void {
+export function revealOnward(scope: HTMLElement, control: HTMLElement): void {
   const active = document.activeElement;
-  if (!focusIsLost() && (active === null || !card.contains(active))) return;
+  if (!focusIsLost() && (active === null || !scope.contains(active))) return;
+  const card = control.closest<HTMLElement>(".nx-ex") ?? scope;
 
   control.focus({ preventScroll: true });
 
-  const header = document.querySelector<HTMLElement>(".nx-workhdr");
+  const header = stuckHeader(document);
   const headerBottom = header?.getBoundingClientRect().bottom ?? 0;
   const bottomClearance =
     parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
@@ -113,7 +116,7 @@ export function revealSetRow(setId: string): void {
     .querySelector<HTMLElement>("input:not([disabled]), button:not([disabled])")
     ?.focus({ preventScroll: true });
 
-  const header = document.querySelector<HTMLElement>(".nx-workhdr");
+  const header = stuckHeader(document);
   const headerBottom = header?.getBoundingClientRect().bottom ?? 0;
   const bottomClearance =
     parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
@@ -123,7 +126,22 @@ export function revealSetRow(setId: string): void {
   scrollUnder(row, header);
 }
 
-/** Scrolls the page so `anchor`'s top edge sits just under the sticky header. */
+/**
+ * The workout header, while it covers the top of the screen. On a short screen
+ * (a phone held sideways) the stylesheet lets it scroll away with the page, and
+ * then nothing covers the top: what is in view is measured from the viewport.
+ */
+function stuckHeader(root: ParentNode): HTMLElement | null {
+  const header = root.querySelector<HTMLElement>(".nx-workhdr");
+  return header !== null && getComputedStyle(header).position === "sticky"
+    ? header
+    : null;
+}
+
+/**
+ * Scrolls the page so `anchor`'s top edge sits just under the sticky header,
+ * or just under the top of the screen when no header is stuck there.
+ */
 function scrollUnder(anchor: HTMLElement, header: HTMLElement | null): void {
   const anchorTop = anchor.getBoundingClientRect().top;
   const clearance = (header?.getBoundingClientRect().height ?? 0) + GAP_PX;

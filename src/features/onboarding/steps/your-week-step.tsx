@@ -67,7 +67,7 @@ export function YourWeekStep({
       />
 
       <Section
-        title="How long is a session?"
+        title="How long is a workout?"
         footer={
           errors.maxWorkoutMinutes ? (
             <FieldError
@@ -79,9 +79,9 @@ export function YourWeekStep({
           )
         }
       >
-        <Row icon="timer" title="Session length">
+        <Row icon="timer" title="Workout length">
           <Stepper
-            ariaLabel="Session length, in minutes"
+            ariaLabel="Workout length, in minutes"
             unit="min"
             step={MINUTES_STEP}
             decimal={false}
@@ -97,7 +97,7 @@ export function YourWeekStep({
         footer={
           roomForCardio
             ? `The lifting fills the other ${String(maxMinutes - CARDIO_BLOCK_MINUTES)} minutes. Leg days get an incline walk, a bike or an elliptical.`
-            : `Needs a session of at least ${String(MIN_MINUTES_FOR_CARDIO)} minutes, so ${String(MIN_MINUTES_FOR_CARDIO - CARDIO_BLOCK_MINUTES)} are left for lifting.`
+            : `Needs a workout of at least ${String(MIN_MINUTES_FOR_CARDIO)} minutes, so ${String(MIN_MINUTES_FOR_CARDIO - CARDIO_BLOCK_MINUTES)} are left for lifting.`
         }
       >
         <Row

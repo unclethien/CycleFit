@@ -717,7 +717,7 @@ describe("PUT /api/cycles/[cycleId]", () => {
     );
     expect(row?.plannedSets).toEqual(exercise.plannedSets);
     expect(row?.prescription?.kind).toBe("off");
-    expect(row?.prescription?.why?.[0]).toMatch(/manual progression/);
+    expect(row?.prescription?.why?.[0]).toMatch(/You set each one yourself/);
     exercise.plannedSets = null;
     expect(
       (await updateCycleRoute(json("/", "PUT", plan), context(cycleId))).status,

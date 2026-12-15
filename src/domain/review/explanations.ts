@@ -1,7 +1,8 @@
 import type { AllowedActionKind } from "@/domain/planning/contract";
-import { describe, type TargetBundle } from "@/domain/planning/edit-permissions";
+import type { TargetBundle } from "@/domain/planning/edit-permissions";
 import type { Unit } from "@/domain/progression/policies";
 import type { ReasonCode } from "@/lib/reviews/contract";
+import { formatTarget } from "@/lib/workouts/target-copy";
 
 /**
  * One sentence per reason code (PRODUCT_SPEC §16: every decision carries a
@@ -97,7 +98,7 @@ export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string>
   workout_never_done: (args) =>
     `${dayName(args)} was never trained this cycle, so it may sit better${onRestDay(args)}.`,
   workouts_ran_long: (args) =>
-    `${dayName(args)} ${ranLong(args)}, so a shorter session would fit the time you have.`,
+    `${dayName(args)} ${ranLong(args)}, so a shorter workout would fit the time you have.`,
   soreness_high: (args) =>
     args.soreness == null
       ? "Soreness ran high this cycle, so an extra easy day is worth taking."
@@ -179,8 +180,8 @@ function cycleRun(tenureCycles: number | null | undefined): string {
 
 function skipRun(skippedSessions: number | null | undefined): string {
   return skippedSessions == null || skippedSessions <= 0
-    ? "several sessions"
-    : plural(skippedSessions, "session");
+    ? "several workouts"
+    : plural(skippedSessions, "workout");
 }
 
 function dayName(args: ExplanationArgs): string {
@@ -189,7 +190,7 @@ function dayName(args: ExplanationArgs): string {
   return args.dayIndex == null ? "This workout" : `Day ${String(args.dayIndex + 1)}`;
 }
 
-/** ` to 3 sets, 8–12 reps, at 62.5 kg`, or nothing when no target is named. */
+/** ` to 3 sets of 8–12 at 62.5 kg`, or nothing when no target is named. */
 function to(args: ExplanationArgs): string {
   const targets = describeTargets(args);
   return targets === null ? "" : ` to ${targets}`;
@@ -209,13 +210,28 @@ function describeTargets(args: ExplanationArgs): string | null {
     targets.repMax === null &&
     targets.targetLoad === null &&
     targets.targetDurationSeconds === null;
-  return empty ? null : describe(targets, args.unit ?? "kg");
+  if (empty) return null;
+  // A target in a sentence, in the words every screen writes a target in.
+  const timed = targets.targetDurationSeconds !== null;
+  return formatTarget(
+    {
+      sets: targets.sets,
+      reps:
+        timed || (targets.repMin === null && targets.repMax === null)
+          ? null
+          : { min: targets.repMin, max: targets.repMax },
+      seconds: targets.targetDurationSeconds,
+      load: targets.targetLoad,
+    },
+    args.unit ?? "kg",
+    "full",
+  );
 }
 
 function sessionRun(stallCount: number | null | undefined): string {
   return stallCount == null || stallCount <= 0
-    ? "several sessions"
-    : plural(stallCount, "session");
+    ? "several workouts"
+    : plural(stallCount, "workout");
 }
 
 function insufficientHistory(args: ExplanationArgs): string {
@@ -223,8 +239,8 @@ function insufficientHistory(args: ExplanationArgs): string {
   if (sessions == null)
     return `${subject(args)} has too little logged history to base a change on.`;
   if (sessions === 0)
-    return `${subject(args)} has no completed session in this cycle, so there is nothing to base a change on.`;
-  return `${subject(args)} has only ${plural(sessions, "completed session")} in this cycle, which is too little to base a change on.`;
+    return `${subject(args)} has no finished workout in this cycle, so there is nothing to base a change on.`;
+  return `${subject(args)} has only ${plural(sessions, "finished workout")} in this cycle, which is too little to base a change on.`;
 }
 
 function inspirationAvailable(args: ExplanationArgs): string {

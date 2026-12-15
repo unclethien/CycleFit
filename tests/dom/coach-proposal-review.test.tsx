@@ -1841,16 +1841,16 @@ describe("CoachProposalReview, the coach's direct edits", () => {
     } as KnownCoachProposal;
   }
 
-  it("says each edit on one line: what is added, removed and set, and on which day", () => {
+  it("says each edit on one line, its targets in the sentence form every screen uses", () => {
     renderReview(directEdits());
 
     const lines = screen
       .getAllByTestId("plan-edit-line")
       .map((line) => line.textContent);
     expect(lines).toEqual([
-      "Add Face Pull 3×12 on Tue",
+      "Add Face Pull 3 sets of 12 on Tue",
       "Remove Shrug from Thu",
-      "Bench Press: 4×6 at 82.5 kg (was 3×8 at 80 kg)",
+      "Bench Press: 4 sets of 6 at 82.5 kg (was 3 sets of 8 at 80 kg)",
     ]);
     const diff = screen.getByTestId("coach-proposal-diff").textContent ?? "";
     expect(diff).toContain("Added exercise");
@@ -1876,7 +1876,7 @@ describe("CoachProposalReview, the coach's direct edits", () => {
     renderReview(proposal);
 
     expect(screen.getAllByTestId("plan-edit-line")[0]?.textContent).toBe(
-      "Add Face Pull 3×12 on day 2",
+      "Add Face Pull 3 sets of 12 on day 2",
     );
   });
 
@@ -1949,7 +1949,7 @@ describe("a proposal that changes nothing", () => {
       renderReview(keep(mode));
 
       expect(screen.getByTestId("coach-proposal-keep").textContent).toBe(
-        "Keep Lateral Raise at 3 × 8–12, 45 kg",
+        "Keep Lateral Raise: 3 sets of 8–12 at 45 kg",
       );
       expect(screen.getByTestId("coach-proposal").textContent).not.toContain(
         "The exercise changes",

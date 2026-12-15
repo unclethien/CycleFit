@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { SessionDetailScreen } from "@/features/history/session-detail";
@@ -548,11 +548,71 @@ describe("the history detail of a workout logged outside the plan", () => {
     expect(screen.queryByText(/Unknown values/)).toBeNull();
   });
 
+  it("says a distance beside a time in words, and one rep in the singular", () => {
+    renderDetail({ durationSeconds: 1200, distanceM: 4000 }, "plan");
+    const timed = screen.getByTestId(`detail-target-${exerciseLogId}-1-both`);
+    expect(timed.textContent).toContain("4000 m");
+    expect(timed.querySelector('[role="img"]')?.getAttribute("aria-label")).toMatch(
+      /, 4000 metres$/,
+    );
+    cleanup();
+
+    renderDetail({ reps: 1, loadKg: 140 }, "plan");
+    expect(
+      screen.getByTestId(`detail-target-${exerciseLogId}-1-both`).textContent,
+    ).toBe("Target 1 rep · 140 kg");
+  });
+
   it("still shows the target rows once a target carries a value", () => {
     renderDetail({ reps: 8 }, "plan");
 
     expect(
       screen.getAllByTestId(new RegExp(`^detail-target-${exerciseLogId}-`)),
     ).toHaveLength(2);
+  });
+});
+
+describe("the history detail's status", () => {
+  it("calls a workout cut short with only one side of a set ticked discarded, as the list does", () => {
+    const base = detail();
+    const session: SessionDetail = {
+      ...base,
+      status: "abandoned",
+      completedAt: null,
+      exercises: [
+        {
+          ...base.exercises[0]!,
+          laterality: "unilateral",
+          sets: [
+            logged(1, { reps: 8 }, "left"),
+            logged(1, { completed: false }, "right"),
+          ],
+        },
+      ],
+    };
+
+    render(<SessionDetailScreen session={session} unitSystem="metric" />);
+
+    expect(screen.getByTestId("detail-meta").textContent).toContain("Discarded");
+  });
+
+  it("calls it abandoned once both sides of a set are in", () => {
+    const base = detail();
+    const session: SessionDetail = {
+      ...base,
+      status: "abandoned",
+      completedAt: null,
+      exercises: [
+        {
+          ...base.exercises[0]!,
+          laterality: "unilateral",
+          sets: [logged(1, { reps: 8 }, "left"), logged(1, { reps: 8 }, "right")],
+        },
+      ],
+    };
+
+    render(<SessionDetailScreen session={session} unitSystem="metric" />);
+
+    expect(screen.getByTestId("detail-meta").textContent).toContain("Abandoned");
   });
 });

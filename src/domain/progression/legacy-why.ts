@@ -43,7 +43,7 @@ const LEGACY_WHY_PAIRS: readonly (readonly [legacy: string, current: string])[] 
   ],
   [
     "{0} % of a {1} {2} {3} is {4} {2} — the first session sets the baseline.",
-    "{0} % of a {1} {2} {3} is {4} {2}. The first session sets the baseline.",
+    "{0} % of a {1} {2} {3} is {4} {2}. The first workout sets the baseline.",
   ],
   [
     "Every set at {0} % — the {1} moves up, so {2} {3} this time.",
@@ -51,7 +51,7 @@ const LEGACY_WHY_PAIRS: readonly (readonly [legacy: string, current: string])[] 
   ],
   [
     "Missed {0} sessions at {1} % — {2} back to {3} {4}, so {5} {4} today.",
-    "Missed {0} sessions at {1} %. The {2} goes back to {3} {4}, so {5} {4} today.",
+    "Missed {0} workouts at {1} %. The {2} goes back to {3} {4}, so {5} {4} today.",
   ],
   [
     "Missed reps at {0} % — same {1} {2} again ({3} of {4} to go).",
@@ -63,7 +63,7 @@ const LEGACY_WHY_PAIRS: readonly (readonly [legacy: string, current: string])[] 
   ],
   [
     "Stalled {0} sessions — back to {1} sets at {2} {3}.",
-    "Stalled {0} sessions. Back to {1} sets at {2} {3}.",
+    "Stalled {0} workouts. Back to {1} sets at {2} {3}.",
   ],
   [
     "Not every set was clean — {0} sets at {1} {2} again.",
@@ -71,7 +71,7 @@ const LEGACY_WHY_PAIRS: readonly (readonly [legacy: string, current: string])[] 
   ],
   [
     "Nothing logged yet — this session sets the baseline.",
-    "Nothing logged yet. This session sets the baseline.",
+    "Nothing logged yet. This workout sets the baseline.",
   ],
   [
     "Held every set for the full time — target up by {0}s.",
@@ -79,7 +79,7 @@ const LEGACY_WHY_PAIRS: readonly (readonly [legacy: string, current: string])[] 
   ],
   [
     "Short {0} sessions in a row — back off to {1}s and build up again.",
-    "Short {0} sessions in a row. Back off to {1}s and build up again.",
+    "Short {0} workouts in a row. Back off to {1}s and build up again.",
   ],
   [
     "Last time came up short — same target again.",
@@ -115,7 +115,7 @@ const LEGACY_WHY_PAIRS: readonly (readonly [legacy: string, current: string])[] 
   ],
   [
     "Stalled {0} sessions — deload to {1} {2}.",
-    "Stalled {0} sessions. Deload to {1} {2}.",
+    "Stalled {0} workouts. Deload to {1} {2}.",
   ],
   [
     "Same weight — aim for {0} reps this time.",
@@ -128,7 +128,7 @@ const LEGACY_WHY_PAIRS: readonly (readonly [legacy: string, current: string])[] 
   ["Every rep last time — {0} {1} more.", "Every rep last time. {0} {1} more."],
   [
     "Missed reps {0} sessions running — reset to {1} {2} and work back up.",
-    "Missed reps {0} sessions running. Reset to {1} {2} and work back up.",
+    "Missed reps {0} workouts running. Reset to {1} {2} and work back up.",
   ],
   [
     "Missed reps — reset to {0} {1} and work back up.",
@@ -145,6 +145,40 @@ const LEGACY_WHY_PAIRS: readonly (readonly [legacy: string, current: string])[] 
   [
     "Hard two workouts running — down {0} {1}.",
     "Hard two workouts running. Down {0} {1}.",
+  ],
+  // Reworded when the reasons started saying workout, not session.
+  [
+    "{0} % of a {1} {2} {3} is {4} {2}. The first session sets the baseline.",
+    "{0} % of a {1} {2} {3} is {4} {2}. The first workout sets the baseline.",
+  ],
+  [
+    "Missed {0} sessions at {1} %. The {2} goes back to {3} {4}, so {5} {4} today.",
+    "Missed {0} workouts at {1} %. The {2} goes back to {3} {4}, so {5} {4} today.",
+  ],
+  [
+    "Stalled {0} sessions. Back to {1} sets at {2} {3}.",
+    "Stalled {0} workouts. Back to {1} sets at {2} {3}.",
+  ],
+  [
+    "Nothing logged yet. This session sets the baseline.",
+    "Nothing logged yet. This workout sets the baseline.",
+  ],
+  [
+    "Short {0} sessions in a row. Back off to {1}s and build up again.",
+    "Short {0} workouts in a row. Back off to {1}s and build up again.",
+  ],
+  [
+    "Stalled {0} sessions. Deload to {1} {2}.",
+    "Stalled {0} workouts. Deload to {1} {2}.",
+  ],
+  [
+    "Missed reps {0} sessions running. Reset to {1} {2} and work back up.",
+    "Missed reps {0} workouts running. Reset to {1} {2} and work back up.",
+  ],
+  // Said for a slot whose sets differ, before it spoke in a lifter's words.
+  [
+    "Individual warm-up or varying set targets use manual progression so one repeated target cannot replace the sequence.",
+    "These sets have targets of their own. You set each one yourself; the app will not raise them for you.",
   ],
   /*
    * A pain hold from before its wording last changed. The current text has no
