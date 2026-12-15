@@ -25,6 +25,7 @@ export type DescribedExercise = {
   targetLoadKg?: number | null | undefined;
   targetAssistedLoadKg?: number | null | undefined;
   targetDurationSeconds?: number | null | undefined;
+  targetDistanceM?: number | string | null | undefined;
   restSeconds?: number | null | undefined;
 };
 

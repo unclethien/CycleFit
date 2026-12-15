@@ -417,14 +417,15 @@ export type PlannedTargetRow = {
   targetLoadKg?: number | string | null | undefined;
   targetAssistedLoadKg?: number | string | null | undefined;
   targetDurationSeconds?: number | null | undefined;
+  targetDistanceM?: number | string | null | undefined;
   plannedSets?: PlannedSets | null | undefined;
 };
 
 /**
  * What a plan row asks for, for `formatTarget`: its sets, its range or hold,
  * and its loads in the user's unit. Set-by-set targets that agree read as one
- * target and ones that differ as a ladder; a tempo every set shares is named
- * once.
+ * target and ones that differ as a ladder; a tempo every working set shares is
+ * named once. A distance is the target only when there are no reps and no hold.
  */
 export function plannedTarget(
   row: PlannedTargetRow,
@@ -446,12 +447,14 @@ export function plannedTarget(
   const first = working[0];
   if (first !== undefined) {
     const warmups = items.length - working.length;
-    const tempos = new Set(items.map((item) => item.tempo));
+    const tempos = new Set(working.map((item) => item.tempo));
     const [onlyTempo] = tempos;
     const tempo = tempos.size === 1 ? (onlyTempo ?? null) : null;
     const agree = working.every(
       (item) =>
-        item.reps === first.reps && item.durationSeconds === first.durationSeconds,
+        item.reps === first.reps &&
+        item.durationSeconds === first.durationSeconds &&
+        item.tempo === first.tempo,
     );
     if (agree)
       return {
@@ -477,11 +480,16 @@ export function plannedTarget(
   const min = row.repMin ?? null;
   const max = row.repMax ?? null;
   const timed = row.targetDurationSeconds != null && min === null && max === null;
+  const distance =
+    typeof row.targetDistanceM === "string"
+      ? parseNumeric(row.targetDistanceM)
+      : (row.targetDistanceM ?? null);
   return {
     ...loads,
     sets: row.sets ?? null,
     reps: min === null && max === null ? null : { min, max },
     seconds: timed ? row.targetDurationSeconds : null,
+    metres: min === null && max === null && !timed ? distance : null,
   };
 }
 
