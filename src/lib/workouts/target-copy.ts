@@ -344,7 +344,7 @@ function headOf(target: Target, form: TargetForm): string | null {
       : `${counted(sets, "set", "sets")} of ${amount}`;
   if (sets !== null) return counted(sets, "set", "sets");
   if (amount === null) return null;
-  return reps === null ? amount : `${amount} reps`;
+  return reps === null ? amount : `${amount} ${amount === "1" ? "rep" : "reps"}`;
 }
 
 /**
@@ -399,8 +399,10 @@ export function formatTarget(
         : `at ${loadOf(load, unit, form)}`,
     added === null ? null : `with ${loadOf(added, unit, form)} added`,
     assisted === null ? null : `with ${loadOf(assisted, unit, form)} assistance`,
-    tempo === null ? null : `at tempo ${tempo}`,
   ].filter((part): part is string => part !== null);
+  // A tempo follows what it is the tempo of, or names itself when it is alone.
+  if (tempo !== null)
+    phrases.push(phrases.length === 0 ? `Tempo ${tempo}` : `at tempo ${tempo}`);
   const clauses = [
     phrases.length === 0 ? null : phrases.join(" "),
     warmups === null ? null : `after ${warmups}`,
@@ -520,18 +522,22 @@ export function capturedTargetFor(
  * starts, not a target. A set with reps of its own (the engine's step, a
  * set-by-set target) keeps its number. Only the words change: the sets still
  * hold the number the reps cell starts on.
+ *
+ * `tempo` is one every set shares, said with the target ("Tempo 3010", "at
+ * tempo 3 0 1 0"); with no working sets it is the whole line.
  */
 export function targetLine(
   snapshot: Pick<ExerciseTargetSnapshot, "sets"> | null | undefined,
   unit: EntryUnit,
   repRange: RepRange | null = null,
   form: TargetForm = "compact",
+  tempo: string | null = null,
 ): string | null {
   const rows = snapshot?.sets ?? [];
   const eachSide = rows.some((set) => set.side === "left");
   const sets = rows.filter((set) => set.side !== "right");
   const working = sets.filter((set) => !set.isWarmup);
-  if (working.length === 0) return null;
+  if (working.length === 0) return formatTarget({ tempo }, unit, form);
 
   const shared = <K extends keyof TargetSet["values"]>(
     field: K,
@@ -589,6 +595,7 @@ export function targetLine(
       assistedLoad: shown(shared("assistedLoadKg")),
       warmups: sets.length - working.length,
       eachSide,
+      tempo,
     },
     unit,
     form,

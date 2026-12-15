@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { SessionDetailScreen } from "@/features/history/session-detail";
@@ -546,6 +546,21 @@ describe("the history detail of a workout logged outside the plan", () => {
       screen.queryAllByTestId(new RegExp(`^detail-target-${exerciseLogId}-`)),
     ).toHaveLength(0);
     expect(screen.queryByText(/Unknown values/)).toBeNull();
+  });
+
+  it("says a distance beside a time in words, and one rep in the singular", () => {
+    renderDetail({ durationSeconds: 1200, distanceM: 4000 }, "plan");
+    const timed = screen.getByTestId(`detail-target-${exerciseLogId}-1-both`);
+    expect(timed.textContent).toContain("4000 m");
+    expect(timed.querySelector('[role="img"]')?.getAttribute("aria-label")).toMatch(
+      /, 4000 metres$/,
+    );
+    cleanup();
+
+    renderDetail({ reps: 1, loadKg: 140 }, "plan");
+    expect(
+      screen.getByTestId(`detail-target-${exerciseLogId}-1-both`).textContent,
+    ).toBe("Target 1 rep · 140 kg");
   });
 
   it("still shows the target rows once a target carries a value", () => {
