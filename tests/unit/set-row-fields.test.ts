@@ -204,10 +204,20 @@ describe("a number typed with a thousands mark", () => {
     ["1.000.000", "1000000"],
     ["1.000,5", "1000.5"],
     ["1,000.5", "1000.5"],
+    ["1.000,200", "1000.200"],
+    ["1,000,000.25", "1000000.25"],
   ])("is refused as %j, saying to type %s", (text, plain) => {
     expect(cellProblem("distance", text, "kg")).toBe(
       `Distance (m) holds “${text}”. Type it as ${plain}, with no thousands mark, to save this set.`,
     );
+  });
+
+  it("is not a number when the groups swap marks, so no reading is offered", () => {
+    for (const text of ["1.000,200.300", "1,000.200,300", "1.000,200,300"]) {
+      expect(cellProblem("distance", text, "kg")).toBe(
+        `Distance (m) holds “${text}”, which is not a number. Correct it to save this set.`,
+      );
+    }
   });
 
   it("is not read where the digits after the mark are not a group of three", () => {
