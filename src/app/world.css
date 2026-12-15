@@ -6582,13 +6582,6 @@
   }
 }
 
-/* The coach bubble floats 68px above the tab bar; the page scrolls clear of
-   it so the last line of a screen is never under it. `:where` keeps this
-   below the rest dock's rule, which reserves more. */
-body:has(:where(#coach-bubble:not([hidden]))) .app-shell {
-  padding-bottom: calc(var(--bottom-nav-height) + 84px);
-}
-
 /* The logger hides the tab bar (`BottomNav`). Its height goes with it, so the
    page, the rest dock and the toasts that sit "on the bar" sit on the screen's
    edge instead, and the dock takes over the home-indicator strip the bar's own
