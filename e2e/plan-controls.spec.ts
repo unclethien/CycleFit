@@ -926,7 +926,7 @@ test.describe("plan controls in a browser", () => {
         timeout: 20_000,
       });
       await expect(page.getByTestId("coach-unavailable")).toContainText(
-        "not available on this deployment",
+        "is switched off on this server",
       );
       /*
        * The composer stays on screen but refuses input, and the live status
@@ -936,7 +936,7 @@ test.describe("plan controls in a browser", () => {
       await expect(page.getByTestId("coach-input")).toBeDisabled();
       await expect(page.getByTestId("coach-send")).toBeDisabled();
       await expect(page.getByTestId("coach-status")).toContainText(
-        "off on this deployment",
+        "Questions are closed while",
       );
 
       // --- and the deterministic half of the product is unaffected ---------

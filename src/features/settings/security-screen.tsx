@@ -374,7 +374,7 @@ export function SecurityScreen({
 
         <Section
           title="Signed-in devices"
-          footer="Sessions last 75 days. Signing out other devices ends every session but this one."
+          footer="A sign-in lasts 75 days. Signing out other devices keeps only this one signed in."
         >
           {sessions.data?.sessions?.map((session) => (
             <Row

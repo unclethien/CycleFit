@@ -15,7 +15,7 @@ import type {
  */
 
 const STATUS_LABELS: Record<InspirationStatus, string> = {
-  pending: "Queued",
+  pending: "Waiting",
   processing: "Analysing",
   needs_review: "Needs your review",
   approved: "Approved",
@@ -66,7 +66,7 @@ const FAILURE_COPY: Record<InspirationFailureReason, string> = {
   media_unreadable:
     "This file could not be read. Upload it again, or try a different clip.",
   ffmpeg_unavailable:
-    "This deployment cannot read video. A photo of the exercise works instead.",
+    "This server cannot read video. A photo of the exercise works instead.",
   analysis_failed: "The model could not be reached. Name the exercise yourself below.",
   analysis_invalid:
     "The model's answer was not an analysis. Name the exercise yourself below.",

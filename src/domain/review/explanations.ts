@@ -98,7 +98,7 @@ export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string>
   workout_never_done: (args) =>
     `${dayName(args)} was never trained this cycle, so it may sit better${onRestDay(args)}.`,
   workouts_ran_long: (args) =>
-    `${dayName(args)} ${ranLong(args)}, so a shorter session would fit the time you have.`,
+    `${dayName(args)} ${ranLong(args)}, so a shorter workout would fit the time you have.`,
   soreness_high: (args) =>
     args.soreness == null
       ? "Soreness ran high this cycle, so an extra easy day is worth taking."
@@ -180,8 +180,8 @@ function cycleRun(tenureCycles: number | null | undefined): string {
 
 function skipRun(skippedSessions: number | null | undefined): string {
   return skippedSessions == null || skippedSessions <= 0
-    ? "several sessions"
-    : plural(skippedSessions, "session");
+    ? "several workouts"
+    : plural(skippedSessions, "workout");
 }
 
 function dayName(args: ExplanationArgs): string {
@@ -230,8 +230,8 @@ function describeTargets(args: ExplanationArgs): string | null {
 
 function sessionRun(stallCount: number | null | undefined): string {
   return stallCount == null || stallCount <= 0
-    ? "several sessions"
-    : plural(stallCount, "session");
+    ? "several workouts"
+    : plural(stallCount, "workout");
 }
 
 function insufficientHistory(args: ExplanationArgs): string {
@@ -239,8 +239,8 @@ function insufficientHistory(args: ExplanationArgs): string {
   if (sessions == null)
     return `${subject(args)} has too little logged history to base a change on.`;
   if (sessions === 0)
-    return `${subject(args)} has no completed session in this cycle, so there is nothing to base a change on.`;
-  return `${subject(args)} has only ${plural(sessions, "completed session")} in this cycle, which is too little to base a change on.`;
+    return `${subject(args)} has no finished workout in this cycle, so there is nothing to base a change on.`;
+  return `${subject(args)} has only ${plural(sessions, "finished workout")} in this cycle, which is too little to base a change on.`;
 }
 
 function inspirationAvailable(args: ExplanationArgs): string {

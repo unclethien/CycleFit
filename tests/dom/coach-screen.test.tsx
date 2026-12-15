@@ -917,12 +917,12 @@ describe("CoachScreen", () => {
     expect(layout.scroller.scrollTop).toBe(100);
   });
 
-  it("is honest and closed when the coach is off on this deployment", () => {
+  it("is honest and closed when the coach is switched off on this server", () => {
     stubNetwork(() => json({ threads: [] }));
     renderScreen({ aiEnabled: false });
 
     expect(screen.getByTestId("coach-unavailable").textContent).toContain(
-      "not available on this deployment",
+      "is switched off on this server",
     );
     expect(input().disabled).toBe(true);
     expect(send().disabled).toBe(true);
