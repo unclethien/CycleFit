@@ -165,6 +165,10 @@ export async function readHeatmap(
       ),
     )
     .groupBy(localDay)
+    // A day whose ticked rows are only lone sides holds no whole set: it is
+    // not a day with training in it, so its square, the Sessions tile and the
+    // week streak all leave it out alike.
+    .having(sql`${setCount()} > 0`)
     .orderBy(asc(localDay));
 
   return rows.map((row) => ({

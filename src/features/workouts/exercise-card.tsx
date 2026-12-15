@@ -306,8 +306,10 @@ export const ExerciseCard = memo(function ExerciseCard({
    * below the screen. It is handed to Next, or Finish on the last exercise, or
    * else to the cue to the partner whose turn it is. A superset finished on an
    * earlier partner, after the last one had already folded, keeps its way on
-   * in that last card: focus goes there. Not on mount, and not when the lifter
-   * folded the card with its button.
+   * in that last card: focus goes there. Only focus left in this card moves: a
+   * partner that folds because another partner's tick ended the group leaves
+   * focus on that tick. Not on mount, and not when the lifter folded the card
+   * with its button.
    */
   const card = useRef<HTMLLIElement>(null);
   const onward = useRef<HTMLButtonElement>(null);
@@ -324,7 +326,7 @@ export const ExerciseCard = memo(function ExerciseCard({
       group?.querySelector<HTMLElement>(".nx-ex-onward button") ??
       null;
     if (control === null) return;
-    revealOnward(group ?? card.current, control);
+    revealOnward(card.current, control);
   }, [folded, foldChoice]);
 
   const previous = planned?.previousPerformance ?? null;
