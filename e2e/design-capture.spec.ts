@@ -201,6 +201,8 @@ async function capture(page: Page, surface: string, state: string): Promise<void
         caret: "hide",
         mask: [
           ...TICKING.map((id) => page.getByTestId(id)),
+          // The work timer's track fills with the seconds and has no test id.
+          page.locator(".nx-worktimer-track"),
           // Times of day and durations read off the real clock ("4:06 PM",
           // "0:04"), stamped by the server when a run did a thing.
           page.getByText(CLOCK_TIME),
