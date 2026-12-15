@@ -107,6 +107,23 @@ describe("formatTarget, full and spoken", () => {
     );
   });
 
+  it("says a tempo after what it is the tempo of, and names it when alone", () => {
+    expect(formatTarget({ sets: 3, reps: 8, tempo: "3010" }, "kg", "spoken")).toBe(
+      "3 sets of 8 at tempo 3 0 1 0",
+    );
+    expect(formatTarget({ tempo: "30X0" }, "kg", "spoken")).toBe("Tempo 3 0 X 0");
+    expect(formatTarget({ tempo: "30X0" }, "kg")).toBe("Tempo 30X0");
+  });
+
+  it("says one rep in the singular, with no set count too", () => {
+    expect(formatTarget({ reps: 1, load: 140 }, "kg")).toBe("1 rep · 140 kg");
+    expect(formatTarget({ reps: 1, load: 140 }, "kg", "spoken")).toBe(
+      "1 rep at 140 kilograms",
+    );
+    expect(formatTarget({ reps: { min: 1, max: 1 } }, "kg", "full")).toBe("1 rep");
+    expect(formatTarget({ reps: 2 }, "kg")).toBe("2 reps");
+  });
+
   it("says time, distance and open ranges in words", () => {
     expect(formatTarget({ sets: 3, seconds: 45 }, "kg", "spoken")).toBe(
       "3 sets of 45 seconds",

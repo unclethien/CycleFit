@@ -545,6 +545,28 @@ describe("a started exercise's header", () => {
     );
   });
 
+  it("says a tempo every set shares with the target, in one line", async () => {
+    const base = snapshot(UP);
+    base.todayPlan!.plannedExercises[0]!.plannedSets = {
+      version: 1,
+      items: [1, 2, 3].map((setNumber) => ({
+        setNumber,
+        role: "working" as const,
+        reps: 8,
+        durationSeconds: null,
+        tempo: "3010",
+      })),
+    };
+    const { payload, id } = await started(base);
+    await renderSnapshot(payload);
+
+    const head = await screen.findByTestId(`exercise-target-${id}`);
+    expect(head.textContent).toBe("3 × 8 · 65 kg · Tempo 3010");
+    expect(head.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe(
+      "3 sets of 8 at 65 kilograms at tempo 3 0 1 0",
+    );
+  });
+
   it("puts no effort on the head or in a column when the plan targets one", async () => {
     const base = snapshot(UP);
     base.todayPlan!.plannedExercises[0]!.targetRir = 2;

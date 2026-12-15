@@ -75,6 +75,21 @@ describe("targetLine", () => {
     expect(targetLine(snapshot(loaded), "kg")).toBe("3 × 6 · 60 kg");
   });
 
+  it("says a tempo every set shares as part of the target", () => {
+    const sets = snapshot([
+      set(1, { reps: 8, loadKg: 60 }),
+      set(2, { reps: 8, loadKg: 60 }),
+    ]);
+    expect(targetLine(sets, "kg", null, "compact", "3010")).toBe(
+      "2 × 8 · 60 kg · Tempo 3010",
+    );
+    expect(targetLine(sets, "kg", null, "spoken", "3010")).toBe(
+      "2 sets of 8 at 60 kilograms at tempo 3 0 1 0",
+    );
+    expect(targetLine(snapshot([]), "kg", null, "compact", "3010")).toBe("Tempo 3010");
+    expect(targetLine(snapshot([]), "kg", null, "compact", null)).toBeNull();
+  });
+
   it("adds the load in the user's unit", () => {
     const sets = [1, 2, 3, 4].map((n) => set(n, { reps: 8, loadKg: 102.5 }));
     expect(targetLine(snapshot(sets), "kg")).toBe("4 × 8 · 102.5 kg");

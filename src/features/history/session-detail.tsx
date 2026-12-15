@@ -546,17 +546,18 @@ function summarizeGoal(goal: TargetSet, unit: Unit) {
       unit,
       form,
     );
-  const distance =
+  const distance = (form: TargetForm) =>
     values.distanceM !== null &&
     (values.reps !== null || values.durationSeconds !== null)
-      ? `${String(values.distanceM)} m`
+      ? formatTarget({ metres: values.distanceM }, unit, form)
       : null;
   const extras = [
-    distance,
     values.speedKmh === null ? null : `${String(values.speedKmh)} km/h`,
     values.inclinePct === null ? null : `${String(values.inclinePct)}% incline`,
   ];
   const line = (form: TargetForm, join: string) =>
-    [amount(form), ...extras].filter((part) => part !== null).join(join) || "—";
+    [amount(form), distance(form), ...extras]
+      .filter((part) => part !== null)
+      .join(join) || "—";
   return <TargetText text={line("compact", " · ")} spoken={line("spoken", ", ")} />;
 }

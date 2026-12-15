@@ -350,18 +350,10 @@ export const ExerciseCard = memo(function ExerciseCard({
   const canRemove = sets.length > sides.length && lastSetRowIds.length > 0;
 
   const tempo = variantHasField(variant, "reps") ? sharedTempo(planned) : null;
-  const headTarget = [
-    targetLine(snapshot, unit, planRepRange(slotPlanned)),
-    tempo && `Tempo ${tempo}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const headTargetSpoken = [
-    targetLine(snapshot, unit, planRepRange(slotPlanned), "spoken"),
-    tempo && `tempo ${tempo.split("").join(" ")}`,
-  ]
-    .filter(Boolean)
-    .join(", ");
+  const headTarget =
+    targetLine(snapshot, unit, planRepRange(slotPlanned), "compact", tempo) ?? "";
+  const headTargetSpoken =
+    targetLine(snapshot, unit, planRepRange(slotPlanned), "spoken", tempo) ?? "";
 
   /*
    * The start froze the engine's reason into the target, so it is usually the
