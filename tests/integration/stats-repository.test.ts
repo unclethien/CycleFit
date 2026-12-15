@@ -166,7 +166,7 @@ afterAll(async () => {
 });
 
 describe("readHeatmap", () => {
-  it("counts completed working sets and their volume per day", async () => {
+  it("counts completed sets, warm-ups included, and working-set volume per day", async () => {
     await logSession({
       userId,
       exerciseId: catalog.idByIndex[0] as string,
@@ -182,7 +182,7 @@ describe("readHeatmap", () => {
     const days = await readHeatmap(userId, dayAgo(30));
 
     expect(days).toHaveLength(1);
-    expect(days[0]?.sets).toBe(2);
+    expect(days[0]?.sets).toBe(3);
     expect(days[0]?.sessions).toBe(1);
     expect(days[0]?.volumeKg).toBe(600);
   });
@@ -296,7 +296,7 @@ describe("readHeatmap", () => {
 });
 
 describe("readMuscleLoad", () => {
-  it("reports each exercise's completed working sets against what it trains", async () => {
+  it("reports each exercise's completed sets, warm-ups included, against what it trains", async () => {
     const exerciseId = catalog.idByIndex[0] as string;
     await logSession({
       userId,
@@ -308,7 +308,7 @@ describe("readMuscleLoad", () => {
     const rows = await readMuscleLoad(userId, daysAgo(14));
 
     expect(rows.length).toBeGreaterThan(0);
-    expect(new Set(rows.map((row) => row.sets))).toEqual(new Set([2]));
+    expect(new Set(rows.map((row) => row.sets))).toEqual(new Set([3]));
     // The fixture files every exercise under a broad group and one specific
     // muscle beneath it, which is the shape the folding has to survive.
     expect(new Set(rows.map((row) => row.role))).toEqual(
@@ -814,7 +814,7 @@ describe("readWeeklyVolume", () => {
   const THIS_WEEK = "2026-03-09";
   const LAST_WEEK = "2026-03-02";
 
-  it("sums load × reps into the ISO week and region the work belongs to", async () => {
+  it("sums working load × reps and counts every completed set into the ISO week and region", async () => {
     await logSession({
       userId,
       exerciseId: catalog.idByIndex[0] as string,
@@ -822,7 +822,7 @@ describe("readWeeklyVolume", () => {
       sets: [
         { loadKg: "60.00", reps: 5 },
         { loadKg: "60.00", reps: 5 },
-        // Neither of these is work that was done, so neither is volume.
+        // A warm-up is a set but not volume; an untouched set is neither.
         { isWarmup: true, loadKg: "20.00", reps: 10 },
         { completed: false, loadKg: "60.00", reps: 5 },
       ],
@@ -839,7 +839,7 @@ describe("readWeeklyVolume", () => {
     // The fixture files the first exercise under chest and the sixth under
     // back, so the two weeks land in two different stacks.
     expect(rows).toEqual([
-      { weekStart: LAST_WEEK, region: "chest", volumeKg: 600, sets: 2 },
+      { weekStart: LAST_WEEK, region: "chest", volumeKg: 600, sets: 3 },
       { weekStart: THIS_WEEK, region: "upper-back", volumeKg: 400, sets: 1 },
     ]);
   });
@@ -1066,5 +1066,187 @@ describe("one-sided sets", () => {
     expect(await readWeeklyVolume(userId, dayAgo(21))).toEqual([
       { weekStart: "2026-03-09", region: "chest", volumeKg: 750, sets: 1 },
     ]);
+  });
+});
+
+/**
+ * Warm-ups are sets: the counting rule the logger, the finish sheet and History
+ * count by, so every set and workout count on Stats includes them. Everything
+ * measured by load does not: volume, records and the estimated-1RM curve read
+ * working sets only, as the volume rule says.
+ */
+describe("warm-up sets", () => {
+  it("makes a day with only warm-ups a training day, its sets counted and no volume", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(3),
+      sets: [
+        { isWarmup: true, loadKg: "20.00", reps: 10 },
+        { isWarmup: true, loadKg: "40.00", reps: 5 },
+      ],
+    });
+
+    expect(await readHeatmap(userId, dayAgo(30))).toEqual([
+      { date: dayAgo(3), sessions: 1, sets: 2, volumeKg: 0 },
+    ]);
+  });
+
+  it("counts a workout of only warm-ups among the day's workouts", async () => {
+    const exerciseId = catalog.idByIndex[0] as string;
+    await logSession({
+      userId,
+      exerciseId,
+      startedAt: daysAgo(2),
+      sets: [{ loadKg: "60.00", reps: 5 }],
+    });
+    await logSession({
+      userId,
+      exerciseId,
+      startedAt: new Date(daysAgo(2).getTime() + 60 * 60 * 1000),
+      sets: [{ isWarmup: true, loadKg: "20.00", reps: 10 }],
+    });
+
+    expect(await readHeatmap(userId, dayAgo(30))).toEqual([
+      { date: dayAgo(2), sessions: 2, sets: 2, volumeKg: 300 },
+    ]);
+  });
+
+  it("adds a workout's warm-ups to the muscle and weekly set counts, not to its volume", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(1),
+      sets: [
+        { isWarmup: true, loadKg: "20.00", reps: 10 },
+        { isWarmup: true, loadKg: "40.00", reps: 5 },
+        { loadKg: "60.00", reps: 5 },
+      ],
+    });
+
+    const muscle = await readMuscleLoad(userId, daysAgo(14));
+    expect(muscle.length).toBeGreaterThan(0);
+    expect(new Set(muscle.map((row) => row.sets))).toEqual(new Set([3]));
+
+    expect(await readWeeklyVolume(userId, dayAgo(21))).toEqual([
+      { weekStart: "2026-03-09", region: "chest", volumeKg: 300, sets: 3 },
+    ]);
+  });
+
+  it("keeps a region trained by warm-ups alone in the weekly bars, with no volume", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(1),
+      sets: [{ isWarmup: true, loadKg: "20.00", reps: 10 }],
+    });
+
+    expect(await readWeeklyVolume(userId, dayAgo(21))).toEqual([
+      { weekStart: "2026-03-09", region: "chest", volumeKg: 0, sets: 1 },
+    ]);
+  });
+
+  it("does not count a one-sided warm-up with a side left undone", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(1),
+      sets: [
+        { setNumber: 1, side: "left", isWarmup: true, loadKg: "20.00", reps: 10 },
+        {
+          setNumber: 1,
+          side: "right",
+          isWarmup: true,
+          completed: false,
+          loadKg: "20.00",
+          reps: 10,
+        },
+      ],
+    });
+
+    expect(await readHeatmap(userId, dayAgo(30))).toEqual([]);
+    expect(await readMuscleLoad(userId, daysAgo(14))).toEqual([]);
+    expect(await readWeeklyVolume(userId, dayAgo(21))).toEqual([]);
+  });
+
+  it("counts a one-sided warm-up once, when both sides are in", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(1),
+      sets: [
+        { setNumber: 1, side: "left", isWarmup: true, loadKg: "20.00", reps: 10 },
+        { setNumber: 1, side: "right", isWarmup: true, loadKg: "20.00", reps: 10 },
+      ],
+    });
+
+    expect(await readHeatmap(userId, dayAgo(30))).toEqual([
+      { date: dayAgo(1), sessions: 1, sets: 1, volumeKg: 0 },
+    ]);
+  });
+
+  it("counts a workout where a lift was only warmed up in that lift's workouts", async () => {
+    const exerciseId = catalog.idByIndex[0] as string;
+    await logSession({
+      userId,
+      exerciseId,
+      startedAt: daysAgo(5),
+      sets: [{ loadKg: "60.00", reps: 5 }],
+    });
+    await logSession({
+      userId,
+      exerciseId,
+      startedAt: daysAgo(1),
+      sets: [{ isWarmup: true, loadKg: "20.00", reps: 10 }],
+    });
+
+    const { exercises: listed } = await readLoggedExercises(userId);
+
+    expect(listed).toEqual([
+      expect.objectContaining({
+        id: exerciseId,
+        sessions: 2,
+        lastPerformedAt: daysAgo(1).toISOString(),
+      }),
+    ]);
+  });
+
+  it("leaves volume, records and the estimated-1RM curve to working sets", async () => {
+    const exerciseId = catalog.idByIndex[0] as string;
+    const sessionId = await logSession({
+      userId,
+      exerciseId,
+      startedAt: daysAgo(1),
+      sets: [
+        // Heavier than the working set: a record, a bigger estimate and more
+        // volume, if warm-ups were measured by their load.
+        { isWarmup: true, loadKg: "100.00", reps: 3 },
+        { loadKg: "60.00", reps: 5 },
+      ],
+    });
+    await writeRecords(userId, sessionId);
+
+    const days = await readHeatmap(userId, dayAgo(30));
+    expect(days).toEqual([{ date: dayAgo(1), sessions: 1, sets: 2, volumeKg: 300 }]);
+    expect(await readWeeklyVolume(userId, dayAgo(21))).toEqual([
+      { weekStart: "2026-03-09", region: "chest", volumeKg: 300, sets: 2 },
+    ]);
+
+    const records = await readRecordTimeline(userId);
+    expect(records.length).toBeGreaterThan(0);
+    expect(new Set(records.map((record) => record.setSummary.loadKg))).toEqual(
+      new Set([60]),
+    );
+
+    const history = await readExerciseRecordHistory(userId, exerciseId);
+    expect(history.map((row) => row.weightKg)).toEqual([60]);
+
+    const series = buildExerciseSeries(
+      await readExerciseSets(userId, exerciseId),
+      exerciseId,
+    );
+    expect(series.points).toHaveLength(1);
+    expect(series.points[0]?.value).toBeCloseTo(70, 1);
+    expect(series.best?.weightKg).toBe(60);
   });
 });
