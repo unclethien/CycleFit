@@ -5883,6 +5883,16 @@
   .nx-row > .nx-seg {
     flex: none;
   }
+  /* When a title and its segmented control no longer fit side by side (a
+     larger text size on a narrow phone) the control drops under the title
+     instead of widening the page. The title counts at its narrowest for that
+     test, so a row that fits today stays on one line. */
+  .nx-row:has(> .nx-seg) {
+    flex-wrap: wrap;
+  }
+  .nx-row:has(> .nx-seg) > .nx-row-main {
+    width: min-content;
+  }
   .nx-row > .nx-seg > button {
     flex: none;
     min-width: 52px;
