@@ -79,11 +79,16 @@ const MAX_SETS_PER_EXERCISE = 40;
 const COMPACT_FIELD_LIMIT = 3;
 
 /**
- * The one tempo the planned sets agree on, or null when they differ or there
- * is none: shown once on the exercise rather than under every set.
+ * The one tempo the planned working sets agree on, or null when they differ or
+ * there is none: shown once on the exercise rather than under every set. A
+ * warm-up without a tempo does not hide it, as on Plan.
  */
 function sharedTempo(planned: PlannedExercise | null): string | null {
-  const tempos = new Set(planned?.plannedSets?.items.map((item) => item.tempo));
+  const tempos = new Set(
+    planned?.plannedSets?.items
+      .filter((item) => item.role !== "warmup")
+      .map((item) => item.tempo),
+  );
   const [only] = tempos;
   return tempos.size === 1 && only ? only : null;
 }

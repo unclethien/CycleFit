@@ -567,6 +567,34 @@ describe("a started exercise's header", () => {
     );
   });
 
+  it("keeps the working sets' tempo on the head when a warm-up has none", async () => {
+    const base = snapshot(UP);
+    base.todayPlan!.plannedExercises[0]!.plannedSets = {
+      version: 1,
+      items: [
+        {
+          setNumber: 1,
+          role: "warmup" as const,
+          reps: 8,
+          durationSeconds: null,
+          tempo: null,
+        },
+        ...[2, 3, 4].map((setNumber) => ({
+          setNumber,
+          role: "working" as const,
+          reps: 8,
+          durationSeconds: null,
+          tempo: "3010",
+        })),
+      ],
+    };
+    const { payload, id } = await started(base);
+    await renderSnapshot(payload);
+
+    const head = await screen.findByTestId(`exercise-target-${id}`);
+    expect(head.textContent).toContain("Tempo 3010");
+  });
+
   it("puts no effort on the head or in a column when the plan targets one", async () => {
     const base = snapshot(UP);
     base.todayPlan!.plannedExercises[0]!.targetRir = 2;
