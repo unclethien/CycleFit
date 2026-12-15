@@ -463,7 +463,7 @@ describe("applyCardioBlock", () => {
 
     expect(days.map((value) => value.exercises)).toEqual([[row(PRESS)], [row(ROW)]]);
     expect(warnings).toEqual([
-      "Cardio was left off: it needs a session of at least 75 minutes, and yours is 60.",
+      "Cardio was left off: it needs a workout of at least 75 minutes, and yours is 60.",
     ]);
   });
 
@@ -625,7 +625,7 @@ describe("applyCardioBlock", () => {
 
     expect(days[0]).toEqual(long);
     expect(warnings).toEqual([
-      "Cardio was left off Push: its lifting fills the session.",
+      "Cardio was left off Push: its lifting fills the workout.",
     ]);
   });
 

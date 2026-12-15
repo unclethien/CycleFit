@@ -1316,7 +1316,7 @@ test.describe("asking the coach in a browser", () => {
       // The card says what would be added, in the app's words, and offers the
       // button for edits the coach wrote.
       await expect(page.getByTestId("plan-edit-line")).toContainText("Add ");
-      await expect(page.getByTestId("plan-edit-line")).toContainText("3×10–12");
+      await expect(page.getByTestId("plan-edit-line")).toContainText("3 sets of 10–12");
       await expect(page.getByTestId("coach-proposal-approve")).toHaveText(
         "Apply changes",
       );

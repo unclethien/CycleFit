@@ -172,7 +172,7 @@ export const onboardingSchema = z
     maxWorkoutMinutes: z
       .int()
       .min(MIN_WORKOUT_MINUTES, "That is too short to fit a workout.")
-      .max(MAX_WORKOUT_MINUTES, "That is longer than a session should run."),
+      .max(MAX_WORKOUT_MINUTES, "That is longer than a workout should run."),
 
     /**
      * Thirty minutes of cardio after the lifting on every training day, a

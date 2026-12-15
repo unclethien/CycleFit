@@ -385,7 +385,7 @@ describe("plan diff panel", () => {
       within(screen.getByTestId("plan-diff-day-0")).getByTestId(
         `plan-diff-change-${SQUAT}`,
       ).textContent,
-    ).toContain("Linear");
+    ).toContain("Add weight");
   });
 
   it("collapses the unchanged exercises behind their count until asked", async () => {

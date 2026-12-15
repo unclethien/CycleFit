@@ -571,8 +571,8 @@ export function CoachConversation({
         {!aiEnabled ? (
           <section className="nx-box" data-testid="coach-unavailable">
             <p className="nx-coach-boxbody">
-              The coach is not available on this deployment. Your plan, your workouts
-              and the rest-day and reset controls all still work.
+              {coachName} is switched off on this server. Your plan, your workouts and
+              the rest-day and reset controls all still work.
             </p>
           </section>
         ) : null}
@@ -907,7 +907,7 @@ function statusLine({
   failure: string | null;
   answered: "reply" | "proposal" | null;
 }): string {
-  if (!aiEnabled) return "The coach is off on this deployment.";
+  if (!aiEnabled) return `Questions are closed while ${coachName} is off.`;
   if (offline) return "Offline. The coach cannot be reached.";
   if (stopping) return `Stopping ${coachName}’s reply…`;
   if (pending !== null || sending !== null)

@@ -516,7 +516,7 @@ describe("templateFirstCycle", () => {
     const draft = templateFirstCycle(input, [], STARTS_ON);
 
     expect(draft.warnings).toContain(
-      "No exercises matched the equipment on hand, so no sessions were planned.",
+      "No exercises matched the equipment on hand, so no workouts were planned.",
     );
     expect(trainingDays(draft)).toHaveLength(0);
     expect(validateFirstCycle(draft, contextFor(input, [])).ok).toBe(true);
@@ -945,7 +945,7 @@ describe("templateFirstCycle with cardio after lifting", () => {
       ),
     ).toEqual([]);
     expect(draft.warnings).toContain(
-      "Cardio was left off: it needs a session of at least 75 minutes, and yours is 60.",
+      "Cardio was left off: it needs a workout of at least 75 minutes, and yours is 60.",
     );
   });
 

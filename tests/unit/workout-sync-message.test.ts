@@ -64,10 +64,10 @@ describe("the confirmation after Finish", () => {
 
   it("says it is syncing when connected with changes on their way", () => {
     expect(finishedMessage({ status: "saving", reachable: true })).toBe(
-      "Workout finished · syncing now",
+      "Workout finished · Saving",
     );
     expect(finishedMessage({ status: "pending", reachable: true })).toBe(
-      "Workout finished · syncing now",
+      "Workout finished · Saving",
     );
   });
 

@@ -246,6 +246,12 @@ describe("the controls a modality poses", () => {
       "Tempo 30X0",
     );
     expect(
+      screen
+        .getByTestId(`exercise-target-${logId}`)
+        .querySelector('[role="img"]')
+        ?.getAttribute("aria-label"),
+    ).toBe("Tempo 3 0 X 0");
+    expect(
       (screen.getByTestId(`set-reps-${setIds[0]}`) as HTMLInputElement).value,
     ).toBe("7");
     expect(await listAllOps(getOfflineDb(userId))).toHaveLength(0);

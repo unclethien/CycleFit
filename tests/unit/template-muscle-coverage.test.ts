@@ -237,7 +237,7 @@ describe("a session too short for a group", () => {
 
     expect(missingGroups(push, lookup)).toEqual(["triceps"]);
     expect(draft.warnings).toContain(
-      "A 25-minute session leaves no room for triceps on push days.",
+      "A 25-minute workout leaves no room for triceps on push days.",
     );
   });
 

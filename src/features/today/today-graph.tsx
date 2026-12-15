@@ -181,7 +181,7 @@ function CycleHeading({ position }: { position: CyclePosition }) {
           <span className="nx-graph-title-more">
             <span aria-hidden="true">· </span>
             <span data-testid="cycle-sessions">
-              {sessions} {sessions === 1 ? "session" : "sessions"}
+              {sessions} {sessions === 1 ? "workout" : "workouts"}
             </span>
           </span>
         </>

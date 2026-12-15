@@ -5,6 +5,7 @@ import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
 import {
   KIND_CHIP,
   chipOf,
+  currentReason,
   describeTarget,
   isCapturedReason,
   isFeelDrop,
@@ -14,6 +15,7 @@ import {
   type PrescriptionCopyInput,
 } from "@/lib/progression/why-copy";
 import { PRESCRIPTION_KINDS } from "@/domain/progression/policies";
+import { MANUAL_SET_SEQUENCE_REASON } from "@/domain/workouts/planned-set-prescription";
 
 const base: PrescriptionCopyInput = {
   kind: "up",
@@ -27,8 +29,8 @@ const base: PrescriptionCopyInput = {
 
 describe("renderWhy", () => {
   it("fills every slot from the arguments, in order", () => {
-    expect(renderWhy(["Stalled {0} sessions. Deload to {1} {2}.", 3, 55, "kg"])).toBe(
-      "Stalled 3 sessions. Deload to 55 kg.",
+    expect(renderWhy(["Stalled {0} workouts. Deload to {1} {2}.", 3, 55, "kg"])).toBe(
+      "Stalled 3 workouts. Deload to 55 kg.",
     );
   });
 
@@ -46,8 +48,8 @@ describe("renderWhy", () => {
   it("has nothing to say for no template", () => {
     expect(renderWhy(null)).toBeNull();
     expect(renderWhy(undefined)).toBeNull();
-    expect(renderWhy(["Nothing logged yet. This session sets the baseline."])).toBe(
-      "Nothing logged yet. This session sets the baseline.",
+    expect(renderWhy(["Nothing logged yet. This workout sets the baseline."])).toBe(
+      "Nothing logged yet. This workout sets the baseline.",
     );
   });
 
@@ -73,7 +75,7 @@ describe("KIND_CHIP", () => {
 describe("chipOf", () => {
   const stall = {
     kind: "deload",
-    why: ["Stalled {0} sessions. Deload to {1} {2}.", 3, 55, "kg"],
+    why: ["Stalled {0} workouts. Deload to {1} {2}.", 3, 55, "kg"],
   } as const;
   const drop = { kind: "deload", why: [FEEL_DROP_WHY, 2.5, "kg"] } as const;
 
@@ -95,16 +97,22 @@ describe("chipOf", () => {
 });
 
 describe("describeTarget", () => {
-  it("reads a weighted target as load × reps in the prescription's unit", () => {
-    expect(describeTarget({ ...base, weight: 65, reps: 8 })).toBe("65 kg × 8");
+  it("reads a weighted target as reps then load, in the prescription's unit, as every screen does", () => {
+    expect(describeTarget({ ...base, weight: 65, reps: 8 })).toBe("8 reps · 65 kg");
+    expect(describeTarget({ ...base, weight: 65, reps: 8, sets: 4 })).toBe(
+      "4 × 8 · 65 kg",
+    );
     expect(describeTarget({ ...base, unit: "lb", weight: 132.5, reps: 6 })).toBe(
-      "132.5 lb × 6",
+      "6 reps · 132.5 lb",
+    );
+    expect(describeTarget({ ...base, weight: 65, reps: 8, sets: 4 }, "spoken")).toBe(
+      "4 sets of 8 at 65 kilograms",
     );
   });
 
   it("reads bodyweight work by its reps and sets, never as zero load", () => {
     expect(describeTarget({ ...base, weight: 0, reps: 9 })).toBe("9 reps");
-    expect(describeTarget({ ...base, weight: 0, reps: 8, sets: 4 })).toBe("4 × 8 reps");
+    expect(describeTarget({ ...base, weight: 0, reps: 8, sets: 4 })).toBe("4 × 8");
   });
 
   it("reads a hold by its seconds", () => {
@@ -138,7 +146,7 @@ describe("startingLoadCopy", () => {
 
   it("names the exercise when only other days supplied the weight", () => {
     expect(startingLoadCopy({ kind: "any_day", sessions: 4 }, names)).toBe(
-      "From your recent Barbell row sessions",
+      "From your recent Barbell row workouts",
     );
   });
 });
@@ -171,7 +179,7 @@ describe("a pain hold frozen before the wording changed", () => {
 describe("a reason frozen with the em-dash wording", () => {
   it("renders as the current sentence, with its arguments", () => {
     expect(renderWhy(["Stalled {0} sessions — deload to {1} {2}.", 3, 55, "kg"])).toBe(
-      "Stalled 3 sessions. Deload to 55 kg.",
+      "Stalled 3 workouts. Deload to 55 kg.",
     );
     expect(
       renderWhy(["Your last set felt hard — same weight until it feels right."]),
@@ -209,21 +217,96 @@ describe("a reason frozen with the em-dash wording", () => {
 
 describe("isCapturedReason", () => {
   it("matches the sentence the workout froze, in the current wording or the old one", () => {
-    const current = ["Stalled {0} sessions. Deload to {1} {2}.", 3, 55, "kg"] as const;
+    const current = ["Stalled {0} workouts. Deload to {1} {2}.", 3, 55, "kg"] as const;
     const old = ["Stalled {0} sessions — deload to {1} {2}.", 3, 55, "kg"] as const;
 
-    expect(isCapturedReason("Stalled 3 sessions. Deload to 55 kg.", current)).toBe(
+    expect(isCapturedReason("Stalled 3 workouts. Deload to 55 kg.", current)).toBe(
       true,
     );
     expect(isCapturedReason("Stalled 3 sessions — deload to 55 kg.", old)).toBe(true);
-    expect(isCapturedReason("Stalled 3 sessions. Deload to 55 kg.", old)).toBe(true);
+    expect(isCapturedReason("Stalled 3 workouts. Deload to 55 kg.", old)).toBe(true);
+  });
+
+  it("matches an old sentence the workout froze against the reason in today's words", () => {
+    const current = ["Stalled {0} workouts. Deload to {1} {2}.", 3, 55, "kg"] as const;
+
+    expect(isCapturedReason("Stalled 3 sessions — deload to 55 kg.", current)).toBe(
+      true,
+    );
+    expect(isCapturedReason("Stalled 3 sessions. Deload to 55 kg.", current)).toBe(
+      true,
+    );
+    expect(
+      isCapturedReason(
+        "Nothing logged yet. This session sets the baseline. From your recent Row sessions.",
+        withStartingLoadSource(
+          ["Nothing logged yet. This workout sets the baseline."],
+          "From your recent Row workouts",
+        ),
+      ),
+    ).toBe(true);
   });
 
   it("is false for a reason of its own, and when there is nothing to compare", () => {
-    const why = ["Stalled {0} sessions. Deload to {1} {2}.", 3, 55, "kg"] as const;
+    const why = ["Stalled {0} workouts. Deload to {1} {2}.", 3, 55, "kg"] as const;
     expect(isCapturedReason("Your own target", why)).toBe(false);
     expect(isCapturedReason(null, why)).toBe(false);
     expect(isCapturedReason("Your own target", null)).toBe(false);
+  });
+});
+
+describe("currentReason", () => {
+  it("reads a sentence frozen in an old wording in today's words", () => {
+    expect(currentReason("Stalled 3 sessions — deload to 55 kg.")).toBe(
+      "Stalled 3 workouts. Deload to 55 kg.",
+    );
+    expect(
+      currentReason("Missed reps 2 sessions running. Reset to 60 kg and work back up."),
+    ).toBe("Missed reps 2 workouts running. Reset to 60 kg and work back up.");
+    expect(
+      currentReason(
+        "Individual warm-up or varying set targets use manual progression so one repeated target cannot replace the sequence.",
+      ),
+    ).toBe(MANUAL_SET_SEQUENCE_REASON);
+  });
+
+  it("keeps an argument the old wording names twice", () => {
+    expect(
+      currentReason(
+        "80 % of a 100 kg training max is 80 kg — the first session sets the baseline.",
+      ),
+    ).toBe(
+      "80 % of a 100 kg training max is 80 kg. The first workout sets the baseline.",
+    );
+  });
+
+  it("rewords the starting weight's source, after an old reason or on its own", () => {
+    expect(
+      currentReason(
+        "Nothing logged yet — this session sets the baseline. From your recent Row sessions.",
+      ),
+    ).toBe(
+      "Nothing logged yet. This workout sets the baseline. From your recent Row workouts.",
+    );
+    expect(
+      currentReason(
+        "Same weight. Aim for 8 reps this time. From your recent Row sessions.",
+      ),
+    ).toBe("Same weight. Aim for 8 reps this time. From your recent Row workouts.");
+    expect(currentReason("From your recent Row sessions.")).toBe(
+      "From your recent Row workouts.",
+    );
+  });
+
+  it("leaves today's words and a reason of its own as they are", () => {
+    expect(currentReason("Stalled 3 workouts. Deload to 55 kg.")).toBe(
+      "Stalled 3 workouts. Deload to 55 kg.",
+    );
+    expect(currentReason("Held at the coach's number after a missed week.")).toBe(
+      "Held at the coach's number after a missed week.",
+    );
+    expect(currentReason(null)).toBeNull();
+    expect(currentReason(undefined)).toBeNull();
   });
 });
 
