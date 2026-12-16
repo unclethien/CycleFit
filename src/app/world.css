@@ -2954,11 +2954,14 @@
   .nx-day-body .nx-link {
     margin: -8px 0 -10px;
   }
+  /* A name keeps about twelve characters a line beside its target; when the
+     target would leave it less, the target drops under the name. */
   .nx-daylist > li {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
-    gap: 12px;
+    gap: 2px 12px;
     padding: 9px 12px;
     font-size: var(--nx-fs-row-title);
     line-height: 1.3;
@@ -2968,11 +2971,13 @@
     border-bottom: 0;
   }
   .nx-daylist-name {
+    flex: 1 1 12ch;
     min-width: 0;
     font-weight: 500;
   }
   .nx-daylist-what {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
     font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
   }
@@ -2984,9 +2989,10 @@
   .nx-daylist-row,
   .nx-daylist-more {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
-    gap: 12px;
+    gap: 2px 12px;
     width: 100%;
     min-height: 44px;
     padding: 12px;
@@ -2997,17 +3003,18 @@
     border: 0;
     cursor: pointer;
   }
+  /* The chevron says the row opens. It sits in the row's right padding, so
+     only the name and the numbers share the lines. */
   .nx-daylist-row {
+    position: relative;
+    padding-right: calc(20px + var(--nx-icon-sm));
     color: var(--nx-fg);
   }
-  /* The chevron says the row opens; the name takes the slack so the numbers
-     stay beside it. */
-  .nx-daylist-row > .nx-daylist-name {
-    flex: 1;
-  }
   .nx-daylist-row > .icn {
-    align-self: center;
-    margin-left: -4px;
+    position: absolute;
+    top: 50%;
+    right: 12px;
+    translate: 0 -50%;
     font-size: var(--nx-icon-sm);
     color: var(--nx-muted);
   }
@@ -3225,9 +3232,11 @@
     gap: 6px;
     padding: 8px 12px 12px;
   }
-  /* One row at any width: the title wraps before a button leaves the row. */
+  /* The title keeps about twelve characters a line beside its buttons; when
+     they would leave it less, the buttons drop under it. */
   .nx-checkin-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
   }
@@ -3235,7 +3244,7 @@
     flex: none;
   }
   .nx-checkin-title {
-    flex: 1 1 auto;
+    flex: 1 1 12ch;
     min-width: 0;
     font-size: var(--nx-fs-box-head);
     font-weight: 600;
