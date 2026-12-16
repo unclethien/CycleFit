@@ -593,8 +593,7 @@
        inset: the box that draws the first line owns it (`.nx-page`, the
        sticky workout header, the fixed coach panel), so padding it here too
        would push every screen down by two notch heights. */
-    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom)
-      env(safe-area-inset-left);
+    padding: 0 env(safe-area-inset-right) var(--sab) env(safe-area-inset-left);
   }
   /* The installed iOS app draws under its status bar (`black-translucent`),
      whose clock and icons are white in either theme, so on the light ground
