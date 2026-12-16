@@ -77,6 +77,12 @@
   /* geometry and type */
   --nx-r: 6px;
   --nx-r-overlay: 12px;
+  /* Fully round ends: labels, chips, counts, the tab pill, the switch and
+     slider tracks, the timer tracks, the sheet grab. */
+  --nx-r-pill: 99px;
+  --nx-r-circle: 50%; /* knobs, dots and round marks */
+  --nx-r-cell: 2px; /* the graph's squares and every cell drawn like them */
+  --nx-r-value: 3px; /* the diff's inline old and new values */
   --nx-font:
     var(--font-mona-sans, "Mona Sans"), -apple-system, BlinkMacSystemFont, "Segoe UI",
     system-ui, sans-serif;
@@ -723,7 +729,7 @@
     place-items: center;
     width: 52px;
     height: 30px;
-    border-radius: 99px;
+    border-radius: var(--nx-r-pill);
     background: var(--nx-ok);
     color: var(--nx-on-ok);
     transition: background-color var(--nx-fast) var(--nx-ease);
@@ -775,7 +781,7 @@
   .nx-sheet-grab {
     width: 32px;
     height: 4px;
-    border-radius: 99px;
+    border-radius: var(--nx-r-pill);
     background: var(--nx-border);
     margin: 8px auto 12px;
   }
@@ -1179,7 +1185,7 @@
     position: relative;
     width: 40px;
     height: 22px;
-    border-radius: 99px;
+    border-radius: var(--nx-r-pill);
     background: var(--nx-raised);
     box-shadow: inset 0 0 0 1px var(--nx-faint);
     transition: background-color var(--nx-fast) var(--nx-ease);
@@ -1190,7 +1196,7 @@
     left: 3px;
     width: 16px;
     height: 16px;
-    border-radius: 50%;
+    border-radius: var(--nx-r-circle);
     background: var(--nx-fg);
     transition: transform var(--nx-fast) var(--nx-ease);
   }
@@ -1222,7 +1228,7 @@
     top: 50%;
     height: 6px;
     margin-top: -3px;
-    border-radius: 99px;
+    border-radius: var(--nx-r-pill);
     background: var(--nx-raised);
     box-shadow: inset 0 0 0 1px var(--nx-border);
   }
@@ -1231,7 +1237,7 @@
     left: 0;
     top: 0;
     bottom: 0;
-    border-radius: 99px;
+    border-radius: var(--nx-r-pill);
     background: var(--nx-ok-fg);
   }
   .nx-slider-knob {
@@ -1240,7 +1246,7 @@
     width: 20px;
     height: 20px;
     margin: -10px 0 0 -10px;
-    border-radius: 50%;
+    border-radius: var(--nx-r-circle);
     background: var(--nx-fg);
     box-shadow: 0 0 0 1px var(--nx-border);
   }
@@ -1449,7 +1455,7 @@
     color: var(--nx-fg);
     background: var(--nx-bg);
     border: 1px solid var(--nx-border);
-    border-radius: 99px;
+    border-radius: var(--nx-r-pill);
   }
   .nx-media-hint .icn {
     font-size: var(--nx-icon-xs);
@@ -1532,13 +1538,13 @@
     font-size: var(--nx-fs-label);
     font-weight: 600;
     color: var(--nx-muted);
-    border-radius: 99px;
+    border-radius: var(--nx-r-pill);
     box-shadow: inset 0 0 0 1px var(--nx-border);
   }
   .nx-label > i {
     width: 8px;
     height: 8px;
-    border-radius: 50%;
+    border-radius: var(--nx-r-circle);
     box-shadow: inset 0 0 0 2px currentColor;
   }
   .nx-label[data-tone="sending"] > i {
@@ -1553,7 +1559,7 @@
     line-height: 20px;
     color: var(--nx-muted);
     background: var(--nx-raised);
-    border-radius: 99px;
+    border-radius: var(--nx-r-pill);
   }
 
   /* ----------------------------------------------------- workout header -- */
@@ -1669,7 +1675,7 @@
   .nx-days > i {
     width: 10px;
     height: 10px;
-    border-radius: 2px;
+    border-radius: var(--nx-r-cell);
     box-shadow: inset 0 0 0 1px var(--nx-border);
   }
   /* A gap after each plan week but the last. */
@@ -1852,7 +1858,7 @@
     place-items: center;
     width: 20px;
     height: 20px;
-    border-radius: 50%;
+    border-radius: var(--nx-r-circle);
     background: var(--nx-ok);
     color: var(--nx-on-ok);
   }
@@ -1916,7 +1922,7 @@
     vertical-align: 2px;
     font-variation-settings: normal;
     color: var(--nx-muted);
-    border-radius: 99px;
+    border-radius: var(--nx-r-pill);
     box-shadow: inset 0 0 0 1px var(--nx-border);
   }
   .nx-chip-up {
@@ -2436,7 +2442,7 @@
     display: block;
     height: 8px;
     overflow: hidden;
-    border-radius: 99px;
+    border-radius: var(--nx-r-pill);
     background: var(--nx-raised);
   }
   .nx-restbar-track > i {
@@ -2488,7 +2494,7 @@
   .nx-worktimer-track {
     height: 8px;
     overflow: hidden;
-    border-radius: 99px;
+    border-radius: var(--nx-r-pill);
     background: var(--nx-raised);
   }
   .nx-worktimer-track > i {
@@ -2820,7 +2826,7 @@
   }
   .nx-graph-grid > i {
     aspect-ratio: 1;
-    border-radius: 2px;
+    border-radius: var(--nx-r-cell);
     background: var(--nx-c0);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-border) 55%, transparent);
   }
@@ -2902,7 +2908,7 @@
   .nx-graph-legend > i {
     width: 10px;
     height: 10px;
-    border-radius: 2px;
+    border-radius: var(--nx-r-cell);
     background: var(--nx-c0);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-border) 55%, transparent);
   }
@@ -3461,7 +3467,7 @@
     left: -22px;
     width: 12px;
     height: 12px;
-    border-radius: 50%;
+    border-radius: var(--nx-r-circle);
     background: var(--nx-bg);
     box-shadow:
       inset 0 0 0 2px var(--nx-faint),
@@ -3828,7 +3834,7 @@
     flex: none;
     width: 24px;
     height: 24px;
-    border-radius: 50%;
+    border-radius: var(--nx-r-circle);
     background: var(--nx-ok);
     color: var(--nx-on-ok);
   }
@@ -4013,13 +4019,13 @@
   /* The diff's own two colours: what goes, what arrives. */
   .nx-change-was {
     padding: 0 4px;
-    border-radius: 3px;
+    border-radius: var(--nx-r-value);
     color: var(--nx-del-fg);
     background: var(--nx-del-bg);
   }
   .nx-change-now {
     padding: 0 4px;
-    border-radius: 3px;
+    border-radius: var(--nx-r-value);
     color: var(--nx-add-fg);
     background: var(--nx-add-bg);
   }
@@ -4364,7 +4370,7 @@
        is a way in, never the loudest thing on the screen. */
     background: var(--nx-raised);
     border: 1px solid var(--nx-border);
-    border-radius: 50%;
+    border-radius: var(--nx-r-circle);
     box-shadow: var(--nx-shadow);
     transition:
       opacity var(--nx-fast) var(--nx-ease),
@@ -4395,7 +4401,7 @@
     right: 1px;
     width: 13px;
     height: 13px;
-    border-radius: 50%;
+    border-radius: var(--nx-r-circle);
     background: var(--nx-now);
     border: 2px solid var(--nx-bg);
   }
@@ -4673,7 +4679,7 @@
     flex: none;
     width: 16px;
     height: 16px;
-    border-radius: 50%;
+    border-radius: var(--nx-r-circle);
     background: var(--nx-bg);
     box-shadow:
       inset 0 0 0 2px var(--nx-faint),
@@ -4789,7 +4795,7 @@
       width: min(416px, 100vw - 32px);
       bottom: max(calc(var(--bottom-nav-height) + 16px + var(--sab)), var(--kb, 0px));
       border: 1px solid var(--nx-border);
-      border-radius: 12px;
+      border-radius: var(--nx-r-overlay);
       overflow: hidden;
     }
   }
@@ -4976,7 +4982,7 @@
     font-weight: 500;
     color: var(--nx-fg);
     background: var(--nx-bg);
-    border-radius: 99px;
+    border-radius: var(--nx-r-pill);
     box-shadow: inset 0 0 0 1px var(--nx-border);
     transition:
       background-color var(--nx-fast) var(--nx-ease),
@@ -5828,7 +5834,7 @@
     height: 10px;
   }
   .nx-rank-bar > i {
-    border-radius: 2px;
+    border-radius: var(--nx-r-cell);
     background: var(--nx-c0);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-border) 55%, transparent);
   }
@@ -6156,7 +6162,7 @@
   .nx-swatch-ramp > i {
     width: 12px;
     height: 12px;
-    border-radius: 2px;
+    border-radius: var(--nx-r-cell);
     background: var(--nx-c1);
   }
   .nx-swatch-ramp > i[data-level="2"] {
@@ -6244,7 +6250,7 @@
   .nx-setup-prog li {
     width: 12px;
     height: 12px;
-    border-radius: 2px;
+    border-radius: var(--nx-r-cell);
     background: var(--nx-c0);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-border) 55%, transparent);
   }
@@ -6324,7 +6330,7 @@
     flex: none;
     width: 12px;
     height: 12px;
-    border-radius: 2px;
+    border-radius: var(--nx-r-cell);
     background: var(--nx-c3);
   }
   .nx-setup-answers .nx-row-sub {
@@ -6427,7 +6433,7 @@
   .nx-planwait-day > i {
     display: block;
     height: 4px;
-    border-radius: 2px;
+    border-radius: var(--nx-r-cell);
     background: var(--nx-c0);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-border) 55%, transparent);
   }
