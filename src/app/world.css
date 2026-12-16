@@ -1326,6 +1326,16 @@
     font-size: var(--nx-icon-sm);
     color: var(--nx-muted);
   }
+  /* Icons inside text keep their px size while the words beside them grow. */
+  .nx-seg > button .icn,
+  .nx-set-add .icn,
+  .nx-dayjump-btn .icn,
+  .nx-row-value .icn {
+    font-size: var(--nx-icon-sm);
+  }
+  .nx-label .icn {
+    font-size: var(--nx-icon-xs);
+  }
   .nx-row > .nx-row-mark {
     color: var(--nx-ok-fg);
   }
@@ -5000,6 +5010,7 @@
   }
   .nx-run-link > .icn {
     flex: none;
+    font-size: var(--nx-icon-sm);
     color: var(--nx-muted);
   }
   .nx-run-main {
