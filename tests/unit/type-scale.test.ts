@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readWorldCss } from "../support/world-css";
 
 /**
  * The type scale is declared once, as `--nx-fs-*` role tokens in the stylesheet's
@@ -14,7 +15,7 @@ import { describe, expect, it } from "vitest";
  * in px.
  */
 
-const CSS = readFileSync("src/app/world.css", "utf8");
+const CSS = readWorldCss();
 
 function listFiles(dir: string, extension: string): string[] {
   return readdirSync(dir).flatMap((name) => {

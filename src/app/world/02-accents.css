@@ -1,0 +1,201 @@
+/* ---------------------------------------------------------------- accents -- */
+/* The default ramp is lime, set on :root above; a swatch previewing it under
+   another accent needs it spelled out, as every other ramp is below. */
+.nx-swatch[data-accent="lime"] {
+  --nx-c1: #033a16;
+  --nx-c2: #196c2e;
+  --nx-c3: #2ea043;
+  --nx-c4: #56d364;
+}
+:root[data-theme="light"] .nx-swatch[data-accent="lime"] {
+  --nx-c1: #aceebb;
+  --nx-c2: #4ac26b;
+  --nx-c3: #2da44e;
+  --nx-c4: #116329;
+}
+/* Each accent keeps lime's lightness at every level and swaps the hue, with
+   chroma reduced until the colour is inside sRGB (out/nx-ramps.mts made these
+   and checked every text pair at 4.5:1). Only the ramp moves; the grounds and
+   "now" are the same under every accent. */
+:root[data-accent="sky"],
+.nx-swatch[data-accent="sky"] {
+  --nx-c1: #0d2f57;
+  --nx-c2: #225a9d;
+  --nx-c3: #3587e8;
+  --nx-c4: #80b8ff;
+  --nx-ok: #2a70c4;
+  --nx-ok-fg: #519efe;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #0d1117;
+  --nx-add-bg: #172230;
+}
+:root[data-theme="light"][data-accent="sky"],
+:root[data-theme="light"] .nx-swatch[data-accent="sky"] {
+  --nx-c1: #c5defe;
+  --nx-c2: #64a9ff;
+  --nx-c3: #3c8bea;
+  --nx-c4: #1d5291;
+  --nx-ok: #2d72c4;
+  --nx-ok-fg: #286ab9;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #ffffff;
+  --nx-add-bg: #e9f2fe;
+}
+:root[data-accent="orange"],
+.nx-swatch[data-accent="orange"] {
+  --nx-c1: #4b2301;
+  --nx-c2: #8a4502;
+  --nx-c3: #cb6800;
+  --nx-c4: #fe9749;
+  --nx-ok: #aa5705;
+  --nx-ok-fg: #eb7a05;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #0d1117;
+  --nx-add-bg: #2d1d13;
+}
+:root[data-theme="light"][data-accent="orange"],
+:root[data-theme="light"] .nx-swatch[data-accent="orange"] {
+  --nx-c1: #ffd0b2;
+  --nx-c2: #f3862a;
+  --nx-c3: #d06c04;
+  --nx-c4: #7e3f01;
+  --nx-ok: #ac5804;
+  --nx-ok-fg: #a15204;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #ffffff;
+  --nx-add-bg: #ffede2;
+}
+:root[data-accent="violet"],
+.nx-swatch[data-accent="violet"] {
+  --nx-c1: #392250;
+  --nx-c2: #6b4591;
+  --nx-c3: #9f68d6;
+  --nx-c4: #ca9cfe;
+  --nx-ok: #8556b4;
+  --nx-ok-fg: #b77bf5;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #0d1117;
+  --nx-add-bg: #251e2d;
+}
+:root[data-theme="light"][data-accent="violet"],
+:root[data-theme="light"] .nx-swatch[data-accent="violet"] {
+  --nx-c1: #e5d1fe;
+  --nx-c2: #bf89f8;
+  --nx-c3: #a26dd8;
+  --nx-c4: #623e86;
+  --nx-ok: #8658b5;
+  --nx-ok-fg: #7d51aa;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #ffffff;
+  --nx-add-bg: #f5edff;
+}
+:root[data-accent="pink"],
+.nx-swatch[data-accent="pink"] {
+  --nx-c1: #4d1a31;
+  --nx-c2: #8d385e;
+  --nx-c3: #d0548c;
+  --nx-c4: #ff89ba;
+  --nx-ok: #af4575;
+  --nx-ok-fg: #ef65a3;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #0d1117;
+  --nx-add-bg: #2d1b22;
+}
+:root[data-theme="light"][data-accent="pink"],
+:root[data-theme="light"] .nx-swatch[data-accent="pink"] {
+  --nx-c1: #fecbdd;
+  --nx-c2: #f375ac;
+  --nx-c3: #d35a8f;
+  --nx-c4: #823155;
+  --nx-ok: #b04776;
+  --nx-ok-fg: #a5416e;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #ffffff;
+  --nx-add-bg: #feebf2;
+}
+:root[data-accent="red"],
+.nx-swatch[data-accent="red"] {
+  --nx-c1: #511b17;
+  --nx-c2: #933932;
+  --nx-c3: #d9564d;
+  --nx-c4: #ff9186;
+  --nx-ok: #b7463e;
+  --nx-ok-fg: #f9675c;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #0d1117;
+  --nx-add-bg: #2e1c19;
+}
+:root[data-theme="light"][data-accent="red"],
+:root[data-theme="light"] .nx-swatch[data-accent="red"] {
+  --nx-c1: #ffcec7;
+  --nx-c2: #fd786c;
+  --nx-c3: #db5c52;
+  --nx-c4: #87322c;
+  --nx-ok: #b84941;
+  --nx-ok-fg: #ac433b;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #ffffff;
+  --nx-add-bg: #ffece9;
+}
+:root[data-accent="teal"],
+.nx-swatch[data-accent="teal"] {
+  --nx-c1: #033737;
+  --nx-c2: #036868;
+  --nx-c3: #009a9b;
+  --nx-c4: #10cece;
+  --nx-ok: #098181;
+  --nx-ok-fg: #0eb3b3;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #0d1117;
+  --nx-add-bg: #0d2626;
+}
+:root[data-theme="light"][data-accent="teal"],
+:root[data-theme="light"] .nx-swatch[data-accent="teal"] {
+  --nx-c1: #89f0ef;
+  --nx-c2: #0ebebe;
+  --nx-c3: #029e9f;
+  --nx-c4: #035f5f;
+  --nx-ok: #068383;
+  --nx-ok-fg: #077a7a;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #ffffff;
+  --nx-add-bg: #ccfcfb;
+}
+:root[data-accent="gold"],
+.nx-swatch[data-accent="gold"] {
+  --nx-c1: #3c2d00;
+  --nx-c2: #705601;
+  --nx-c3: #a68105;
+  --nx-c4: #dead0c;
+  --nx-ok: #8b6c01;
+  --nx-ok-fg: #c19606;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #0d1117;
+  --nx-add-bg: #272010;
+}
+:root[data-theme="light"][data-accent="gold"],
+:root[data-theme="light"] .nx-swatch[data-accent="gold"] {
+  --nx-c1: #f6d890;
+  --nx-c2: #cd9f00;
+  --nx-c3: #ab8508;
+  --nx-c4: #664f04;
+  --nx-ok: #8d6d06;
+  --nx-ok-fg: #846604;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #ffffff;
+  --nx-add-bg: #fff0cc;
+}
+
+/* Blue already means "now", so under the sky ramp "now" falls back to the
+   foreground rather than disappearing into the ramp. */
+:root[data-accent="sky"] {
+  --nx-now: var(--nx-fg);
+  --nx-now-tint: var(--nx-raised);
+}
+/* Red already means "the old value", so under the red ramp the diff's old line
+   goes neutral and the ramp keeps red to itself. */
+:root[data-accent="red"] {
+  --nx-del-bg: var(--nx-raised);
+  --nx-del-fg: var(--nx-muted);
+  --nx-danger: var(--nx-ok-fg);
+}

@@ -1,0 +1,34 @@
+@keyframes nx-planfill {
+  0%,
+  100% {
+    background-color: var(--nx-c0);
+  }
+  50% {
+    background-color: var(--nx-c2);
+  }
+}
+@keyframes nx-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes nx-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes nx-rise {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [class*="nx-"],
+  #coach-panel,
+  #coach-bubble {
+    animation: none !important;
+    transition: none !important;
+  }
+}

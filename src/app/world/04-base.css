@@ -1,0 +1,137 @@
+/* ------------------------------------------------- selection and scroll -- */
+/* The browser's own highlight, caret and scrollbars, re-tuned to the world.
+   The caret is where you are, so it is "now"; a selection is a wash of the
+   same blue with the text kept at full ink, which holds 4.5:1 on every
+   ground in both themes. Scrollbars are the colour of an empty control's
+   outline on no track. Only the standard property: styling the WebKit
+   pseudo-elements would trade Safari's overlay scrollbars for fixed ones. */
+@layer base {
+  :root {
+    caret-color: var(--nx-now);
+    scrollbar-color: var(--nx-faint) transparent;
+  }
+  ::selection {
+    background-color: color-mix(in srgb, var(--nx-now) 35%, transparent);
+    color: var(--nx-fg);
+  }
+}
+
+/* ------------------------------------------------------------------ base -- */
+/* The page itself, on top of Tailwind's preflight. In the base layer so any
+   class or utility wins. */
+@layer base {
+  /* No font size on the root: it is the system's, so the type scale follows
+     the text size the person chose. */
+  html {
+    background: var(--nx-bg);
+    overscroll-behavior: none;
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+    --nx-tabbar-clearance: calc(var(--bottom-nav-height) + var(--sab));
+    --nx-dock-clearance: 0px;
+    --nx-bubble-clearance: 0px;
+    scroll-padding-bottom: calc(
+      var(--nx-tabbar-clearance, 0px) + max(var(--nx-dock-clearance, 0px), 8px) +
+        var(--nx-bubble-clearance, 0px)
+    );
+  }
+  html:not(:has(.nx-tabbar)) {
+    --nx-tabbar-clearance: var(--sab);
+  }
+  body {
+    background: var(--nx-bg);
+    color: var(--nx-fg);
+    font-family: var(--nx-font);
+    font-size: var(--nx-fs-body);
+    line-height: 1.29;
+    letter-spacing: -0.01em;
+    min-height: 100dvh;
+    /* PRODUCT_SPEC §14: the app runs standalone on a phone, where overscroll
+       bounce reads as a broken app rather than a web page. */
+    overscroll-behavior-y: none;
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    touch-action: manipulation;
+    /* Chrome outside a page (the bars, the coach) lines its figures up;
+       `.nx-page`, `.nx-sheet` and `.nx-toast` set proportional ones. */
+    font-variant-numeric: tabular-nums;
+    /* The home indicator and the rounded sides in standalone mode. No top
+       inset: the box that draws the first line owns it (`.nx-page`, the
+       sticky workout header, the fixed coach panel), so padding it here too
+       would push every screen down by two notch heights. */
+    padding: 0 env(safe-area-inset-right) var(--sab) env(safe-area-inset-left);
+  }
+  /* The installed iOS app draws under its status bar (`black-translucent`),
+     whose clock and icons are white in either theme, so on the light ground
+     they vanish. Only the top inset is capped, in the dark ground, which reads
+     as the notch area itself. It is zero in a browser tab, on desktop and in
+     landscape, so the cap shows only where the bar does. The dark theme needs
+     none: its ground is already dark. */
+  :root[data-theme="light"] body::before {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: var(--sat);
+    background: var(--nx-statusbar);
+    pointer-events: none;
+    z-index: var(--nx-z-statusbar);
+  }
+  /* Only a button blocks text selection; anything else tappable that a long
+     press must not select sets it on its own class. */
+  button {
+    cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  input,
+  select,
+  textarea {
+    color: var(--nx-fg);
+  }
+  a {
+    color: var(--nx-ok-fg);
+    text-decoration: none;
+  }
+  /* One ring for everything the keyboard reaches, outside the control unless a
+     clipping container moves it inside (`--nx-ring-offset`, below). */
+  :focus {
+    outline: none;
+  }
+  :focus-visible {
+    outline: 2px solid var(--nx-now);
+    outline-offset: var(--nx-ring-offset, 2px);
+    border-radius: var(--nx-r);
+  }
+  /* Inside the signed-in shell a page gives up the strip the fixed bar
+     covers, so a short screen fits without scrolling and a long one still
+     ends above the bar. */
+  .app-shell > main {
+    min-height: calc(100dvh - var(--bottom-nav-height));
+  }
+  /* Taps land on gloved, sweaty hands: 44px is the iOS minimum. */
+  button,
+  [role="button"] {
+    min-height: 44px;
+  }
+  /* An icon takes its colour and size from the text around it. */
+  .icn {
+    width: 1em;
+    height: 1em;
+    flex: none;
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: var(--icon-stroke);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}

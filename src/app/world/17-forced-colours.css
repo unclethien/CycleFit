@@ -1,0 +1,303 @@
+/* Windows high contrast strips fills and inset shadows, so done, selected,
+   trained and focused states carry real borders and system colours instead. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+  }
+  .nx-input:focus-visible {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+  .nx-set-input:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  /* Still dashed when focused: the ring says what is wrong, focus says where. */
+  .nx-set-input[aria-invalid="true"] {
+    outline: 2px dashed CanvasText;
+    outline-offset: -2px;
+  }
+  .nx-set-input[aria-invalid="true"]:focus-visible {
+    outline-color: Highlight;
+  }
+  .nx-btn {
+    border: 1px solid ButtonText;
+  }
+  .nx-btn[data-variant="ghost"] {
+    border-color: transparent;
+  }
+  .nx-btn[data-variant="primary"]:not(:disabled, [aria-disabled="true"]) {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  /* An unavailable button is grey text on the page ground, never a dimmed
+     fill: opacity would fade the label past reading. */
+  .nx-btn:is(:disabled, [aria-disabled="true"]) {
+    background: Canvas;
+    border-color: GrayText;
+    color: GrayText;
+    opacity: 1;
+  }
+  .nx-label {
+    border: 1px solid CanvasText;
+  }
+  .nx-label > i {
+    border: 2px solid currentColor;
+  }
+  .nx-label[data-tone="sending"] > i {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .nx-check-box {
+    border: 1.5px solid ButtonText;
+  }
+  .nx-check[aria-checked="true"] .nx-check-box,
+  .nx-set-check[data-state="done"] .nx-check-box,
+  .nx-tickrow[aria-checked="true"] .nx-check-box {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .nx-set-check[data-state="edit"] .nx-check-box {
+    border: 2px solid Highlight;
+    color: Highlight;
+  }
+  .nx-set[data-open="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .nx-graph-grid > i,
+  .nx-graph-legend > i {
+    border: 1px solid GrayText;
+    background: Canvas;
+  }
+  .nx-graph-grid > i[data-level="1"],
+  .nx-graph-grid > i[data-level="2"],
+  .nx-graph-grid > i[data-level="3"],
+  .nx-graph-grid > i[data-level="4"],
+  .nx-graph-legend > i[data-level="1"],
+  .nx-graph-legend > i[data-level="2"],
+  .nx-graph-legend > i[data-level="3"],
+  .nx-graph-legend > i[data-level="4"] {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .nx-graph-grid > i[data-cycle="true"] {
+    border: 1.5px solid CanvasText;
+  }
+  .nx-graph-grid > i[data-future="true"] {
+    background: transparent;
+    border-color: transparent;
+  }
+  .nx-graph-grid > i[data-future="true"][data-cycle="true"] {
+    border: 1px dashed CanvasText;
+  }
+  .nx-graph-grid > i[data-today="true"] {
+    outline: 2px solid CanvasText;
+    outline-offset: 1px;
+  }
+  .nx-days > i {
+    border: 1px solid GrayText;
+  }
+  .nx-days > i[data-day="past"] {
+    background: CanvasText;
+    border-color: CanvasText;
+  }
+  .nx-days > i[data-day="now"] {
+    border: 2px solid Highlight;
+    outline: 1px solid Highlight;
+  }
+  .nx-weekpick-day > span {
+    border: 1px solid ButtonText;
+  }
+  .nx-weekpick-day[aria-pressed="true"] > span {
+    background: Highlight;
+    color: HighlightText;
+    border: 2px solid Highlight;
+  }
+  .nx-swatch {
+    border: 1px solid ButtonText;
+  }
+  .nx-swatch[aria-checked="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border: 2px solid Highlight;
+  }
+  .nx-swatch[aria-checked="true"] > .nx-swatch-name {
+    color: HighlightText;
+  }
+  /* The ramp cannot show its accent here, so every swatch draws four empty
+     squares and the name carries the choice. */
+  .nx-swatch-ramp > i {
+    border: 1px solid ButtonText;
+    background: transparent;
+  }
+  .nx-swatch[aria-checked="true"] .nx-swatch-ramp > i {
+    border-color: HighlightText;
+  }
+  .nx-gymtype,
+  .nx-pick > span,
+  .nx-facet,
+  .nx-scale-cells > button {
+    border: 1px solid ButtonText;
+  }
+  .nx-gymtype[aria-pressed="true"],
+  .nx-pick[aria-pressed="true"] > span,
+  .nx-facet[aria-pressed="true"],
+  .nx-scale-cells > button[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  /* The open row takes a bar on its start edge, not an outline, so the
+     keyboard ring stays its own mark and a row can carry both. The padding
+     gives back the bar's width, so the row does not shift. */
+  .nx-rank[aria-pressed="true"] {
+    border-inline-start: 6px solid Highlight;
+    padding-inline-start: 6px;
+  }
+  .nx-bodymap g[data-selected] path {
+    stroke: Highlight;
+  }
+  .nx-gymtype[aria-pressed="true"] > .nx-gymtype-name,
+  .nx-gymtype[aria-pressed="true"] > .nx-gymtype-hint,
+  .nx-pattern-pick[aria-pressed="true"] .nx-pattern-pick-secondary {
+    color: HighlightText;
+  }
+  /* Setup's section tabs are outlined, and the one being edited marked, with
+     inset shadows; the day a plan is open on is marked with a fill alone. */
+  .nx-setup-section-btn {
+    border: 1px solid ButtonText;
+  }
+  .nx-setup-section-btn[aria-current="step"] {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .nx-daynav-day[aria-current="location"] {
+    border-left-color: Highlight;
+  }
+  .nx-daypick-day[aria-current="location"] {
+    border-inline-start: 3px solid Highlight;
+  }
+  .nx-tab-pill {
+    background: Highlight;
+    color: HighlightText;
+    border: 1.5px solid Highlight;
+  }
+  .nx-tab[data-recording="true"] .nx-tab-pill {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+  .nx-tab[aria-current="page"] {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .nx-tab[aria-current="page"] .nx-tab-pill {
+    background: HighlightText;
+    color: Highlight;
+    border-color: HighlightText;
+  }
+  .nx-tab-pending {
+    background: Highlight;
+  }
+  .nx-tab[aria-current="page"] .nx-tab-pending {
+    background: HighlightText;
+  }
+  /* A tab or the Settings button that needs a connection keeps its quieter
+     mark: the system's own colour for something not available right now. */
+  .nx-tab[data-needs-connection]:not([aria-current="page"]) .icn,
+  .nx-todayhdr > .nx-iconbtn[data-needs-connection] {
+    color: GrayText;
+  }
+  /* A ring drawn inside a Highlight fill has to be the colour paired with
+     it, or it cannot be told from the fill. */
+  :is(
+    .nx-tab[aria-current="page"],
+    .nx-seg > button[aria-pressed="true"],
+    .nx-facet[aria-pressed="true"],
+    .nx-setup-section-btn[aria-current="step"]
+  ):focus-visible {
+    outline: 2px solid HighlightText;
+    outline-offset: -2px;
+  }
+  .nx-switch-track {
+    background: Canvas;
+    border: 1.5px solid ButtonText;
+  }
+  .nx-switch-knob {
+    background: ButtonText;
+  }
+  .nx-switch[aria-checked="true"] .nx-switch-track {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .nx-switch[aria-checked="true"] .nx-switch-knob {
+    background: HighlightText;
+  }
+  .nx-seg {
+    border: 1px solid ButtonText;
+  }
+  .nx-seg > button[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border: 1px solid Highlight;
+  }
+  .nx-slider-track {
+    border: 1px solid ButtonText;
+  }
+  .nx-slider-fill {
+    background: Highlight;
+  }
+  .nx-slider-knob {
+    background: Highlight;
+    border: 2px solid HighlightText;
+  }
+  .nx-restbar-track,
+  .nx-drafting-track {
+    border: 1px solid CanvasText;
+  }
+  .nx-restbar-track > i,
+  .nx-drafting-fill {
+    background: Highlight;
+  }
+  .nx-restbar-track[data-over="true"] {
+    border: 2px solid Highlight;
+  }
+  .nx-lifts > button[aria-pressed="true"] {
+    border-inline-start: 3px solid Highlight;
+  }
+  /* The browser paints a Canvas plate behind forced text, which would blank
+     out HighlightText on a Highlight fill; these fills keep their own colours. */
+  :is(
+    .nx-btn[data-variant="primary"]:not(:disabled, [aria-disabled="true"]),
+    .nx-tab[aria-current="page"],
+    .nx-tab-pill,
+    .nx-weekpick-day[aria-pressed="true"] > span,
+    .nx-swatch[aria-checked="true"],
+    .nx-gymtype[aria-pressed="true"],
+    .nx-pick[aria-pressed="true"] > span,
+    .nx-facet[aria-pressed="true"],
+    .nx-scale-cells > button[aria-pressed="true"],
+    .nx-seg > button[aria-pressed="true"],
+    .nx-setup-section-btn[aria-current="step"]
+  ),
+  :is(
+      .nx-btn[data-variant="primary"]:not(:disabled, [aria-disabled="true"]),
+      .nx-tab[aria-current="page"],
+      .nx-tab-pill,
+      .nx-weekpick-day[aria-pressed="true"] > span,
+      .nx-swatch[aria-checked="true"],
+      .nx-gymtype[aria-pressed="true"],
+      .nx-pick[aria-pressed="true"] > span,
+      .nx-facet[aria-pressed="true"],
+      .nx-scale-cells > button[aria-pressed="true"],
+      .nx-seg > button[aria-pressed="true"],
+      .nx-setup-section-btn[aria-current="step"]
+    )
+    * {
+    forced-color-adjust: none;
+  }
+}

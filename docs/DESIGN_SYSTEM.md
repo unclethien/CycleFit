@@ -13,11 +13,15 @@ derive from openGym and why.
 
 - `src/app/globals.css` is the Tailwind entry and nothing else: it imports
   `tailwindcss` and `./world.css`. Nothing else goes in it.
-- `src/app/world.css` holds the whole world, in cascade order: the raw `--nx-*`
-  properties (unlayered, on `:root`), the `@theme inline` Tailwind aliases
-  (`bg-nx-bg`, `text-nx-muted`, `rounded-nx`, `font-nx`…), the page base in
-  `@layer base`, then every class in `@layer components.nx`. The layers are what
-  let a utility on an element still beat a world class on it.
+- `src/app/world.css` is the world's entry. It imports the parts under
+  `src/app/world/` (the map is §1.4), which hold the whole world in cascade
+  order: the raw `--nx-*` properties (unlayered, on `:root`), the
+  `@theme inline` Tailwind aliases (`bg-nx-bg`, `text-nx-muted`, `rounded-nx`,
+  `font-nx`…), the page base in `@layer base`, every class in
+  `@layer components.nx`, then the unlayered keyframes, reduced motion, forced
+  colours and late overrides. The layers are what let a utility on an element
+  still beat a world class on it. Tailwind inlines the imports, so the app
+  still ships one stylesheet (`e2e/world-stylesheet.spec.ts`).
 - Every class and custom property the world adds is prefixed `nx-`. A handful
   of names stay unprefixed because markup outside the world uses them: `.icn`
   (every icon), `.app-shell` (the `(app)` layout), `body.resting` (the rest
@@ -51,6 +55,81 @@ the next account's mirror or the defaults, so one account's appearance never
 shows for another on a shared device. The `theme-color` meta follows the theme
 with the values in `THEME_COLORS` (`src/lib/settings/appearance.ts`).
 
+### 1.3 Corner, layer and spacing tokens
+
+A value the world repeats is a token on `:root` (`src/app/world/01-tokens.css`),
+and a rule reads the token instead of restating the number. A token names a
+value used at least twice, or a step of an ordered scale; a one-off stays a
+literal.
+
+Corners, as DESIGN.md describes them:
+
+| Token            | Value | For                                                                                                             |
+| ---------------- | ----- | --------------------------------------------------------------------------------------------------------------- |
+| `--nx-r`         | 6px   | boxes, buttons, inputs, checks, the stepper, focus rings                                                        |
+| `--nx-r-overlay` | 12px  | the dialog, a sheet's top corners, the coach panel's floating card                                              |
+| `--nx-r-pill`    | 99px  | fully round ends: labels, chips, counts, the tab pill, the switch and slider tracks, the timer tracks, the grab |
+| `--nx-r-circle`  | 50%   | knobs, dots and round marks                                                                                     |
+| `--nx-r-cell`    | 2px   | the graph's squares and every cell drawn like them                                                              |
+| `--nx-r-value`   | 3px   | the diff's inline old and new values                                                                            |
+
+A few corners stay literal because they only share a number with a token: the
+2px ends of the 2px state lines (the pending tab line, the pressed underline),
+the drafting bar's 3px ends, the 12px of a status label that can wrap, and the
+4px of the plan-wait day and of two set-up headings' focus outline.
+
+Layers (`z-index`), lowest first. Something new that is fixed or sticky takes
+the step of what it is, or a new token between two steps, never a bare number.
+
+| Token                  | Value | Holds                                                                     |
+| ---------------------- | ----- | ------------------------------------------------------------------------- |
+| `--nx-z-base`          | 1     | over its neighbours inside its own box: the Finish sheet's sticky actions |
+| `--nx-z-sticky-bar`    | 4     | the plan's "Jump to day" bar, under the page header                       |
+| `--nx-z-sticky-header` | 5     | the workout header                                                        |
+| `--nx-z-tabbar`        | 50    | the tab bar                                                               |
+| `--nx-z-savedock`      | 54    | Settings' save bar, under Kai                                             |
+| `--nx-z-coach`         | 55    | Kai's bubble and panel                                                    |
+| `--nx-z-dock`          | 60    | the rest dock and the briefing's start dock                               |
+| `--nx-z-modal`         | 100   | the root every sheet and dialog opens in                                  |
+| `--nx-z-toast`         | 200   | the toast                                                                 |
+| `--nx-z-statusbar`     | 300   | the light theme's status-bar ground                                       |
+
+Spacing: the documented scale is DESIGN.md's `spacing` group,
+`--bottom-nav-height` (56px) and the safe-area insets `--sab` and `--sat`; a
+rule that means one of them reads the token. Padding, margins and gaps are
+otherwise px literals with no named steps, and the fixed-furniture clearances
+are in §5.
+
+### 1.4 File map
+
+`src/app/world.css` imports these parts in this order, and the order is the
+cascade: never reorder the parts or move a rule to another part, and add a rule
+beside the block it belongs to. Parts 05 to 15 each reopen
+`@layer components.nx`; no other part does. A test that matches rules as text
+reads the whole stylesheet through `readWorldCss()`
+(`tests/support/world-css.ts`).
+
+| Part (`src/app/world/`)      | Sections                                                                                                                    |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `01-tokens.css`              | grounds: the raw `--nx-*` properties, the iPhone and iPad text-size base, the light theme                                   |
+| `02-accents.css`             | the eight accents                                                                                                           |
+| `03-tailwind-theme.css`      | the `@theme inline` aliases and Tailwind's 4px spacing step                                                                 |
+| `04-base.css`                | selection and scroll, the page base (`@layer base`)                                                                         |
+| `05-shell.css`               | tab bar, sheets and dialog, toast                                                                                           |
+| `06-controls.css`            | button, YouTube, check, fields, stepper, segmented, switch, slider                                                          |
+| `07-boxes-and-pages.css`     | box and rows, media, page and head                                                                                          |
+| `08-workout.css`             | workout header, focus bar, workout list sheet, exercise boxes, set lines, rest dock, work timer, finish and weigh-in, queue |
+| `09-today.css`               | Today, start briefing                                                                                                       |
+| `10-plan.css`                | plan, cycle editor, plan sheets, plan changes and diff, reset and swap boxes, review                                        |
+| `11-coach.css`               | coach                                                                                                                       |
+| `12-library-and-history.css` | library, inspiration, history, import                                                                                       |
+| `13-stats.css`               | stats                                                                                                                       |
+| `14-settings-and-entry.css`  | settings and set-up, entry (sign-in, register, install)                                                                     |
+| `15-hover-and-focus.css`     | hover, focus and motion                                                                                                     |
+| `16-motion.css`              | keyframes and the reduced-motion rule, unlayered                                                                            |
+| `17-forced-colours.css`      | forced colours, unlayered                                                                                                   |
+| `18-late-overrides.css`      | unlayered overrides for the logger without a tab bar, the resting shell and the logger's toast                              |
+
 ## 2. Icons
 
 `src/components/icon.tsx`: stroke icons in a 24-unit box, sized `1em` by `.icn`
@@ -70,7 +149,7 @@ committed). Inside the app, the same mark is `src/components/nx/fortnight-mark.t
   `[role="button"]`). A control that paints smaller extends its hit area with a
   transparent pseudo-element instead of growing the painted shape.
 - Type sizes are role tokens. A control reads `var(--nx-fs-button)`,
-  `--nx-fs-input` and the rest from the `:root` block of `src/app/world.css`
+  `--nx-fs-input` and the rest from the `:root` block of `src/app/world/01-tokens.css`
   and never writes a literal size; a component's inline size is
   `text-[length:var(--nx-fs-secondary)]`, not `text-[14px]`. Nothing is below
   13px at the default text size: the floor holds for every button size, tab
