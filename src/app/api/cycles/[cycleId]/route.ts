@@ -36,7 +36,7 @@ export async function GET(_request: Request, context: Context): Promise<NextResp
 
   // Someone else's cycle is "not found", not "forbidden": answering differently
   // would confirm the id exists to a caller who has no business knowing.
-  if (!cycle) return apiError("not_found", "That cycle does not exist.");
+  if (!cycle) return apiError("not_found", "That plan does not exist.");
 
   return NextResponse.json({ cycle });
 }
@@ -59,7 +59,7 @@ export async function PUT(request: Request, context: Context): Promise<NextRespo
 
   try {
     const replaced = await replaceCyclePlan(auth.user.id, cycleId, body.data);
-    if (!replaced) return apiError("not_found", "That cycle does not exist.");
+    if (!replaced) return apiError("not_found", "That plan does not exist.");
 
     return NextResponse.json({ cycleId });
   } catch (error) {
@@ -121,7 +121,7 @@ export async function DELETE(
 }
 
 const DELETE_FAILURES = {
-  not_found: ["not_found", "That cycle does not exist."],
+  not_found: ["not_found", "That plan does not exist."],
   has_workouts: [
     "conflict",
     "Workouts were logged on this plan, so it can only be ended, not deleted.",

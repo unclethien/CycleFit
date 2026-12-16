@@ -174,7 +174,7 @@ export type PlanControlPreviewOutcome =
   | { ok: false; reason: PlanControlFailure; message: string };
 
 const MESSAGES = {
-  not_found: "That cycle does not exist.",
+  not_found: "That plan does not exist.",
   unsupported_kind: "This version of the app cannot apply that change.",
   not_active: "Only the current active plan can use this control.",
   stale_revision: "The plan changed. Refresh it before previewing again.",
