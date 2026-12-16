@@ -935,8 +935,9 @@ export function exerciseName(
  * briefing and the logger's header all write it: the sets the logger starts
  * on (the engine's target where it set one, else the plan's), the plan's rep
  * range while the reps are still its start, a tempo every working set shares,
- * and "each side" for one-sided work. The plan row's own line when no set names a number, and "" when the
- * plan names nothing at all.
+ * and "each side" for one-sided work. The plan row's own line, with any shared
+ * tempo, when no working set names a number, and "" when the plan names
+ * nothing at all.
  */
 export function openingTarget(
   exercise: PlannedExercise,
@@ -946,8 +947,9 @@ export function openingTarget(
 ): string {
   const side = exerciseNames.find((row) => row.id === exercise.exerciseId)?.laterality;
   const sets = openingTargets(exercise, side);
-  // A tempo belongs to counted reps, as in the logger's header.
-  const tempo = sets.some((set) => set.values.reps != null)
+  // A tempo belongs to counted reps, as in the logger's header. With warm-ups
+  // only, the plan row's line below says the sets, the reps and the tempo.
+  const tempo = sets.some((set) => !set.isWarmup && set.values.reps != null)
     ? sharedTempo(exercise.plannedSets)
     : null;
   return (

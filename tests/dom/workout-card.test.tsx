@@ -358,6 +358,37 @@ describe("today's workout card", () => {
     ).toBe(true);
   });
 
+  it("keeps the sets and reps of an exercise planned as warm-ups only, with their tempo", async () => {
+    renderCard(
+      snapshot({
+        todayPlan: {
+          ...snapshot().todayPlan,
+          plannedExercises: [
+            {
+              ...plannedExercise(),
+              sets: 2,
+              repMin: 8,
+              repMax: 8,
+              plannedSets: {
+                version: 1,
+                items: [1, 2].map((setNumber) => ({
+                  setNumber,
+                  role: "warmup",
+                  reps: 8,
+                  durationSeconds: null,
+                  tempo: "3010",
+                })),
+              },
+            },
+          ],
+        },
+      }),
+    );
+
+    const list = await screen.findByTestId("today-exercise-list");
+    expect(list.textContent).toContain("2 × 8 · Tempo 3010");
+  });
+
   it("says no tempo when the working sets differ in it", async () => {
     renderCard(
       snapshot({
