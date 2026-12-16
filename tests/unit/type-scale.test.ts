@@ -190,24 +190,19 @@ describe("the stylesheet", () => {
 });
 
 describe("components", () => {
-  const arbitrarySize = /\btext-\[([0-9.]+)px\]/g;
   const files = listFiles("src", ".tsx");
-
-  it("use no inline text size under 13px", () => {
-    const small = files.flatMap((file) =>
-      [...readFileSync(file, "utf8").matchAll(arbitrarySize)]
-        .filter((match) => Number(match[1]) < 13)
-        .map((match) => `${file}: ${match[0]}`),
+  const found = (pattern: RegExp): string[] =>
+    files.flatMap((file) =>
+      [...readFileSync(file, "utf8").matchAll(pattern)].map(
+        (match) => `${file}: ${match[0]}`,
+      ),
     );
-    expect(small).toEqual([]);
+
+  it("use no text size in px, which would not follow the system size", () => {
+    expect(found(/\btext-\[[0-9.]+px\]/g)).toEqual([]);
   });
 
-  it("use no inline size between the roles (14px is not a role)", () => {
-    const stray = files.flatMap((file) =>
-      [...readFileSync(file, "utf8").matchAll(arbitrarySize)]
-        .filter((match) => Number(match[1]) === 14)
-        .map((match) => `${file}: ${match[0]}`),
-    );
-    expect(stray).toEqual([]);
+  it("use no Tailwind type scale: a text size is one of the roles", () => {
+    expect(found(/\btext-(?:xs|sm|base|lg|xl|[2-9]xl)\b/g)).toEqual([]);
   });
 });
