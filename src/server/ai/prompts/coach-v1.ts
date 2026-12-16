@@ -1,5 +1,9 @@
 import { COACH_EDIT_LIMITS } from "@/domain/planning/coach-edit-bounds";
 import { COACH_OUTPUT_TOKEN_CAP } from "@/lib/coach/contracts";
+import {
+  PROGRESSION_STRATEGY_LABELS,
+  TRAINING_CYCLE_SOURCE_LABELS,
+} from "@/lib/cycles/labels";
 import { COACH_BYTES_PER_TOKEN, serializedBytes } from "@/lib/coach/input-budget";
 import { splitCoachDays } from "@/lib/coach/plan-window";
 import type { CoachPreferences } from "@/lib/coach/preferences";
@@ -35,7 +39,11 @@ import type {
  * training a workout, never a session, and the prompt's own words now do the
  * same: the rewrite legend names the workout to open with, and the history
  * block counts completedWorkouts. The reasons the server hands over say
- * workout too. No rule, action or limit changed.
+ * workout too. The plan block names each exercise's progression rule and the
+ * plan's origin as the plan screen does ("Share of your max", "Starter
+ * template") instead of their stored values, and the voice asks the coach
+ * never to say a stored value or the app's own words for its workings. No
+ * rule, action or limit changed.
  *
  * Version seventeen strips the fence markers from the exercise names in the
  * history block, as the plan block already did for the same names. No rule
@@ -179,6 +187,7 @@ const VOICE = [
   'Speak of days as a person would: "today", "tomorrow", "Friday". Do not restate a full date the user can already see; give one only when the answer depends on it, such as the day a plan would end.',
   "Mention a caveat only when it changes what the user should decide. A proposal appears for the user to review with its reason and what happens to their logged workouts, so do not repeat those in the reply.",
   'Call one day of training a "workout", never a "session", and the minutes it may run its "workout length".',
+  "Name a progression rule and where a plan came from in the words the plan block uses. Never say a value the way it is stored (with underscores or in code form), and never use the app's own words for its workings, such as deterministic, prescribed, prescription, modality or laterality.",
   "Short paragraphs, plain text.",
 ].join("\n");
 
@@ -312,6 +321,20 @@ function profileData(context: CoachContext): Record<string, unknown> {
   };
 }
 
+/**
+ * A plan the user wrote has no label on the plan screen, which needs none; the
+ * coach still needs to know whose plan it is, and an absent key would read as
+ * unknown.
+ */
+const MANUAL_SOURCE = "Written by you";
+
+function progressionRule(strategy: string): string {
+  return (
+    PROGRESSION_STRATEGY_LABELS[strategy as keyof typeof PROGRESSION_STRATEGY_LABELS] ??
+    strategy
+  );
+}
+
 function planData(context: CoachContext): Record<string, unknown> {
   const cycle = context.cycle;
   if (cycle === null) return {};
@@ -321,7 +344,9 @@ function planData(context: CoachContext): Record<string, unknown> {
     startsOn: cycle.startsOn,
     endsOn: cycle.endsOn,
     goal: cycle.goal === null ? null : sanitize(cycle.goal),
-    source: cycle.source,
+    // Where the plan came from and each row's rule, in the plan screen's
+    // words: the coach repeats what it reads, and no proposal names either.
+    source: TRAINING_CYCLE_SOURCE_LABELS[cycle.source] ?? MANUAL_SOURCE,
     days: full.map((day) => ({
       dayOffset: day.dayOffset,
       date: day.date,
@@ -337,7 +362,7 @@ function planData(context: CoachContext): Record<string, unknown> {
         targetLoad: exercise.targetLoad,
         targetDurationSeconds: exercise.targetDurationSeconds,
         restSeconds: exercise.restSeconds,
-        progressionStrategy: exercise.progressionStrategy,
+        progressionRule: progressionRule(exercise.progressionStrategy),
         note: exercise.note === null ? null : sanitize(exercise.note),
       })),
     })),
