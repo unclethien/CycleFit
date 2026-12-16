@@ -20,7 +20,11 @@ import { profileToday } from "@/lib/dates/profile-today";
 import { materializeSession } from "@/lib/workouts/materialize-session";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
-import { accountWrapper, resetTestAccount } from "../fixtures/account-provider";
+import {
+  accountWrapper,
+  answerSession,
+  resetTestAccount,
+} from "../fixtures/account-provider";
 
 /**
  * What Today's workout box says once a day has been trained, left open, cut for
@@ -1037,6 +1041,26 @@ describe("a cycle that has run out", () => {
     expect(note.textContent).toMatch(/needs a connection/);
     expect(screen.queryByTestId("today-ended-cycle-link")).toBeNull();
     expect(screen.queryByText(/Nothing planned/i)).toBeNull();
+  });
+
+  it("still says the review needs a connection when the radio is on but the server does not answer", async () => {
+    // The radio is on and nothing is queued, so only the account's session
+    // check can tell that the server is out of reach.
+    answerSession({ kind: "unreachable" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    await writeSnapshot(
+      getOfflineDb(userId),
+      snapshot(null, {}, { endedCycleEndsOn: "2026-08-23" }),
+    );
+    renderCard();
+
+    const note = await screen.findByTestId("today-workout-ended-cycle");
+
+    await waitFor(() => expect(note.textContent).toMatch(/needs a connection/));
+    expect(screen.queryByTestId("today-ended-cycle-link")).toBeNull();
   });
 
   it("sends the reader to the plan list, where the finished cycle is reviewed, when online", async () => {
