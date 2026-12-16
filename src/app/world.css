@@ -2130,6 +2130,17 @@
     font-size: var(--nx-fs-input);
     font-weight: 600;
   }
+  /* On a 320px phone the hint stays at the label's size and gives up the
+     field's side padding, so it fits its box; a typed value keeps the 16px
+     floor and the padding. */
+  @media (max-width: 359px) {
+    .nx-set-input[data-hint="true"]::placeholder {
+      font-size: var(--nx-fs-label);
+    }
+    .nx-set-input[data-hint="true"]:placeholder-shown {
+      padding-inline: 0;
+    }
+  }
   .nx-set-input:focus-visible {
     outline: none;
     background: var(--nx-bg);
@@ -2271,6 +2282,13 @@
   }
   .nx-set-drawer .nx-stepper > button:disabled {
     opacity: 0.5;
+  }
+  /* Two steppers share a 320px phone's row: each button gives up its spare
+     width, never its 44px, so the value between them keeps the room. */
+  @media (max-width: 359px) {
+    .nx-set-drawer .nx-stepper {
+      grid-template-columns: 44px minmax(0, 1fr) 44px;
+    }
   }
   /* Where an empty weight's stepper would be: the way to type one. */
   .nx-set-add {

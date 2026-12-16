@@ -69,6 +69,9 @@ describe("text fields on a phone", () => {
           ),
         );
       if (!isField) continue;
+      // iOS zooms on the typed value's size; a hint shown only while the
+      // field is empty does not count.
+      if (selector.split(",").every((part) => part.includes("::placeholder"))) continue;
       const token = /font-size:\s*var\((--nx-fs-[a-z0-9-]+)\)/.exec(rule[2]!)?.[1];
       const size = token === undefined ? undefined : tokens.get(token);
       sizes.push({ selector, px: size?.px ?? 0, floor: size?.floor ?? false });
