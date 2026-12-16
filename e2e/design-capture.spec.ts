@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { expect, test } from "@playwright/test";
 import type { Browser, Locator, Page } from "@playwright/test";
+import type { Pool } from "pg";
 import { uuidv7 } from "uuidv7";
 
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
@@ -31,16 +32,19 @@ const FAILED_CHANGES = /^failed-operations(-review)?$/;
  *   CAPTURE_DIR=out/captures pnpm test:e2e e2e/design-capture.spec.ts -g "shell"
  *
  * Every state is written full page at a phone and a desktop width, in the dark
- * and the light theme, as `<surface>-<state>-<theme>-<width>.png`.
+ * and the light theme, as `<surface>-<state>-<theme>-<width>.png`; a Settings
+ * state that picks Light for real is written in the light theme only.
  *
  * Two runs on one commit, on one day, give the same pixels, so a run before a
  * change and a run after it can be compared file by file: animations are
  * stopped, the fonts are loaded before each capture, and what moves with the
  * real clock is masked: the numbers that tick (the workout's elapsed time, the
  * rest countdown, a timed set, the drafting wait), Today's greeting, which
- * reads the hour, every time of day or duration a run stamped, and a new
- * invitation's code. Masked times are set to zeros while the images are taken,
- * so each mask has the same width. Before each image the page has had no
+ * reads the hour, and a new invitation's code. Under an open sheet the rest
+ * dock's countdown is hidden instead, since a mask would paint over the
+ * sheet. Every other time of day or duration reads "0:00" while the images
+ * are taken, and the workout that History and Stats show is moved to a fixed
+ * time of day. Before each image the page has had no
  * request in flight for half a second, the pointer rests off every control,
  * the window is scrolled to the top, where the fixed bars are drawn, and the
  * page's height has held still at the new width. The page's clock runs at the
@@ -136,13 +140,14 @@ async function settle(page: Page): Promise<void> {
   }
 }
 
-/** A time of day or a duration on the page ("4:06 PM", "0:04"). */
-const CLOCK_TIME = /\b\d{1,2}:\d{2}\b/;
+/** A time of day or a duration on the page ("4:06 PM", "0:04", "1:02:03"). */
+const CLOCK_TIME = /\b\d{1,2}(?::\d{2}){1,2}(?:\s?[AP]M\b)?/;
 
 /**
- * Sets every time on the page to zeros while the images are taken, and puts
- * the real ones back after. The times are masked anyway; at zeros each mask is
- * the same width from one run to the next. Returns how to put them back.
+ * Sets every time on the page to one fixed text while the images are taken,
+ * and puts the real ones back after: "0:00", or "0:00 AM" for a time of day,
+ * so a time reads the same, at the same width, from one run to the next.
+ * Returns how to put them back.
  */
 async function zeroClockTimes(page: Page): Promise<() => Promise<void>> {
   const source = CLOCK_TIME.source;
@@ -154,7 +159,9 @@ async function zeroClockTimes(page: Page): Promise<() => Promise<void>> {
       const text = node.nodeValue ?? "";
       if (!new RegExp(pattern).test(text)) continue;
       kept.push([node as Text, text]);
-      node.nodeValue = text.replace(time, (found) => found.replace(/\d/g, "0"));
+      node.nodeValue = text.replace(time, (found) =>
+        /[AP]M$/.test(found) ? "0:00 AM" : "0:00",
+      );
     }
     (window as unknown as { keptTimes?: [Text, string][] }).keptTimes = kept;
   }, source);
@@ -167,7 +174,18 @@ async function zeroClockTimes(page: Page): Promise<() => Promise<void>> {
   };
 }
 
-async function capture(page: Page, surface: string, state: string): Promise<void> {
+/**
+ * What keeps ticking on the rest dock while a sheet is open over it. A mask is
+ * drawn above everything, the sheet included, so these are hidden instead.
+ */
+const UNDER_A_SHEET = ["rest-remaining", "rest-track"];
+
+async function capture(
+  page: Page,
+  surface: string,
+  state: string,
+  themes: readonly (typeof THEMES)[number][] = THEMES,
+): Promise<void> {
   const dir = CAPTURE_DIR!;
   mkdirSync(dir, { recursive: true });
   // The theme belongs to the account, so the capture sets the root's attribute
@@ -182,7 +200,22 @@ async function capture(page: Page, surface: string, state: string): Promise<void
   const scrolled = await page.evaluate(() => window.scrollY);
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   const restoreTimes = await zeroClockTimes(page);
-  for (const theme of THEMES) {
+  const sheetOpen = (await page.locator('[role="dialog"]').count()) > 0;
+  if (sheetOpen) {
+    await page.evaluate((ids) => {
+      for (const id of ids) {
+        for (const element of document.querySelectorAll<HTMLElement>(
+          `[data-testid="${id}"]`,
+        )) {
+          element.style.visibility = "hidden";
+        }
+      }
+    }, UNDER_A_SHEET);
+  }
+  const masked = sheetOpen
+    ? TICKING.filter((id) => !UNDER_A_SHEET.includes(id))
+    : TICKING;
+  for (const theme of themes) {
     await page.evaluate((value) => {
       document.documentElement.dataset.theme = value;
     }, theme);
@@ -200,18 +233,26 @@ async function capture(page: Page, surface: string, state: string): Promise<void
         animations: "disabled",
         caret: "hide",
         mask: [
-          ...TICKING.map((id) => page.getByTestId(id)),
+          ...masked.map((id) => page.getByTestId(id)),
           // The work timer's track fills with the seconds and has no test id.
           page.locator(".nx-worktimer-track"),
-          // Times of day and durations read off the real clock ("4:06 PM",
-          // "0:04"), stamped by the server when a run did a thing.
-          page.getByText(CLOCK_TIME),
         ],
         maskColor: "#ff00ff",
       });
     }
   }
   await restoreTimes();
+  if (sheetOpen) {
+    await page.evaluate((ids) => {
+      for (const id of ids) {
+        for (const element of document.querySelectorAll<HTMLElement>(
+          `[data-testid="${id}"]`,
+        )) {
+          element.style.visibility = "";
+        }
+      }
+    }, UNDER_A_SHEET);
+  }
   await page.evaluate((previous) => {
     const root = document.documentElement;
     if (previous === "") delete root.dataset.theme;
@@ -1472,6 +1513,32 @@ test.describe("history", () => {
     await onboard(page);
     await buildAndActivate(page);
     await logAndFinishToday(page);
+    // The workout is moved to five past midnight today, Chicago time (early,
+    // so it is past for any run after one in the morning), so the times on the
+    // detail and where Stats places it on its charts match from run to run.
+    await withPool(async (pool) => {
+      const start = `((now() at time zone 'America/Chicago')::date + time '00:05')
+        at time zone 'America/Chicago'`;
+      await pool.query(
+        `update workout_sessions
+            set started_at = ${start}, completed_at = ${start} + interval '45 minutes'
+          where status = 'completed'`,
+      );
+      await pool.query(
+        `update set_logs set completed_at = ${start} + interval '20 minutes'
+          where completed_at is not null`,
+      );
+      await pool.query(
+        `update personal_records set achieved_at = ${start} + interval '20 minutes'`,
+      );
+      await pool.query(
+        `update estimated_1rms set calculated_at = ${start} + interval '45 minutes'`,
+      );
+      await pool.query(
+        `update user_exercise_preferences set last_performed_at = ${start}
+          where last_performed_at is not null`,
+      );
+    });
   });
 
   test.afterAll(async () => {
@@ -1811,7 +1878,7 @@ test.describe("settings", () => {
     await picker.click();
     await expect(picker).toHaveAttribute("aria-pressed", "true");
     await page.evaluate((y) => window.scrollTo(0, y), keep);
-    await capture(page, surface, `${state}-light`);
+    await capture(page, surface, `${state}-light`, ["light"]);
     await page.getByTestId("pick-theme-dark").click();
     await page.evaluate((y) => window.scrollTo(0, y), keep);
   }
@@ -2156,6 +2223,26 @@ test.describe("workout sides", () => {
     },
   ] as const;
 
+  /**
+   * The two exercises are catalog rows, which resetting the people leaves in
+   * place: they are removed before the group (after a run that stopped
+   * halfway) and after it, so the next run can add them again.
+   */
+  async function removeExtras(pool: Pool): Promise<void> {
+    const slugs = EXTRA.map((extra) => extra.slug);
+    await pool.query(
+      `delete from exercise_muscles
+        where exercise_id in (select id from exercises where slug = any($1))`,
+      [slugs],
+    );
+    await pool.query(
+      `delete from exercise_equipment
+        where exercise_id in (select id from exercises where slug = any($1))`,
+      [slugs],
+    );
+    await pool.query("delete from exercises where slug = any($1)", [slugs]);
+  }
+
   async function addExercise(name: string, row: number): Promise<void> {
     await page.getByTestId("add-exercise-0").click();
     await page.getByTestId("exercise-search-input").fill(name);
@@ -2168,6 +2255,7 @@ test.describe("workout sides", () => {
   test.beforeAll(async ({ browser }) => {
     await withPool(async (pool) => {
       await resetIdentity(pool);
+      await removeExtras(pool);
       for (const extra of EXTRA) {
         const id = uuidv7();
         await pool.query(
@@ -2243,6 +2331,11 @@ test.describe("workout sides", () => {
   });
 
   test.afterAll(async () => {
+    // The people first: their plans and sets point at the two exercises.
+    await withPool(async (pool) => {
+      await resetIdentity(pool);
+      await removeExtras(pool);
+    });
     await page.close();
   });
 
