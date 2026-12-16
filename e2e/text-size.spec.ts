@@ -230,6 +230,28 @@ test.describe("a larger system text size", () => {
     });
   }
 
+  for (const [phone, percent] of [
+    [PHONES[1], 100],
+    [PHONES[0], 135],
+  ] as const) {
+    test(`keeps the check-in's two buttons together on a ${String(phone.width)} px phone at ${String(percent)}%`, async () => {
+      await page.setViewportSize(phone);
+      await page.goto("/today");
+      const open = page.getByTestId("checkin-prompt-open");
+      await expect(open).toBeVisible({ timeout: 20_000 });
+      await textSize(page, percent);
+      const openBox = (await open.boundingBox())!;
+      const skipBox = (await page.getByTestId("checkin-prompt-skip").boundingBox())!;
+      expect(Math.abs(openBox.y - skipBox.y)).toBeLessThanOrEqual(1);
+      if (percent === 100) {
+        // At the default size on a usual phone the title keeps them beside it.
+        const title = (await page.locator(".nx-checkin-title").boundingBox())!;
+        expect(title.y + title.height).toBeGreaterThan(openBox.y);
+        expect(title.x + title.width).toBeLessThanOrEqual(openBox.x);
+      }
+    });
+  }
+
   test.describe("the workout", () => {
     test.beforeAll(async () => {
       await page.setViewportSize(PHONES[1]);

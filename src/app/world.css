@@ -3237,19 +3237,24 @@
     gap: 6px;
     padding: 8px 12px 12px;
   }
-  /* The title keeps about twelve characters a line beside its buttons; when
-     they would leave it less, the buttons drop under it. */
+  /* The title keeps about ten characters a line beside its buttons; when
+     they would leave it less, the two buttons drop under it together. */
   .nx-checkin-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
   }
-  .nx-checkin-row > .nx-btn {
+  .nx-checkin-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .nx-checkin-actions > .nx-btn {
     flex: none;
   }
   .nx-checkin-title {
-    flex: 1 1 12ch;
+    flex: 1 1 10ch;
     min-width: 0;
     font-size: var(--nx-fs-box-head);
     font-weight: 600;
