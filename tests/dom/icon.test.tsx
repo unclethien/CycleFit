@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { ICON_NAMES, Icon } from "@/components/icon";
+import { readWorldCss } from "../support/world-css";
 
 /**
  * The icon set is one <svg> primitive over a table of paths, so what is worth
@@ -37,7 +37,7 @@ describe("Icon", () => {
     expect(px!.style.width).toBe("28px");
     expect(px!.style.height).toBe("28px");
     // The stylesheet is what makes the unsized icon 1em; pin that it still does.
-    const css = readFileSync("src/app/world.css", "utf8");
+    const css = readWorldCss();
     expect(css).toMatch(/\.icn\s*\{[^}]*width:\s*1em;[^}]*height:\s*1em;/);
   });
 

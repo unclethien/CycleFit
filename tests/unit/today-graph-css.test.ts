@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { readWorldCss } from "../support/world-css";
 
 /**
  * A layout promise of Today's graph that only a browser can draw, pinned as
@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
  * text.
  */
 
-const CSS = readFileSync("src/app/world.css", "utf8");
+const CSS = readWorldCss();
 
 /** The declarations of the first rule whose selector is exactly `selector`. */
 function declarations(selector: string): string {

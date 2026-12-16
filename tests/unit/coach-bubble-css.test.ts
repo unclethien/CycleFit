@@ -1,12 +1,12 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { readWorldCss } from "../support/world-css";
 
 /**
  * Where the coach bubble floats is a promise only a browser can draw, so the
  * rule that keeps it is read as text: jsdom has no layout.
  */
 
-const CSS = readFileSync("src/app/world.css", "utf8");
+const CSS = readWorldCss();
 
 function declarations(selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
