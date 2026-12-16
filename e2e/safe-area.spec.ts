@@ -230,4 +230,65 @@ test.describe("the top safe-area inset", () => {
     expectWithinAPixel(await topOf(header), 0, "the stuck header's top edge");
     expectWithinAPixel(await topOf(title), INSET + PAGE_GAP, "the title's top edge");
   });
+
+  test("tabbing through Settings keeps every focused control above the fixed tab bar", async ({
+    page,
+  }) => {
+    await register(page, "Keyboard");
+    await onboard(page);
+    await buildAndActivate(page);
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/settings");
+    await expect(page.getByTestId("bottom-nav")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("save-preferences")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    const tabbarBox = await page.getByTestId("bottom-nav").boundingBox();
+    if (tabbarBox === null) throw new Error("bottom-nav must be laid out");
+
+    // Start from the first focusable control in the page and Tab through every
+    // control until focus enters the tab bar or wraps back to the start.
+    const visited = new Set<string>();
+    const obscured: string[] = [];
+    let steps = 0;
+
+    while (steps < 120) {
+      await page.keyboard.press("Tab");
+      steps += 1;
+      const state = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        if (!el || el === document.body) return null;
+        if (el.closest("#tabbar")) return { inTabbar: true as const };
+        const rect = el.getBoundingClientRect();
+        const label =
+          el.getAttribute("data-testid") ??
+          el.getAttribute("aria-label") ??
+          el.textContent?.trim().slice(0, 30) ??
+          el.tagName;
+        return {
+          inTabbar: false as const,
+          key: `${el.tagName}:${label}:${Math.round(rect.top)}`,
+          label,
+          top: rect.top,
+          bottom: rect.bottom,
+          height: rect.height,
+        };
+      });
+      if (state === null) continue;
+      if (state.inTabbar) break;
+      if (visited.has(state.key)) break;
+      visited.add(state.key);
+      if (state.height > 0 && state.bottom > tabbarBox.y + 0.5) {
+        obscured.push(
+          `${state.label} (bottom=${String(Math.round(state.bottom))}, tabbarTop=${String(Math.round(tabbarBox.y))})`,
+        );
+      }
+    }
+
+    expect(visited.size).toBeGreaterThan(10);
+    expect(obscured).toEqual([]);
+  });
 });

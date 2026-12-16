@@ -3,24 +3,52 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import { Button, TextField } from "@/components/nx";
+import { Button, FieldError, TextField } from "@/components/nx";
 import { FortnightMark } from "@/components/nx/fortnight-mark";
 import { displayNameSchema } from "@/lib/auth/display-name";
 import { passwordMatchesUsername, passwordSchema } from "@/lib/auth/password";
 import { usernameSchema } from "@/lib/auth/username";
+import { HttpError } from "@/lib/query/client";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { authKeys } from "@/lib/query/keys";
 
 import { useAccountCoordinator } from "./account-provider";
 import { signInThenReplace } from "./account-transition";
+import { formatRegisterError } from "./auth-errors";
 import { PasswordField } from "./password-field";
 
 type FieldName = "username" | "displayName" | "password";
 
-/** The one message line, referenced by whichever field it is about. */
-const AUTH_ERROR_ID = "register-error";
+const FIELD_ORDER: readonly FieldName[] = ["username", "displayName", "password"];
+
+const FIELD_IDS: Record<FieldName, string> = {
+  username: "username",
+  displayName: "display-name",
+  password: "password",
+};
+
+const ERROR_IDS: Record<FieldName, string> = {
+  username: "username-error",
+  displayName: "display-name-error",
+  password: "password-error",
+};
+
+/** The server's answer when the name is already registered. */
+function isTakenUsername(error: unknown): boolean {
+  return error instanceof HttpError && error.status === 409;
+}
+
+function clearFieldError(
+  errors: Partial<Record<FieldName, string>>,
+  field: FieldName,
+): Partial<Record<FieldName, string>> {
+  if (!(field in errors)) return errors;
+  const next = { ...errors };
+  delete next[field];
+  return next;
+}
 
 /**
  * Account creation.
@@ -35,21 +63,22 @@ const AUTH_ERROR_ID = "register-error";
  * budget.
  *
  * The fields sit in a real `<form>`, so Enter from any of them creates the
- * account. One message is shown at a time, below the button, and the field it
- * belongs to is marked `aria-invalid` and pointed at it by `aria-describedby`
- * — a screen reader reaching a rejected field hears why without hunting for a
- * line at the bottom of the page.
+ * account. Validation issues are reported at each failing field at once, with
+ * `aria-invalid` and `aria-describedby` pointing at that field's message, and
+ * focus moves to the first failing field. Form-level server refusals stay below
+ * the button.
  */
 export function RegisterForm() {
   const coordinator = useAccountCoordinator();
   const searchParams = useSearchParams();
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [inviteToken, setInviteToken] = useState(searchParams.get("invite") ?? "");
-  const [invalid, setInvalid] = useState<{ field: FieldName; message: string } | null>(
-    null,
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldName, string>>>(
+    {},
   );
 
   const mode = useQuery({
@@ -96,67 +125,98 @@ export function RegisterForm() {
   }
 
   function submit(): void {
+    const errors: Partial<Record<FieldName, string>> = {};
+
     const parsedUsername = usernameSchema.safeParse(username);
-    if (!parsedUsername.success) {
-      setInvalid({
-        field: "username",
-        message: parsedUsername.error.issues[0]?.message ?? "Enter a username.",
-      });
-      return;
+    if (username.trim() === "") {
+      errors.username = "Enter a username.";
+    } else if (!parsedUsername.success) {
+      errors.username = parsedUsername.error.issues[0]?.message ?? "Enter a username.";
     }
 
     const parsedName = displayNameSchema.safeParse(displayName);
     if (!parsedName.success) {
-      setInvalid({
-        field: "displayName",
-        message: parsedName.error.issues[0]?.message ?? "Enter a name.",
-      });
-      return;
+      errors.displayName = parsedName.error.issues[0]?.message ?? "Enter a name.";
     }
 
     const parsedPassword = passwordSchema.safeParse(password);
-    if (!parsedPassword.success) {
-      setInvalid({
-        field: "password",
-        message: parsedPassword.error.issues[0]?.message ?? "Enter a password.",
-      });
+    if (password === "") {
+      errors.password = "Enter a password.";
+    } else if (!parsedPassword.success) {
+      errors.password = parsedPassword.error.issues[0]?.message ?? "Enter a password.";
+    } else if (
+      username.trim() !== "" &&
+      passwordMatchesUsername(parsedPassword.data, username)
+    ) {
+      errors.password = "Choose something other than your username.";
+    }
+
+    const firstInvalid = FIELD_ORDER.find((field) => errors[field] !== undefined);
+    if (firstInvalid) {
+      setFieldErrors(errors);
+      register.reset();
+      formRef.current
+        ?.querySelector<HTMLElement>(`#${FIELD_IDS[firstInvalid]}`)
+        ?.focus();
       return;
     }
 
-    if (passwordMatchesUsername(parsedPassword.data, parsedUsername.data)) {
-      setInvalid({
-        field: "password",
-        message: "Choose something other than your username.",
-      });
+    if (!parsedUsername.success || !parsedName.success || !parsedPassword.success) {
       return;
     }
 
-    setInvalid(null);
-    register.mutate({
-      username: parsedUsername.data,
-      displayName: parsedName.data,
-      password: parsedPassword.data,
-      // A blank code is left out rather than sent empty, so the server decides
-      // whether one was needed.
-      ...(needsInvite && inviteToken.trim() !== ""
-        ? { inviteToken: inviteToken.trim() }
-        : {}),
-    });
+    setFieldErrors({});
+    register.mutate(
+      {
+        username: parsedUsername.data,
+        displayName: parsedName.data,
+        password: parsedPassword.data,
+        // A blank code is left out rather than sent empty, so the server decides
+        // whether one was needed.
+        ...(needsInvite && inviteToken.trim() !== ""
+          ? { inviteToken: inviteToken.trim() }
+          : {}),
+      },
+      {
+        onError: (error) => {
+          if (isTakenUsername(error)) {
+            formRef.current
+              ?.querySelector<HTMLElement>(`#${FIELD_IDS.username}`)
+              ?.focus();
+          }
+        },
+      },
+    );
   }
 
-  const error = invalid?.message ?? (register.isError ? register.error.message : null);
+  /**
+   * A taken name is the one server refusal that belongs to a field, so it is
+   * said under the username; every other refusal stays below the button.
+   */
+  const takenUsername =
+    register.isError && isTakenUsername(register.error)
+      ? formatRegisterError(register.error)
+      : undefined;
+  const serverError =
+    register.isError && takenUsername === undefined
+      ? formatRegisterError(register.error)
+      : null;
+  const shownErrors: Partial<Record<FieldName, string>> = {
+    ...fieldErrors,
+    ...(fieldErrors.username === undefined && takenUsername !== undefined
+      ? { username: takenUsername }
+      : {}),
+  };
 
   /**
-   * Only the field the message is about gets pointed at it. A server refusal
-   * ("that username is taken") arrives without a field, and describing every
-   * input with it would be worse than describing none.
+   * Each failing field points at its own inline error message.
    */
   function describe(field: FieldName): {
     "aria-invalid"?: "true";
     "aria-describedby"?: string;
   } {
-    if (invalid?.field !== field) return {};
-    return { "aria-invalid": "true", "aria-describedby": AUTH_ERROR_ID };
+    if (!shownErrors[field]) return {};
+    return { "aria-invalid": "true", "aria-describedby": ERROR_IDS[field] };
   }
 
   return (
@@ -173,6 +233,8 @@ export function RegisterForm() {
 
       <section className="nx-box">
         <form
+          ref={formRef}
+          noValidate
           className="nx-box-body"
           onSubmit={handleSubmit}
           data-testid="register-form"
@@ -185,7 +247,11 @@ export function RegisterForm() {
               id="username"
               type="text"
               value={username}
-              onChange={(event) => setUsername(event.target.value)}
+              onChange={(event) => {
+                setUsername(event.target.value);
+                setFieldErrors((prev) => clearFieldError(prev, "username"));
+                if (takenUsername !== undefined) register.reset();
+              }}
               autoComplete="username"
               autoCapitalize="none"
               autoCorrect="off"
@@ -193,6 +259,11 @@ export function RegisterForm() {
               maxLength={32}
               data-testid="username-input"
               {...describe("username")}
+            />
+            <FieldError
+              id={ERROR_IDS.username}
+              message={shownErrors.username}
+              testId="username-error"
             />
             <span className="nx-form-note">
               Lowercase letters, numbers, dots, dashes and underscores. You can&rsquo;t
@@ -208,11 +279,19 @@ export function RegisterForm() {
               id="display-name"
               type="text"
               value={displayName}
-              onChange={(event) => setDisplayName(event.target.value)}
+              onChange={(event) => {
+                setDisplayName(event.target.value);
+                setFieldErrors((prev) => clearFieldError(prev, "displayName"));
+              }}
               autoComplete="name"
               maxLength={80}
               data-testid="display-name-input"
               {...describe("displayName")}
+            />
+            <FieldError
+              id={ERROR_IDS.displayName}
+              message={shownErrors.displayName}
+              testId="display-name-error"
             />
           </div>
 
@@ -223,11 +302,19 @@ export function RegisterForm() {
             <PasswordField
               id="password"
               value={password}
-              onChange={setPassword}
+              onChange={(value) => {
+                setPassword(value);
+                setFieldErrors((prev) => clearFieldError(prev, "password"));
+              }}
               autoComplete="new-password"
               testId="password-input"
-              invalid={invalid?.field === "password"}
-              describedBy={invalid?.field === "password" ? AUTH_ERROR_ID : undefined}
+              invalid={Boolean(shownErrors.password)}
+              describedBy={shownErrors.password ? ERROR_IDS.password : undefined}
+            />
+            <FieldError
+              id={ERROR_IDS.password}
+              message={shownErrors.password}
+              testId="password-error"
             />
             <span className="nx-form-note">At least 12 characters.</span>
           </div>
@@ -289,14 +376,9 @@ export function RegisterForm() {
             {register.isPending ? "Creating account…" : "Create account"}
           </Button>
 
-          {error ? (
-            <p
-              id={AUTH_ERROR_ID}
-              role="alert"
-              data-testid="auth-error"
-              className="nx-field-error"
-            >
-              {error}
+          {serverError ? (
+            <p role="alert" data-testid="auth-error" className="nx-field-error">
+              {serverError}
             </p>
           ) : null}
         </form>

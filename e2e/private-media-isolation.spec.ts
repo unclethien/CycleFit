@@ -48,7 +48,7 @@ const BOB = "Bob Borrower";
  * straight into it: the exercise catalog the suite seeds carries no media, and
  * the route serves a public path by the file alone.
  */
-const MEDIA_ROOT = "/tmp/cyclefit-e2e-media";
+const MEDIA_ROOT = process.env.E2E_MEDIA_PATH ?? "/tmp/cyclefit-e2e-media";
 const PUBLIC_DIRECTORY = "exercises/e2e-private-media-isolation";
 
 /** A 1×1 PNG for the upload, and a GIF standing in for an animation. */

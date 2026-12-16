@@ -6,3 +6,4 @@ test-results/
 public/sw.js
 .next/
 node_modules/
+.impeccable/hook.cache.json

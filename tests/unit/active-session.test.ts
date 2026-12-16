@@ -480,6 +480,100 @@ describe("projecting queued set operations", () => {
     expect(set?.completed).toBe(true);
   });
 
+  it("clears a stored load when a queued edit says null for it", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[0]!;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "complete_set", target.id, {
+          completedAt: COMPLETED_AT,
+          loadKg: 60,
+          entryUnit: "kg",
+          reps: 8,
+        }),
+        op(2, "edit_set", target.id, { loadKg: null }),
+      ],
+    );
+
+    const set = session?.exerciseLogs[0]?.setLogs[0];
+    expect(set?.loadKg).toBeNull();
+    // The unit described the load, and goes with it.
+    expect(set?.entryUnit).toBeNull();
+    // Absent keeps: the reps the edit did not mention stand.
+    expect(set?.reps).toBe(8);
+    expect(set?.completed).toBe(true);
+  });
+
+  it("keeps the unit when a queued edit leaves the load alone", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[0]!;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "complete_set", target.id, {
+          completedAt: COMPLETED_AT,
+          loadKg: 60,
+          entryUnit: "lb",
+          reps: 8,
+        }),
+        op(2, "edit_set", target.id, { reps: null }),
+      ],
+    );
+
+    expect(session?.exerciseLogs[0]?.setLogs[0]?.entryUnit).toBe("lb");
+  });
+
+  it("clears stored reps when a re-tick says null for them", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[0]!;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "complete_set", target.id, {
+          completedAt: COMPLETED_AT,
+          loadKg: 60,
+          reps: 8,
+        }),
+        op(2, "edit_set", target.id, { completed: false }),
+        op(3, "complete_set", target.id, {
+          completedAt: COMPLETED_AT,
+          loadKg: 60,
+          reps: null,
+        }),
+      ],
+    );
+
+    const set = session?.exerciseLogs[0]?.setLogs[0];
+    expect(set?.reps).toBeNull();
+    expect(set?.loadKg).toBe("60.00");
+    expect(set?.completed).toBe(true);
+  });
+
+  it("keeps a stored value an older queued edit leaves out", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[0]!;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "complete_set", target.id, {
+          completedAt: COMPLETED_AT,
+          loadKg: 60,
+          reps: 8,
+        }),
+        op(2, "edit_set", target.id, { reps: 9 }),
+      ],
+    );
+
+    const set = session?.exerciseLogs[0]?.setLogs[0];
+    expect(set?.loadKg).toBe("60.00");
+    expect(set?.reps).toBe(9);
+  });
+
   it("adds a set the plan did not contain", () => {
     const server = serverSession();
     const logId = server.exerciseLogs[0]!.id;

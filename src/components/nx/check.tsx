@@ -28,7 +28,7 @@ export function Check({ checked, onChange, className, ...rest }: CheckProps) {
       {...rest}
     >
       <span className="nx-check-box" aria-hidden="true">
-        <Icon name="check" />
+        {checked ? <Icon name="check" /> : null}
       </span>
     </button>
   );

@@ -592,7 +592,8 @@ function answerFor(prompt, schemaName) {
       return { status: 200, body: completion(reply({ reply: scenario.reply })) };
     case "propose_option": {
       // Throws when the prompt offers none or the format moved; see the handler.
-      const optionId = offeredTargetOptionId(prompt);
+      // `mode` asks for an option of that mode; without it, the first offered.
+      const optionId = offeredTargetOptionId(prompt, scenario.mode);
       return {
         status: 200,
         body: completion(

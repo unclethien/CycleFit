@@ -60,7 +60,7 @@ describe("equipment picker", () => {
   it("shows every gym type and every chip before anything is pressed", () => {
     render(<Harness />);
 
-    for (const id of ["commercial", "home", "hotel", "minimal"]) {
+    for (const id of ["commercial", "home", "hotel", "minimal", "bodyweight"]) {
       expect(screen.getByTestId(`equipment-gym-${id}`)).toBeDefined();
       expect(gymPressed(id)).toBe("false");
     }
@@ -136,7 +136,7 @@ describe("equipment picker", () => {
     ]);
     expect(count()).toBe("6 of 6 selected");
     // Everything is not a gym; no gym button should claim the whole catalog.
-    for (const id of ["commercial", "home", "hotel", "minimal"]) {
+    for (const id of ["commercial", "home", "hotel", "minimal", "bodyweight"]) {
       expect(gymPressed(id)).toBe("false");
     }
 
@@ -166,7 +166,7 @@ describe("equipment picker", () => {
     const bare = [{ slug: "mystery-widget", name: "Mystery Widget", category: null }];
     render(<EquipmentPicker catalog={bare} selected={[]} onChange={() => undefined} />);
 
-    for (const id of ["commercial", "home", "hotel", "minimal"]) {
+    for (const id of ["commercial", "home", "hotel", "minimal", "bodyweight"]) {
       expect(gymPressed(id)).toBe("false");
     }
   });
@@ -187,6 +187,18 @@ describe("equipment picker", () => {
       />,
     );
     expect(pressed("sled")).toBe("true");
+    expect(count()).toBe("1 of 6 selected");
+  });
+
+  it("offers Bodyweight only as an explicit choice", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    await user.click(screen.getByTestId("equipment-gym-bodyweight"));
+
+    expect(selection()).toEqual(["bodyweight"]);
+    expect(gymPressed("bodyweight")).toBe("true");
+    expect(pressed("bodyweight")).toBe("true");
     expect(count()).toBe("1 of 6 selected");
   });
 

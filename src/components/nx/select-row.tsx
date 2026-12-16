@@ -1,7 +1,9 @@
 "use client";
 
+import { useState } from "react";
+
 import { Icon, type IconName } from "@/components/icon";
-import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
+import { openSheet, useUiState, type SheetHandle } from "@/features/ui/sheet-store";
 
 import { Row } from "./list";
 
@@ -46,6 +48,9 @@ export function SelectRow<V extends string>({
   testId,
   onOpenSheet,
 }: SelectRowProps<V>) {
+  const [sheetId, setSheetId] = useState<number | null>(null);
+  const { sheets } = useUiState();
+  const open = sheetId !== null && sheets.some((sheet) => sheet.id === sheetId);
   const chosen = options.find((option) => option.value === value);
 
   const choose = () => {
@@ -78,6 +83,7 @@ export function SelectRow<V extends string>({
         </div>
       </>
     ));
+    setSheetId(handle.id);
     onOpenSheet?.(handle);
   };
 
@@ -89,6 +95,8 @@ export function SelectRow<V extends string>({
       value={chosen ? chosen.label : value}
       accessory="chevron"
       onClick={choose}
+      aria-haspopup="dialog"
+      aria-expanded={open}
       testId={testId}
     />
   );
