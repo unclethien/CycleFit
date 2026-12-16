@@ -506,6 +506,27 @@ export function capturedTargetFor(
 }
 
 /**
+ * The one tempo the planned working sets agree on, or null when they differ or
+ * there is none: said once on the exercise rather than under every set. A
+ * warm-up without a tempo does not hide it, as on Plan; with no working sets,
+ * the warm-ups' tempo is the exercise's.
+ */
+export function sharedTempo(
+  plannedSets:
+    | { items: readonly { role: string; tempo?: string | null | undefined }[] }
+    | null
+    | undefined,
+): string | null {
+  const items = plannedSets?.items ?? [];
+  const working = items.filter((item) => item.role !== "warmup");
+  const tempos = new Set(
+    (working.length > 0 ? working : items).map((item) => item.tempo),
+  );
+  const [only] = tempos;
+  return tempos.size === 1 && only ? only : null;
+}
+
+/**
  * The exercise's target in one line for its header — "3 × 6",
  * "4 × 8 · 102.5 kg", "3 × 45 s" — read off the sets captured at start and
  * written by `formatTarget` in the form asked for. A left/right pair counts
