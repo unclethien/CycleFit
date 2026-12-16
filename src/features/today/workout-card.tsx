@@ -549,11 +549,12 @@ function DoneToday({
  * The cycle ran out and nobody has reviewed it. Online, Today's own card
  * (`EndedCycleCard`) takes this slot with the review; this is what remains
  * when the cycle list cannot be read, which is exactly when the plain "nothing
- * planned" would be wrong.
+ * planned" would be wrong. The review is on Plan, which does not open
+ * offline, so the link to it goes whenever the server is out of reach by
+ * either signal Today's other links use.
  */
 function EndedCycleNote({ endsOn }: { endsOn: string }) {
-  const { state } = useSyncEngine();
-  const offline = state.reachable === false;
+  const offline = useServerUnreachable();
 
   return (
     <section className="nx-box" data-testid="today-workout-ended-cycle">

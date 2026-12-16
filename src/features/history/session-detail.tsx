@@ -284,8 +284,8 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
  *
  * A swap keeps the log and its set rows, so one slot's done sets can belong
  * to more than one exercise, and only their tick times say which side of the
- * swap each fell on. A set ticked at or after the moment is the exercise now
- * in the slot. A set ticked before it was done before the swap: on the
+ * swap each fell on. A set ticked after the moment is the exercise now in
+ * the slot. A set ticked before it was done before the swap: on the
  * exercise the plan asked for, as far as the record can tell, so it is listed
  * under that name in a part of its own. The log keeps the latest swap's moment
  * only, so where the slot is back on the planned exercise an earlier set may
