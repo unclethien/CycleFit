@@ -1,5 +1,4 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -9,6 +8,7 @@ import {
   EXPECTED_DRAFT_SECONDS,
   type DraftingState,
 } from "@/features/cycles/drafting-progress";
+import { readWorldCss } from "../support/world-css";
 
 /**
  * The bar shown while a plan drafts. It is paced by time, since nothing reports
@@ -176,7 +176,7 @@ describe("DraftingProgress", () => {
     expect(fill.style.animation).toBe("");
     expect(fill.className).toBe("nx-drafting-fill");
 
-    const css = readFileSync("src/app/world.css", "utf8");
+    const css = readWorldCss();
     expect(css).toMatch(
       /@media \(prefers-reduced-motion: reduce\) \{\s*\[class\*="nx-"\][^}]*transition: none !important;/,
     );
