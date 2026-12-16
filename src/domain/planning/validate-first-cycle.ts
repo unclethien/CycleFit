@@ -675,7 +675,7 @@ function checkExercises(
         fail(
           7,
           `${path}.progressionStrategy`,
-          `${candidate.name} is ${kind} exercise, so it cannot use the "${rule}" rule, which needs a maximum in kilograms.`,
+          `${candidate.name} is ${kind} exercise, so it cannot use the "${rule}" rule, which needs an exercise logged with a weight and reps.`,
         );
       }
     }

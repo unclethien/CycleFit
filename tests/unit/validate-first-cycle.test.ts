@@ -504,7 +504,7 @@ describe("validateFirstCycle", () => {
     );
   });
 
-  it("gate 7 names the refused rule the way the plan screen does", () => {
+  it("gate 7 names the refused rule the way the plan screen does, and what it needs", () => {
     const days = defaultDays();
     days[0] = {
       ...(days[0] as PlanDraftDay),
@@ -516,6 +516,10 @@ describe("validateFirstCycle", () => {
         repExercise({
           exerciseId: ASSISTED_PULL_UP.exerciseId,
           progressionStrategy: "training_max",
+        }),
+        repExercise({
+          exerciseId: PUSH_UP.exerciseId,
+          progressionStrategy: "volume_progression",
         }),
       ],
     };
@@ -531,8 +535,10 @@ describe("validateFirstCycle", () => {
           .filter((error) => error.path.endsWith(".progressionStrategy"))
           .map((error) => error.message);
     expect(messages).toEqual([
-      `${PUSH_UP.name} is a bodyweight exercise, so it cannot use the "Share of your max" rule, which needs a maximum in kilograms.`,
-      `${ASSISTED_PULL_UP.name} is an assisted exercise, so it cannot use the "Training max" rule, which needs a maximum in kilograms.`,
+      `${PUSH_UP.name} is a bodyweight exercise, so it cannot use the "Share of your max" rule, which needs an exercise logged with a weight and reps.`,
+      `${ASSISTED_PULL_UP.name} is an assisted exercise, so it cannot use the "Training max" rule, which needs an exercise logged with a weight and reps.`,
+      // More sets reads no maximum; it is held back for the same reason as the rest.
+      `${PUSH_UP.name} is a bodyweight exercise, so it cannot use the "More sets" rule, which needs an exercise logged with a weight and reps.`,
     ]);
   });
 
