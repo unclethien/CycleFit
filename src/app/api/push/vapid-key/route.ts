@@ -32,7 +32,7 @@ export async function GET(request: Request): Promise<NextResponse> {
   if (env.VAPID_PUBLIC_KEY === undefined) {
     // Unreachable through boot validation, which demands the pair when the
     // flag is on; answering plainly beats sending `undefined` as a key.
-    return apiError("internal_error", "This deployment has no VAPID key configured.");
+    return apiError("internal_error", "Notifications are not set up on this server.");
   }
 
   return NextResponse.json({ publicKey: env.VAPID_PUBLIC_KEY });
