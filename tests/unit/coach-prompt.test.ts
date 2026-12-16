@@ -2071,31 +2071,121 @@ describe("the day-edit offer in the prompt", () => {
 });
 
 describe("the coach's words for a day of training", () => {
-  const input = coachReplyInput({
+  /*
+   * Every conditional line of the legend at once: the dense fortnight carries
+   * the reset, end, extend, swap, reschedule, target, substitute and day-edit
+   * offers and the edit limits; the rewrite is made available with the days it
+   * may open with, and a catch-up is added.
+   */
+  const dense = denseInput();
+  const input: CoachReplyInput = {
+    ...dense,
     offers: [
+      ...dense.offers.map((offer): CoachActionOffer =>
+        offer.kind === "rewrite_days"
+          ? {
+              kind: "rewrite_days",
+              available: true,
+              reason: null,
+              startWithDays: ["Push", "Pull"],
+            }
+          : offer,
+      ),
       {
-        kind: "rewrite_days",
+        kind: "catch_up_day",
         available: true,
         reason: null,
-        startWithDays: ["Push", "Pull"],
+        missed: [{ date: "2026-09-06", name: "Pull" }],
       },
     ],
-  });
-  const VOCABULARY_LINE =
-    'Call one day of training a "workout", never a "session", and the minutes it may run its "workout length".';
+  };
+  const VOCABULARY_LINES = [
+    'Call one day of training a "workout", never a "session", and the minutes it may run its "workout length".',
+    "Name a progression rule and where a plan came from in the words the plan block uses. Never say a value the way it is stored (with underscores or in code form), and never use the app's own words for its workings, such as deterministic, prescribed, prescription, modality or laterality.",
+  ];
+  const ENGINE_WORDS =
+    /\b(sessions?|deployment|deterministic|prescri(be|bes|bed|bing|ption|ptions)|modality|laterality)\b/gi;
 
-  it("tells the coach to say workout, never session", () => {
+  it("tells the coach to say workout, never session, and never a stored value", () => {
     const system = systemText(input);
     const voice = system.slice(system.indexOf("Voice."), system.indexOf("Rules."));
 
-    expect(voice).toContain(VOCABULARY_LINE);
+    for (const line of VOCABULARY_LINES) expect(voice).toContain(line);
   });
 
-  it("shows the coach no other word for a workout, in the rules, the legend or the log", () => {
-    const prompt = `${systemText(input).replace(VOCABULARY_LINE, "")}\n${userMessage(input)}`;
+  it("shows the coach none of the engine's words in the rules, every legend line or the log", () => {
+    const user = userMessage(input);
+    const system = VOCABULARY_LINES.reduce(
+      (text, line) => text.replace(line, ""),
+      systemText(input),
+    );
 
-    expect(userMessage(input)).toContain("rewriteStartWith lists name keys");
-    expect(userMessage(input)).toContain('"completedWorkouts":2');
-    expect(prompt.match(/\b(sessions?|deployment)\b/gi) ?? []).toEqual([]);
+    // Each conditional legend line is present, so each is read.
+    for (const legend of [
+      "rewriteStartWith lists name keys",
+      "end_plan stops this plan now",
+      "extend_plan adds whole weeks",
+      "rest_today makes today a rest day",
+    ])
+      expect(user).toContain(legend);
+    expect(user).toContain('"completedWorkouts":');
+    const actions = offeredActions(user);
+    expect(Object.keys(actions)).toEqual(
+      expect.arrayContaining([
+        "controls",
+        "resetStarts",
+        "resetStartWith",
+        "rewriteStartWith",
+        "extend",
+        "add",
+        "rows",
+        "swap",
+        "reschedule",
+        "catchUp",
+        "pools",
+        "text",
+      ]),
+    );
+    expect(actions.rows.some((row) => row.w !== undefined)).toBe(true);
+    expect(actions.rows.some((row) => row.e !== undefined)).toBe(true);
+    // The one stored value left is a target option's mode, which the legend
+    // explains as the app's computed next targets; it is not prose.
+    const prose = user.replace(/"prescribed"/g, "").replace(/prescribed applies/g, "");
+    expect(`${system}\n${prose}`.match(ENGINE_WORDS) ?? []).toEqual([]);
+  });
+
+  it("names a plan's rules and origin as the plan screen does, not as they are stored", () => {
+    const base = coachReplyInput();
+    const cycle = base.context.cycle!;
+    const [first] = cycle.days;
+    const plan = (source: "manual" | "deterministic" | "ai") =>
+      userMessage({
+        ...base,
+        context: {
+          ...base.context,
+          cycle: {
+            ...cycle,
+            source,
+            days: [
+              {
+                ...first!,
+                exercises: [
+                  { ...first!.exercises[0]!, progressionStrategy: "percentage_based" },
+                  { ...first!.exercises[0]!, progressionStrategy: "manual" },
+                ],
+              },
+            ],
+          },
+        },
+      });
+
+    expect(plan("deterministic")).toContain('"source":"Starter template"');
+    expect(plan("ai")).toContain('"source":"Suggested by AI"');
+    expect(plan("manual")).toContain('"source":"Written by you"');
+    expect(plan("ai")).toContain('"progressionRule":"Share of your max"');
+    expect(plan("ai")).toContain('"progressionRule":"Set by you"');
+    expect(plan("deterministic")).not.toMatch(
+      /deterministic|percentage_based|progressionStrategy/,
+    );
   });
 });
