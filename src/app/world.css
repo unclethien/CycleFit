@@ -203,6 +203,20 @@
   --nx-fast: 150ms;
   --nx-med: 220ms;
 
+  /* Layers, lowest first. Whatever is fixed or sticky takes the step of what
+     it is; a new one joins a step or sits between two, never on a bare
+     number. */
+  --nx-z-base: 1; /* over its neighbours in its own box: the Finish actions */
+  --nx-z-sticky-bar: 4; /* the plan's "Jump to day" bar, under the header */
+  --nx-z-sticky-header: 5; /* the workout header */
+  --nx-z-tabbar: 50;
+  --nx-z-savedock: 54; /* Settings' save bar, under Kai */
+  --nx-z-coach: 55; /* Kai's bubble and panel */
+  --nx-z-dock: 60; /* the rest dock and the briefing's start dock */
+  --nx-z-modal: 100; /* the root every sheet and dialog opens in */
+  --nx-z-toast: 200;
+  --nx-z-statusbar: 300; /* the light theme's status-bar ground */
+
   /* The (app) layout pads content by this so the fixed bar hides nothing. The
      bar adds the bottom safe-area inset itself; body already pads for it. */
   --bottom-nav-height: 56px;
@@ -597,7 +611,7 @@
     height: var(--sat);
     background: var(--nx-statusbar);
     pointer-events: none;
-    z-index: 300;
+    z-index: var(--nx-z-statusbar);
   }
   /* Only a button blocks text selection; anything else tappable that a long
      press must not select sets it on its own class. */
@@ -664,7 +678,7 @@
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 50;
+    z-index: var(--nx-z-tabbar);
     background: var(--nx-bg);
     border-top: 1px solid var(--nx-border);
     padding: 0 4px var(--sab);
@@ -752,7 +766,7 @@
   .nx-modal-root {
     position: fixed;
     inset: 0;
-    z-index: 100;
+    z-index: var(--nx-z-modal);
   }
   .nx-backdrop {
     position: absolute;
@@ -836,7 +850,7 @@
     bottom: calc(
       var(--nx-tabbar-clearance) + max(var(--nx-dock-clearance), 32px) + 8px
     );
-    z-index: 200;
+    z-index: var(--nx-z-toast);
     width: fit-content;
     max-width: min(88vw, 420px);
     margin-inline: auto;
@@ -1571,7 +1585,7 @@
   .nx-workhdr {
     position: sticky;
     top: 0;
-    z-index: 5;
+    z-index: var(--nx-z-sticky-header);
     margin: calc(-1 * (var(--sat) + 8px)) -16px 12px;
     padding: calc(var(--sat) + 8px) 12px 10px;
     background: var(--nx-bg);
@@ -2402,7 +2416,7 @@
     left: 0;
     right: 0;
     bottom: calc(var(--bottom-nav-height) + var(--sab));
-    z-index: 60;
+    z-index: var(--nx-z-dock);
     background: var(--nx-bg);
     border-top: 1px solid var(--nx-border);
     animation: nx-rise var(--nx-med) var(--nx-ease);
@@ -2551,7 +2565,7 @@
   .nx-finish-actions {
     position: sticky;
     bottom: -16px;
-    z-index: 1;
+    z-index: var(--nx-z-base);
     margin: 0 -16px;
     padding: 8px 16px;
     background: var(--nx-bg);
@@ -3171,7 +3185,7 @@
     left: 0;
     right: 0;
     bottom: calc(var(--bottom-nav-height) + var(--sab));
-    z-index: 60;
+    z-index: var(--nx-z-dock);
     background: var(--nx-bg);
     border-top: 1px solid var(--nx-border);
   }
@@ -3624,7 +3638,7 @@
   .nx-dayjump {
     position: sticky;
     top: var(--sat);
-    z-index: 4;
+    z-index: var(--nx-z-sticky-bar);
     margin: 0 -16px;
     padding: 6px 16px 8px;
     background: var(--nx-bg);
@@ -4359,7 +4373,7 @@
     bottom: calc(
       var(--bottom-nav-height) + 16px + var(--sab) + var(--nx-dock-clearance, 0px)
     );
-    z-index: 55;
+    z-index: var(--nx-z-coach);
     display: grid;
     place-items: center;
     width: 52px;
@@ -4416,7 +4430,7 @@
     left: 0;
     right: 0;
     bottom: max(calc(var(--bottom-nav-height) + var(--sab)), var(--kb, 0px));
-    z-index: 55;
+    z-index: var(--nx-z-coach);
     display: flex;
     flex-direction: column;
     max-height: min(
@@ -5933,7 +5947,7 @@
      unsaved changes; the start dock it is built on never shares a page with
      them. */
   .nx-savedock {
-    z-index: 54;
+    z-index: var(--nx-z-savedock);
   }
   .nx-savedock .nx-btn[aria-disabled="true"] {
     opacity: 0.5;
