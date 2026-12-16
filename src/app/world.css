@@ -186,6 +186,11 @@
   --nx-icon-md: 18px;
   --nx-icon-lg: 20px; /* a control's glyph */
   --nx-icon-xl: 22px;
+  /* An icon inside a line of text, at that line's default size: it keeps the
+     px size while the words beside it follow the system text size. */
+  --nx-icon-in-label: 13px;
+  --nx-icon-in-secondary: 15px;
+  --nx-icon-in-body: 17px;
 
   /* motion: state changes only */
   --nx-ease: cubic-bezier(0.25, 1, 0.5, 1);
@@ -1331,10 +1336,10 @@
   .nx-set-add .icn,
   .nx-dayjump-btn .icn,
   .nx-row-value .icn {
-    font-size: var(--nx-icon-sm);
+    font-size: var(--nx-icon-in-secondary);
   }
   .nx-label .icn {
-    font-size: var(--nx-icon-xs);
+    font-size: var(--nx-icon-in-label);
   }
   .nx-row > .nx-row-mark {
     color: var(--nx-ok-fg);
@@ -5019,7 +5024,7 @@
   }
   .nx-run-link > .icn {
     flex: none;
-    font-size: var(--nx-icon-sm);
+    font-size: var(--nx-icon-in-body);
     color: var(--nx-muted);
   }
   .nx-run-main {
