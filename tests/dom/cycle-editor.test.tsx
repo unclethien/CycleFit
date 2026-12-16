@@ -839,9 +839,7 @@ describe("cycle editor", () => {
       },
     });
 
-    expect(screen.getByTestId("draft-source").textContent).toContain(
-      "Starter template",
-    );
+    expect(screen.getByTestId("draft-source").textContent).toContain("Standard plan");
     expect(screen.getByTestId("draft-summary").textContent).toBe(
       "Three full-body days a week for two weeks.",
     );

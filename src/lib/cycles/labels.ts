@@ -44,7 +44,7 @@ export const TRAINING_CYCLE_SOURCE_LABELS: Record<
   string | null
 > = {
   manual: null,
-  deterministic: "Starter template",
+  deterministic: "Standard plan",
   ai: "Suggested by AI",
 };
 
