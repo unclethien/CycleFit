@@ -166,6 +166,10 @@ typography:
 rounded:
   nx-r: "6px"
   nx-r-overlay: "12px"
+  nx-r-pill: "99px"
+  nx-r-circle: "50%"
+  nx-r-cell: "2px"
+  nx-r-value: "3px"
 spacing:
   bottom-nav-height: "56px"
   safe-bottom: "env(safe-area-inset-bottom, 0px)"
@@ -237,13 +241,13 @@ components:
   label:
     textColor: "{colors.muted}"
     typography: "{typography.label}"
-    rounded: "99px"
+    rounded: "{rounded.nx-r-pill}"
     padding: "0 8px"
     height: "22px"
   chip:
     textColor: "{colors.muted}"
     typography: "{typography.label}"
-    rounded: "99px"
+    rounded: "{rounded.nx-r-pill}"
     padding: "0 7px"
     height: "20px"
   chip-up:
@@ -252,7 +256,7 @@ components:
   count:
     backgroundColor: "{colors.raised}"
     textColor: "{colors.muted}"
-    rounded: "99px"
+    rounded: "{rounded.nx-r-pill}"
     padding: "0 8px"
   check:
     rounded: "{rounded.nx-r}"
@@ -262,7 +266,7 @@ components:
     textColor: "{colors.on-ok}"
   switch-track:
     backgroundColor: "{colors.raised}"
-    rounded: "99px"
+    rounded: "{rounded.nx-r-pill}"
     width: "40px"
     height: "22px"
   switch-track-on:
@@ -288,7 +292,7 @@ components:
   tab-pill:
     backgroundColor: "{colors.ok}"
     textColor: "{colors.on-ok}"
-    rounded: "99px"
+    rounded: "{rounded.nx-r-pill}"
     width: "52px"
     height: "30px"
   sheet:
@@ -309,16 +313,16 @@ components:
     padding: "10px 14px"
   graph-square:
     backgroundColor: "{colors.c0}"
-    rounded: "2px"
+    rounded: "{rounded.nx-r-cell}"
   diff-was:
     backgroundColor: "{colors.del-bg}"
     textColor: "{colors.del-fg}"
-    rounded: "3px"
+    rounded: "{rounded.nx-r-value}"
     padding: "0 4px"
   diff-now:
     backgroundColor: "{colors.add-bg}"
     textColor: "{colors.add-fg}"
-    rounded: "3px"
+    rounded: "{rounded.nx-r-value}"
     padding: "0 4px"
   page:
     width: "560px"
@@ -456,7 +460,7 @@ Rings are not elevation: today's square, the current set and the recording tab p
 
 ## Shapes
 
-Corners are 6px (`nx-r`) on boxes, buttons, inputs, checks, the stepper, the segmented control and focus rings; 12px (`nx-r-overlay`) on overlays: the dialog and the top corners of a sheet. The graph's squares and the fortnight mark's cells are 2px, the diff's inline values 3px. Pills (labels, chips, counts, the tab pill, the switch track, the sheet grab) are fully round (99px); knobs and dots are circles.
+Corners are 6px (`nx-r`) on boxes, buttons, inputs, checks, the stepper, the segmented control and focus rings; 12px (`nx-r-overlay`) on overlays: the dialog and the top corners of a sheet. The graph's squares and the fortnight mark's cells are 2px (`nx-r-cell`), the diff's inline values 3px (`nx-r-value`). Pills (labels, chips, counts, the tab pill, the switch track, the sheet grab) are fully round (99px, `nx-r-pill`); knobs and dots are circles (`nx-r-circle`).
 
 Borders are 1px `border`. Buttons, labels and chips draw theirs as an inset line so a filled control can drop it. Lines that draw a box are 1px. 2px is kept for state: the focus ring, the current-day ring, the pressed underline tab, a focused field's or stepper's inset ring, the recording tab pill's ring, and a missed or failed mark.
 

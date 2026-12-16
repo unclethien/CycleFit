@@ -1,0 +1,226 @@
+/* ---------------------------------------------------------------- classes -- */
+@layer components.nx {
+  /* ------------------------------------------------------------ tab bar -- */
+  .nx-tabbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: var(--nx-z-tabbar);
+    background: var(--nx-bg);
+    border-top: 1px solid var(--nx-border);
+    padding: 0 4px var(--sab);
+  }
+  .nx-tabbar-row {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    max-width: 560px;
+    margin: 0 auto;
+    height: var(--bottom-nav-height);
+  }
+  .nx-tab {
+    display: grid;
+    grid-template-rows: 30px auto;
+    place-items: center;
+    align-content: center;
+    gap: 3px;
+    min-height: 44px;
+    font-size: var(--nx-fs-tab);
+    font-weight: 500;
+    line-height: 1;
+    color: var(--nx-muted);
+    border-radius: var(--nx-r);
+    transition: color var(--nx-fast) var(--nx-ease);
+    position: relative;
+  }
+  /* Shown while the tab's screen is on the way; see TabPending. */
+  .nx-tab-pending {
+    position: absolute;
+    top: 0;
+    left: 24%;
+    right: 24%;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--nx-now);
+    opacity: 0;
+    transition: opacity var(--nx-fast) var(--nx-ease);
+  }
+  .nx-tab-pending[data-pending] {
+    opacity: 1;
+    transition-delay: 120ms;
+  }
+  .nx-tab .icn {
+    font-size: var(--nx-icon-xl);
+    --icon-stroke: 1.7;
+  }
+  .nx-tab[aria-current="page"] {
+    color: var(--nx-fg);
+    font-weight: 600;
+  }
+  .nx-tab[aria-current="page"] .icn {
+    --icon-stroke: 2;
+  }
+  /* A tab whose page only loads online, while the server is out of reach:
+     the icon goes faint and the label keeps its readable colour, so it reads
+     quieter and stays legible. Still a link: the signal can lag. */
+  .nx-tab[data-needs-connection] .icn {
+    color: var(--nx-faint);
+  }
+  .nx-tab-pill {
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 30px;
+    border-radius: var(--nx-r-pill);
+    background: var(--nx-ok);
+    color: var(--nx-on-ok);
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-tab-pill .icn {
+    font-size: var(--nx-icon-md);
+    --icon-stroke: 2;
+  }
+  .nx-tab:active .nx-tab-pill {
+    background: var(--nx-ok-press);
+  }
+  /* A workout under way: the pill carries a ring in the "now" colour. */
+  .nx-tab[data-recording="true"] .nx-tab-pill {
+    box-shadow:
+      0 0 0 2px var(--nx-bg),
+      0 0 0 3px var(--nx-now);
+  }
+
+  /* ------------------------------------------------------- sheets, dialog -- */
+  .nx-modal-root {
+    position: fixed;
+    inset: 0;
+    z-index: var(--nx-z-modal);
+  }
+  .nx-backdrop {
+    position: absolute;
+    inset: 0;
+    background: var(--nx-backdrop);
+    touch-action: none;
+    overscroll-behavior: none;
+    animation: nx-fade var(--nx-fast) var(--nx-ease);
+  }
+  .nx-sheet {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: 90vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    background: var(--nx-bg);
+    color: var(--nx-fg);
+    border-top: 1px solid var(--nx-border);
+    border-radius: var(--nx-r-overlay) var(--nx-r-overlay) 0 0;
+    padding: 0 16px calc(20px + var(--sab));
+    animation: nx-rise var(--nx-med) var(--nx-ease);
+  }
+  .nx-sheet-grab {
+    width: 32px;
+    height: 4px;
+    border-radius: var(--nx-r-pill);
+    background: var(--nx-border);
+    margin: 8px auto 12px;
+  }
+  .nx-dialog {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(88vw, 320px);
+    max-height: 86vh;
+    overflow-y: auto;
+    background: var(--nx-bg);
+    color: var(--nx-fg);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r-overlay);
+    box-shadow: var(--nx-shadow);
+    padding: 16px;
+    animation: nx-fade var(--nx-fast) var(--nx-ease);
+  }
+  /* The heading slot. Sheet bodies still written against the old layer open
+     with a bare <h3>; this is the one rule the world owns for their content. */
+  .nx-sheet h3,
+  .nx-dialog h3 {
+    font-size: var(--nx-fs-title);
+    line-height: 1.3;
+    font-weight: 700;
+    margin: 0 0 12px;
+  }
+  @media (min-width: 1000px) {
+    .nx-sheet {
+      left: 50%;
+      right: auto;
+      width: 640px;
+      margin-left: -320px;
+      border-left: 1px solid var(--nx-border);
+      border-right: 1px solid var(--nx-border);
+    }
+    .nx-dialog {
+      width: 360px;
+    }
+  }
+
+  /* -------------------------------------------------------------- toast -- */
+  /* Placed from the fixed furniture: over the tab bar where it shows, and over
+     whatever is docked on it (the briefing's Start, the Settings save bar).
+     Centred with auto margins rather than a half-width shift, which would cap
+     its width at half the screen and break a short line in two. */
+  .nx-toast {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(
+      var(--nx-tabbar-clearance) + max(var(--nx-dock-clearance), 32px) + 8px
+    );
+    z-index: var(--nx-z-toast);
+    width: fit-content;
+    max-width: min(88vw, 420px);
+    margin-inline: auto;
+    transform: translateY(4px);
+    padding: 10px 14px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 500;
+    line-height: 1.35;
+    text-align: center;
+    color: var(--nx-fg);
+    background: var(--nx-surface);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+    box-shadow: var(--nx-shadow);
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      opacity var(--nx-fast) var(--nx-ease),
+      transform var(--nx-fast) var(--nx-ease);
+  }
+  .nx-toast[data-shown="true"] {
+    opacity: 1;
+    transform: none;
+  }
+  .nx-toast:empty {
+    padding: 0;
+    border-width: 0;
+  }
+  /* Only the button of a toast takes taps; the rest never gets in the way. */
+  .nx-toast[data-actionable="true"] {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .nx-toast-act {
+    pointer-events: auto;
+    flex: none;
+    min-height: 44px;
+    padding: 0 8px;
+    font-weight: 600;
+    color: var(--nx-now, var(--nx-fg));
+    background: none;
+    border: 0;
+  }
+}

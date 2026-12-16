@@ -1,0 +1,552 @@
+@layer components.nx {
+  /* ------------------------------------------------------------ library -- */
+  /* A status line in place of a list or a reading: loading, or it failed. */
+  .nx-note {
+    padding: 12px 2px;
+    font-size: var(--nx-fs-secondary);
+    color: var(--nx-muted);
+  }
+  .nx-note[data-tone="error"] {
+    color: var(--nx-danger);
+  }
+  /* A failed request said in one line, with the way to ask again at its end. */
+  .nx-note.nx-retryline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-block: 4px;
+  }
+  /* The square at the start of an exercise row and in the detail header.
+     The dataset's stills are drawn on white, so a real picture sits on white
+     in both themes; the placeholder is a dumbbell on the raised ground. */
+  .nx-thumb {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    flex: none;
+    object-fit: cover;
+    border-radius: var(--nx-r);
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+    background: #ffffff;
+  }
+  .nx-exrow .nx-label,
+  .nx-exrow .nx-count {
+    flex: none;
+  }
+  /* From 600px the library leaves the 560px column and its lists spread into
+     as many columns as fit, each at least a readable row wide. */
+  @media (min-width: 600px) {
+    .nx-page.nx-library {
+      max-width: 960px;
+    }
+    .nx-exgrid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    }
+    /* Each row's line hangs one pixel below it, over the top edge of the row
+       beneath. Under the last line it falls on the box's own edge, which
+       clips it, so the box's border is the only line at the bottom however
+       many columns there are, while the row itself stays inside the box and
+       its keyboard ring shows whole. A border, not a fill, so forced colours
+       keep the line. */
+    .nx-exgrid > .nx-row {
+      position: relative;
+      border-bottom: 0;
+    }
+    .nx-exgrid > .nx-row::after {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      bottom: -1px;
+      border-top: 1px solid var(--nx-border);
+      pointer-events: none;
+    }
+  }
+  /* The facet buttons: bordered menu buttons, each with its caret, wrapping
+     onto a second line rather than scrolling, so More filters and its count
+     are in sight on a phone. A button with values picked reads in full ink on
+     the raised ground; "All" is pressed when none is. */
+  .nx-facets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .nx-facet {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    flex: none;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px 0 12px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--nx-muted);
+    background: var(--nx-surface);
+    border-radius: var(--nx-r);
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+    transition:
+      background-color var(--nx-fast) var(--nx-ease),
+      color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-facet:first-child {
+    padding-right: 12px;
+  }
+  .nx-facet .icn {
+    font-size: var(--nx-icon-sm);
+  }
+  .nx-facet[aria-pressed="true"] {
+    color: var(--nx-fg);
+    font-weight: 600;
+    background: var(--nx-raised);
+    box-shadow: inset 0 0 0 1px var(--nx-muted);
+  }
+  .nx-facet:active {
+    background: var(--nx-raised);
+  }
+  /* The semantic search's field and its Search button on one line. */
+  .nx-libsearch {
+    display: flex;
+    gap: 8px;
+  }
+  .nx-libsearch > .nx-search {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  /* A value row in a filter sheet, with the check drawn on its right. */
+  .nx-tickrow[aria-checked="true"] .nx-check-box {
+    background: var(--nx-ok);
+    color: var(--nx-on-ok);
+    box-shadow: none;
+  }
+  .nx-tickrow[aria-checked="true"] .nx-check-box .icn {
+    visibility: visible;
+  }
+  .nx-exhdr h1 {
+    text-wrap: balance;
+  }
+  .nx-exnote {
+    max-width: 65ch;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+  .nx-exfigure {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+  }
+  .nx-exfigure > figcaption {
+    max-width: 40ch;
+    text-align: center;
+    font-size: var(--nx-fs-caption);
+    line-height: 1.4;
+    color: var(--nx-muted);
+  }
+  .nx-pref {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .nx-pref > .nx-field-error {
+    flex-basis: 100%;
+    margin-top: 0;
+  }
+  /* Toggle pills in a box. The button is the 44px target; the pill inside it
+     is the drawn shape, so rows of pills keep a visible gap between them. */
+  .nx-picks {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 6px;
+    padding: 4px 12px;
+  }
+  .nx-pick {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .nx-pick > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 32px;
+    padding: 0 12px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 500;
+    color: var(--nx-fg);
+    background: var(--nx-bg);
+    border-radius: var(--nx-r-pill);
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+    transition:
+      background-color var(--nx-fast) var(--nx-ease),
+      color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-pick > span > .icn {
+    margin-left: -4px;
+    font-size: var(--nx-icon-sm);
+    --icon-stroke: 2.4;
+  }
+  .nx-pick[aria-pressed="true"] > span {
+    color: var(--nx-ok-fg);
+    font-weight: 600;
+    background: var(--nx-add-bg);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-ok-fg) 40%, transparent);
+  }
+  .nx-pick:active > span {
+    background: var(--nx-raised);
+  }
+  .nx-pick:focus-visible {
+    outline: none;
+  }
+  .nx-pick:focus-visible > span {
+    outline: 2px solid var(--nx-now);
+    outline-offset: 2px;
+  }
+
+  /* -------------------------------------------------------- inspiration -- */
+  /* The inbox reads as a run history: one ruled row per saved clip, its
+     status drawn as an icon and said as a word, the step it is on under it. */
+  .nx-runs-head {
+    margin-bottom: -10px;
+    padding-bottom: 0;
+  }
+  .nx-run + .nx-run {
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-run-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 56px;
+    padding: 10px 12px;
+    color: inherit;
+    text-decoration: none;
+  }
+  .nx-run-link:focus-visible {
+    outline: 2px solid var(--nx-now);
+    outline-offset: -2px;
+  }
+  .nx-run-link > .icn {
+    flex: none;
+    font-size: var(--nx-icon-in-body);
+    color: var(--nx-muted);
+  }
+  .nx-run-main {
+    display: grid;
+    flex: 1 1 auto;
+    gap: 2px;
+    min-width: 0;
+  }
+  .nx-run-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+  }
+  .nx-run-title > b {
+    min-width: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .nx-run-step {
+    font-size: var(--nx-fs-secondary);
+    color: var(--nx-muted);
+  }
+  /* Indented to the title, so the prompt reads as part of the run above. */
+  .nx-run-upload {
+    display: grid;
+    gap: 8px;
+    padding: 0 12px 12px 38px;
+  }
+  .nx-run-icon {
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    color: var(--nx-muted);
+  }
+  .nx-run-icon[data-state="working"] {
+    color: var(--nx-now);
+    animation: nx-spin 1s linear infinite;
+  }
+  .nx-run-icon[data-state="attention"] {
+    color: var(--nx-attn);
+  }
+  .nx-run-icon[data-state="approved"] {
+    color: var(--nx-ok-fg);
+  }
+  .nx-run-icon[data-state="failed"] {
+    color: var(--nx-danger);
+  }
+  /* Under the red ramp "done" is drawn in the same red as failure, so an
+     approved run steps back to the foreground there: red stays failure's. */
+  :root[data-accent="red"] :is(.nx-run-icon[data-state="approved"], .nx-run-ok) {
+    color: var(--nx-fg);
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+  }
+  :root[data-accent="red"] .nx-run-icon[data-state="approved"] {
+    box-shadow: none;
+  }
+  .nx-label[data-tone="attn"] {
+    color: var(--nx-attn);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-attn) 50%, transparent);
+  }
+
+  /* The review page: the status beside its icon under the title, the saved
+     media full-bleed in its box, and each candidate as one box whose bands
+     split what was read from what you decide. */
+  .nx-run-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .nx-saved-media {
+    display: grid;
+    place-items: center;
+    background: var(--nx-surface);
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-saved-media:last-child {
+    border-bottom: 0;
+  }
+  .nx-saved-media > :is(img, video) {
+    display: block;
+    width: 100%;
+    max-height: 320px;
+    object-fit: contain;
+  }
+  .nx-saved-media > video {
+    height: 320px;
+  }
+  .nx-saved-url {
+    overflow-wrap: anywhere;
+  }
+  .nx-saved-notes {
+    color: var(--nx-fg);
+  }
+  .nx-boxnote[data-tone="error"] {
+    color: var(--nx-danger);
+    border-color: color-mix(in srgb, var(--nx-danger) 50%, transparent);
+  }
+  .nx-cand-read {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px 12px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-cand-read > ul {
+    padding-left: 18px;
+    list-style: disc;
+  }
+  .nx-cand-raw {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  /* A band inside the box, ruled above as well as below. */
+  .nx-box-head.nx-cand-sub {
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-cand-error {
+    padding: 10px 12px 0;
+  }
+
+  /* ------------------------------------------------------------ history -- */
+  /* A line of status in its own bordered box, above what it explains. */
+  .nx-boxnote {
+    padding: 10px 12px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.45;
+    color: var(--nx-muted);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+  }
+  .nx-sethead {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .nx-sethead-main {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .nx-sethead h2 {
+    font-size: var(--nx-fs-box-head);
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .nx-sethead p {
+    margin-top: 2px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 400;
+    color: var(--nx-muted);
+  }
+  /* Text that sits inside a box between its rows: padded like a row, muted,
+     ruled off from what follows. */
+  .nx-box-text {
+    padding: 10px 12px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.45;
+    color: var(--nx-muted);
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-box-text:last-child {
+    border-bottom: 0;
+  }
+  .nx-box-text[data-tone="error"] {
+    color: var(--nx-danger);
+  }
+  /* A box's own controls, under its rows. */
+  .nx-box-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-box-text + .nx-box-acts,
+  .nx-box-head + .nx-box-acts {
+    border-top: 0;
+  }
+  /* A form laid inside a box rather than as rows. */
+  .nx-box-body {
+    display: grid;
+    gap: 12px;
+    padding: 12px;
+  }
+  .nx-box-body > .nx-field-error {
+    margin-top: 0;
+  }
+
+  /* ------------------------------------------------------------- import -- */
+  /* The file picker's button drawn as the world's plain button; the name of
+     the chosen file sits beside it in the muted text colour. */
+  .nx-file {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    font-size: var(--nx-fs-secondary);
+    color: var(--nx-muted);
+  }
+  .nx-file::file-selector-button {
+    min-height: 44px;
+    margin-right: 12px;
+    padding: 0 14px;
+    font: inherit;
+    font-weight: 600;
+    color: var(--nx-fg);
+    background: var(--nx-raised);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+    cursor: pointer;
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-file:focus-visible {
+    outline: none;
+  }
+  .nx-file:focus-visible::file-selector-button {
+    outline: 2px solid var(--nx-now);
+    outline-offset: 2px;
+  }
+  /* One name from the file waiting for an answer: its own ruled block in the
+     box, the suggestions as a list inside it. */
+  .nx-imp-name {
+    display: grid;
+    gap: 8px;
+    padding: 12px;
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-imp-name h3 {
+    font-size: var(--nx-fs-box-head);
+    font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+  .nx-imp-name > p {
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.4;
+    color: var(--nx-muted);
+  }
+  .nx-imp-name > .nx-field-error {
+    margin-top: 0;
+  }
+  .nx-imp-name .nx-row-mark {
+    color: var(--nx-muted);
+  }
+  /* A workout's record: one row per set, what was done at full strength and
+     the target it was given sitting back beside it. A narrow screen wraps the
+     target under the result rather than cutting either short. */
+  .nx-setrecords {
+    display: grid;
+  }
+  .nx-setrecord {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-setrecord:last-child {
+    border-bottom: 0;
+  }
+  .nx-setrecord-set {
+    flex: none;
+    min-width: 88px;
+    font-size: var(--nx-fs-secondary);
+    color: var(--nx-muted);
+  }
+  .nx-setrecord-pair {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    column-gap: 12px;
+    row-gap: 2px;
+    min-width: 0;
+  }
+  .nx-setrecord-value {
+    font-size: var(--nx-fs-row-title);
+    overflow-wrap: anywhere;
+  }
+  .nx-setrecord-goal {
+    font-size: var(--nx-fs-secondary);
+    color: var(--nx-muted);
+    overflow-wrap: anywhere;
+  }
+  /* The word that names a part, "Target", "Planned", "Performed": said in
+     text, so the difference never rests on colour alone. */
+  .nx-setpart-key {
+    font-size: var(--nx-fs-caption);
+    font-weight: 600;
+    color: var(--nx-muted);
+  }
+  .nx-setpart + .nx-setpart {
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-setpart-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    padding: 10px 12px 0;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 500;
+  }
+  .nx-setrecord [data-state="missed"] {
+    color: var(--nx-muted);
+    font-style: italic;
+  }
+}

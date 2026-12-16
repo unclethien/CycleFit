@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { readWorldCss } from "../support/world-css";
 
 /**
  * The logger's layout promises that only a browser can draw, pinned as the rules
@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
  * the tab bar is hidden. jsdom has no layout, so the stylesheet is read as text.
  */
 
-const CSS = readFileSync("src/app/world.css", "utf8");
+const CSS = readWorldCss();
 
 /** The declarations of the first rule whose selector is exactly `selector`. */
 function declarations(selector: string): string {
