@@ -258,8 +258,8 @@ distance, speed, incline, bodyweight, added_load, assisted_load, reps_per_side,
 and how the set felt (the logger saves RIR; RPE only on older history or a CSV import). UI adapts by modality; irrelevant fields never shown. Bodyweight is not
 zero load (supports BW, BW+load, BW−assistance). A bodyweight exercise is
 logged in reps: a target held for time on one (a plank set in seconds rather
-than reps) is not offered yet, and only an exercise whose modality is timed
-gets the work timer.
+than reps) is not offered yet. The work timer appears wherever a set records
+a duration: timed, isometric, distance and cardio exercises.
 
 Volume and records read the external load only. **Volume** is the sum of (load +
 added load) × reps over completed working sets, everywhere it is shown: the

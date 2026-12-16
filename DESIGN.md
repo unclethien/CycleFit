@@ -167,7 +167,7 @@ rounded:
   nx-r: "6px"
   nx-r-overlay: "12px"
 spacing:
-  bottom-nav-height: "3.5rem"
+  bottom-nav-height: "56px"
   safe-bottom: "env(safe-area-inset-bottom, 0px)"
   safe-top: "env(safe-area-inset-top, 0px)"
 components:
