@@ -153,7 +153,7 @@ function TrendChart({
   );
 
   /*
-   * Regions with sets but no load are left out of the stacks and the legend
+   * Regions with sets but no volume are left out of the stacks and the legend
    * until they are asked for. A hold or a run has no tonnage, so its stack has
    * no height and its legend entry would be a colour standing for a bar nobody
    * can see — but the sets are real training, so the row stays reachable rather
@@ -332,8 +332,8 @@ function TrendChart({
             data-testid="volume-show-zero"
           >
             {showZero
-              ? "Hide regions with no load"
-              : `Show ${String(setsOnly.length)} region${setsOnly.length === 1 ? "" : "s"} trained without load`}
+              ? "Hide regions with no volume"
+              : `Show ${String(setsOnly.length)} region${setsOnly.length === 1 ? "" : "s"} with no volume`}
           </Button>
         </div>
       ) : null}
@@ -359,7 +359,7 @@ function fmtWeek(weekStart: string): string {
 }
 
 function setsLabel(sets: number): string {
-  return sets === 1 ? "1 set, no load" : `${String(sets)} sets, no load`;
+  return sets === 1 ? "1 set, no volume" : `${String(sets)} sets, no volume`;
 }
 
 /**
