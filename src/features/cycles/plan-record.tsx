@@ -194,6 +194,12 @@ function RecordDay({
                     unitSystem,
                     "No targets set",
                   );
+                  const spokenTarget = exerciseLine(
+                    exercise,
+                    unitSystem,
+                    "No targets set",
+                    "spoken",
+                  );
                   const strategyLabel =
                     strategy === "manual"
                       ? null
@@ -245,7 +251,7 @@ function RecordDay({
                         // target rather than hiding it behind "details".
                         aria-label={[
                           exercise.exerciseName,
-                          targetLine,
+                          spokenTarget,
                           strategyLabel,
                           sourceLine,
                         ]

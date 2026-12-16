@@ -38,15 +38,27 @@ describe("the viewport", () => {
 });
 
 describe("text fields on a phone", () => {
-  /** Every size a rule on a text-entry control resolves to, in px. */
-  function fieldSizes(): { selector: string; px: number }[] {
+  /**
+   * Every size a rule on a text-entry control resolves to: its px at the
+   * default text size, and whether a 16px floor holds it when the system text
+   * is set smaller. A size token is its default px over the root's, in rem,
+   * capped, and a field's is wrapped in `max(16px, …)`.
+   */
+  function fieldSizes(): { selector: string; px: number; floor: boolean }[] {
     const tokens = new Map(
-      [...CSS.matchAll(/(--nx-fs-[a-z0-9-]+):\s*([0-9.]+)px\s*;/g)].map((match) => [
-        match[1]!,
-        Number(match[2]),
-      ]),
+      [...CSS.matchAll(/(--nx-fs-[a-z0-9-]+):\s*([^;]+);/g)].map((match) => {
+        const value = match[2]!.replace(/\s+/g, "");
+        const px = /^(?:max\(16px,)?min\(calc\(1rem\*([0-9.]+)\//.exec(value)?.[1];
+        return [
+          match[1]!,
+          {
+            px: px === undefined ? 0 : Number(px),
+            floor: value.startsWith("max(16px,"),
+          },
+        ] as const;
+      }),
     );
-    const sizes: { selector: string; px: number }[] = [];
+    const sizes: { selector: string; px: number; floor: boolean }[] = [];
     for (const rule of CSS.matchAll(/([^{}]+)\{([^{}]*font-size:[^{}]*)\}/g)) {
       const selector = rule[1]!.trim().replace(/\s+/g, " ");
       const isField = selector
@@ -57,8 +69,12 @@ describe("text fields on a phone", () => {
           ),
         );
       if (!isField) continue;
+      // iOS zooms on the typed value's size; a hint shown only while the
+      // field is empty does not count.
+      if (selector.split(",").every((part) => part.includes("::placeholder"))) continue;
       const token = /font-size:\s*var\((--nx-fs-[a-z0-9-]+)\)/.exec(rule[2]!)?.[1];
-      sizes.push({ selector, px: token === undefined ? 0 : (tokens.get(token) ?? 0) });
+      const size = token === undefined ? undefined : tokens.get(token);
+      sizes.push({ selector, px: size?.px ?? 0, floor: size?.floor ?? false });
     }
     return sizes;
   }
@@ -67,6 +83,10 @@ describe("text fields on a phone", () => {
     const sizes = fieldSizes();
     expect(sizes.length).toBeGreaterThanOrEqual(4);
     expect(sizes.filter(({ px }) => px < 16)).toEqual([]);
+  });
+
+  it("holds every text-entry control at 16px even when the system text is set smaller", () => {
+    expect(fieldSizes().filter(({ floor }) => !floor)).toEqual([]);
   });
 });
 

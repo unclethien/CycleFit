@@ -134,7 +134,7 @@ test.describe("reviewing a cycle and planning the next one", () => {
       expect(nextCycleId).not.toBe(cycleId);
 
       // A proposal, not a schedule: it says where it came from and is not live.
-      await expect(page.getByTestId("draft-source")).toContainText("Starter template");
+      await expect(page.getByTestId("draft-source")).toContainText("Standard plan");
       // No model behind this deployment, so there is nothing else to ask.
       await expect(page.getByTestId("regenerate-cycle")).toHaveCount(0);
 

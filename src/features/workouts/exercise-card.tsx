@@ -33,11 +33,17 @@ import { useExerciseCardWrites } from "@/features/workouts/use-exercise-card-wri
 import {
   capturedTargetFor,
   previousSummaryCopy,
-  substituteRepRange,
+  planRepRange,
+  sharedTempo,
   targetLine,
   targetSnapshotForDisplay,
 } from "@/lib/workouts/target-copy";
-import { chipOf, isCapturedReason, renderWhy } from "@/lib/progression/why-copy";
+import {
+  chipOf,
+  currentReason,
+  isCapturedReason,
+  renderWhy,
+} from "@/lib/progression/why-copy";
 import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
 import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modality";
 import { plannedForDisplay } from "@/lib/workouts/planned-exercise";
@@ -73,16 +79,6 @@ const MAX_SETS_PER_EXERCISE = 40;
 
 /** Up to three measurements share one line under a column heading; more wrap. */
 const COMPACT_FIELD_LIMIT = 3;
-
-/**
- * The one tempo the planned sets agree on, or null when they differ or there
- * is none: shown once on the exercise rather than under every set.
- */
-function sharedTempo(planned: PlannedExercise | null): string | null {
-  const tempos = new Set(planned?.plannedSets?.items.map((item) => item.tempo));
-  const [only] = tempos;
-  return tempos.size === 1 && only ? only : null;
-}
 
 /**
  * Memoized: a tap on one set re-renders the card that holds it and no other.
@@ -361,24 +357,22 @@ export const ExerciseCard = memo(function ExerciseCard({
       : sets.filter((set) => set.setNumber === lastSet.setNumber).map((set) => set.id);
   const canRemove = sets.length > sides.length && lastSetRowIds.length > 0;
 
-  const tempo = variantHasField(variant, "reps") ? sharedTempo(planned) : null;
-  const headTarget = [
-    targetLine(snapshot, unit, substituteRepRange(log, slotPlanned)),
-    tempo && `Tempo ${tempo}`,
-    sides.length === 2 && "each side",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const tempo = variantHasField(variant, "reps")
+    ? sharedTempo(planned?.plannedSets)
+    : null;
+  const headTarget =
+    targetLine(snapshot, unit, planRepRange(slotPlanned), "compact", tempo) ?? "";
+  const headTargetSpoken =
+    targetLine(snapshot, unit, planRepRange(slotPlanned), "spoken", tempo) ?? "";
 
   /*
    * The start froze the engine's reason into the target, so it is usually the
    * why line's own words. A reason of its own (a manual target, say) is read
    * in the same sheet, after the engine's.
    */
-  const capturedReason = snapshot?.reason ?? null;
+  const capturedReason = currentReason(snapshot?.reason);
   const targetReason =
-    capturedReason === null ||
-    (chip !== null && isCapturedReason(capturedReason, prescription?.why))
+    capturedReason === null || isCapturedReason(capturedReason, prescription?.why)
       ? null
       : capturedReason;
 
@@ -485,6 +479,7 @@ export const ExerciseCard = memo(function ExerciseCard({
               : { kind: prescription.kind, label: chip }
           }
           headTarget={headTarget}
+          headTargetSpoken={headTargetSpoken}
           finished={finished}
           folded={folded}
           onToggleFold={() => {

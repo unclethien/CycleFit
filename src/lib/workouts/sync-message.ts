@@ -72,5 +72,5 @@ export function finishedMessage(
   if (!state.reachable) {
     return "Workout finished · saved on this phone, will sync when online";
   }
-  return "Workout finished · syncing now";
+  return `Workout finished · ${SYNC_STATUS_LABELS.saving}`;
 }

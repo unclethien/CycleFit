@@ -164,7 +164,8 @@ describe("today's workout card", () => {
     // card keeps its own heading.
     expect(screen.getByRole("heading", { level: 2, name: /Lower A/ })).toBeDefined();
     expect(screen.getByText("Back Squat")).toBeDefined();
-    expect(screen.getByText("3 × 5-8")).toBeDefined();
+    // The range with an en dash, as Plan, the briefing and the logger write it.
+    expect(screen.getByText("3 × 5–8")).toBeDefined();
   });
 
   it("writes the session to the queue before it navigates", async () => {
@@ -312,6 +313,108 @@ describe("today's workout card", () => {
     expect(await screen.findByTestId("today-exercise-list")).toBeDefined();
     // Imperial unit from snapshot preferences, so 82.5 kg ≈ 181.9 lb
     expect(screen.getByText(/181\.9 lb/)).toBeDefined();
+  });
+
+  it("says a tempo every working set shares, past a warm-up with none", async () => {
+    renderCard(
+      snapshot({
+        todayPlan: {
+          ...snapshot().todayPlan,
+          plannedExercises: [
+            {
+              ...plannedExercise(),
+              sets: 4,
+              plannedSets: {
+                version: 1,
+                items: [
+                  {
+                    setNumber: 1,
+                    role: "warmup",
+                    reps: 10,
+                    durationSeconds: null,
+                    tempo: null,
+                  },
+                  ...[2, 3, 4].map((setNumber) => ({
+                    setNumber,
+                    role: "working",
+                    reps: 6,
+                    durationSeconds: null,
+                    tempo: "3010",
+                  })),
+                ],
+              },
+            },
+          ],
+        },
+      }),
+    );
+
+    const list = await screen.findByTestId("today-exercise-list");
+    expect(list.textContent).toContain("Tempo 3010");
+    expect(
+      [...list.querySelectorAll('[role="img"]')].some((node) =>
+        node.getAttribute("aria-label")?.includes("at tempo 3 0 1 0"),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps the sets and reps of an exercise planned as warm-ups only, with their tempo", async () => {
+    renderCard(
+      snapshot({
+        todayPlan: {
+          ...snapshot().todayPlan,
+          plannedExercises: [
+            {
+              ...plannedExercise(),
+              sets: 2,
+              repMin: 8,
+              repMax: 8,
+              plannedSets: {
+                version: 1,
+                items: [1, 2].map((setNumber) => ({
+                  setNumber,
+                  role: "warmup",
+                  reps: 8,
+                  durationSeconds: null,
+                  tempo: "3010",
+                })),
+              },
+            },
+          ],
+        },
+      }),
+    );
+
+    const list = await screen.findByTestId("today-exercise-list");
+    expect(list.textContent).toContain("2 × 8 · Tempo 3010");
+  });
+
+  it("says no tempo when the working sets differ in it", async () => {
+    renderCard(
+      snapshot({
+        todayPlan: {
+          ...snapshot().todayPlan,
+          plannedExercises: [
+            {
+              ...plannedExercise(),
+              plannedSets: {
+                version: 1,
+                items: [1, 2, 3].map((setNumber) => ({
+                  setNumber,
+                  role: "working",
+                  reps: 6,
+                  durationSeconds: null,
+                  tempo: setNumber === 1 ? "3010" : "2010",
+                })),
+              },
+            },
+          ],
+        },
+      }),
+    );
+
+    const list = await screen.findByTestId("today-exercise-list");
+    expect(list.textContent).not.toMatch(/Tempo/);
   });
 
   it("formats duration-based exercises as reps (time) not reps (count)", async () => {
@@ -472,10 +575,22 @@ describe("today's workout card", () => {
       const rowLine = screen
         .getByTestId("today-exercise-list")
         .querySelector(".nx-daylist-what")?.textContent;
-      expect(rowLine).toMatch(/^3 × 5-8 · .+ lb$/);
+      expect(rowLine).toMatch(/^3 × 5–8 · .+ lb$/);
       expect(within(sheet).getByTestId("exercise-preview-target").textContent).toBe(
         rowLine,
       );
+      // And says it in the words the row does, not its symbols.
+      const rowSpoken = screen
+        .getByTestId("today-exercise-list")
+        .querySelector(".nx-daylist-what")
+        ?.getAttribute("aria-label");
+      expect(rowSpoken).toMatch(/^3 sets of 5 to 8 at .+ pounds$/);
+      expect(
+        within(sheet)
+          .getByTestId("exercise-preview-target")
+          .querySelector('[role="img"]')
+          ?.getAttribute("aria-label"),
+      ).toBe(rowSpoken);
       expect(within(sheet).getByTestId("exercise-preview-media")).toBeDefined();
       expect(
         within(sheet).getByTestId("exercise-preview-previous").textContent,

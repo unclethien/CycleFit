@@ -173,8 +173,7 @@ export type CoachSendOutcome =
   | { ok: false; reason: CoachSendFailure; message: string; messageId: string | null };
 
 const FAILURE_MESSAGES: Record<CoachSendFailure, string> = {
-  ai_disabled:
-    "The coach is not available on this deployment. Plan controls still work.",
+  ai_disabled: "The coach is switched off on this server. Plan controls still work.",
   not_found: "That conversation does not exist.",
   conflict: "That conversation already has a reply in progress.",
   context_too_large:

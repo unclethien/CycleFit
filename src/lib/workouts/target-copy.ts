@@ -4,7 +4,10 @@ import type {
   TargetSource,
   PreviousPerformanceSummary,
 } from "@/domain/workouts/exercise-target-snapshot";
-import { plannedSetFor } from "@/domain/workouts/planned-set-prescription";
+import {
+  plannedSetFor,
+  type PlannedSets,
+} from "@/domain/workouts/planned-set-prescription";
 import { parseNumeric } from "@/lib/numeric";
 import { formatLoad, fromKilograms, type EntryUnit } from "./load-units";
 import type { SnapshotTodayPlanPayload } from "./snapshot";
@@ -176,29 +179,325 @@ function withPlannedFigures(
   };
 }
 
-/** A plan's rep range with two different ends. */
-export type RepRange = { min: number; max: number };
+/** A plan's reps: a range, one end left open, or one number (equal ends). */
+export type RepRange = { min: number | null; max: number | null };
 
 /**
- * The slot's planned rep range, for the header of an exercise swapped in
- * after the workout started: its stored target belongs to the exercise it
- * replaced, so its reps come from the plan (`withPlannedFigures`). Null for an
- * exercise that was not swapped, which says what it always has, and for a
- * range with an open end or with equal ends, which is one number.
+ * The plan row's reps as the plan states them, or null when it names no reps
+ * or there is no plan row.
+ *
+ * A set whose reps came from the plan or from last time names no number of
+ * its own: the plan's reps are its target (`targetLine`). That holds for an
+ * exercise swapped in after the start too, whose reps come from the plan
+ * (`withPlannedFigures`).
  */
-export function substituteRepRange(
-  log: {
-    exerciseId: string;
-    targetSnapshot?: Pick<ExerciseTargetSnapshot, "exerciseId"> | null | undefined;
-  },
+export function planRepRange(
   planned: Pick<SlotPlan, "repMin" | "repMax"> | null | undefined,
 ): RepRange | null {
-  const snapshot = log.targetSnapshot;
-  if (!snapshot || snapshot.exerciseId === log.exerciseId) return null;
   const min = planned?.repMin ?? null;
   const max = planned?.repMax ?? null;
-  if (min === null || max === null || min === max) return null;
+  if (min === null && max === null) return null;
   return { min, max };
+}
+
+/** How a target is written: a row's line, a sentence, or what a screen reader says. */
+export type TargetForm = "compact" | "full" | "spoken";
+
+/** One working set of a ladder: its reps or its time, and its own tempo. */
+export type TargetStep = {
+  reps: number | null;
+  seconds: number | null;
+  tempo?: string | null | undefined;
+};
+
+/**
+ * What a target asks for, read from wherever it is stored. Loads are in the
+ * unit the target is shown in: a reader converts stored kilograms first.
+ */
+export type Target = {
+  /** Working sets, a left/right pair counted once. */
+  sets?: number | null | undefined;
+  /** Reps per set: one count, or the plan's range. */
+  reps?: number | RepRange | null | undefined;
+  seconds?: number | null | undefined;
+  metres?: number | null | undefined;
+  /** The working sets one by one, when they differ: a ladder. */
+  steps?: readonly TargetStep[] | null | undefined;
+  load?: number | null | undefined;
+  addedLoad?: number | null | undefined;
+  assistedLoad?: number | null | undefined;
+  /** Warm-up sets before the working ones. */
+  warmups?: number | null | undefined;
+  /** One-sided work: every set is done on each side. */
+  eachSide?: boolean | undefined;
+  /** A tempo every set shares. */
+  tempo?: string | null | undefined;
+};
+
+const UNIT_WORDS: Record<EntryUnit, [string, string]> = {
+  kg: ["kilogram", "kilograms"],
+  lb: ["pound", "pounds"],
+};
+
+function counted(count: number, one: string, many: string): string {
+  return `${String(count)} ${count === 1 ? one : many}`;
+}
+
+function amountOf(reps: Target["reps"], form: TargetForm): string | null {
+  if (reps == null) return null;
+  if (typeof reps === "number") return String(reps);
+  const { min, max } = reps;
+  if (min !== null && max !== null) {
+    if (min === max) return String(min);
+    return form === "spoken"
+      ? `${String(min)} to ${String(max)}`
+      : `${String(min)}–${String(max)}`;
+  }
+  if (min !== null)
+    return form === "compact" ? `${String(min)}+` : `${String(min)} or more`;
+  if (max !== null) return `up to ${String(max)}`;
+  return null;
+}
+
+function secondsOf(seconds: number, form: TargetForm): string {
+  return form === "spoken"
+    ? counted(seconds, "second", "seconds")
+    : `${String(seconds)} s`;
+}
+
+function metresOf(metres: number, form: TargetForm): string {
+  return form === "spoken" ? counted(metres, "metre", "metres") : `${String(metres)} m`;
+}
+
+function loadOf(value: number, unit: EntryUnit, form: TargetForm): string {
+  if (form !== "spoken") return `${formatLoad(value)} ${unit}`;
+  const [one, many] = UNIT_WORDS[unit];
+  return `${formatLoad(value)} ${value === 1 ? one : many}`;
+}
+
+/** "3010", or its digits one by one for a screen reader. */
+function tempoDigits(tempo: string, form: TargetForm): string {
+  return form === "spoken" ? tempo.split("").join(" ") : tempo;
+}
+
+/** "15 / 12 / 10 / 10 reps", or "4 sets: 15, 12, 10 and 10 reps" in a sentence. */
+function ladderOf(steps: readonly TargetStep[], form: TargetForm): string {
+  const withTempo = steps.some((step) => step.tempo);
+  const shared = withTempo
+    ? null
+    : steps.every((step) => step.reps !== null)
+      ? "reps"
+      : steps.every((step) => step.reps === null && step.seconds !== null)
+        ? "seconds"
+        : null;
+
+  const items = steps.map((step) => {
+    const value =
+      step.reps !== null
+        ? shared === null
+          ? counted(step.reps, "rep", "reps")
+          : String(step.reps)
+        : step.seconds !== null
+          ? shared === null
+            ? secondsOf(step.seconds, form)
+            : String(step.seconds)
+          : "—";
+    if (!step.tempo) return value;
+    return form === "compact"
+      ? `${value} @ ${step.tempo}`
+      : `${value} at tempo ${tempoDigits(step.tempo, form)}`;
+  });
+
+  const unit =
+    shared === "reps"
+      ? " reps"
+      : shared === "seconds"
+        ? form === "spoken"
+          ? " seconds"
+          : " s"
+        : "";
+  if (form === "compact") return `${items.join(" / ")}${unit}`;
+  const list =
+    items.length === 1
+      ? items[0]!
+      : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]!}`;
+  return `${counted(steps.length, "set", "sets")}: ${list}${unit}`;
+}
+
+/** The sets and the amount each one asks for: "3 × 8–12", "3 sets of 8 to 12". */
+function headOf(target: Target, form: TargetForm): string | null {
+  if (target.steps && target.steps.length > 0) return ladderOf(target.steps, form);
+
+  const sets = target.sets ?? null;
+  const reps = amountOf(target.reps, form);
+  const amount =
+    reps ??
+    (target.seconds != null
+      ? secondsOf(target.seconds, form)
+      : target.metres != null
+        ? metresOf(target.metres, form)
+        : null);
+
+  if (sets !== null && amount !== null)
+    return form === "compact"
+      ? `${String(sets)} × ${amount}`
+      : `${counted(sets, "set", "sets")} of ${amount}`;
+  if (sets !== null) return counted(sets, "set", "sets");
+  if (amount === null) return null;
+  return reps === null ? amount : `${amount} ${amount === "1" ? "rep" : "reps"}`;
+}
+
+/**
+ * A target in words: the one writer that Plan, Today, the briefing, the
+ * logger, History, Kai's previews and the review all use.
+ *
+ * - compact, for a row or a header: "3 × 8–12 · 60 kg · each side". The
+ *   multiplication sign with spaces, an en dash for a range, the unit after a
+ *   space, and no unit where there is no load.
+ * - full, for a sentence: "3 sets of 8–12 at 60 kg, each side".
+ * - spoken, what a screen reader says for the compact form, through an
+ *   `aria-label`: "3 sets of 8 to 12 at 60 kilograms, each side".
+ *
+ * A ladder is written set by set ("15 / 12 / 10 / 10 reps"), and warm-ups as a
+ * count after the working sets. Null when the target names nothing at all.
+ */
+export function formatTarget(
+  target: Target,
+  unit: EntryUnit,
+  form: TargetForm = "compact",
+): string | null {
+  const head = headOf(target, form);
+  const load = target.load != null && target.load !== 0 ? target.load : null;
+  const added =
+    target.addedLoad != null && target.addedLoad !== 0 ? target.addedLoad : null;
+  const assisted = target.assistedLoad ?? null;
+  const warmups =
+    target.warmups != null && target.warmups > 0
+      ? counted(target.warmups, "warm-up set", "warm-up sets")
+      : null;
+  const tempo = target.tempo ? tempoDigits(target.tempo, form) : null;
+
+  if (form === "compact") {
+    const parts = [
+      head,
+      load === null ? null : loadOf(load, unit, form),
+      added === null ? null : `+${loadOf(added, unit, form)}`,
+      assisted === null ? null : `${loadOf(assisted, unit, form)} assistance`,
+      warmups,
+      target.eachSide ? "each side" : null,
+      tempo === null ? null : `Tempo ${tempo}`,
+    ].filter((part): part is string => part !== null);
+    return parts.length === 0 ? null : parts.join(" · ");
+  }
+
+  const phrases = [
+    head,
+    load === null
+      ? null
+      : head === null
+        ? loadOf(load, unit, form)
+        : `at ${loadOf(load, unit, form)}`,
+    added === null ? null : `with ${loadOf(added, unit, form)} added`,
+    assisted === null ? null : `with ${loadOf(assisted, unit, form)} assistance`,
+  ].filter((part): part is string => part !== null);
+  // A tempo follows what it is the tempo of, or names itself when it is alone.
+  if (tempo !== null)
+    phrases.push(phrases.length === 0 ? `Tempo ${tempo}` : `at tempo ${tempo}`);
+  const clauses = [
+    phrases.length === 0 ? null : phrases.join(" "),
+    warmups === null ? null : `after ${warmups}`,
+    target.eachSide ? "each side" : null,
+  ].filter((part): part is string => part !== null);
+  return clauses.length === 0 ? null : clauses.join(", ");
+}
+
+/** The plan-row fields a target is read from. Loads are stored kilograms. */
+export type PlannedTargetRow = {
+  sets?: number | null | undefined;
+  repMin?: number | null | undefined;
+  repMax?: number | null | undefined;
+  targetLoadKg?: number | string | null | undefined;
+  targetAssistedLoadKg?: number | string | null | undefined;
+  targetDurationSeconds?: number | null | undefined;
+  targetDistanceM?: number | string | null | undefined;
+  plannedSets?: PlannedSets | null | undefined;
+};
+
+/**
+ * What a plan row asks for, for `formatTarget`: its sets, its range or hold,
+ * and its loads in the user's unit. Set-by-set targets that agree read as one
+ * target and ones that differ as a ladder; a tempo every working set shares is
+ * named once, and when every set is a warm-up the row's own line carries the
+ * warm-ups' tempo. A distance is the target only when there are no reps and no
+ * hold.
+ */
+export function plannedTarget(
+  row: PlannedTargetRow,
+  unit: EntryUnit,
+  options: { eachSide?: boolean } = {},
+): Target {
+  const shown = (value: number | string | null | undefined) => {
+    const kg = typeof value === "string" ? parseNumeric(value) : (value ?? null);
+    return kg === null ? null : fromKilograms(kg, unit);
+  };
+  const loads: Target = {
+    load: shown(row.targetLoadKg),
+    assistedLoad: shown(row.targetAssistedLoadKg),
+    eachSide: options.eachSide ?? false,
+  };
+
+  const items = row.plannedSets?.items ?? [];
+  const working = items.filter((item) => item.role !== "warmup");
+  const first = working[0];
+  if (first !== undefined) {
+    const warmups = items.length - working.length;
+    const tempos = new Set(working.map((item) => item.tempo));
+    const [onlyTempo] = tempos;
+    const tempo = tempos.size === 1 ? (onlyTempo ?? null) : null;
+    const agree = working.every(
+      (item) =>
+        item.reps === first.reps &&
+        item.durationSeconds === first.durationSeconds &&
+        item.tempo === first.tempo,
+    );
+    if (agree)
+      return {
+        ...loads,
+        sets: working.length,
+        reps: first.reps,
+        seconds: first.reps === null ? first.durationSeconds : null,
+        warmups,
+        tempo,
+      };
+    return {
+      ...loads,
+      steps: working.map((item) => ({
+        reps: item.reps,
+        seconds: item.reps === null ? item.durationSeconds : null,
+        tempo: tempo === null ? item.tempo : null,
+      })),
+      warmups,
+      tempo,
+    };
+  }
+
+  const min = row.repMin ?? null;
+  const max = row.repMax ?? null;
+  const counted = min !== null || max !== null;
+  const timed = row.targetDurationSeconds != null && !counted;
+  const distance =
+    typeof row.targetDistanceM === "string"
+      ? parseNumeric(row.targetDistanceM)
+      : (row.targetDistanceM ?? null);
+  return {
+    ...loads,
+    sets: row.sets ?? null,
+    reps: min === null && max === null ? null : { min, max },
+    seconds: timed ? row.targetDurationSeconds : null,
+    metres: min === null && max === null && !timed ? distance : null,
+    // A tempo belongs to counted reps.
+    tempo: counted ? sharedTempo(row.plannedSets) : null,
+  };
 }
 
 export function capturedTargetFor(
@@ -212,28 +511,59 @@ export function capturedTargetFor(
 }
 
 /**
+ * The one tempo the planned working sets agree on, or null when they differ or
+ * there is none: said once on the exercise. A warm-up without a tempo does not
+ * hide it; with no working sets, the warm-ups' tempo is the exercise's. Plan,
+ * Today, the briefing and the logger's header follow this one rule.
+ */
+export function sharedTempo(
+  plannedSets:
+    | { items: readonly { role: string; tempo?: string | null | undefined }[] }
+    | null
+    | undefined,
+): string | null {
+  const items = plannedSets?.items ?? [];
+  const working = items.filter((item) => item.role !== "warmup");
+  const tempos = new Set(
+    (working.length > 0 ? working : items).map((item) => item.tempo),
+  );
+  const [only] = tempos;
+  return tempos.size === 1 && only ? only : null;
+}
+
+/**
  * The exercise's target in one line for its header — "3 × 6",
- * "4 × 8 · 102.5 kg", "3 × 45 s". Read off the working sets captured at start,
- * counting a left/right pair once. A measurement the sets disagree on (a
- * pyramid's loads, say) is left out rather than shown for one set only, and
- * null means there is nothing all the sets share. How a set should feel is not
- * part of the line: it is rated after the set, never read off as a target.
+ * "4 × 8 · 102.5 kg", "3 × 45 s" — read off the sets captured at start and
+ * written by `formatTarget` in the form asked for. A left/right pair counts
+ * once and makes the line "each side"; warm-ups are counted after the working
+ * sets. A measurement the sets disagree on (a pyramid's loads, say) is left out
+ * rather than shown for one set only, while reps or times that every set has
+ * but that differ read as a ladder. Null means the sets name nothing. How a set
+ * should feel is not part of the line: it is rated after the set, never read
+ * off as a target.
  *
- * `repRange` is the plan's range for a swapped exercise (`substituteRepRange`).
- * When every working set's reps are the range's low end taken from the plan,
- * the line states the range itself, "3 × 8–12"; a set with reps of its own
- * keeps the line as it is. Only the words change: the sets still hold the low
- * end, which is what the reps cell starts on.
+ * `repRange` is the plan's reps (`planRepRange`). When every working set's
+ * reps came from the plan or from last time, the line states the plan's reps,
+ * "3 × 8–12", as the plan does: last time's count is where the reps cell
+ * starts, not a target. A set with reps of its own (the engine's step, a
+ * set-by-set target) keeps its number. Only the words change: the sets still
+ * hold the number the reps cell starts on.
+ *
+ * `tempo` is one every set shares, said with the target ("Tempo 3010", "at
+ * tempo 3 0 1 0"); with no working sets it is the whole line.
  */
 export function targetLine(
   snapshot: Pick<ExerciseTargetSnapshot, "sets"> | null | undefined,
   unit: EntryUnit,
   repRange: RepRange | null = null,
+  form: TargetForm = "compact",
+  tempo: string | null = null,
 ): string | null {
-  const working = (snapshot?.sets ?? []).filter(
-    (set) => !set.isWarmup && set.side !== "right",
-  );
-  if (working.length === 0) return null;
+  const rows = snapshot?.sets ?? [];
+  const eachSide = rows.some((set) => set.side === "left");
+  const sets = rows.filter((set) => set.side !== "right");
+  const working = sets.filter((set) => !set.isWarmup);
+  if (working.length === 0) return formatTarget({ tempo }, unit, form);
 
   const shared = <K extends keyof TargetSet["values"]>(
     field: K,
@@ -241,41 +571,61 @@ export function targetLine(
     const first = working[0]!.values[field];
     return working.every((set) => set.values[field] === first) ? first : null;
   };
-  const load = (kg: number) => `${formatLoad(fromKilograms(kg, unit))} ${unit}`;
+  const shown = (kg: number | null) => (kg === null ? null : fromKilograms(kg, unit));
 
   const reps = shared("reps");
   const seconds = shared("durationSeconds");
-  const metres = shared("distanceM");
   const loadKg = shared("loadKg");
   const addedKg = shared("addedLoadKg");
-  const assistedKg = shared("assistedLoadKg");
 
-  const fromRange =
+  const fromPlan =
     repRange !== null &&
-    reps === repRange.min &&
-    working.every((set) => set.sources.reps === "plan");
+    working.every(
+      (set) =>
+        set.values.reps !== null &&
+        (set.sources.reps === "plan" || set.sources.reps === "previous"),
+    );
 
-  const each =
-    reps !== null
-      ? fromRange
-        ? `${String(repRange.min)}–${String(repRange.max)}`
-        : String(reps)
-      : seconds !== null
-        ? `${seconds} s`
-        : metres !== null
-          ? `${metres} m`
-          : null;
+  // Reps, or times, that every working set was given but not all the same: a
+  // ladder. Last time's counts differing are a record, not a ladder.
+  const ladder =
+    !fromPlan &&
+    working.length > 1 &&
+    reps === null &&
+    working.every(
+      (set) =>
+        set.sources.reps !== "previous" && set.sources.durationSeconds !== "previous",
+    ) &&
+    (working.every((set) => set.values.reps !== null) ||
+      (seconds === null &&
+        working.every((set) => set.values.durationSeconds !== null)));
 
-  const parts = [
-    each === null ? null : `${working.length} × ${each}`,
-    loadKg === null || loadKg === 0 ? null : load(loadKg),
-    addedKg === null || addedKg === 0 || addedKg === loadKg
-      ? null
-      : `+${load(addedKg)}`,
-    assistedKg === null ? null : `${load(assistedKg)} assistance`,
-  ].filter((part): part is string => part !== null);
+  const metres =
+    reps === null && seconds === null && !fromPlan ? shared("distanceM") : null;
+  const named = fromPlan || reps !== null || seconds !== null || metres !== null;
 
-  return parts.length === 0 ? null : parts.join(" · ");
+  return formatTarget(
+    {
+      sets: ladder || !named ? null : working.length,
+      steps: ladder
+        ? working.map((set) => ({
+            reps: set.values.reps,
+            seconds: set.values.reps === null ? set.values.durationSeconds : null,
+          }))
+        : null,
+      reps: fromPlan ? repRange : reps,
+      seconds: reps === null && !fromPlan ? seconds : null,
+      metres,
+      load: shown(loadKg),
+      addedLoad: addedKg === loadKg ? null : shown(addedKg),
+      assistedLoad: shown(shared("assistedLoadKg")),
+      warmups: sets.length - working.length,
+      eachSide,
+      tempo,
+    },
+    unit,
+    form,
+  );
 }
 
 /** Aggregate display explicitly names counts/ranges; lookup rows are never presented as complete history. */

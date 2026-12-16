@@ -119,10 +119,10 @@ test.describe("planning the next cycle with a model", () => {
       // The weight moved, and it moved to the number the engine chose: the
       // model is never shown the field. Named by the change rather than taken
       // first: the session trained a week ago is folded onto its weekday, so
-      // the diff also carries the day it arrived on.
+      // the diff also carries the day it arrived on, under the same rule.
       const change = page
         .getByTestId(/^plan-diff-change-/)
-        .filter({ hasText: "Add weight" })
+        .filter({ hasText: "60 kg →" })
         .first();
       await expect(change).toBeVisible();
       await expect(change).toContainText("60 kg →");
@@ -173,7 +173,7 @@ test.describe("planning the next cycle with a model", () => {
       expect(nextCycleId).not.toBe(cycleId);
 
       // Not passed off as the model's work.
-      await expect(page.getByTestId("draft-source")).toContainText("Starter template");
+      await expect(page.getByTestId("draft-source")).toContainText("Standard plan");
       await expect(page.getByTestId("plan-diff-fallback")).toContainText(
         "the engine's plan",
       );

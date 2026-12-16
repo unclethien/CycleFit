@@ -1,6 +1,9 @@
 import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/effort";
 import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
-import { currentWhyTemplate } from "@/domain/progression/legacy-why";
+import {
+  LEGACY_WHY_TEMPLATES,
+  currentWhyTemplate,
+} from "@/domain/progression/legacy-why";
 import {
   NON_EVALUABLE_WHY,
   type PrescriptionKind,
@@ -9,7 +12,7 @@ import {
   SOURCE_NAMED_SESSIONS,
   type RowHistorySource,
 } from "@/domain/progression/starting-load";
-import { formatLoad } from "@/lib/workouts/load-units";
+import { formatTarget, type TargetForm } from "@/lib/workouts/target-copy";
 
 /**
  * The words for a prescription. The engine hands back a template and its
@@ -52,12 +55,71 @@ function fillTemplate(template: string, args: readonly (string | number)[]): str
 export function renderWhy(why: Why | null | undefined): string | null {
   if (!why) return null;
   const [template, ...args] = why;
-  return fillTemplate(currentWhyTemplate(template), args);
+  return currentSource(fillTemplate(currentWhyTemplate(template), args));
+}
+
+/**
+ * The starting weight's source as it read before it said workouts. It is an
+ * argument, not a template, so it is reworded where it closes the sentence.
+ */
+const LEGACY_ANY_DAY_SOURCE = /(^|\s)From your recent (.+) sessions\.$/u;
+
+function currentSource(text: string): string {
+  return text.replace(LEGACY_ANY_DAY_SOURCE, "$1From your recent $2 workouts.");
+}
+
+const escapeRegExp = (text: string): string =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * An old template as a pattern for the sentence it filled: each slot is a
+ * group named for it (a slot named twice must repeat its value), and anything
+ * after the closing full stop is the starting weight's source.
+ */
+function legacyPattern(template: string): RegExp {
+  const named = new Set<string>();
+  const body = template
+    .split(/(\{\d+\})/)
+    .map((part) => {
+      const slot = /^\{(\d+)\}$/.exec(part);
+      if (slot === null) return escapeRegExp(part);
+      const name = `s${slot[1] ?? ""}`;
+      if (named.has(name)) return `\\k<${name}>`;
+      named.add(name);
+      return `(?<${name}>.+?)`;
+    })
+    .join("");
+  return new RegExp(`^${body}(?<rest> .+)?$`, "u");
+}
+
+const LEGACY_REASONS = [...LEGACY_WHY_TEMPLATES].map(([legacy, current]) => ({
+  pattern: legacyPattern(legacy),
+  current,
+}));
+
+/**
+ * A reason frozen into a workout as a finished sentence, in today's words. A
+ * workout started before a reason was reworded carries the old sentence, not
+ * its template, so the sentence is matched against each old wording and the
+ * values it held are put into the new one. Anything else comes back as it is.
+ */
+export function currentReason(text: string | null | undefined): string | null {
+  if (text === null || text === undefined) return null;
+  for (const { pattern, current } of LEGACY_REASONS) {
+    const groups = pattern.exec(text)?.groups;
+    if (groups === undefined) continue;
+    const filled = current.replace(
+      /\{(\d+)\}/g,
+      (slot, index: string) => groups[`s${index}`] ?? slot,
+    );
+    return currentSource(`${filled}${groups.rest ?? ""}`);
+  }
+  return currentSource(text);
 }
 
 /**
  * Whether `captured` is the sentence a workout froze for this reason when it
- * started: the current wording, or the wording the template had then, which is
+ * started: the current wording, or any wording the reason had then, which is
  * what an older workout carries.
  */
 export function isCapturedReason(
@@ -66,13 +128,18 @@ export function isCapturedReason(
 ): boolean {
   if (captured === null || captured === undefined || !why) return false;
   const [template, ...args] = why;
-  return captured === renderWhy(why) || captured === fillTemplate(template, args);
+  const shown = renderWhy(why);
+  return (
+    captured === shown ||
+    captured === fillTemplate(template, args) ||
+    currentReason(captured) === shown
+  );
 }
 
 /**
  * Where a seeded starting weight came from, in the words the plan review and the
  * logger share: "From your last 3 Pull days" when same-named days supplied it,
- * "From your recent Row sessions" when only another day's sessions of the
+ * "From your recent Row workouts" when only another day's workouts of the
  * exercise did. The count is capped at what the line promises to name.
  */
 export function startingLoadCopy(
@@ -80,7 +147,7 @@ export function startingLoadCopy(
   names: { dayName: string; exerciseName: string },
 ): string {
   if (source.kind === "any_day")
-    return `From your recent ${names.exerciseName} sessions`;
+    return `From your recent ${names.exerciseName} workouts`;
   const count = Math.max(1, Math.min(source.sessions, SOURCE_NAMED_SESSIONS));
   return count === 1
     ? `From your last ${names.dayName} day`
@@ -156,25 +223,24 @@ export function chipOf(
 }
 
 /**
- * The target in one line — "65 kg × 8", "4 × 12", "50 s holds" — for the sheet
+ * The target in one line — "4 × 8 · 65 kg", "4 × 12", "3 × 50 s" — for the sheet
  * that explains the why. Null when the prescription names no number (a first
  * session, or a hold whose numbers come from what was lifted last time), so
  * the sheet does not print an empty target.
  */
-export function describeTarget(prescription: PrescriptionCopyInput): string | null {
+export function describeTarget(
+  prescription: PrescriptionCopyInput,
+  form: TargetForm = "compact",
+): string | null {
   const { weight, reps, sets, seconds, unit } = prescription;
-  const loaded = weight !== null && weight > 0;
-  const target =
-    seconds !== null
-      ? `${seconds} s`
-      : loaded && reps !== null
-        ? `${formatLoad(weight)} ${unit} × ${reps}`
-        : loaded
-          ? `${formatLoad(weight)} ${unit}`
-          : reps !== null
-            ? `${reps} reps`
-            : null;
-
-  if (target === null) return sets === null ? null : `${sets} sets`;
-  return sets === null ? target : `${sets} × ${target}`;
+  return formatTarget(
+    {
+      sets,
+      reps: seconds === null ? reps : null,
+      seconds,
+      load: weight,
+    },
+    unit,
+    form,
+  );
 }

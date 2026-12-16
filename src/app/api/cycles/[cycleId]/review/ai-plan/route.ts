@@ -51,7 +51,7 @@ const requestSchema = z.strictObject({
  * out which would be worse than saying it.
  */
 const FAILURES = {
-  not_found: ["not_found", "That cycle does not exist."],
+  not_found: ["not_found", "That plan does not exist."],
   not_onboarded: ["conflict", "Finish onboarding before planning another cycle."],
   no_review: ["conflict", "Review this cycle before planning the next one."],
   stale_review: [

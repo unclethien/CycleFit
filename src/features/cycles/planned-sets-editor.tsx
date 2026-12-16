@@ -210,7 +210,7 @@ export function PlannedSetsEditor({
             })
           }
         >
-          Add prescribed set
+          Add planned set
         </Button>
         <Button variant="ghost" onClick={() => onChange(null)}>
           Clear individual targets

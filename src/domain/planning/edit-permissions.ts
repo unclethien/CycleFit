@@ -202,7 +202,7 @@ function prescribedBundle(
     return {
       ok: false,
       explanation:
-        "This exercise has a per-set sequence the progression engine does not drive; targets are edited by hand.",
+        "This exercise has its own target for each set, which the app does not raise on its own; targets are edited by hand.",
     };
   }
   const uniform = setTargets?.items[0];
@@ -252,7 +252,7 @@ function prescribedBundle(
     return {
       ok: false,
       explanation:
-        "The engine has no first-session load to prescribe; the first working weight is the user's to choose.",
+        "The app has no weight to give before the first workout; the first working weight is the user's to choose.",
     };
   }
 
@@ -274,7 +274,7 @@ function prescribedBundle(
     return {
       ok: false,
       explanation:
-        "The engine prescribes exactly the current targets; there is nothing to change.",
+        "The current targets already match what the app would set; there is nothing to change.",
     };
   }
 

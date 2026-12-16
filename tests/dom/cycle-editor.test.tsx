@@ -839,9 +839,7 @@ describe("cycle editor", () => {
       },
     });
 
-    expect(screen.getByTestId("draft-source").textContent).toContain(
-      "Starter template",
-    );
+    expect(screen.getByTestId("draft-source").textContent).toContain("Standard plan");
     expect(screen.getByTestId("draft-summary").textContent).toBe(
       "Three full-body days a week for two weeks.",
     );
@@ -2324,16 +2322,39 @@ describe("a live plan read as a record", () => {
     expect(screen.getByTestId("day-estimate-0")).toBeTruthy();
   });
 
-  it("names an exercise row from the words it shows, its target included", () => {
+  it("says one-sided work is done on each side, on the row and in its sheet", async () => {
+    renderEditor(planned("active", { laterality: "unilateral" }));
+
+    const row = screen.getByTestId("exercise-row-0-0");
+    expect(row.textContent).toContain("3 × 8–12 · 60 kg · each side");
+    expect(row.getAttribute("aria-label")).toContain(
+      "3 sets of 8 to 12 at 60 kilograms, each side, rest 1:30",
+    );
+
+    await userEvent.click(row);
+    expect((await screen.findByTestId("plan-exercise-target")).textContent).toContain(
+      "each side",
+    );
+  });
+
+  it("says one-sided work is done on each side in a draft's rows", () => {
+    renderEditor(planned("draft", { laterality: "unilateral" }));
+
+    expect(screen.getByTestId("day-card-0").textContent).toContain(
+      "3 × 8–12 · 60 kg · each side",
+    );
+  });
+
+  it("names an exercise row from the words it shows, its target said in words", () => {
     renderEditor(planned());
 
     const row = screen.getByTestId("exercise-row-0-0");
     expect(row.getAttribute("aria-label")).toBe(
-      `${SQUAT.name}, 3 × 8–12 · 60 kg · rest 1:30, Double progression`,
+      `${SQUAT.name}, 3 sets of 8 to 12 at 60 kilograms, rest 1:30, Reps, then weight`,
     );
     expect(
       screen.getByRole("button", {
-        name: `${SQUAT.name}, 3 × 8–12 · 60 kg · rest 1:30, Double progression`,
+        name: `${SQUAT.name}, 3 sets of 8 to 12 at 60 kilograms, rest 1:30, Reps, then weight`,
       }),
     ).toBe(row);
   });
@@ -2353,7 +2374,7 @@ describe("a live plan read as a record", () => {
       "3 × 8–12",
     );
     expect(sheet.textContent).toContain("Superset A");
-    expect(sheet.textContent).toContain("Double progression");
+    expect(sheet.textContent).toContain("Reps, then weight");
     expect(sheet.textContent).toContain("Pause on the chest.");
     expect(
       within(sheet)

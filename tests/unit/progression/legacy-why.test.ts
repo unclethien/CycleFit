@@ -21,6 +21,7 @@ import {
   type ExerciseConfig,
   type LoggedEntry,
 } from "@/domain/progression/next-prescription";
+import { MANUAL_SET_SEQUENCE_REASON } from "@/domain/workouts/planned-set-prescription";
 
 const slots = (template: string): string[] =>
   [...template.matchAll(/\{\d+\}/g)].map((match) => match[0]).sort();
@@ -91,6 +92,11 @@ describe("the old-to-current why table", () => {
         "Pain was flagged last time — same target, nothing added until it is clear.",
       ),
     ).toBe(PAIN_HOLD_WHY);
+    expect(
+      mapped(
+        "Individual warm-up or varying set targets use manual progression so one repeated target cannot replace the sequence.",
+      ),
+    ).toBe(MANUAL_SET_SEQUENCE_REASON);
   });
 
   it("is held to what the engine says: every current wording is in its source", () => {
@@ -98,6 +104,7 @@ describe("the old-to-current why table", () => {
       source("src/domain/progression/next-prescription.ts"),
       source("src/domain/progression/effort.ts"),
       source("src/domain/progression/from-cyclefit.ts"),
+      source("src/domain/workouts/planned-set-prescription.ts"),
     ].join("\n");
     // These two openings are filled in by the engine from a label, so they are
     // checked against what it returns, below.
@@ -143,10 +150,13 @@ describe("the old-to-current why table", () => {
 describe("currentWhyTemplate", () => {
   it("reads an old template as the current one and anything else as itself", () => {
     expect(currentWhyTemplate("Stalled {0} sessions — deload to {1} {2}.")).toBe(
-      "Stalled {0} sessions. Deload to {1} {2}.",
+      "Stalled {0} workouts. Deload to {1} {2}.",
     );
     expect(currentWhyTemplate("Stalled {0} sessions. Deload to {1} {2}.")).toBe(
-      "Stalled {0} sessions. Deload to {1} {2}.",
+      "Stalled {0} workouts. Deload to {1} {2}.",
+    );
+    expect(currentWhyTemplate("Stalled {0} workouts. Deload to {1} {2}.")).toBe(
+      "Stalled {0} workouts. Deload to {1} {2}.",
     );
     expect(currentWhyTemplate("Your own target")).toBe("Your own target");
   });

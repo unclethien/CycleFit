@@ -76,7 +76,7 @@ export function restPreferenceLabel(
   return {
     short: {
       label: "Short rests",
-      description: `${String(main)} seconds between sets. Quick sessions.`,
+      description: `${String(main)} seconds between sets. Quick workouts.`,
     },
     standard: {
       label: "Standard rests",

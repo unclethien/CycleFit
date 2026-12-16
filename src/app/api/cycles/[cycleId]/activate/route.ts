@@ -21,7 +21,7 @@ import { activateCycle } from "@/server/services/cycle-activation";
 export const dynamic = "force-dynamic";
 
 const FAILURES = {
-  not_found: ["not_found", "That cycle does not exist."],
+  not_found: ["not_found", "That plan does not exist."],
   not_draft: ["conflict", "Only a draft cycle can be activated."],
   invalid: ["bad_request", "This plan cannot start yet."],
   already_active: ["conflict", "You already have an active cycle."],

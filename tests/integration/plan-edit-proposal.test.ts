@@ -834,6 +834,9 @@ describe("drafting and applying a permission edit", () => {
       otherCycle!.id,
     );
     expect(wrongCycle.response.status).toBe(404);
+    expect(wrongCycle.json).toMatchObject({
+      error: { message: "That plan does not exist." },
+    });
   });
 
   it("refuses a stale revision", async () => {

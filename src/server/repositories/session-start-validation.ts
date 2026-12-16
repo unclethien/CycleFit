@@ -255,7 +255,9 @@ async function validatePreviousSessions(
         ),
       );
     if (owned.length !== previousIds.length)
-      return notFound("A previous performance session does not exist.");
+      return notFound(
+        "The earlier workout these targets were based on no longer exists.",
+      );
   }
   return null;
 }

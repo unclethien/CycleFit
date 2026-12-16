@@ -256,7 +256,10 @@ Never assume weight×reps. Modalities: strength, bodyweight, timed, distance,
 cardio, unilateral, isometric (extensible). Measurements: load, reps, duration,
 distance, speed, incline, bodyweight, added_load, assisted_load, reps_per_side,
 and how the set felt (the logger saves RIR; RPE only on older history or a CSV import). UI adapts by modality; irrelevant fields never shown. Bodyweight is not
-zero load (supports BW, BW+load, BW−assistance).
+zero load (supports BW, BW+load, BW−assistance). A bodyweight exercise is
+logged in reps: a target held for time on one (a plank set in seconds rather
+than reps) is not offered yet. The work timer appears wherever a set records
+a duration: timed, isometric, distance and cardio exercises.
 
 Volume and records read the external load only. **Volume** is the sum of (load +
 added load) × reps over completed working sets, everywhere it is shown: the
@@ -669,7 +672,7 @@ and the editor's week groups all read these weeks.
     exercise in this workout on this tab. A substitute is asked about afresh,
     and the answer is forgotten when the workout is finished or abandoned. No
     bar weight is guessed. The empty weight of a set still to do reads "Add kg"
-    or "Add lb"; a done set's reads "No weight". Emptying a stored cell of a
+    or "Add lb"; a done set's reads "No kg" or "No lb". Emptying a stored cell of a
     done set and applying it clears the stored value (and, for a weight, the
     unit it was entered in).
   - **A cell takes a plain number, within what a set can hold.** Every
@@ -708,7 +711,7 @@ and the editor's week groups all read these weeks.
   - **Counting sets.** A set is one exercise's set number. A one-sided set
     has a left and a right row under one number and counts once, when both
     sides are ticked; a warm-up counts like any set. The header, the day
-    list's count per step, the Finish sheet, History and the trained-day rule all count
+    list's count per step, the Finish sheet, History, Stats and the trained-day rule all count
     this way, so a workout abandoned with only one side of a set ticked is
     discarded, not trained. Planned totals count a planned set once whichever
     side it is done on, so a one-sided "3 × 8" reads "3 × 8 · each side" on
@@ -792,12 +795,27 @@ and the editor's week groups all read these weeks.
   of it. No sixth bar slot either way.
   History is the last segment of `/stats` and `/history` redirects to it; one
   workout stays its own route at `/history/[sessionId]` (cards on phone; admin
-  tables on desktop).
+  tables on desktop). A swapped exercise keeps the plan it replaced there: a
+  Planned part names the planned exercise and its targets, and the done sets
+  follow under the exercise each was done on, split at the latest swap's
+  moment (a set ticked at that very moment counts as before it, as the logger
+  reads it). A swap saved before the app kept that moment shows its sets as
+  one list that names no exercise.
+- **A plan's days**: a plan, read or edited, has a way to any of its days
+  without scrolling past the others. On a phone a "Jump to day" bar stays at
+  the top while the plan scrolls and opens a sheet listing every day; from
+  1000px wide an index of the days stands to the left of the column instead,
+  marking the day in view and today. Choosing a day brings its heading into
+  view and puts focus on it.
 - **Stats readings**: Overview shows the training heatmap for its window with
   sessions, sets, volume (external load only, §9) and records set inside that
   same window, plus the standing records timeline — newest first, the category named in words, the
   achieving set and the value in the profile's unit; the list itself is not
-  windowed, because a best set from last year is still the record held. Body
+  windowed, because a best set from last year is still the record held. Every
+  count of sets and workouts on Stats (the heatmap and its tiles, the muscle
+  map, the weekly trend and the Lifts table) counts the way the logger does,
+  warm-ups included, so a day with only warm-ups on it is a day trained; volume,
+  records and the estimated-1RM curve read working sets only. Body
   opens on body weight — the current reading in the profile's unit, the date
   it was taken, the change since the oldest reading held, a line over the
   recorded days and the recent readings as rows — with a Log weight button that
@@ -807,7 +825,7 @@ and the editor's week groups all read these weeks.
   Below that Body shows the muscle map and a stacked weekly volume trend over 4,
   8 or 12 weeks, one region per exercise so the stack is real tonnage; a region
   trained without external load (bodyweight, assisted, timed, distance) counts its sets
-  with zero volume and is one tap away rather than dropped. Exercises marks the
+  with zero volume ("6 sets, no volume") and is one tap away rather than dropped. Exercises marks the
   sessions that set an estimated-1RM record on the curve, from the stored
   estimates rather than from the plotted points, so a capped window cannot claim
   a record the lifter had already beaten. Every chart carries a summary

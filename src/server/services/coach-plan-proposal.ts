@@ -200,14 +200,14 @@ export type EditDraftOutcome =
   | { ok: false; reason: EditFailure; message: string };
 
 export const EDIT_MESSAGES: Record<EditFailure, string> = {
-  not_found: "That cycle does not exist.",
+  not_found: "That plan does not exist.",
   not_active: "Only the current active plan can be edited.",
   stale_revision: "The plan changed. Refresh it before editing again.",
   invalid_edit: "That edit names something the plan does not offer.",
   not_editable: "Only future workouts that have not been started can be edited.",
   out_of_bounds: "That edit goes beyond what the coach may set on a plan.",
   evidence_consumed:
-    "That progression was already applied from the same workouts. Log another session before raising it again.",
+    "That progression was already applied from the same workouts. Log another workout before raising it again.",
   context_changed: "The plan changed since you reviewed this edit. Review it again.",
 };
 
@@ -304,7 +304,7 @@ const isConsumed = (inputs: EditInputs, option: TargetOption) =>
   );
 
 const CONSUMED_EXPLANATION =
-  "The app's next target was already applied from these workouts. Log another session before raising it again.";
+  "The app's next target was already applied from these workouts. Log another workout before raising it again.";
 
 /** Every evidence key an applied edit of this owner has used, across cycles. */
 async function loadConsumedKeys(
@@ -1880,7 +1880,7 @@ function warningsFor(item: Resolved, inputs: EditInputs): string[] {
   if (item.change.mode === "user_explicit" && item.op === "update") {
     if (inputs.painFlagged.has(item.row.exerciseId))
       warnings.push(
-        `${item.row.exerciseName}: pain was flagged last time. This is your own target, not a prescription.`,
+        `${item.row.exerciseName}: pain was flagged last time. This is your own target, not one the app worked out.`,
       );
     warnings.push(
       `${item.row.exerciseName}: ${describe(item.change.after, inputs.unit)} is a user-entered target the app has not checked against your log.`,

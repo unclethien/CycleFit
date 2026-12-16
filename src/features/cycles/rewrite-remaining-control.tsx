@@ -266,7 +266,7 @@ export function RewriteRemainingControl({
         {preview === null ? (
           <div className="nx-control-body">
             <p className="text-nx-muted">
-              Plan the workouts still ahead again so each one fits your session length.
+              Plan the workouts still ahead again so each one fits your workout length.
               Days already behind you and workouts you have trained stay exactly as they
               are.
             </p>
@@ -322,7 +322,7 @@ export function RewriteRemainingControl({
             </legend>
             <p>
               {preview.budgetMinutes === null
-                ? "The planner redraws each one to fit your session length."
+                ? "The planner redraws each one to fit your workout length."
                 : `The planner redraws each one to fit your ${String(preview.budgetMinutes)} minutes.`}
               {preview.includesToday ? " That includes today's." : ""} Some exercises
               may change. If the planner is unavailable, each one is ended sooner

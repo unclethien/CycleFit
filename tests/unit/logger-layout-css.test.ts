@@ -74,7 +74,7 @@ describe("what the logger scrolls clear of", () => {
 
   it("gives the bar's height back while it is hidden, and docks the rest timer at the edge", () => {
     expect(declarations(":root:has(:where(.nx-tabbar[hidden]))")).toMatch(
-      /--bottom-nav-height:\s*0rem/,
+      /--bottom-nav-height:\s*0(px)?\s*;/,
     );
     const dock = declarations("body:has(:where(.nx-tabbar[hidden])) .nx-restbar");
     expect(dock).toMatch(/bottom:\s*0\b/);

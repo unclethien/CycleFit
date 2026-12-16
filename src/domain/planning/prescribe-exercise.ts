@@ -114,7 +114,7 @@ function explain(candidate: PlanCandidate, kind: SlotKind, repBased: boolean): s
   if (kind === "main" && repBased) {
     return `Main lift: ${candidate.name}. 15, 12, 10, 10 reps, adding weight each set.`;
   }
-  const measure = repBased ? "in the prescribed rep range" : "held for the target time";
+  const measure = repBased ? "in the target rep range" : "held for the target time";
   if (kind === "superset")
     return `Superset: ${candidate.name}, back to back with its partner, ${measure}.`;
   if (kind === "circuit")

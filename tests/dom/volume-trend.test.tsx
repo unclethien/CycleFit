@@ -13,7 +13,7 @@ import { VolumeTrend } from "@/features/stats/volume-trend";
  * The folding onto regions has its own suite. What is pinned here is the seam:
  * that a picked window is fetched rather than filtered out of the one already
  * held, that the bars and the hidden table report the same numbers in the
- * reader's own unit, and that a region trained without load is reachable
+ * reader's own unit, and that a region with no volume is reachable
  * instead of being dropped for having no bar.
  */
 
@@ -157,7 +157,7 @@ describe("<VolumeTrend />", () => {
     );
   });
 
-  it("keeps a region trained without load out of the way but reachable", async () => {
+  it("keeps a region with no volume out of the way but reachable", async () => {
     stubVolume(
       body([
         { weekStart: "2026-09-07", region: "chest", volumeKg: 4000, sets: 9 },
@@ -172,11 +172,14 @@ describe("<VolumeTrend />", () => {
     // sets are real training, so the row is one tap away rather than gone.
     expect(screen.queryByTestId("volume-legend-abs")).toBeNull();
 
-    await userEvent.click(screen.getByTestId("volume-show-zero"));
+    const toggle = screen.getByTestId("volume-show-zero");
+    expect(toggle.textContent).toBe("Show 1 region with no volume");
+    await userEvent.click(toggle);
 
     expect(screen.getByTestId("volume-legend-abs").textContent).toContain(
-      "6 sets, no load",
+      "6 sets, no volume",
     );
+    expect(toggle.textContent).toBe("Hide regions with no volume");
   });
 
   it("offers nothing to hide when every region carried load", async () => {
