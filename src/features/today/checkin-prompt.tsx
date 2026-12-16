@@ -27,18 +27,20 @@ export function CheckinPrompt({
     >
       <div className="nx-checkin-row">
         <h2 className="nx-checkin-title">Check in for today</h2>
-        <Button
-          variant="tinted"
-          size="sm"
-          icon="heart"
-          onClick={onOpen}
-          data-testid="checkin-prompt-open"
-        >
-          Check in
-        </Button>
-        <Button size="sm" onClick={onSkip} data-testid="checkin-prompt-skip">
-          Not today
-        </Button>
+        <div className="nx-checkin-actions">
+          <Button
+            variant="tinted"
+            size="sm"
+            icon="heart"
+            onClick={onOpen}
+            data-testid="checkin-prompt-open"
+          >
+            Check in
+          </Button>
+          <Button size="sm" onClick={onSkip} data-testid="checkin-prompt-skip">
+            Not today
+          </Button>
+        </div>
       </div>
       <p className="nx-checkin-why">Your cycle review reads your answers.</p>
     </section>

@@ -2,7 +2,9 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test } from "@playwright/test";
-import type { Locator, Page } from "@playwright/test";
+import type { Browser, Locator, Page } from "@playwright/test";
+import type { Pool } from "pg";
+import { uuidv7 } from "uuidv7";
 
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
 import {
@@ -21,25 +23,55 @@ import { resetIdentity } from "./support/reset-database";
 const FAILED_CHANGES = /^failed-operations(-review)?$/;
 
 /**
- * Screenshots of the redesigned surfaces for review, not assertions.
+ * Screenshots of the app's surfaces for review and for comparison, not
+ * assertions.
  *
  * Skipped unless CAPTURE_DIR is set. Each state is its own named test, titled
  * `<surface> <state>`, so one surface or one state can be taken on its own:
  *
  *   CAPTURE_DIR=out/captures pnpm test:e2e e2e/design-capture.spec.ts -g "shell"
  *
- * Every state is written at the four widths the redesign is judged at, as
- * `<surface>-<state>-<width>.png`. Later surfaces add their states here.
+ * Every state is written full page at a phone and a desktop width, in the dark
+ * and the light theme, as `<surface>-<state>-<theme>-<width>.png`; a Settings
+ * state that picks Light for real is written in the light theme only.
+ *
+ * Two runs on one commit, on one day, give the same pixels, so a run before a
+ * change and a run after it can be compared file by file: animations are
+ * stopped, the fonts are loaded before each capture, and what moves with the
+ * real clock is masked: the numbers that tick (the workout's elapsed time, the
+ * rest countdown, a timed set, the drafting wait), Today's greeting, which
+ * reads the hour, and a new invitation's code. Under an open sheet the rest
+ * dock's countdown is hidden instead, since a mask would paint over the
+ * sheet. Every other time of day or duration reads "0:00" while the images
+ * are taken, and the workout that History and Stats show is moved to a fixed
+ * time of day. Before each image the page has had no
+ * request in flight for half a second, the pointer rests off every control,
+ * the window is scrolled to the top, where the fixed bars are drawn, and the
+ * page's height has held still at the new width. The page's clock runs at the
+ * real time; see openCapturePage.
  */
 
 const CAPTURE_DIR = process.env.CAPTURE_DIR;
-const WIDTHS = [375, 390, 430, 1440] as const;
+const WIDTHS = [375, 1280] as const;
 const HEIGHT: Record<(typeof WIDTHS)[number], number> = {
   375: 812,
-  390: 844,
-  430: 932,
-  1440: 900,
+  1280: 800,
 };
+const THEMES = ["dark", "light"] as const;
+
+/** What moves with the real clock or a run's own data: masked, so neither shows. */
+const TICKING = [
+  "today-greeting",
+  // A new invitation's code, different every run.
+  "fresh-invite",
+  "invite-input",
+  "workout-elapsed",
+  "rest-remaining",
+  "rest-track",
+  "work-elapsed",
+  "drafting-progress-bar",
+  "drafting-progress-text",
+];
 
 test.skip(!CAPTURE_DIR, "set CAPTURE_DIR to take design captures");
 test.describe.configure({ mode: "serial", timeout: 180_000 });
@@ -48,42 +80,240 @@ test.use({
   extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
 });
 
-async function capture(page: Page, surface: string, state: string): Promise<void> {
-  const dir = CAPTURE_DIR!;
-  mkdirSync(dir, { recursive: true });
-  for (const width of WIDTHS) {
-    await page.setViewportSize({ width, height: HEIGHT[width] });
-    // The screenshot itself flushes layout at the new width; wait only for the
-    // face. Not a frame callback: the toast state pauses the page's clock, and
-    // a paused clock holds requestAnimationFrame too.
-    await page.evaluate(() => document.fonts.ready.then(() => null));
-    // Entrance animations are finished, not caught halfway.
-    await page.screenshot({
-      path: join(dir, `${surface}-${state}-${width}.png`),
-      animations: "disabled",
-    });
+/** A page for one surface's captures, its clock pinned before the first load. */
+async function openCapturePage(browser: Browser, baseURL?: string): Promise<Page> {
+  const page = await browser.newPage({
+    ...(baseURL === undefined ? {} : { baseURL }),
+    viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+    timezoneId: "America/Chicago",
+    extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+  });
+  // Installed at the real time, not a made-up one: the server stamps a
+  // workout's start, and a page clock hours from it would show hours of
+  // elapsed time, long durations and an idle workout. Installed so a state
+  // can hold its clock still (the toast).
+  await page.clock.install();
+  inFlight.set(page, 0);
+  const settle = () => inFlight.set(page, Math.max(0, (inFlight.get(page) ?? 1) - 1));
+  page.on("request", () => inFlight.set(page, (inFlight.get(page) ?? 0) + 1));
+  page.on("requestfinished", settle);
+  page.on("requestfailed", settle);
+  return page;
+}
+
+/** Requests each capture page has sent and not yet had an answer to. */
+const inFlight = new WeakMap<Page, number>();
+
+/**
+ * Waits until the page has had nothing in flight for half a second, so a list
+ * or a chart still loading behind the state is not caught half drawn. Gives up
+ * after ten seconds: a reply that streams is not waited out.
+ */
+async function quietNetwork(page: Page): Promise<void> {
+  const until = Date.now() + 10_000;
+  let quietSince = Date.now();
+  while (Date.now() < until) {
+    if ((inFlight.get(page) ?? 0) > 0) quietSince = Date.now();
+    else if (Date.now() - quietSince >= 500) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] });
 }
 
 /**
- * The same state in the light theme, as `<surface>-<state>-light-<width>.png`.
- * The theme belongs to the account, so the capture flips the root's attribute
- * for the screenshot and puts it back after.
+ * Waits until the page's height holds still at the window's width: a chart
+ * measures its box after a resize and grows a moment later. A transition the
+ * theme switch began is finished first, as a page opened in that theme shows
+ * no fade. Gives up after two seconds.
  */
-async function captureLight(page: Page, surface: string, state: string): Promise<void> {
-  const was = await page.evaluate(() => {
-    const root = document.documentElement;
-    const previous = root.dataset.theme ?? "";
-    root.dataset.theme = "light";
-    return previous;
-  });
-  await capture(page, surface, `${state}-light`);
+async function settle(page: Page): Promise<void> {
+  let last = -1;
+  for (let read = 0; read < 20; read += 1) {
+    const height = await page.evaluate(() => {
+      for (const animation of document.getAnimations()) {
+        if (animation instanceof CSSTransition) animation.finish();
+      }
+      return document.documentElement.scrollHeight;
+    });
+    if (height === last) return;
+    last = height;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+/** A time of day or a duration on the page ("4:06 PM", "0:04", "1:02:03"). */
+const CLOCK_TIME = /\b\d{1,2}(?::\d{2}){1,2}(?:\s?[AP]M\b)?/;
+
+/**
+ * Sets every time on the page to one fixed text while the images are taken,
+ * and puts the real ones back after: "0:00", or "0:00 AM" for a time of day,
+ * so a time reads the same, at the same width, from one run to the next.
+ * Returns how to put them back.
+ */
+async function zeroClockTimes(page: Page): Promise<() => Promise<void>> {
+  const source = CLOCK_TIME.source;
+  await page.evaluate((pattern) => {
+    const time = new RegExp(pattern, "g");
+    const kept: [Text, string][] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.nodeValue ?? "";
+      if (!new RegExp(pattern).test(text)) continue;
+      kept.push([node as Text, text]);
+      node.nodeValue = text.replace(time, (found) =>
+        /[AP]M$/.test(found) ? "0:00 AM" : "0:00",
+      );
+    }
+    (window as unknown as { keptTimes?: [Text, string][] }).keptTimes = kept;
+  }, source);
+  return async () => {
+    await page.evaluate(() => {
+      const holder = window as unknown as { keptTimes?: [Text, string][] };
+      for (const [node, text] of holder.keptTimes ?? []) node.nodeValue = text;
+      delete holder.keptTimes;
+    });
+  };
+}
+
+/**
+ * What keeps ticking on the rest dock while a sheet is open over it. A mask is
+ * drawn above everything, the sheet included, so these are hidden instead.
+ */
+const UNDER_A_SHEET = ["rest-remaining", "rest-track"];
+
+async function capture(
+  page: Page,
+  surface: string,
+  state: string,
+  themes: readonly (typeof THEMES)[number][] = THEMES,
+): Promise<void> {
+  const dir = CAPTURE_DIR!;
+  mkdirSync(dir, { recursive: true });
+  // The theme belongs to the account, so the capture sets the root's attribute
+  // for each theme and puts the account's own back after.
+  const was = await page.evaluate(() => document.documentElement.dataset.theme ?? "");
+  await quietNetwork(page);
+  // The pointer is parked off every control, so nothing is caught hovered.
+  await page.mouse.move(0, 0);
+  // A full-page image draws what is fixed (the bars, a dock) where the window
+  // is scrolled to, so every image is taken from the top; the scroll the state
+  // left is put back after.
+  const scrolled = await page.evaluate(() => window.scrollY);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  const restoreTimes = await zeroClockTimes(page);
+  const sheetOpen = (await page.locator('[role="dialog"]').count()) > 0;
+  if (sheetOpen) {
+    await page.evaluate((ids) => {
+      for (const id of ids) {
+        for (const element of document.querySelectorAll<HTMLElement>(
+          `[data-testid="${id}"]`,
+        )) {
+          element.style.visibility = "hidden";
+        }
+      }
+    }, UNDER_A_SHEET);
+  }
+  const masked = sheetOpen
+    ? TICKING.filter((id) => !UNDER_A_SHEET.includes(id))
+    : TICKING;
+  for (const theme of themes) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height: HEIGHT[width] });
+      // The screenshot itself flushes layout at the new width; wait only for
+      // the face. Not a frame callback: the toast state pauses the page's
+      // clock, and a paused clock holds requestAnimationFrame too.
+      await page.evaluate(() => document.fonts.ready.then(() => null));
+      await settle(page);
+      await page.screenshot({
+        path: join(dir, `${surface}-${state}-${theme}-${width}.png`),
+        fullPage: true,
+        // Entrance animations are finished, not caught halfway.
+        animations: "disabled",
+        caret: "hide",
+        mask: [
+          ...masked.map((id) => page.getByTestId(id)),
+          // The work timer's track fills with the seconds and has no test id.
+          page.locator(".nx-worktimer-track"),
+        ],
+        maskColor: "#ff00ff",
+      });
+    }
+  }
+  await restoreTimes();
+  if (sheetOpen) {
+    await page.evaluate((ids) => {
+      for (const id of ids) {
+        for (const element of document.querySelectorAll<HTMLElement>(
+          `[data-testid="${id}"]`,
+        )) {
+          element.style.visibility = "";
+        }
+      }
+    }, UNDER_A_SHEET);
+  }
   await page.evaluate((previous) => {
     const root = document.documentElement;
     if (previous === "") delete root.dataset.theme;
     else root.dataset.theme = previous;
   }, was);
+  await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] });
+  await page.evaluate(
+    (y) => window.scrollTo({ top: y, behavior: "instant" }),
+    scrolled,
+  );
+}
+
+/**
+ * Ticks one set and waits for it to be recorded. A lift with no weight typed
+ * is given one first, because the logger asks before it records a lift with
+ * no weight; a set with no weight field (bodyweight, timed) is ticked as it is.
+ */
+async function tick(page: Page, check: Locator): Promise<void> {
+  const id = ((await check.getAttribute("data-testid")) ?? "").replace(
+    "complete-set-",
+    "",
+  );
+  const load = page.getByTestId(`set-load-${id}`);
+  if ((await load.isVisible()) && (await load.inputValue()) === "") {
+    await load.fill("40");
+  }
+  await page.getByTestId(`complete-set-${id}`).click();
+  await expect(page.getByTestId(`complete-set-${id}`)).toHaveAttribute(
+    "data-state",
+    "done",
+    { timeout: 20_000 },
+  );
+}
+
+/**
+ * The ticked row's own "How did it feel?" line, waited for: the line draws a
+ * beat after the tick, and reading it from the whole screen would catch the
+ * previous row's line on its way out.
+ */
+async function feelUnder(row: Locator): Promise<Locator | null> {
+  const line = row.getByTestId(/^feel-[0-9a-f-]{36}$/);
+  return (await line.waitFor({ state: "visible", timeout: 3_000 }).then(
+    () => true,
+    () => false,
+  ))
+    ? line
+    : null;
+}
+
+/** Ticks the first set still to do on screen and returns its row. */
+async function tickNext(page: Page): Promise<Locator> {
+  const rows = page.getByTestId(/^set-row-/).filter({ visible: true });
+  const count = await rows.count();
+  for (let index = 0; index < count; index += 1) {
+    const check = rows.nth(index).getByTestId(/^complete-set-/);
+    if ((await check.getAttribute("data-state")) !== "done") {
+      await tick(page, check);
+      return rows.nth(index);
+    }
+  }
+  throw new Error("no set left to tick on this exercise");
 }
 
 test.describe("shell", () => {
@@ -92,11 +322,7 @@ test.describe("shell", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     // Leaves onboarding's generated draft open on /plan/<id>.
     await onboard(page);
@@ -128,6 +354,7 @@ test.describe("shell", () => {
     await ensureActive();
     await page.goto("/today");
     await expect(page.getByTestId("bottom-nav")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("today-workout")).toBeVisible({ timeout: 20_000 });
     await capture(page, "shell", "tab-bar");
   });
 
@@ -144,18 +371,25 @@ test.describe("shell", () => {
   test("shell toast", async () => {
     await ensureActive();
     // The toast clears itself after two seconds; a paused clock holds it for
-    // the captures.
-    await page.clock.install();
+    // the captures. The page's clock is already installed when it opens.
+    // A set ticked and taken back raises "Set unticked" on any day of the
+    // week, where taking a rest day needs a later rest day to bring forward.
     await page.goto("/today");
-    await page.getByTestId("rest-today-preview").click();
-    await expect(page.getByTestId("rest-today-review")).toBeVisible({
-      timeout: 20_000,
-    });
-    await page.getByTestId("rest-today-confirm").click();
+    await page.getByTestId("start-workout").click();
+    const check = page
+      .getByTestId(/^complete-set-/)
+      .filter({ visible: true })
+      .first();
+    await expect(check).toBeVisible({ timeout: 20_000 });
+    await tick(page, check);
+    await page.waitForTimeout(1_100); // past the double-tap guard
+    await check.click();
     await expect(page.getByTestId("toast")).toHaveAttribute("data-shown", "true", {
       timeout: 20_000,
     });
-    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1));
+    // Held still while it is taken: half a second ahead, so the time named is
+    // never already past by the time the pause lands.
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500));
     await capture(page, "shell", "toast");
     await page.clock.resume();
   });
@@ -173,11 +407,7 @@ test.describe("workout", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await onboard(page);
     // Onboarding's own draft, activated as proposed: a real day of several
@@ -199,20 +429,6 @@ test.describe("workout", () => {
     await expect(page.getByTestId("workout-header")).toBeVisible({ timeout: 20_000 });
     await expect(rows().first()).toBeVisible({ timeout: 20_000 });
     started = true;
-  }
-
-  /**
-   * Walks the focused workout forward until the control is on screen, for
-   * states that may sit past the first exercise. False when the day has none.
-   */
-  async function walkTo(target: Locator): Promise<boolean> {
-    const next = page.getByTestId("focus-next");
-    for (let step = 0; step < 12; step += 1) {
-      if ((await target.filter({ visible: true }).count()) > 0) return true;
-      if ((await next.count()) === 0 || (await next.isDisabled())) return false;
-      await next.click();
-    }
-    return false;
   }
 
   /** Back to the first exercise of the day. */
@@ -262,9 +478,7 @@ test.describe("workout", () => {
     // Two sets of the first exercise recorded, the third still to do.
     const onScreen = rows().filter({ visible: true });
     for (let index = 0; index < Math.min(2, await onScreen.count()); index += 1) {
-      const row = onScreen.nth(index);
-      await row.getByTestId(/^complete-set-/).click();
-      await expect(row.getByTestId(/^complete-set-/)).toBeDisabled({ timeout: 20_000 });
+      await tick(page, onScreen.nth(index).getByTestId(/^complete-set-/));
     }
     await capture(page, "workout", "mid-set");
   });
@@ -286,27 +500,6 @@ test.describe("workout", () => {
     await expect(page.getByTestId("rest-skip")).toHaveCount(0);
   });
 
-  test("workout unilateral row", async () => {
-    await ensureStarted();
-    const side = page.getByTestId(/^set-side-/);
-    test.skip(!(await walkTo(side)), "today's plan has no one-side-at-a-time exercise");
-    await side.filter({ visible: true }).first().scrollIntoViewIfNeeded();
-    await capture(page, "workout", "unilateral-row");
-  });
-
-  test("workout work timer", async () => {
-    await ensureStarted();
-    const toggle = page.getByTestId(/^work-toggle-/);
-    test.skip(!(await walkTo(toggle)), "today's plan has no timed set");
-    const first = toggle.filter({ visible: true }).first();
-    await first.scrollIntoViewIfNeeded();
-    await first.click();
-    await expect(page.getByTestId("work-timer")).toBeVisible({ timeout: 20_000 });
-    await capture(page, "workout", "work-timer");
-    await page.getByTestId("work-stop").click();
-    await expect(page.getByTestId("work-timer")).toHaveCount(0);
-  });
-
   test("workout folded exercise", async () => {
     await ensureStarted();
     await walkToFirst();
@@ -316,11 +509,19 @@ test.describe("workout", () => {
     const count = await checks.count();
     for (let index = 0; index < count; index += 1) {
       const check = checks.nth(index);
-      if (await check.isDisabled()) continue;
-      await check.click();
-      await expect(check).toBeDisabled({ timeout: 20_000 });
+      if ((await check.getAttribute("data-state")) === "done") continue;
+      await tick(page, check);
+    }
+    // The card waits open while its last tick's "How did it feel?" is unasked;
+    // an answer lets it fold.
+    const feel = first.getByTestId(/^feel-[0-9a-f-]{36}$/).filter({ visible: true });
+    if ((await feel.count()) > 0) {
+      const line = await feel.first().getAttribute("data-testid");
+      await page.getByTestId(`${line}-right`).click();
     }
     await expect(first).toHaveAttribute("data-folded", "true", { timeout: 20_000 });
+    // The folded line keeps the way on: Next, to the following exercise.
+    await expect(first.getByTestId(/^next-exercise-/)).toBeVisible();
     await page.evaluate(() => window.scrollTo(0, 0));
     await capture(page, "workout", "folded");
   });
@@ -337,9 +538,9 @@ test.describe("workout", () => {
 
 /**
  * The "How did it feel?" line under a ticked set, in the states the sign-off
- * looks at: just ticked, chosen, an earlier row showing only its word, and a
- * one-side-at-a-time pair. Each state is taken dark and light; the 375 px files
- * are the ones judged.
+ * looks at: just ticked, chosen and an earlier row showing only its word (the
+ * one-side-at-a-time pair is in "workout sides"). Each state is taken dark and
+ * light; the 375 px files are the ones judged.
  *
  *   CAPTURE_DIR=out/captures-feel pnpm test:e2e e2e/design-capture.spec.ts -g "workout feel"
  */
@@ -349,11 +550,7 @@ test.describe("workout feel", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await onboard(page);
     await page.getByTestId("activate-cycle").click();
@@ -371,42 +568,6 @@ test.describe("workout feel", () => {
 
   const visibleRows = () => page.getByTestId(/^set-row-/).filter({ visible: true });
 
-  /**
-   * The ticked row's own "How did it feel?" line, waited for: the line draws a
-   * beat after the tick, and reading it from the whole screen would catch the
-   * previous row's line on its way out.
-   */
-  async function feelUnder(row: Locator): Promise<Locator | null> {
-    const line = row.getByTestId(/^feel-[0-9a-f-]{36}$/);
-    return (await line.waitFor({ state: "visible", timeout: 3_000 }).then(
-      () => true,
-      () => false,
-    ))
-      ? line
-      : null;
-  }
-
-  /** Ticks the first set still to do on screen and returns its row. */
-  async function tickNext(): Promise<Locator> {
-    const rows = visibleRows();
-    const count = await rows.count();
-    for (let index = 0; index < count; index += 1) {
-      const check = rows.nth(index).getByTestId(/^complete-set-/);
-      if (await check.isEnabled()) {
-        await check.click();
-        await expect(check).toBeDisabled({ timeout: 20_000 });
-        return rows.nth(index);
-      }
-    }
-    throw new Error("no set left to tick on this exercise");
-  }
-
-  /** Both themes of the state on screen. */
-  async function captureBoth(state: string): Promise<void> {
-    await capture(page, "workout", state);
-    await captureLight(page, "workout", state);
-  }
-
   test("workout feel just ticked", async () => {
     // Walk to the first working set that takes a rating: warm-ups ask nothing,
     // so keep ticking inside an exercise before moving on to the next one.
@@ -414,11 +575,11 @@ test.describe("workout feel", () => {
     const toTick = () =>
       visibleRows()
         .getByTestId(/^complete-set-/)
-        .and(page.locator(":enabled"));
+        .and(page.locator(':not([data-state="done"])'));
     let line: Locator | null = null;
     for (let step = 0; step < 40 && line === null; step += 1) {
       if ((await toTick().count()) > 0) {
-        line = await feelUnder(await tickNext());
+        line = await feelUnder(await tickNext(page));
         continue;
       }
       if ((await next.count()) === 0 || (await next.isDisabled())) break;
@@ -432,7 +593,7 @@ test.describe("workout feel", () => {
       "false",
     );
     await line!.scrollIntoViewIfNeeded();
-    await captureBoth("feel-just-ticked");
+    await capture(page, "workout", "feel-just-ticked");
   });
 
   test("workout feel chosen", async () => {
@@ -441,54 +602,18 @@ test.describe("workout feel", () => {
     await hard.click();
     await expect(hard).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
     await hard.scrollIntoViewIfNeeded();
-    await captureBoth("feel-chosen");
+    await capture(page, "workout", "feel-chosen");
   });
 
   test("workout feel earlier row", async () => {
     test.skip(feelSetId === "", "no rated lift reached");
     // The next set ticked takes the taps; the first keeps only its word.
-    const row = await tickNext();
+    const row = await tickNext(page);
     await expect(page.getByTestId(`feel-word-${feelSetId}`)).toHaveText("Hard", {
       timeout: 20_000,
     });
     await row.scrollIntoViewIfNeeded();
-    await captureBoth("feel-earlier-row");
-  });
-
-  test("workout feel unilateral", async () => {
-    const side = page.getByTestId(/^set-side-/);
-    const next = page.getByTestId("focus-next");
-    for (let step = 0; step < 12; step += 1) {
-      if ((await side.filter({ visible: true }).count()) > 0) break;
-      if ((await next.count()) === 0 || (await next.isDisabled())) break;
-      await next.click();
-    }
-    test.skip(
-      (await side.filter({ visible: true }).count()) === 0,
-      "today's plan has no one-side-at-a-time exercise",
-    );
-
-    // Left rated Hard, then right rated Easy: each side has its own line.
-    const leftLine = await feelUnder(await tickNext());
-    test.skip(leftLine === null, "the one-side-at-a-time exercise takes no rating");
-    const left = await leftLine!.getAttribute("data-testid");
-    await page.getByTestId(`${left}-hard`).click();
-    await expect(page.getByTestId(`${left}-hard`)).toHaveAttribute(
-      "aria-pressed",
-      "true",
-      { timeout: 20_000 },
-    );
-    const rightLine = await feelUnder(await tickNext());
-    expect(rightLine).not.toBeNull();
-    const right = await rightLine!.getAttribute("data-testid");
-    await page.getByTestId(`${right}-easy`).click();
-    await expect(page.getByTestId(`${right}-easy`)).toHaveAttribute(
-      "aria-pressed",
-      "true",
-      { timeout: 20_000 },
-    );
-    await page.getByTestId(`${right}-easy`).scrollIntoViewIfNeeded();
-    await captureBoth("feel-unilateral");
+    await capture(page, "workout", "feel-earlier-row");
   });
 });
 
@@ -497,11 +622,7 @@ test.describe("workout confirms", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await onboard(page);
     await page.getByTestId("activate-cycle").click();
@@ -517,13 +638,30 @@ test.describe("workout confirms", () => {
     await page.close();
   });
 
-  test("workout discard confirm", async () => {
-    // Nothing recorded yet, so the close button offers to discard.
+  /**
+   * The way out without finishing sits at the foot of the sheet Finish opens,
+   * behind its own confirmation; both are put away again after the capture.
+   */
+  async function openLeaveConfirm(): Promise<void> {
+    await page.getByTestId("finish-workout").click();
+    await expect(page.getByTestId("finish-form")).toBeVisible();
     await page.getByTestId("abandon-workout").click();
     await expect(page.getByTestId("abandon-confirm")).toBeVisible();
-    await capture(page, "workout", "discard-confirm");
+  }
+
+  async function closeLeaveConfirm(): Promise<void> {
     await page.getByTestId("abandon-cancel").click();
     await expect(page.getByTestId("abandon-confirm")).toHaveCount(0);
+    await page.getByTestId("finish-cancel").click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+
+  test("workout discard confirm", async () => {
+    // Nothing recorded yet, so the sheet offers to discard.
+    await openLeaveConfirm();
+    await expect(page.getByTestId("abandon-workout")).toHaveText("Discard workout");
+    await capture(page, "workout", "discard-confirm");
+    await closeLeaveConfirm();
   });
 
   test("workout substitute picker", async () => {
@@ -543,18 +681,19 @@ test.describe("workout confirms", () => {
   });
 
   test("workout abandon confirm", async () => {
-    // One set recorded, so the same button now offers to abandon.
-    await page
-      .getByTestId(/^set-row-/)
-      .first()
-      .getByTestId(/^complete-set-/)
-      .click();
+    // One set recorded, so the same control now offers to abandon.
+    await tick(
+      page,
+      page
+        .getByTestId(/^set-row-/)
+        .first()
+        .getByTestId(/^complete-set-/),
+    );
     await expect(page.getByTestId("timer-bar")).toBeVisible({ timeout: 20_000 });
-    await page.getByTestId("abandon-workout").click();
-    await expect(page.getByTestId("abandon-confirm")).toBeVisible();
+    await openLeaveConfirm();
+    await expect(page.getByTestId("abandon-workout")).toHaveText("Abandon workout");
     await capture(page, "workout", "abandon-confirm");
-    await page.getByTestId("abandon-cancel").click();
-    await expect(page.getByTestId("abandon-confirm")).toHaveCount(0);
+    await closeLeaveConfirm();
   });
 });
 
@@ -563,11 +702,7 @@ test.describe("workout failed", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await onboard(page);
     await page.getByTestId("activate-cycle").click();
@@ -616,11 +751,7 @@ test.describe("today", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await onboard(page);
     await page.getByTestId("activate-cycle").click();
@@ -696,16 +827,14 @@ test.describe("today rest day", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await onboard(page);
-    // One workout today and rest after it, so there is always a later rest
-    // day to bring forward, whichever weekday the captures run on.
-    await buildAndActivate(page);
+    // One workout today and rest after it, in a regular fourteen-day plan whose
+    // weeks start today, so there is always a later rest day to bring forward,
+    // whichever weekday the captures run on. A first plan started on a Sunday
+    // has today alone in its first week.
+    await buildAndActivate(page, {}, { regularCycle: true });
   });
 
   test.afterAll(async () => {
@@ -740,11 +869,7 @@ test.describe("today before start", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await onboard(page);
   });
@@ -776,11 +901,7 @@ test.describe("plan empty", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await onboard(page);
   });
@@ -810,11 +931,7 @@ test.describe("plan cycles", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await onboard(page);
     // Onboarding's proposal started, then moved into the past so its window
@@ -855,11 +972,7 @@ test.describe("plan editor", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     // Leaves onboarding's generated draft open on /plan/<id>.
     await onboard(page);
@@ -1065,11 +1178,7 @@ test.describe("review", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await onboard(page);
     // A cycle with one workout logged at its target, so the engine has a
@@ -1154,6 +1263,7 @@ test.describe("coach", () => {
   /** What the model stub answers with from now on. */
   async function useScenario(scenario: {
     kind: string;
+    mode?: string;
     reply?: string;
   }): Promise<void> {
     const response = await fetch(`${STUB}/__scenario`, {
@@ -1165,9 +1275,9 @@ test.describe("coach", () => {
   }
 
   /**
-   * The same exercise on day 0 and day 2, the rest rest days, activated so day
-   * 0 is today: with day 0 logged, a step up on day 2 is an option the coach
-   * can propose.
+   * The same exercise on day 0 and day 2, on double progression, the rest rest
+   * days, activated so day 0 is today: with day 0 logged, a step up on day 2 is
+   * an option the coach can propose.
    */
   async function buildTwoDayPlan(): Promise<void> {
     await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
@@ -1186,6 +1296,14 @@ test.describe("coach", () => {
       await expect(offered).toBeVisible({ timeout: 10_000 });
       await offered.click();
       await expect(page.getByTestId(`exercise-row-${String(day)}-0`)).toBeVisible();
+      // On double progression, logged sets let the engine offer a step up
+      // beside the option that keeps every value.
+      const id = `${String(day)}-0`;
+      await page.getByTestId(`exercise-row-${id}`).click();
+      await page.getByTestId(`progression-${id}`).click();
+      await page.getByTestId(`pick-progression-${id}-double_progression`).click();
+      await page.getByTestId(`exercise-settings-done-${id}`).click();
+      await expect(page.getByTestId("exercise-settings")).toHaveCount(0);
     }
     const dayCount = await editorDayCount(page);
     for (const day of [1, ...Array.from({ length: dayCount - 3 }, (_u, i) => i + 3)]) {
@@ -1205,12 +1323,7 @@ test.describe("coach", () => {
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
     await useScenario({ kind: "answer", reply: "Your plan has one workout today." });
-    page = await browser.newPage({
-      baseURL: AI_BASE_URL,
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser, AI_BASE_URL);
     await register(page, "Capture");
     await onboard(page);
     await buildTwoDayPlan();
@@ -1236,15 +1349,34 @@ test.describe("coach", () => {
     await capture(page, "coach", "panel-reply");
   });
 
+  test("coach panel no-change proposal", async () => {
+    // The first option the app offers keeps every value: the card says Kai
+    // suggests no change and offers only Dismiss.
+    await useScenario({
+      kind: "propose_option",
+      reply: "Your logged sets say to stay where you are for now.",
+    });
+    await ask("Should I change anything next time?");
+    const proposal = page.getByTestId("coach-proposal");
+    await expect(proposal).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId("coach-proposal-approve")).toHaveCount(0);
+    await proposal.evaluate((element) => element.scrollIntoView({ block: "start" }));
+    await capture(page, "coach", "panel-proposal-no-change");
+  });
+
   test("coach panel proposal", async () => {
     await useScenario({
       kind: "propose_option",
+      mode: "prescribed",
       reply: "Your logged sets support a small step up on the next session.",
     });
     await ask("Can I go up next time?");
-    const proposal = page.getByTestId("coach-proposal");
-    await expect(proposal).toBeVisible({ timeout: 60_000 });
-    await proposal.evaluate((element) => element.scrollIntoView({ block: "start" }));
+    const approve = page.getByTestId("coach-proposal-approve");
+    await expect(approve).toBeVisible({ timeout: 60_000 });
+    await page
+      .getByTestId("coach-proposal")
+      .last()
+      .evaluate((element) => element.scrollIntoView({ block: "start" }));
     await capture(page, "coach", "panel-proposal");
   });
 
@@ -1267,10 +1399,13 @@ test.describe("coach", () => {
   });
 
   test("coach delete", async () => {
+    // Deleting lives in the conversation's menu, away from Ask.
+    await page.getByTestId("coach-menu").click();
     await page.getByTestId("coach-delete").click();
     await expect(page.getByTestId("coach-delete-confirm")).toBeVisible();
     await capture(page, "coach", "delete");
-    await page.getByTestId("coach-delete-keep").click();
+    await page.getByTestId("coach-delete-confirm-cancel").click();
+    await expect(page.getByTestId("coach-delete-confirm")).toHaveCount(0);
   });
 
   test("coach thinking", async () => {
@@ -1291,11 +1426,7 @@ test.describe("library", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await expect(page).toHaveURL(/\/(today|onboarding)/, { timeout: 20_000 });
   });
@@ -1377,15 +1508,37 @@ test.describe("history", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await onboard(page);
     await buildAndActivate(page);
     await logAndFinishToday(page);
+    // The workout is moved to five past midnight today, Chicago time (early,
+    // so it is past for any run after one in the morning), so the times on the
+    // detail and where Stats places it on its charts match from run to run.
+    await withPool(async (pool) => {
+      const start = `((now() at time zone 'America/Chicago')::date + time '00:05')
+        at time zone 'America/Chicago'`;
+      await pool.query(
+        `update workout_sessions
+            set started_at = ${start}, completed_at = ${start} + interval '45 minutes'
+          where status = 'completed'`,
+      );
+      await pool.query(
+        `update set_logs set completed_at = ${start} + interval '20 minutes'
+          where completed_at is not null`,
+      );
+      await pool.query(
+        `update personal_records set achieved_at = ${start} + interval '20 minutes'`,
+      );
+      await pool.query(
+        `update estimated_1rms set calculated_at = ${start} + interval '45 minutes'`,
+      );
+      await pool.query(
+        `update user_exercise_preferences set last_performed_at = ${start}
+          where last_performed_at is not null`,
+      );
+    });
   });
 
   test.afterAll(async () => {
@@ -1505,7 +1658,6 @@ test.describe("history", () => {
     await scrollTo("volume-trend");
     await capture(page, "stats", "body-volume");
     await scrollTo("bodyweight-trend");
-    await captureLight(page, "stats", "body");
   });
 
   test("stats region sheet", async () => {
@@ -1549,11 +1701,7 @@ test.describe("inspiration", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await expect(page).toHaveURL(/\/(today|onboarding)/, { timeout: 20_000 });
   });
@@ -1618,7 +1766,6 @@ test.describe("inspiration", () => {
     await capture(page, "inspiration", "inbox");
     await scrollTo(`inspiration-item-${failedId}`);
     await capture(page, "inspiration", "runs");
-    await captureLight(page, "inspiration", "runs");
     // Under the red ramp, Approved must not wear failure's colour.
     await page.evaluate(() => {
       document.documentElement.dataset.accent = "red";
@@ -1646,7 +1793,6 @@ test.describe("inspiration", () => {
     await scrollTo("inspiration-screen");
     await page.getByRole("heading", { name: "Your inbox" }).scrollIntoViewIfNeeded();
     await capture(page, "inspiration", "live");
-    await captureLight(page, "inspiration", "live");
     await page.unroute("**/drain");
     // Out of the way of the review states that follow.
     await withPool((pool) =>
@@ -1709,11 +1855,7 @@ test.describe("settings", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await onboard(page);
   });
@@ -1736,7 +1878,7 @@ test.describe("settings", () => {
     await picker.click();
     await expect(picker).toHaveAttribute("aria-pressed", "true");
     await page.evaluate((y) => window.scrollTo(0, y), keep);
-    await capture(page, surface, `${state}-light`);
+    await capture(page, surface, `${state}-light`, ["light"]);
     await page.getByTestId("pick-theme-dark").click();
     await page.evaluate((y) => window.scrollTo(0, y), keep);
   }
@@ -1810,12 +1952,24 @@ test.describe("settings", () => {
     await page.goto("/settings/security");
     await expect(page.getByTestId("password-row")).toBeVisible({ timeout: 20_000 });
     await capture(page, "security", "top");
-    await captureLight(page, "security", "top");
   });
 
   test("security invite", async () => {
     await page.getByTestId("create-invite-button").click();
     await expect(page.getByTestId("fresh-invite")).toBeVisible({ timeout: 10_000 });
+    // The link's code is random, and where it wraps sets the box's height; the
+    // page shows a code of the same length in one letter instead.
+    await page
+      .getByTestId("fresh-invite")
+      .locator("code")
+      .evaluate((node) => {
+        const text = node.firstChild;
+        if (text === null) return;
+        text.nodeValue = (text.nodeValue ?? "").replace(
+          /(invite=)([^&\s]+)/,
+          (_found, key: string, code: string) => key + "x".repeat(code.length),
+        );
+      });
     await scrollTo("fresh-invite");
     await capture(page, "security", "invite");
   });
@@ -1846,11 +2000,7 @@ test.describe("auth", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
   });
 
   test.afterAll(async () => {
@@ -1863,13 +2013,13 @@ test.describe("auth", () => {
       timeout: 20_000,
     });
     await capture(page, "auth", "register-bootstrap");
-    await captureLight(page, "auth", "register-bootstrap");
   });
 
   test("auth register error", async () => {
     await page.getByTestId("username-input").fill("Not Valid");
     await page.getByTestId("register-button").click();
-    await expect(page.getByTestId("auth-error")).toBeVisible();
+    // Each field names its own problem under it.
+    await expect(page.getByTestId("username-error")).toBeVisible();
     await capture(page, "auth", "register-error");
   });
 
@@ -1880,7 +2030,6 @@ test.describe("auth", () => {
     await page.getByTestId("register-button").click();
     await expect(page.getByTestId("install-continue")).toBeVisible({ timeout: 20_000 });
     await capture(page, "entry", "install");
-    await captureLight(page, "entry", "install");
     await page.getByTestId("install-steps-ios").locator("summary").click();
     await capture(page, "entry", "install-open");
     await page.getByTestId("install-continue").click();
@@ -1891,7 +2040,6 @@ test.describe("auth", () => {
     await page.goto("/~offline");
     await expect(page.getByRole("heading", { name: /offline/ })).toBeVisible();
     await capture(page, "entry", "offline");
-    await captureLight(page, "entry", "offline");
   });
 
   test("auth sign-in", async () => {
@@ -1905,7 +2053,6 @@ test.describe("auth", () => {
     await page.goto("/login");
     await expect(page.getByTestId("signin-form")).toBeVisible({ timeout: 20_000 });
     await capture(page, "auth", "sign-in");
-    await captureLight(page, "auth", "sign-in");
   });
 
   test("auth sign-in error", async () => {
@@ -1928,11 +2075,7 @@ test.describe("onboarding", () => {
 
   test.beforeAll(async ({ browser }) => {
     await withPool(resetIdentity);
-    page = await browser.newPage({
-      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
-      timezoneId: "America/Chicago",
-      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
-    });
+    page = await openCapturePage(browser);
     await register(page, "Capture");
     await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
   });
@@ -1944,7 +2087,6 @@ test.describe("onboarding", () => {
   test("onboarding step one", async () => {
     await expect(page.getByTestId("onboarding-form")).toBeVisible({ timeout: 20_000 });
     await capture(page, "onboarding", "about-you");
-    await captureLight(page, "onboarding", "about-you");
   });
 
   test("onboarding step one errors", async () => {
@@ -1969,7 +2111,6 @@ test.describe("onboarding", () => {
     // The longest session the field takes: the widest value the stepper holds.
     await page.getByTestId("max-minutes-input-value").fill("240");
     await capture(page, "onboarding", "your-week");
-    await captureLight(page, "onboarding", "your-week");
     await page.getByTestId("onboarding-next").click();
   });
 
@@ -1987,10 +2128,8 @@ test.describe("onboarding", () => {
   test("onboarding answers", async () => {
     await expect(page.getByTestId("onboarding-answers")).toBeVisible();
     await capture(page, "onboarding", "start");
-    await captureLight(page, "onboarding", "start");
     await page.getByTestId("onboarding-answers").scrollIntoViewIfNeeded();
     await capture(page, "onboarding", "answers");
-    await captureLight(page, "onboarding", "answers");
   });
 
   test("onboarding save error", async () => {
@@ -2038,7 +2177,6 @@ test.describe("onboarding", () => {
     await page.getByTestId("save-onboarding").click();
     await expect(page.getByTestId("plan-waiting")).toBeVisible({ timeout: 20_000 });
     await capture(page, "onboarding", "plan-waiting");
-    await captureLight(page, "onboarding", "plan-waiting");
     release();
     await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
     await page.unroute("**/api/cycles/generate");
@@ -2052,5 +2190,225 @@ test.describe("onboarding", () => {
       timeout: 20_000,
     });
     await capture(page, "onboarding", "returning");
+  });
+});
+
+/**
+ * The logger's rows that the generated plans never hold on the test catalog: a
+ * superset's cue, a one-side-at-a-time lift (its rows and its two feel lines)
+ * and a timed set's work timer. The catalog has none of those lifts, so this
+ * group adds a one-sided lift and a timed hold to it and builds the day by
+ * hand. It runs last: the next run's global setup puts the catalog back, and no
+ * earlier capture sees the two extra exercises.
+ */
+test.describe("workout sides", () => {
+  let page: Page;
+
+  const EXTRA = [
+    {
+      name: "Split Squat Side 00",
+      slug: "split-squat-side-00",
+      modality: "strength",
+      laterality: "unilateral",
+      muscle: "quadriceps",
+      equipment: "barbell",
+    },
+    {
+      name: "Plank Hold 00",
+      slug: "plank-hold-00",
+      modality: "timed",
+      laterality: "bilateral",
+      muscle: "chest",
+      equipment: "bodyweight",
+    },
+  ] as const;
+
+  /**
+   * The two exercises are catalog rows, which resetting the people leaves in
+   * place: they are removed before the group (after a run that stopped
+   * halfway) and after it, so the next run can add them again.
+   */
+  async function removeExtras(pool: Pool): Promise<void> {
+    const slugs = EXTRA.map((extra) => extra.slug);
+    await pool.query(
+      `delete from exercise_muscles
+        where exercise_id in (select id from exercises where slug = any($1))`,
+      [slugs],
+    );
+    await pool.query(
+      `delete from exercise_equipment
+        where exercise_id in (select id from exercises where slug = any($1))`,
+      [slugs],
+    );
+    await pool.query("delete from exercises where slug = any($1)", [slugs]);
+  }
+
+  async function addExercise(name: string, row: number): Promise<void> {
+    await page.getByTestId("add-exercise-0").click();
+    await page.getByTestId("exercise-search-input").fill(name);
+    const offered = page.getByTestId(/^pick-exercise-/).first();
+    await expect(offered).toBeVisible({ timeout: 10_000 });
+    await offered.click();
+    await expect(page.getByTestId(`exercise-row-0-${String(row)}`)).toBeVisible();
+  }
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(async (pool) => {
+      await resetIdentity(pool);
+      await removeExtras(pool);
+      for (const extra of EXTRA) {
+        const id = uuidv7();
+        await pool.query(
+          `insert into exercises
+             (id, name, slug, modality, difficulty, mechanics, laterality, category,
+              body_region, active, source_id, external_source_id, source_version,
+              license, attribution)
+           select $1, $2, $3, $4, 'beginner', 'compound', $5, 'Bodybuilding',
+                  'Lower Body', true, id, $3, '1.0', 'Fixture licence',
+                  'Fixture attribution'
+             from exercise_sources limit 1`,
+          [id, extra.name, extra.slug, extra.modality, extra.laterality],
+        );
+        await pool.query(
+          `insert into exercise_muscles (exercise_id, muscle_id, role)
+           select $1, id, 'primary' from muscles where slug = $2`,
+          [id, extra.muscle],
+        );
+        await pool.query(
+          `insert into exercise_equipment (exercise_id, equipment_id, role, quantity)
+           select $1, id, 'primary', 1 from equipment where slug = $2`,
+          [id, extra.equipment],
+        );
+      }
+    });
+    page = await openCapturePage(browser);
+    await register(page, "Capture");
+    await onboard(page);
+    await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+    await page.getByTestId("delete-cycle").click();
+    await page.getByTestId("delete-cycle-confirmed").click();
+    await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+
+    // Day one: two bench lifts as a superset, then the one-sided lift and the hold.
+    await page.goto("/plan/new");
+    await expect(page.getByTestId("cycle-form")).toBeVisible();
+    await page.getByTestId("cycle-goal-input").fill("Sides and holds");
+    await page.getByTestId("day-name-0").fill("Mixed day");
+    await addExercise("Bench Variation 00", 0);
+    await addExercise("Bench Variation 01", 1);
+    await addExercise(EXTRA[0].name, 2);
+    await addExercise(EXTRA[1].name, 3);
+    await page.getByTestId("add-group-0").click();
+    await page.getByTestId("group-kind-0-0").click();
+    await page.getByTestId("pick-group-kind-0-0-superset").click();
+    await page.getByTestId("group-done-0-0").click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    for (const row of ["0-0", "0-1"]) {
+      await page.getByTestId(`exercise-row-${row}`).click();
+      await expect(page.getByTestId("exercise-settings")).toBeVisible();
+      await page.getByTestId(`group-${row}`).click();
+      await page
+        .getByTestId(new RegExp(`^pick-group-${row}-(?!none$)`))
+        .last()
+        .click();
+      await page.getByTestId(`exercise-settings-done-${row}`).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    }
+    const dayCount = await editorDayCount(page);
+    for (let dayIndex = 1; dayIndex < dayCount; dayIndex += 1) {
+      await page.getByTestId(`rest-toggle-${String(dayIndex)}`).click();
+    }
+    await page.getByTestId("save-cycle").click();
+    await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+    await page.getByTestId("activate-cycle").click();
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+
+    await page.getByTestId("start-workout").click();
+    await expect(page.getByTestId("workout-header")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId(/^set-row-/).first()).toBeVisible({
+      timeout: 20_000,
+    });
+  });
+
+  test.afterAll(async () => {
+    // The people first: their plans and sets point at the two exercises.
+    await withPool(async (pool) => {
+      await resetIdentity(pool);
+      await removeExtras(pool);
+    });
+    await page.close();
+  });
+
+  /** Walks the focused workout forward until the control is on screen. */
+  async function walkTo(target: Locator): Promise<void> {
+    const next = page.getByTestId("focus-next");
+    for (let step = 0; step < 6; step += 1) {
+      if ((await target.filter({ visible: true }).count()) > 0) return;
+      await next.click();
+    }
+    await expect(target.filter({ visible: true }).first()).toBeVisible();
+  }
+
+  test("workout superset cue", async () => {
+    // A tick on a grouped exercise names the partner whose set comes next.
+    const partner = page.getByTestId(/^partner-[0-9a-f-]{36}$/);
+    await expect(partner.filter({ visible: true }).first()).toBeVisible({
+      timeout: 20_000,
+    });
+    const card = page
+      .getByTestId(/^exercise-[0-9a-f-]{36}$/)
+      .filter({ has: partner.filter({ visible: true }) })
+      .first();
+    const open = card
+      .getByTestId(/^complete-set-/)
+      .and(page.locator(':not([data-state="done"])'));
+    await tick(page, open.first());
+    const cue = page.getByTestId(/^cue-[0-9a-f-]{36}$/).filter({ visible: true });
+    await expect(cue.first()).toBeVisible({ timeout: 20_000 });
+    await cue.first().scrollIntoViewIfNeeded();
+    await capture(page, "workout", "superset-cue");
+  });
+
+  test("workout unilateral row", async () => {
+    const side = page.getByTestId(/^set-side-/);
+    await walkTo(side);
+    await side.filter({ visible: true }).first().scrollIntoViewIfNeeded();
+    await capture(page, "workout", "unilateral-row");
+  });
+
+  test("workout feel unilateral", async () => {
+    // Left rated Hard, then right rated Easy: each side has its own line.
+    const leftLine = await feelUnder(await tickNext(page));
+    expect(leftLine).not.toBeNull();
+    const left = await leftLine!.getAttribute("data-testid");
+    await page.getByTestId(`${left}-hard`).click();
+    await expect(page.getByTestId(`${left}-hard`)).toHaveAttribute(
+      "aria-pressed",
+      "true",
+      { timeout: 20_000 },
+    );
+    const rightLine = await feelUnder(await tickNext(page));
+    expect(rightLine).not.toBeNull();
+    const right = await rightLine!.getAttribute("data-testid");
+    await page.getByTestId(`${right}-easy`).click();
+    await expect(page.getByTestId(`${right}-easy`)).toHaveAttribute(
+      "aria-pressed",
+      "true",
+      { timeout: 20_000 },
+    );
+    await page.getByTestId(`${right}-easy`).scrollIntoViewIfNeeded();
+    await capture(page, "workout", "feel-unilateral");
+  });
+
+  test("workout work timer", async () => {
+    const toggle = page.getByTestId(/^work-toggle-/);
+    await walkTo(toggle);
+    const first = toggle.filter({ visible: true }).first();
+    await first.scrollIntoViewIfNeeded();
+    await first.click();
+    await expect(page.getByTestId("work-timer")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "workout", "work-timer");
+    await page.getByTestId("work-stop").click();
+    await expect(page.getByTestId("work-timer")).toHaveCount(0);
   });
 });

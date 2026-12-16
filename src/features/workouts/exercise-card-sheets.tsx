@@ -77,13 +77,16 @@ export function openWhySheet({
     <div data-testid={`why-sheet-${logId}`} className="grid gap-3">
       <h3>Why this target</h3>
       {target === null ? null : (
-        <p className="text-[15px] font-semibold tabular-nums">
+        <p className="text-[length:var(--nx-fs-secondary)] font-semibold tabular-nums">
           <TargetText text={target} spoken={spoken} />
         </p>
       )}
       {[why, targetReason].map((reason) =>
         reason === null ? null : (
-          <p key={reason} className="text-[15px] leading-normal text-nx-muted">
+          <p
+            key={reason}
+            className="text-[length:var(--nx-fs-secondary)] leading-normal text-nx-muted"
+          >
             {reason}
           </p>
         ),
