@@ -1,0 +1,626 @@
+@layer components.nx {
+  /* -------------------------------------------------------------- today -- */
+  .nx-todayhdr {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 8px 0 16px;
+  }
+  /* The text shrinks and a long one-word name breaks inside the word, so the
+     gear beside it never leaves the screen. */
+  .nx-todayhdr > div {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .nx-todayhdr h1 {
+    overflow-wrap: anywhere;
+    font-size: var(--nx-fs-today);
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  /* The greeting is one quiet line above the day's workout. It keeps its line
+     while the static shell has no clock to fill it, so the title never moves. */
+  .nx-todayhdr-greeting {
+    min-height: 1.35em;
+    margin-bottom: 2px;
+    overflow-wrap: anywhere;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
+  .nx-todayhdr-date {
+    margin-top: 4px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
+  .nx-todayhdr > .nx-iconbtn {
+    margin: -4px -10px 0 0;
+  }
+  /* Settings only loads online: while the server is out of reach the gear
+     reads quieter, and its name says why. */
+  .nx-todayhdr > .nx-iconbtn[data-needs-connection] {
+    color: var(--nx-faint);
+  }
+  .nx-today {
+    display: grid;
+    gap: 16px;
+  }
+  .nx-label[data-tone="warn"] {
+    color: var(--nx-fg);
+  }
+  .nx-label[data-tone="failed"] {
+    color: var(--nx-danger);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-danger) 50%, transparent);
+  }
+  .nx-label[data-tone="failed"] > i {
+    background: currentColor;
+    box-shadow: none;
+  }
+  /* The shared status line: the label's pill, free to wrap onto a second
+     line, with its one action beside it. */
+  /* The live region is always in the page and empty when nothing is wrong, so
+     it takes no box of its own: only the row inside it is laid out. */
+  .nx-statusrow-live {
+    display: contents;
+  }
+  .nx-statusrow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 6px;
+  }
+  .nx-statusrow .nx-label {
+    min-width: 0;
+    padding-block: 2px;
+    line-height: 1.3;
+    border-radius: 12px;
+  }
+  /* Today's status line at the foot: the wrapper only carries the queue's
+     state for anyone who needs it, so it takes no box and an empty line adds
+     no gap to the screen's grid. */
+  .nx-today-status {
+    display: contents;
+  }
+  /* Today gives the line the screen's width, so its words wrap beside their
+     one action instead of pushing the action onto a line of its own. */
+  .nx-today-status .nx-statusrow {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .nx-today-status .nx-statusrow .nx-label {
+    flex: 0 1 auto;
+  }
+  .nx-today-status .nx-statusrow > button {
+    flex-shrink: 0;
+  }
+
+  /* The graph: a square a day, a column a week, oldest on the left. The
+     squares share the column so the whole half year fits any phone. */
+  .nx-graph {
+    display: grid;
+    gap: 8px;
+  }
+  /* Loading: the box keeps its height so nothing below it moves. */
+  .nx-graph[data-pending] {
+    visibility: hidden;
+  }
+  .nx-graph-title {
+    font-size: var(--nx-fs-box-head);
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  /* The day leads; the sessions and the streak trail it, quieter. */
+  .nx-graph-title-more {
+    font-weight: 400;
+    color: var(--nx-muted);
+    white-space: nowrap;
+  }
+  /* Inline, so the flame sits on its streak's line instead of breaking it. */
+  .nx-graph-title-more .icn {
+    display: inline-block;
+    margin-right: 4px;
+    vertical-align: -0.125em;
+    font-size: var(--nx-icon-sm);
+  }
+  .nx-graph-box {
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+  }
+  .nx-graph-grid {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-columns: auto repeat(26, minmax(0, 1fr));
+    grid-template-rows: auto repeat(7, auto);
+    gap: 2px;
+  }
+  .nx-graph-grid > i {
+    aspect-ratio: 1;
+    border-radius: var(--nx-r-cell);
+    background: var(--nx-c0);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-border) 55%, transparent);
+  }
+  .nx-graph-grid > i[data-level="1"] {
+    background: var(--nx-c1);
+    box-shadow: none;
+  }
+  .nx-graph-grid > i[data-level="2"] {
+    background: var(--nx-c2);
+    box-shadow: none;
+  }
+  .nx-graph-grid > i[data-level="3"] {
+    background: var(--nx-c3);
+    box-shadow: none;
+  }
+  .nx-graph-grid > i[data-level="4"] {
+    background: var(--nx-c4);
+    box-shadow: none;
+  }
+  .nx-graph-grid > i[data-cycle="true"] {
+    box-shadow: inset 0 0 0 1px var(--nx-muted);
+  }
+  .nx-graph-grid > i[data-future="true"] {
+    background: transparent;
+    box-shadow: none;
+  }
+  .nx-graph-grid > i[data-future="true"][data-cycle="true"] {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-muted) 60%, transparent);
+  }
+  .nx-graph-grid > i[data-today="true"] {
+    box-shadow:
+      0 0 0 1px var(--nx-bg),
+      0 0 0 2px var(--nx-now);
+  }
+  .nx-graph-month,
+  .nx-graph-day {
+    font-size: var(--nx-fs-caption);
+    line-height: 1;
+    color: var(--nx-muted);
+    white-space: nowrap;
+  }
+  .nx-graph-month {
+    padding-bottom: 3px;
+  }
+  /* The last columns have no room to their right: the label ends at its
+     column's edge and runs inward, never across the box's border. */
+  .nx-graph-month[data-end] {
+    display: flex;
+    justify-content: flex-end;
+  }
+  /* Measured, at the widths where the newest month's label would come too
+     close: the label before it gives way and keeps its place in the row. */
+  .nx-graph-month[data-crowded] {
+    visibility: hidden;
+  }
+  .nx-graph-day {
+    display: flex;
+    align-items: center;
+    padding-right: 4px;
+  }
+  .nx-graph-note {
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
+  .nx-graph-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--nx-fs-caption);
+    color: var(--nx-muted);
+  }
+  .nx-graph-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .nx-graph-legend > i {
+    width: 10px;
+    height: 10px;
+    border-radius: var(--nx-r-cell);
+    background: var(--nx-c0);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-border) 55%, transparent);
+  }
+  .nx-graph-legend > i:first-child {
+    margin-left: 3px;
+  }
+  .nx-graph-legend > i:last-of-type {
+    margin-right: 3px;
+  }
+  .nx-graph-legend > i[data-level="1"] {
+    background: var(--nx-c1);
+    box-shadow: none;
+  }
+  .nx-graph-legend > i[data-level="2"] {
+    background: var(--nx-c2);
+    box-shadow: none;
+  }
+  .nx-graph-legend > i[data-level="3"] {
+    background: var(--nx-c3);
+    box-shadow: none;
+  }
+  .nx-graph-legend > i[data-level="4"] {
+    background: var(--nx-c4);
+    box-shadow: none;
+  }
+
+  /* The day's box: its name and size as the header, exercises as rows. */
+  .nx-day-head {
+    display: grid;
+    gap: 2px;
+  }
+  .nx-day-name {
+    font-size: var(--nx-fs-row-title);
+    font-weight: 700;
+    line-height: 1.25;
+  }
+  .nx-day-meta {
+    font-size: var(--nx-fs-secondary);
+    font-weight: 400;
+    color: var(--nx-muted);
+  }
+  .nx-day-body {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    padding: 10px 12px 12px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-day-body > * {
+    max-width: 65ch;
+  }
+  .nx-day-body .nx-link {
+    margin: -8px 0 -10px;
+  }
+  /* A name keeps about twelve characters a line beside its target; when the
+     target would leave it less, the target drops under the name. */
+  .nx-daylist > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 12px;
+    padding: 9px 12px;
+    font-size: var(--nx-fs-row-title);
+    line-height: 1.3;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-daylist > li:last-child {
+    border-bottom: 0;
+  }
+  .nx-daylist-name {
+    flex: 1 1 12ch;
+    min-width: 0;
+    font-weight: 500;
+  }
+  .nx-daylist-what {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-size: var(--nx-fs-secondary);
+    color: var(--nx-muted);
+  }
+  /* A row that opens its exercise, and the "N more" row, fill their line so
+     the whole line is the 44px tap. */
+  .nx-daylist > li:has(> :is(.nx-daylist-row, .nx-daylist-more, .nx-brief-row)) {
+    padding: 0;
+  }
+  .nx-daylist-row,
+  .nx-daylist-more {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 12px;
+    font: inherit;
+    color: var(--nx-muted);
+    text-align: left;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  /* The chevron says the row opens. It sits in the row's right padding, so
+     only the name and the numbers share the lines. */
+  .nx-daylist-row {
+    position: relative;
+    padding-right: calc(20px + var(--nx-icon-sm));
+    color: var(--nx-fg);
+  }
+  .nx-daylist-row > .icn {
+    position: absolute;
+    top: 50%;
+    right: 12px;
+    translate: 0 -50%;
+    font-size: var(--nx-icon-sm);
+    color: var(--nx-muted);
+  }
+  .nx-daylist-row:active {
+    background: var(--nx-raised);
+  }
+  .nx-daylist-more > .nx-daylist-name {
+    color: var(--nx-now);
+  }
+  .nx-day-note {
+    padding: 9px 12px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.45;
+    color: var(--nx-muted);
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-btn.nx-go {
+    width: 100%;
+    min-height: 48px;
+    font-size: var(--nx-fs-button);
+  }
+
+  /* ------------------------------------------------------ start briefing -- */
+  /* The Start tab with a day to start: the day's name as the title, the cycle
+     it sits in, every exercise, and Start docked on the tab bar. The page pads
+     itself by the dock's height so the last row scrolls clear of it. */
+  .nx-page.nx-brief {
+    padding-bottom: calc(24px + 72px + var(--sab) + var(--nx-bubble-clearance));
+  }
+  /* A set's field reached by keyboard or scrolled to by the browser comes to
+     rest above the rest dock and the bar, as the briefing's does. */
+  html:has(.nx-workout) {
+    --nx-dock-clearance: 96px;
+  }
+  /* With the rest dock up it is taller, and taller still with its actions open
+     (about 107px), so the scroll clears the same 128px the page itself pads
+     for the dock (`body.resting .app-shell`). */
+  html:has(body.resting .nx-workout) {
+    --nx-dock-clearance: 128px;
+  }
+  /* A row or field reached by keyboard scrolls clear of the dock and bar. */
+  html:has(.nx-brief) {
+    --nx-dock-clearance: 72px;
+  }
+  .nx-brief-hdr {
+    align-items: flex-start;
+  }
+  .nx-brief-title {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+  }
+  .nx-brief-hdr h1 {
+    font-size: var(--nx-fs-briefing);
+    line-height: 1.1;
+    letter-spacing: -0.015em;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+  .nx-brief-meta {
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.3;
+    color: var(--nx-muted);
+  }
+  /* The cycle strip at the width of the box: one square a day, sized to fit
+     a first cycle's nineteen days at 375px and held at 36px beyond that. */
+  .nx-brief-strip {
+    padding: 12px 12px 4px;
+  }
+  .nx-brief-strip > .nx-days {
+    margin-left: 0;
+    gap: 4px;
+  }
+  .nx-brief-strip > .nx-days > i {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 36px;
+    width: auto;
+    height: auto;
+    aspect-ratio: 1;
+  }
+  /* Ahead is the graph's empty level rather than an outline, which at this
+     size would read as a row of checkboxes. */
+  .nx-brief-strip > .nx-days > i[data-day="next"] {
+    background: var(--nx-c0);
+  }
+  .nx-brief-strip > .nx-days > i[data-week-end] {
+    margin-right: 6px;
+  }
+  .nx-brief-boxhead {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  /* An exercise as a two-line row: its name, then the engine's verdict and
+     the target it opens with. The whole row is the tap. */
+  .nx-brief-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 60px;
+    padding: 10px 12px;
+    font: inherit;
+    color: var(--nx-fg);
+    text-align: left;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .nx-brief-row:active {
+    background: var(--nx-raised);
+  }
+  .nx-brief-row-text {
+    display: grid;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+  }
+  .nx-brief-row-name {
+    font-size: var(--nx-fs-row-title);
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  /* The numbers the day asks for, in ink: they are the briefing's point. */
+  .nx-brief-row-target {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    row-gap: 4px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.3;
+    color: var(--nx-fg);
+  }
+  .nx-brief-row > .icn {
+    font-size: var(--nx-icon-sm);
+    color: var(--nx-muted);
+  }
+  /* Docked on the tab bar, as the rest dock is while a rest is owed. */
+  .nx-startdock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--bottom-nav-height) + var(--sab));
+    z-index: var(--nx-z-dock);
+    background: var(--nx-bg);
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-startdock-in {
+    display: grid;
+    gap: 8px;
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 8px 16px;
+  }
+  /* Short on time? and Take rest today side by side; either one's panel opens
+     across both, under them. */
+  .nx-day-alt {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: row dense;
+    gap: 8px;
+  }
+  .nx-alt-panel,
+  .nx-alt-wide {
+    grid-column: 1 / -1;
+  }
+  /* An open panel takes the row, and so does the trigger left beside it. */
+  .nx-day-alt:has(.nx-alt-panel) > .contents > * {
+    grid-column: 1 / -1;
+  }
+  .nx-alt-panel {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    margin: 0;
+    padding: 0 12px 12px;
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+    overflow: hidden;
+  }
+  /* The same header band as every box; a legend, so the fieldset keeps its name. */
+  .nx-alt-legend {
+    float: left;
+    box-sizing: border-box;
+    width: calc(100% + 24px);
+    margin: 0 -12px;
+    padding: 10px 12px;
+    background: var(--nx-surface);
+    border-bottom: 1px solid var(--nx-border);
+    font-size: var(--nx-fs-secondary);
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .nx-alt-text {
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-alt-variant {
+    display: grid;
+    gap: 10px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.45;
+  }
+  .nx-alt-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .nx-checkin {
+    display: grid;
+    gap: 6px;
+    padding: 8px 12px 12px;
+  }
+  /* The title keeps about ten characters a line beside its buttons; when
+     they would leave it less, the two buttons drop under it together. */
+  .nx-checkin-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .nx-checkin-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .nx-checkin-actions > .nx-btn {
+    flex: none;
+  }
+  .nx-checkin-title {
+    flex: 1 1 10ch;
+    min-width: 0;
+    font-size: var(--nx-fs-box-head);
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .nx-checkin-why {
+    max-width: 65ch;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.4;
+    color: var(--nx-muted);
+  }
+
+  .nx-cycleline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    margin: 0;
+    padding: 10px 12px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.3;
+  }
+  .nx-cycleline > div {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+  /* A plain block, not a flex box: a flex box whose first item is the icon
+     takes its baseline from the icon's edge and drops the figure beside it. */
+  .nx-cycleline dt {
+    color: var(--nx-muted);
+  }
+  .nx-cycleline dd {
+    margin: 0;
+    font-weight: 600;
+  }
+  .nx-cycleline dt > .icn {
+    display: inline-block;
+    margin-right: 4px;
+    vertical-align: -0.125em;
+    font-size: var(--nx-icon-sm);
+    color: var(--nx-faint);
+  }
+  .nx-cycleline > [data-active] dt > .icn {
+    color: var(--nx-ok-fg);
+  }
+}

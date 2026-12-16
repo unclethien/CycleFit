@@ -1,0 +1,126 @@
+@layer components.nx {
+  /* -------------------------------------------------------------- hover -- */
+  /* Only where there is a pointer; a finger gets the :active press instead. */
+  @media (hover: hover) {
+    :is(
+        .nx-btn,
+        .nx-iconbtn,
+        .nx-ex-fold,
+        .nx-walk-skip,
+        .nx-diff-why,
+        .nx-set-go,
+        .nx-stepper > button,
+        .nx-row[data-tappable="true"],
+        .nx-daylist-row,
+        .nx-brief-row,
+        .nx-run-link,
+        .nx-coach-starters > button,
+        .nx-facet
+      ):hover:not(:disabled) {
+      background: var(--nx-raised);
+    }
+    /* Kept out of the list above: an :is() takes its most specific entry's
+       weight, and these would lift the whole list over the primary and
+       tinted hovers below, greying a primary button under the pointer. */
+    :is(
+      .nx-pick:not([aria-pressed="true"]) > span,
+      .nx-gymtype:not([aria-pressed="true"]),
+      .nx-weekpick-day:not([aria-pressed="true"]) > span,
+      .nx-swatch:not([aria-checked="true"])
+    ):hover {
+      background: var(--nx-raised);
+    }
+    .nx-facet:hover {
+      color: var(--nx-fg);
+    }
+    .nx-btn[data-variant="primary"]:hover:not(:disabled) {
+      background: var(--nx-ok-hover);
+    }
+    .nx-btn[data-variant="tinted"]:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--nx-add-bg) 80%, var(--nx-raised));
+    }
+    .nx-scale-cells > button[aria-pressed="false"]:hover {
+      background: var(--nx-raised);
+    }
+    .nx-check:not([aria-checked="true"]):not([data-state="edit"]):hover:not(:disabled)
+      .nx-check-box {
+      box-shadow: inset 0 0 0 1.5px var(--nx-muted);
+    }
+    .nx-seg > button:not([aria-pressed="true"]):hover,
+    .nx-set-feelword:hover,
+    .nx-password-toggle:hover,
+    .nx-tab:hover,
+    .nx-failed-summary:hover {
+      color: var(--nx-fg);
+    }
+    .nx-link:hover,
+    .nx-textlink:hover {
+      text-decoration-thickness: 2px;
+    }
+    .nx-file:hover::file-selector-button {
+      background: color-mix(in srgb, var(--nx-raised) 70%, var(--nx-border));
+    }
+  }
+
+  /* ------------------------------------------------------- focus, motion -- */
+  :is(
+    .nx-tab,
+    .nx-btn,
+    .nx-check,
+    .nx-switch,
+    .nx-row,
+    .nx-seg > button,
+    .nx-stepper > button,
+    .nx-media-play,
+    .nx-search-clear,
+    .nx-slider,
+    .nx-iconbtn,
+    .nx-link,
+    .nx-set-go,
+    .nx-set-feelword,
+    .nx-ex-fold,
+    .nx-walk-main,
+    .nx-walk-skip,
+    .nx-restbar-main,
+    .nx-diff-why,
+    .nx-scale-cells > button,
+    .nx-failed-summary,
+    .nx-facet,
+    .nx-gymtype,
+    .nx-weekpick-day,
+    .nx-swatch,
+    .nx-password-toggle,
+    #coach-bubble
+  ):focus-visible {
+    outline: 2px solid var(--nx-now);
+    outline-offset: var(--nx-ring-offset, 2px);
+  }
+  /* A container that clips (a box, a day, the stepper, a sheet, a scrolling
+     strip, the plan's index of days) would cut the ring off a control that
+     sits flush in it, so inside one every ring is drawn inside its control. */
+  :is(
+    .nx-box,
+    .nx-dayedit,
+    .nx-stepper,
+    .nx-undertabs,
+    .nx-facets,
+    .nx-sheet,
+    .nx-dialog,
+    .nx-alt-panel,
+    .nx-coach-scroll,
+    .nx-daynav
+  ) {
+    --nx-ring-offset: -2px;
+  }
+  /* Two kinds of control keep their ring outside: one filled green, where
+     blue on the fill is too faint to find, and one that marks its own
+     selection with an inset ring the focus ring would cover. */
+  :is(
+    .nx-btn[data-variant="primary"],
+    .nx-scale-cells > button[aria-pressed="true"],
+    .nx-swatch,
+    .nx-gymtype
+  ) {
+    --nx-ring-offset: 2px;
+  }
+}

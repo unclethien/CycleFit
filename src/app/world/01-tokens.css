@@ -1,0 +1,278 @@
+/* ---------------------------------------------------------------- grounds -- */
+:root {
+  color-scheme: dark;
+
+  --nx-bg: #0d1117;
+  --nx-statusbar: #0d1117; /* behind the iOS status bar's white text, in both themes */
+  --nx-surface: #151b23; /* box headers, inputs at rest, the stepper */
+  --nx-raised: #1b222c; /* pressed, pills, tracks */
+  --nx-border: #30363d;
+  --nx-fg: #f0f6fc;
+  --nx-muted: #9198a1; /* secondary text; clears 4.5:1 on every ground */
+  --nx-faint: #6e7681; /* outlines of empty controls only, never text */
+  --nx-backdrop: rgb(1 4 9 / 0.6);
+  --nx-shadow: 0 8px 24px rgb(1 4 9 / 0.5);
+
+  /* now: today's square, the current set, focus */
+  --nx-now: #4493f8;
+  --nx-attn: #d29922; /* waiting on you: a run that needs a file or a review */
+  --nx-now-tint: #121d2f;
+
+  /* the old value in the engine's diff */
+  --nx-del-bg: #25171c;
+  --nx-del-fg: #f85149;
+
+  /* work done: the ramp (lime, the default accent) */
+  --nx-c0: var(--nx-surface);
+  --nx-c1: #033a16;
+  --nx-c2: #196c2e;
+  --nx-c3: #2ea043;
+  --nx-c4: #56d364;
+  --nx-ok: #238636; /* filled control: primary button, a done check */
+  --nx-ok-fg: #3fb950; /* ramp colour as text on a ground */
+  --nx-on-ok: #ffffff; /* text on --nx-ok */
+  /* The filled control under a finger or a pointer. Dark darkens toward the
+     ground; light darkens toward the ink, so white on it keeps 4.5:1. */
+  --nx-ok-press: var(--nx-c2);
+  --nx-ok-hover: color-mix(in srgb, var(--nx-ok) 85%, var(--nx-bg));
+  --nx-on-acc: #0d1117; /* text on a --nx-ok-fg fill */
+  --nx-add-bg: #12261e;
+  --nx-add-fg: var(--nx-ok-fg);
+  /* Series colours for a chart that stacks categories (the volume trend's
+     regions): Primer's data hues, each 3:1 or better on the chart ground in
+     both themes. No red, which the world keeps for errors and pain. */
+  --nx-s1: #3fb950;
+  --nx-s2: #4493f8;
+  --nx-s3: #db6d28;
+  --nx-s4: #ab7df8;
+  --nx-s5: #db61a2;
+  --nx-s6: #39c5cf;
+  --nx-s7: #d29922;
+  --nx-s8: #8b949e;
+  --nx-s9: #a5d6ff;
+  /* The body map's grounds: an untrained region, and the parts that carry
+     no training at all (head, hands, feet). */
+  --nx-body-0: #262c36;
+  --nx-body-inert: #1b222c;
+
+  /* Destructive and error text. One token so the choice is made once. */
+  --nx-danger: var(--nx-del-fg);
+
+  /* geometry and type */
+  --nx-r: 6px;
+  --nx-r-overlay: 12px;
+  /* Fully round ends: labels, chips, counts, the tab pill, the switch and
+     slider tracks, the timer tracks, the sheet grab. */
+  --nx-r-pill: 99px;
+  --nx-r-circle: 50%; /* knobs, dots and round marks */
+  --nx-r-cell: 2px; /* the graph's squares and every cell drawn like them */
+  --nx-r-value: 3px; /* the diff's inline old and new values */
+  --nx-font:
+    var(--font-mona-sans, "Mona Sans"), -apple-system, BlinkMacSystemFont, "Segoe UI",
+    system-ui, sans-serif;
+
+  /* The type scale: iOS standard, a body of 17, a secondary line of 15 and
+     nothing under 13. A role, not a value, names each size, and a rule reads
+     one of these instead of writing a literal.
+
+     Each size follows the system text size: it is its default px over the
+     root's default size, in rem, so at the default setting it computes to
+     exactly that px and grows or shrinks with the root. The multiplication
+     comes first so the division lands on a whole px. Growth stops at
+     `--nx-type-cap` times the default, per size; pinch zoom still goes past
+     it. The three sizes a text field uses never drop under 16px, which keeps
+     iOS from zooming on focus. Only text scales: icons, spacing, radii and the
+     bars stay in px. */
+  --nx-type-base: 16; /* the root's default size in px, unitless; 17 on iPhone */
+  --nx-type-cap: 1.35;
+  --nx-fs-body: min(
+    calc(1rem * 17 / var(--nx-type-base)),
+    calc(17px * var(--nx-type-cap))
+  );
+  --nx-fs-title: min(
+    calc(1rem * 17 / var(--nx-type-base)),
+    calc(17px * var(--nx-type-cap))
+  ); /* a sheet's or dialog's heading */
+  --nx-fs-row-title: min(
+    calc(1rem * 17 / var(--nx-type-base)),
+    calc(17px * var(--nx-type-cap))
+  );
+  --nx-fs-secondary: min(
+    calc(1rem * 15 / var(--nx-type-base)),
+    calc(15px * var(--nx-type-cap))
+  ); /* a row's second line, muted */
+  --nx-fs-box-head: min(
+    calc(1rem * 15 / var(--nx-type-base)),
+    calc(15px * var(--nx-type-cap))
+  );
+  --nx-fs-button: min(
+    calc(1rem * 17 / var(--nx-type-base)),
+    calc(17px * var(--nx-type-cap))
+  );
+  --nx-fs-button-sm: min(
+    calc(1rem * 15 / var(--nx-type-base)),
+    calc(15px * var(--nx-type-cap))
+  );
+  --nx-fs-button-xs: min(
+    calc(1rem * 13 / var(--nx-type-base)),
+    calc(13px * var(--nx-type-cap))
+  );
+  --nx-fs-input: max(
+    16px,
+    min(calc(1rem * 17 / var(--nx-type-base)), calc(17px * var(--nx-type-cap)))
+  ); /* 16 or more keeps iOS from zooming on focus */
+  --nx-fs-label: min(
+    calc(1rem * 13 / var(--nx-type-base)),
+    calc(13px * var(--nx-type-cap))
+  ); /* pills, chips, stepper labels, column heads */
+  --nx-fs-caption: min(
+    calc(1rem * 13 / var(--nx-type-base)),
+    calc(13px * var(--nx-type-cap))
+  ); /* timestamps, footnotes, chart ticks */
+  --nx-fs-tab: min(
+    calc(1rem * 13 / var(--nx-type-base)),
+    calc(13px * var(--nx-type-cap))
+  );
+  --nx-fs-numeral: max(
+    16px,
+    min(calc(1rem * 22 / var(--nx-type-base)), calc(22px * var(--nx-type-cap)))
+  ); /* a set's weight and reps, set in 600 */
+  --nx-fs-figure: max(
+    16px,
+    min(calc(1rem * 22 / var(--nx-type-base)), calc(22px * var(--nx-type-cap)))
+  ); /* a stepper's value, the rest clock */
+  --nx-fs-headline: min(
+    calc(1rem * 24 / var(--nx-type-base)),
+    calc(24px * var(--nx-type-cap))
+  );
+  --nx-fs-today: min(
+    calc(1rem * 26 / var(--nx-type-base)),
+    calc(26px * var(--nx-type-cap))
+  );
+  --nx-fs-entry: min(
+    calc(1rem * 28 / var(--nx-type-base)),
+    calc(28px * var(--nx-type-cap))
+  );
+  --nx-fs-readout: min(
+    calc(1rem * 28 / var(--nx-type-base)),
+    calc(28px * var(--nx-type-cap))
+  );
+  --nx-fs-briefing: min(
+    calc(1rem * 32 / var(--nx-type-base)),
+    calc(32px * var(--nx-type-cap))
+  );
+  --nx-fs-readout-lg: min(
+    calc(1rem * 40 / var(--nx-type-base)),
+    calc(40px * var(--nx-type-cap))
+  );
+  --nx-fs-display: min(
+    calc(1rem * 56 / var(--nx-type-base)),
+    calc(56px * var(--nx-type-cap))
+  );
+  /* An icon is drawn at `1em`, so its size is a font-size too. Not text, so
+     outside the 13px floor. */
+  --nx-icon-xs: 14px; /* beside a 13px line */
+  --nx-icon-sm: 16px; /* beside a 15px line */
+  --nx-icon-md: 18px;
+  --nx-icon-lg: 20px; /* a control's glyph */
+  --nx-icon-xl: 22px;
+  /* An icon inside a line of text, at that line's default size: it keeps the
+     px size while the words beside it follow the system text size. */
+  --nx-icon-in-label: 13px;
+  --nx-icon-in-secondary: 15px;
+  --nx-icon-in-body: 17px;
+
+  /* motion: state changes only */
+  --nx-ease: cubic-bezier(0.25, 1, 0.5, 1);
+  --nx-fast: 150ms;
+  --nx-med: 220ms;
+
+  /* Layers, lowest first. Whatever is fixed or sticky takes the step of what
+     it is; a new one joins a step or sits between two, never on a bare
+     number. */
+  --nx-z-base: 1; /* over its neighbours in its own box: the Finish actions */
+  --nx-z-sticky-bar: 4; /* the plan's "Jump to day" bar, under the header */
+  --nx-z-sticky-header: 5; /* the workout header */
+  --nx-z-tabbar: 50;
+  --nx-z-savedock: 54; /* Settings' save bar, under Kai */
+  --nx-z-coach: 55; /* Kai's bubble and panel */
+  --nx-z-dock: 60; /* the rest dock and the briefing's start dock */
+  --nx-z-modal: 100; /* the root every sheet and dialog opens in */
+  --nx-z-toast: 200;
+  --nx-z-statusbar: 300; /* the light theme's status-bar ground */
+
+  /* The (app) layout pads content by this so the fixed bar hides nothing. The
+     bar adds the bottom safe-area inset itself; body already pads for it. */
+  --bottom-nav-height: 56px;
+
+  /* The safe-area insets, for the boxes that pad for them themselves: a
+     page's first line, the sticky workout header, the fixed bars. */
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sat: env(safe-area-inset-top, 0px);
+
+  /* An icon's stroke; a box that wants heavier or lighter lines sets it. */
+  --icon-stroke: 1.7;
+}
+
+/* iPhone and iPad only: the root takes Dynamic Type's body size, which is
+   17px at the default setting, so the base the type scale divides by is 17
+   here and every size still computes to its default px. The keyword also sets
+   a family and a line height; both go straight back to what the root had
+   (preflight's 1.5; the face is the app's). Desktop Safari knows the keyword
+   (13px there) but not the touch callout, so the gate keeps it out.
+   Unlayered and on `:root`, after the block above, so this base wins over the
+   one declared there.
+   Delete this block to undo it. */
+@supports (font: -apple-system-body) and (-webkit-touch-callout: none) {
+  :root {
+    font: -apple-system-body;
+    font-family: var(--nx-font);
+    line-height: 1.5;
+    --nx-type-base: 17;
+  }
+}
+
+:root[data-theme="light"] {
+  --nx-ok-press: color-mix(in srgb, var(--nx-ok) 70%, var(--nx-fg));
+  --nx-ok-hover: color-mix(in srgb, var(--nx-ok) 85%, var(--nx-fg));
+  color-scheme: light;
+
+  --nx-bg: #fcfcfd;
+  --nx-surface: #f6f8fa;
+  --nx-raised: #eff2f5;
+  --nx-border: #d1d9e0;
+  --nx-fg: #1f2328;
+  --nx-muted: #59636e;
+  --nx-faint: #818b98;
+  --nx-backdrop: rgb(31 35 40 / 0.5);
+  --nx-shadow: 0 8px 24px rgb(66 74 83 / 0.2);
+
+  --nx-now: #0969da;
+  --nx-attn: #9a6700;
+  --nx-now-tint: #eef5fe;
+
+  --nx-del-bg: #ffebe9;
+  --nx-del-fg: #b3202b;
+
+  --nx-c0: #eff2f5;
+  --nx-c1: #aceebb;
+  --nx-c2: #4ac26b;
+  --nx-c3: #2da44e;
+  --nx-c4: #116329;
+  --nx-ok: #1f883d;
+  --nx-ok-fg: #1a7f37;
+  --nx-on-ok: #ffffff;
+  --nx-on-acc: #ffffff;
+  --nx-add-bg: #dafbe1;
+  --nx-s1: #1a7f37;
+  --nx-s2: #0969da;
+  --nx-s3: #bc4c00;
+  --nx-s4: #8250df;
+  --nx-s5: #bf3989;
+  --nx-s6: #1b7c83;
+  --nx-s7: #9a6700;
+  --nx-s8: #6e7781;
+  --nx-s9: #0a3069;
+  --nx-body-0: #dde3e9;
+  --nx-body-inert: #eaeef2;
+}

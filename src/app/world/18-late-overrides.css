@@ -1,0 +1,30 @@
+/* The logger hides the tab bar (`BottomNav`). Its height goes with it, so the
+   page, the rest dock and the toasts that sit "on the bar" sit on the screen's
+   edge instead, and the dock takes over the home-indicator strip the bar's own
+   padding used to cover. Unlayered, like `:root` above it, and later, so it
+   wins at the same weight. */
+:root:has(:where(.nx-tabbar[hidden])) {
+  --bottom-nav-height: 0px;
+}
+body:has(:where(.nx-tabbar[hidden])) .nx-restbar {
+  bottom: 0;
+  padding-bottom: var(--sab);
+}
+
+/* While the rest dock sits on the tab bar the page can scroll clear of it.
+   Unlayered, so it wins over the shell's own bottom-padding utility. */
+body.resting .app-shell {
+  padding-bottom: calc(var(--bottom-nav-height) + 128px);
+}
+
+/* In the logger the toast sits on the rest dock's top edge, which the dock
+   publishes as `--nx-restbar-height` while it is up (`timer-bar.tsx`), and on
+   the screen's edge when no dock is up. Not on the room the logger reserves
+   for the dock: that reserve allows for the dock's open actions, and a toast
+   floated that high lands on the set rows above a closed dock, the set just
+   taken back among them. Unlayered, so it wins over the rule above. */
+html:has(.nx-workout:not(.nx-brief)) .nx-toast {
+  bottom: calc(
+    var(--nx-tabbar-clearance) + max(var(--nx-restbar-height, 0px) + 8px, 40px)
+  );
+}

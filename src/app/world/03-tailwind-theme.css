@@ -1,0 +1,35 @@
+/* --------------------------------------------------------- Tailwind alias -- */
+/* `inline`, so a utility carries the variable itself and `/<n>` opacity
+   modifiers work on it (Tailwind v4 mixes the value with color-mix). */
+@theme inline {
+  --color-nx-bg: var(--nx-bg);
+  --color-nx-surface: var(--nx-surface);
+  --color-nx-raised: var(--nx-raised);
+  --color-nx-border: var(--nx-border);
+  --color-nx-fg: var(--nx-fg);
+  --color-nx-muted: var(--nx-muted);
+  --color-nx-faint: var(--nx-faint);
+  --color-nx-now: var(--nx-now);
+  --color-nx-now-tint: var(--nx-now-tint);
+  --color-nx-ok: var(--nx-ok);
+  --color-nx-ok-fg: var(--nx-ok-fg);
+  --color-nx-on-ok: var(--nx-on-ok);
+  --color-nx-c0: var(--nx-c0);
+  --color-nx-c1: var(--nx-c1);
+  --color-nx-c2: var(--nx-c2);
+  --color-nx-c3: var(--nx-c3);
+  --color-nx-c4: var(--nx-c4);
+  --color-nx-add-bg: var(--nx-add-bg);
+  --color-nx-add-fg: var(--nx-add-fg);
+  --color-nx-del-bg: var(--nx-del-bg);
+  --color-nx-del-fg: var(--nx-del-fg);
+  --color-nx-danger: var(--nx-danger);
+  --radius-nx: var(--nx-r);
+  --radius-nx-overlay: var(--nx-r-overlay);
+  --font-nx: var(--nx-font);
+}
+
+/* Spacing utilities step in px, so only text follows the system text size. */
+@theme {
+  --spacing: 4px;
+}
