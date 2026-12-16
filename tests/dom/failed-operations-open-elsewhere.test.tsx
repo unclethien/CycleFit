@@ -81,7 +81,7 @@ async function queueSession(
     await enqueueOperation(db, { operation, queueGroup: start.entityId });
   }
   await markFailed(db, queued.seq, {
-    error: "A workout session is already active.",
+    error: "A workout is already in progress.",
     now: 1,
     ...(code === undefined ? {} : { code }),
   });

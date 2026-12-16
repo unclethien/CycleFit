@@ -197,7 +197,9 @@ describe("editPermissionsFor: options", () => {
       const permission = okOptions(editPermissionsFor(current));
       // The engine would hold 62.5, but 52.5 is lower and is what the lifter chose.
       expect(permission.options.map((o) => o.mode)).toEqual(["keep"]);
-      expect(permission.missingEvidence).toMatch(/exactly the current targets/);
+      expect(permission.missingEvidence).toMatch(
+        /already match what the app would set/,
+      );
     });
 
     it("keeps the chosen load inside a bundle that changes something else", () => {
@@ -250,7 +252,7 @@ describe("editPermissionsFor: options", () => {
     });
   });
 
-  it("offers nothing new when the engine prescribes the current targets", () => {
+  it("offers nothing new when the app would set the current targets", () => {
     const sessions = [
       clean("s1", "2026-09-01T10:00:00.000Z", "60.00"),
       { ...clean("s2", "2026-09-03T10:00:00.000Z", "62.50"), painFlag: true },
@@ -259,7 +261,7 @@ describe("editPermissionsFor: options", () => {
     current.planned.targetLoad = 62.5;
     const permission = okOptions(editPermissionsFor(current));
     expect(permission.options.map((o) => o.mode)).toEqual(["keep"]);
-    expect(permission.missingEvidence).toMatch(/exactly the current targets/);
+    expect(permission.missingEvidence).toMatch(/already match what the app would set/);
   });
 
   it("reports the bundle in the user's unit", () => {
@@ -301,7 +303,7 @@ describe("editPermissionsFor: options", () => {
       ),
     );
     expect(perSet.options.map((o) => o.mode)).toEqual(["keep"]);
-    expect(perSet.missingEvidence).toMatch(/per-set sequence/);
+    expect(perSet.missingEvidence).toMatch(/its own target for each set/);
 
     const manual = okOptions(
       editPermissionsFor(

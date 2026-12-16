@@ -108,7 +108,7 @@ export type RewriteFailure =
 export const REWRITE_MESSAGES = {
   nothing_to_rewrite:
     "There are no workouts left in this plan that a rewrite could replace.",
-  nothing_to_trim: "Every workout still ahead already fits your session length.",
+  nothing_to_trim: "Every workout still ahead already fits your workout length.",
   rewrite_invalid:
     "The rewrite would break a check on a day it replaces. Review your equipment and schedule, then try again.",
   no_rewrite: "Prepare the rewrite before approving it.",

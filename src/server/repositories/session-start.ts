@@ -134,11 +134,11 @@ async function materializeSession(
     if (isUniqueViolation(error)) {
       if (uniqueViolationConstraint(error) === ONE_ACTIVE_SESSION_INDEX) {
         return {
-          ...conflict("A workout session is already active."),
+          ...conflict("A workout is already in progress."),
           code: SESSION_ALREADY_ACTIVE_CODE,
         };
       }
-      return conflict("A workout session is already active.");
+      return conflict("A workout is already in progress.");
     }
     throw error;
   }

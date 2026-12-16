@@ -213,7 +213,7 @@ describe("the captured targets", () => {
     const start = await baseStart();
     firstTarget(start).previousSessionId = uuidv7();
     expect(await attempt(start)).toEqual(
-      missing("A previous performance session does not exist."),
+      missing("The earlier workout these targets were based on no longer exists."),
     );
   });
 

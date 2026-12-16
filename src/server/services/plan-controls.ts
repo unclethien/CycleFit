@@ -201,7 +201,7 @@ const MESSAGES = {
   too_long: "A plan can run 28 days at most. Ask for a fresh plan to go further.",
   ended: "This plan has already run its last day. Review it and plan the next one.",
   schedule_changed:
-    "This plan no longer fits your schedule, equipment or session length, or cannot be repeated as it stands. Ask for a fresh plan instead.",
+    "This plan no longer fits your schedule, equipment or workout length, or cannot be repeated as it stands. Ask for a fresh plan instead.",
   not_missed: "Only a day that has already passed can be caught up.",
   missed_rest_day: "That was a rest day, so there is nothing to catch up.",
   missed_outside_cycle:
@@ -230,7 +230,7 @@ const MESSAGES = {
   out_of_bounds:
     "That edit goes beyond what the coach may set on a plan, or no longer fits it. Review it again.",
   evidence_consumed:
-    "That progression was already applied from the same workouts. Log another session before raising it again.",
+    "That progression was already applied from the same workouts. Log another workout before raising it again.",
   ...REWRITE_MESSAGES,
 } as const;
 

@@ -426,10 +426,10 @@ describe("today's check-in in the prompt", () => {
 
   it("is a new prompt generation, because it changed what the model is told", () => {
     // `ai_runs.prompt_version` is how a reply is traced back to the text that
-    // produced it. v17 strips the fence markers from the exercise names in the
-    // history block, so a reply to a user whose exercise name carried one was
-    // read against a different history block under v16.
-    expect(COACH_PROMPT_VERSION).toBe("coach-v17");
+    // produced it. v18 tells the coach to say workout rather than session and
+    // renames the history block's count to completedWorkouts, so a reply that
+    // said session was read against different words under v17.
+    expect(COACH_PROMPT_VERSION).toBe("coach-v18");
   });
 
   it("answers a greeting with a greeting, not the day's workout, and closes without an offer", () => {
@@ -2067,5 +2067,125 @@ describe("the day-edit offer in the prompt", () => {
         COACH_INPUT_BYTE_BUDGET * 0.12,
       );
     }
+  });
+});
+
+describe("the coach's words for a day of training", () => {
+  /*
+   * Every conditional line of the legend at once: the dense fortnight carries
+   * the reset, end, extend, swap, reschedule, target, substitute and day-edit
+   * offers and the edit limits; the rewrite is made available with the days it
+   * may open with, and a catch-up is added.
+   */
+  const dense = denseInput();
+  const input: CoachReplyInput = {
+    ...dense,
+    offers: [
+      ...dense.offers.map((offer): CoachActionOffer =>
+        offer.kind === "rewrite_days"
+          ? {
+              kind: "rewrite_days",
+              available: true,
+              reason: null,
+              startWithDays: ["Push", "Pull"],
+            }
+          : offer,
+      ),
+      {
+        kind: "catch_up_day",
+        available: true,
+        reason: null,
+        missed: [{ date: "2026-09-06", name: "Pull" }],
+      },
+    ],
+  };
+  const VOCABULARY_LINES = [
+    'Call one day of training a "workout", never a "session", and the minutes it may run its "workout length".',
+    "Name a progression rule and where a plan came from in the words the plan block uses. Never say a value the way it is stored (with underscores or in code form), and never use the app's own words for its workings, such as deterministic, prescribed, prescription, modality or laterality.",
+  ];
+  const ENGINE_WORDS =
+    /\b(sessions?|deployment|deterministic|prescri(be|bes|bed|bing|ption|ptions)|modality|laterality)\b/gi;
+
+  it("tells the coach to say workout, never session, and never a stored value", () => {
+    const system = systemText(input);
+    const voice = system.slice(system.indexOf("Voice."), system.indexOf("Rules."));
+
+    for (const line of VOCABULARY_LINES) expect(voice).toContain(line);
+  });
+
+  it("shows the coach none of the engine's words in the rules, every legend line or the log", () => {
+    const user = userMessage(input);
+    const system = VOCABULARY_LINES.reduce(
+      (text, line) => text.replace(line, ""),
+      systemText(input),
+    );
+
+    // Each conditional legend line is present, so each is read.
+    for (const legend of [
+      "rewriteStartWith lists name keys",
+      "end_plan stops this plan now",
+      "extend_plan adds whole weeks",
+      "rest_today makes today a rest day",
+    ])
+      expect(user).toContain(legend);
+    expect(user).toContain('"completedWorkouts":');
+    const actions = offeredActions(user);
+    expect(Object.keys(actions)).toEqual(
+      expect.arrayContaining([
+        "controls",
+        "resetStarts",
+        "resetStartWith",
+        "rewriteStartWith",
+        "extend",
+        "add",
+        "rows",
+        "swap",
+        "reschedule",
+        "catchUp",
+        "pools",
+        "text",
+      ]),
+    );
+    expect(actions.rows.some((row) => row.w !== undefined)).toBe(true);
+    expect(actions.rows.some((row) => row.e !== undefined)).toBe(true);
+    // The one stored value left is a target option's mode, which the legend
+    // explains as the app's computed next targets; it is not prose.
+    const prose = user.replace(/"prescribed"/g, "").replace(/prescribed applies/g, "");
+    expect(`${system}\n${prose}`.match(ENGINE_WORDS) ?? []).toEqual([]);
+  });
+
+  it("names a plan's rules and origin as the plan screen does, not as they are stored", () => {
+    const base = coachReplyInput();
+    const cycle = base.context.cycle!;
+    const [first] = cycle.days;
+    const plan = (source: "manual" | "deterministic" | "ai") =>
+      userMessage({
+        ...base,
+        context: {
+          ...base.context,
+          cycle: {
+            ...cycle,
+            source,
+            days: [
+              {
+                ...first!,
+                exercises: [
+                  { ...first!.exercises[0]!, progressionStrategy: "percentage_based" },
+                  { ...first!.exercises[0]!, progressionStrategy: "manual" },
+                ],
+              },
+            ],
+          },
+        },
+      });
+
+    expect(plan("deterministic")).toContain('"source":"Starter template"');
+    expect(plan("ai")).toContain('"source":"Suggested by AI"');
+    expect(plan("manual")).toContain('"source":"Written by you"');
+    expect(plan("ai")).toContain('"progressionRule":"Share of your max"');
+    expect(plan("ai")).toContain('"progressionRule":"Set by you"');
+    expect(plan("deterministic")).not.toMatch(
+      /deterministic|percentage_based|progressionStrategy/,
+    );
   });
 });
