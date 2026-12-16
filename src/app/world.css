@@ -83,29 +83,102 @@
 
   /* The type scale: iOS standard, a body of 17, a secondary line of 15 and
      nothing under 13. A role, not a value, names each size, and a rule reads
-     one of these instead of writing a literal. */
-  --nx-fs-root: 16px; /* the rem base; no text reads it directly */
-  --nx-fs-body: 17px;
-  --nx-fs-title: 17px; /* a sheet's or dialog's heading */
-  --nx-fs-row-title: 17px;
-  --nx-fs-secondary: 15px; /* a row's second line, muted */
-  --nx-fs-box-head: 15px;
-  --nx-fs-button: 17px;
-  --nx-fs-button-sm: 15px;
-  --nx-fs-button-xs: 13px;
-  --nx-fs-input: 17px; /* 16 or more keeps iOS from zooming on focus */
-  --nx-fs-label: 13px; /* pills, chips, stepper labels, column heads */
-  --nx-fs-caption: 13px; /* timestamps, footnotes, chart ticks */
-  --nx-fs-tab: 13px;
-  --nx-fs-numeral: 22px; /* a set's weight and reps, set in 600 */
-  --nx-fs-figure: 22px; /* a stepper's value, the rest clock */
-  --nx-fs-headline: 24px;
-  --nx-fs-today: 26px;
-  --nx-fs-entry: 28px;
-  --nx-fs-readout: 28px;
-  --nx-fs-briefing: 32px;
-  --nx-fs-readout-lg: 40px;
-  --nx-fs-display: 56px;
+     one of these instead of writing a literal.
+
+     Each size follows the system text size: it is its default px over the
+     root's default size, in rem, so at the default setting it computes to
+     exactly that px and grows or shrinks with the root. The multiplication
+     comes first so the division lands on a whole px. Growth stops at
+     `--nx-type-cap` times the default, per size; pinch zoom still goes past
+     it. The three sizes a text field uses never drop under 16px, which keeps
+     iOS from zooming on focus. Only text scales: icons, spacing, radii and the
+     bars stay in px. */
+  --nx-type-base: 16; /* the root's default size in px, unitless; 17 on iPhone */
+  --nx-type-cap: 1.35;
+  --nx-fs-body: min(
+    calc(1rem * 17 / var(--nx-type-base)),
+    calc(17px * var(--nx-type-cap))
+  );
+  --nx-fs-title: min(
+    calc(1rem * 17 / var(--nx-type-base)),
+    calc(17px * var(--nx-type-cap))
+  ); /* a sheet's or dialog's heading */
+  --nx-fs-row-title: min(
+    calc(1rem * 17 / var(--nx-type-base)),
+    calc(17px * var(--nx-type-cap))
+  );
+  --nx-fs-secondary: min(
+    calc(1rem * 15 / var(--nx-type-base)),
+    calc(15px * var(--nx-type-cap))
+  ); /* a row's second line, muted */
+  --nx-fs-box-head: min(
+    calc(1rem * 15 / var(--nx-type-base)),
+    calc(15px * var(--nx-type-cap))
+  );
+  --nx-fs-button: min(
+    calc(1rem * 17 / var(--nx-type-base)),
+    calc(17px * var(--nx-type-cap))
+  );
+  --nx-fs-button-sm: min(
+    calc(1rem * 15 / var(--nx-type-base)),
+    calc(15px * var(--nx-type-cap))
+  );
+  --nx-fs-button-xs: min(
+    calc(1rem * 13 / var(--nx-type-base)),
+    calc(13px * var(--nx-type-cap))
+  );
+  --nx-fs-input: max(
+    16px,
+    min(calc(1rem * 17 / var(--nx-type-base)), calc(17px * var(--nx-type-cap)))
+  ); /* 16 or more keeps iOS from zooming on focus */
+  --nx-fs-label: min(
+    calc(1rem * 13 / var(--nx-type-base)),
+    calc(13px * var(--nx-type-cap))
+  ); /* pills, chips, stepper labels, column heads */
+  --nx-fs-caption: min(
+    calc(1rem * 13 / var(--nx-type-base)),
+    calc(13px * var(--nx-type-cap))
+  ); /* timestamps, footnotes, chart ticks */
+  --nx-fs-tab: min(
+    calc(1rem * 13 / var(--nx-type-base)),
+    calc(13px * var(--nx-type-cap))
+  );
+  --nx-fs-numeral: max(
+    16px,
+    min(calc(1rem * 22 / var(--nx-type-base)), calc(22px * var(--nx-type-cap)))
+  ); /* a set's weight and reps, set in 600 */
+  --nx-fs-figure: max(
+    16px,
+    min(calc(1rem * 22 / var(--nx-type-base)), calc(22px * var(--nx-type-cap)))
+  ); /* a stepper's value, the rest clock */
+  --nx-fs-headline: min(
+    calc(1rem * 24 / var(--nx-type-base)),
+    calc(24px * var(--nx-type-cap))
+  );
+  --nx-fs-today: min(
+    calc(1rem * 26 / var(--nx-type-base)),
+    calc(26px * var(--nx-type-cap))
+  );
+  --nx-fs-entry: min(
+    calc(1rem * 28 / var(--nx-type-base)),
+    calc(28px * var(--nx-type-cap))
+  );
+  --nx-fs-readout: min(
+    calc(1rem * 28 / var(--nx-type-base)),
+    calc(28px * var(--nx-type-cap))
+  );
+  --nx-fs-briefing: min(
+    calc(1rem * 32 / var(--nx-type-base)),
+    calc(32px * var(--nx-type-cap))
+  );
+  --nx-fs-readout-lg: min(
+    calc(1rem * 40 / var(--nx-type-base)),
+    calc(40px * var(--nx-type-cap))
+  );
+  --nx-fs-display: min(
+    calc(1rem * 56 / var(--nx-type-base)),
+    calc(56px * var(--nx-type-cap))
+  );
   /* An icon is drawn at `1em`, so its size is a font-size too. Not text, so
      outside the 13px floor. */
   --nx-icon-xs: 14px; /* beside a 13px line */
@@ -113,6 +186,11 @@
   --nx-icon-md: 18px;
   --nx-icon-lg: 20px; /* a control's glyph */
   --nx-icon-xl: 22px;
+  /* An icon inside a line of text, at that line's default size: it keeps the
+     px size while the words beside it follow the system text size. */
+  --nx-icon-in-label: 13px;
+  --nx-icon-in-secondary: 15px;
+  --nx-icon-in-body: 17px;
 
   /* motion: state changes only */
   --nx-ease: cubic-bezier(0.25, 1, 0.5, 1);
@@ -121,7 +199,7 @@
 
   /* The (app) layout pads content by this so the fixed bar hides nothing. The
      bar adds the bottom safe-area inset itself; body already pads for it. */
-  --bottom-nav-height: 3.5rem;
+  --bottom-nav-height: 56px;
 
   /* The safe-area insets, for the boxes that pad for them themselves: a
      page's first line, the sticky workout header, the fixed bars. */
@@ -130,6 +208,24 @@
 
   /* An icon's stroke; a box that wants heavier or lighter lines sets it. */
   --icon-stroke: 1.7;
+}
+
+/* iPhone and iPad only: the root takes Dynamic Type's body size, which is
+   17px at the default setting, so the base the type scale divides by is 17
+   here and every size still computes to its default px. The keyword also sets
+   a family and a line height; both go straight back to what the root had
+   (preflight's 1.5; the face is the app's). Desktop Safari knows the keyword
+   (13px there) but not the touch callout, so the gate keeps it out.
+   Unlayered and on `:root`, after the block above, so this base wins over the
+   one declared there.
+   Delete this block to undo it. */
+@supports (font: -apple-system-body) and (-webkit-touch-callout: none) {
+  :root {
+    font: -apple-system-body;
+    font-family: var(--nx-font);
+    line-height: 1.5;
+    --nx-type-base: 17;
+  }
 }
 
 :root[data-theme="light"] {
@@ -410,6 +506,11 @@
   --font-nx: var(--nx-font);
 }
 
+/* Spacing utilities step in px, so only text follows the system text size. */
+@theme {
+  --spacing: 4px;
+}
+
 /* ------------------------------------------------- selection and scroll -- */
 /* The browser's own highlight, caret and scrollbars, re-tuned to the world.
    The caret is where you are, so it is "now"; a selection is a wash of the
@@ -432,8 +533,9 @@
 /* The page itself, on top of Tailwind's preflight. In the base layer so any
    class or utility wins. */
 @layer base {
+  /* No font size on the root: it is the system's, so the type scale follows
+     the text size the person chose. */
   html {
-    font-size: var(--nx-fs-root);
     background: var(--nx-bg);
     overscroll-behavior: none;
     overflow-x: clip;
@@ -1228,6 +1330,16 @@
     flex: none;
     font-size: var(--nx-icon-sm);
     color: var(--nx-muted);
+  }
+  /* Icons inside text keep their px size while the words beside them grow. */
+  .nx-seg > button .icn,
+  .nx-set-add .icn,
+  .nx-dayjump-btn .icn,
+  .nx-row-value .icn {
+    font-size: var(--nx-icon-in-secondary);
+  }
+  .nx-label .icn {
+    font-size: var(--nx-icon-in-label);
   }
   .nx-row > .nx-row-mark {
     color: var(--nx-ok-fg);
@@ -2028,10 +2140,21 @@
   .nx-set-input::placeholder {
     color: var(--nx-muted);
   }
-  /* An empty weight on a loaded lift says "Add kg" or "No weight", not a dash. */
+  /* An empty weight on a loaded lift says "Add kg" or "No kg", not a dash. */
   .nx-set-input[data-hint="true"]::placeholder {
     font-size: var(--nx-fs-input);
     font-weight: 600;
+  }
+  /* On a 320px phone the hint stays at the label's size and gives up the
+     field's side padding, so it fits its box; a typed value keeps the 16px
+     floor and the padding. */
+  @media (max-width: 359px) {
+    .nx-set-input[data-hint="true"]::placeholder {
+      font-size: var(--nx-fs-label);
+    }
+    .nx-set-input[data-hint="true"]:placeholder-shown {
+      padding-inline: 0;
+    }
   }
   .nx-set-input:focus-visible {
     outline: none;
@@ -2174,6 +2297,13 @@
   }
   .nx-set-drawer .nx-stepper > button:disabled {
     opacity: 0.5;
+  }
+  /* Two steppers share a 320px phone's row: each button gives up its spare
+     width, never its 44px, so the value between them keeps the room. */
+  @media (max-width: 359px) {
+    .nx-set-drawer .nx-stepper {
+      grid-template-columns: 44px minmax(0, 1fr) 44px;
+    }
   }
   /* Where an empty weight's stepper would be: the way to type one. */
   .nx-set-add {
@@ -2829,11 +2959,14 @@
   .nx-day-body .nx-link {
     margin: -8px 0 -10px;
   }
+  /* A name keeps about twelve characters a line beside its target; when the
+     target would leave it less, the target drops under the name. */
   .nx-daylist > li {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
-    gap: 12px;
+    gap: 2px 12px;
     padding: 9px 12px;
     font-size: var(--nx-fs-row-title);
     line-height: 1.3;
@@ -2843,11 +2976,13 @@
     border-bottom: 0;
   }
   .nx-daylist-name {
+    flex: 1 1 12ch;
     min-width: 0;
     font-weight: 500;
   }
   .nx-daylist-what {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
     font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
   }
@@ -2859,9 +2994,10 @@
   .nx-daylist-row,
   .nx-daylist-more {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
-    gap: 12px;
+    gap: 2px 12px;
     width: 100%;
     min-height: 44px;
     padding: 12px;
@@ -2872,17 +3008,18 @@
     border: 0;
     cursor: pointer;
   }
+  /* The chevron says the row opens. It sits in the row's right padding, so
+     only the name and the numbers share the lines. */
   .nx-daylist-row {
+    position: relative;
+    padding-right: calc(20px + var(--nx-icon-sm));
     color: var(--nx-fg);
   }
-  /* The chevron says the row opens; the name takes the slack so the numbers
-     stay beside it. */
-  .nx-daylist-row > .nx-daylist-name {
-    flex: 1;
-  }
   .nx-daylist-row > .icn {
-    align-self: center;
-    margin-left: -4px;
+    position: absolute;
+    top: 50%;
+    right: 12px;
+    translate: 0 -50%;
     font-size: var(--nx-icon-sm);
     color: var(--nx-muted);
   }
@@ -3100,17 +3237,24 @@
     gap: 6px;
     padding: 8px 12px 12px;
   }
-  /* One row at any width: the title wraps before a button leaves the row. */
+  /* The title keeps about ten characters a line beside its buttons; when
+     they would leave it less, the two buttons drop under it together. */
   .nx-checkin-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
   }
-  .nx-checkin-row > .nx-btn {
+  .nx-checkin-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .nx-checkin-actions > .nx-btn {
     flex: none;
   }
   .nx-checkin-title {
-    flex: 1 1 auto;
+    flex: 1 1 10ch;
     min-width: 0;
     font-size: var(--nx-fs-box-head);
     font-weight: 600;
@@ -4642,7 +4786,7 @@
     #coach-panel[data-presentation="panel"] {
       left: auto;
       right: 16px;
-      width: min(26rem, 100vw - 2rem);
+      width: min(416px, 100vw - 32px);
       bottom: max(calc(var(--bottom-nav-height) + 16px + var(--sab)), var(--kb, 0px));
       border: 1px solid var(--nx-border);
       border-radius: 12px;
@@ -4885,6 +5029,7 @@
   }
   .nx-run-link > .icn {
     flex: none;
+    font-size: var(--nx-icon-in-body);
     color: var(--nx-muted);
   }
   .nx-run-main {
@@ -5153,7 +5298,7 @@
   }
   .nx-setrecord-set {
     flex: none;
-    min-width: 5.5rem;
+    min-width: 88px;
     font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
   }
@@ -5811,6 +5956,16 @@
   }
   .nx-row > .nx-seg {
     flex: none;
+  }
+  /* When a title and its segmented control no longer fit side by side (a
+     larger text size on a narrow phone) the control drops under the title
+     instead of widening the page. The title counts at its narrowest for that
+     test, so a row that fits today stays on one line. */
+  .nx-row:has(> .nx-seg) {
+    flex-wrap: wrap;
+  }
+  .nx-row:has(> .nx-seg) > .nx-row-main {
+    width: min-content;
   }
   .nx-row > .nx-seg > button {
     flex: none;
@@ -6919,7 +7074,7 @@
    padding used to cover. Unlayered, like `:root` above it, and later, so it
    wins at the same weight. */
 :root:has(:where(.nx-tabbar[hidden])) {
-  --bottom-nav-height: 0rem;
+  --bottom-nav-height: 0px;
 }
 body:has(:where(.nx-tabbar[hidden])) .nx-restbar {
   bottom: 0;

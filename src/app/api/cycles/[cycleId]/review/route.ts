@@ -25,7 +25,7 @@ import {
 export const dynamic = "force-dynamic";
 
 const FAILURES = {
-  not_found: ["not_found", "That cycle does not exist."],
+  not_found: ["not_found", "That plan does not exist."],
   open: ["conflict", "This cycle is still running; it can be reviewed once it ends."],
   archived: ["conflict", "A cycle you reset does not get a review."],
 } as const;

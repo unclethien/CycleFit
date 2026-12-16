@@ -88,10 +88,10 @@ describe("an exercise's page", () => {
     expect(facts.open).toBe(false);
     expect(facts.querySelector("summary")?.textContent).toBe("Details");
     for (const label of [
-      "Modality",
+      "Type",
       "Difficulty",
       "Mechanics",
-      "Laterality",
+      "Sides",
       "Category",
       "Body region",
       "Posture",

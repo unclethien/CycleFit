@@ -719,7 +719,7 @@ describe("CoachScreen", () => {
     expect(screen.queryByTestId("coach-load-failure")).toBeNull();
   });
 
-  it("does not offer a retry for a deployment with no coach behind it", async () => {
+  it("does not offer a retry when the coach is switched off on this server", async () => {
     stubNetwork((url, method) => {
       if (url === "/api/coach/threads" && method === "GET")
         return json({ threads: [thread()] });
@@ -731,7 +731,7 @@ describe("CoachScreen", () => {
             error: {
               code: "unavailable",
               message:
-                "The coach is not available on this deployment. Plan controls still work.",
+                "The coach is switched off on this server. Plan controls still work.",
               details: { reason: "ai_disabled", messageId: null },
             },
           },
@@ -745,7 +745,7 @@ describe("CoachScreen", () => {
     await user.click(send());
 
     expect((await screen.findByTestId("coach-failure")).textContent).toContain(
-      "not available on this deployment",
+      "switched off on this server",
     );
     expect(screen.queryByTestId("coach-retry")).toBeNull();
   });
@@ -917,12 +917,12 @@ describe("CoachScreen", () => {
     expect(layout.scroller.scrollTop).toBe(100);
   });
 
-  it("is honest and closed when the coach is off on this deployment", () => {
+  it("is honest and closed when the coach is switched off on this server", () => {
     stubNetwork(() => json({ threads: [] }));
     renderScreen({ aiEnabled: false });
 
     expect(screen.getByTestId("coach-unavailable").textContent).toContain(
-      "not available on this deployment",
+      "is switched off on this server",
     );
     expect(input().disabled).toBe(true);
     expect(send().disabled).toBe(true);

@@ -1847,6 +1847,36 @@ describe("session lifecycle", () => {
     expect(sets.length).toBeGreaterThan(0);
   });
 
+  it("refuses a set on a workout that ended, saying it ended whether finished or abandoned", async () => {
+    for (const kind of ["abandon_session", "finish_session"] as const) {
+      const operation = await startToday();
+      await apply({
+        operationId: uuidv7(),
+        kind,
+        entityId: operation.entityId,
+        payload: { completedAt: "2026-08-25T17:20:00Z" },
+      } as WorkoutOperation);
+      const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
+      if (!setLogId) throw new Error("fixture produced no set logs");
+
+      const outcome = await applyWorkoutOperation({
+        userId,
+        operation: {
+          operationId: uuidv7(),
+          kind: "complete_set",
+          entityId: setLogId,
+          payload: { completedAt: "2026-08-25T17:25:00Z" },
+        } as WorkoutOperation,
+      });
+
+      expect(outcome).toMatchObject({
+        status: "rejected",
+        reason: "conflict",
+        message: "That workout has already ended.",
+      });
+    }
+  });
+
   it("bounds an abandon time by the session's start and by now, as a finish does", async () => {
     const early = await startToday();
     await apply({

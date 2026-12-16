@@ -26,7 +26,7 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
  * any day the suite runs. The plan screen is what is checked, not Today, which
  * has nothing to show before a cycle's start.
  *
- * No model behind this deployment, so the plan is the starter template, laid
+ * No model behind this deployment, so the plan is the standard plan, laid
  * out by weekday the same way a model's week is.
  */
 

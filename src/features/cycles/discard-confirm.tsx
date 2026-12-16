@@ -25,7 +25,7 @@ export function DiscardConfirm({
     <div className="grid gap-4" data-testid="delete-cycle-confirm">
       <div>
         <h3>{reviewDraft ? "Reject this plan?" : "Discard this draft?"}</h3>
-        <p className="text-[15px] leading-normal text-nx-muted">
+        <p className="text-[length:var(--nx-fs-secondary)] leading-normal text-nx-muted">
           The cycle and every day on it are removed. Nothing has been logged against a
           draft, so there is nothing else to lose.
           {reviewDraft

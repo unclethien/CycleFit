@@ -284,7 +284,7 @@ describe("the month labels over the squares", () => {
 });
 
 describe("the cycle position in the graph's heading", () => {
-  it("says the day and the sessions done, from the snapshot, in the heading", async () => {
+  it("says the day and the workouts done, from the snapshot, in the heading", async () => {
     renderGraph({
       plan: {
         dayOffset: 5,
@@ -295,11 +295,11 @@ describe("the cycle position in the graph's heading", () => {
 
     const position = await screen.findByTestId("cycle-progress");
     await waitFor(() =>
-      expect(position.textContent).toContain("Day 6 of 14 · 4 sessions"),
+      expect(position.textContent).toContain("Day 6 of 14 · 4 workouts"),
     );
     expect(position.tagName).toBe("H2");
     expect(screen.getByTestId("cycle-day").textContent).toBe("6 of 14");
-    expect(screen.getByTestId("cycle-sessions").textContent).toBe("4 sessions");
+    expect(screen.getByTestId("cycle-sessions").textContent).toBe("4 workouts");
     expect(screen.getByTestId("cycle-streak").textContent).toContain("2-week streak");
   });
 
@@ -318,11 +318,11 @@ describe("the cycle position in the graph's heading", () => {
     const sessions = screen
       .getByTestId("cycle-sessions")
       .closest(".nx-graph-title-more");
-    expect(sessions?.textContent).toBe("· 4 sessions");
+    expect(sessions?.textContent).toBe("· 4 workouts");
     // The space a line may break at sits between the units, outside them.
     expect(unit?.previousSibling?.textContent).toBe(" ");
     expect(screen.getByTestId("cycle-progress").textContent).toBe(
-      "Day 6 of 14 · 4 sessions · 2-week streak",
+      "Day 6 of 14 · 4 workouts · 2-week streak",
     );
   });
 
@@ -341,13 +341,13 @@ describe("the cycle position in the graph's heading", () => {
     );
   });
 
-  it("says one session, and a one-week streak, in the singular", async () => {
+  it("says one workout, and a one-week streak, in the singular", async () => {
     renderGraph({
       plan: { dayOffset: 5, progress: { sessionsDone: 1, streakWeeks: 1 } },
     });
 
     await waitFor(() =>
-      expect(screen.getByTestId("cycle-sessions").textContent).toBe("1 session"),
+      expect(screen.getByTestId("cycle-sessions").textContent).toBe("1 workout"),
     );
     expect(screen.getByTestId("cycle-streak").textContent).toContain("1-week streak");
   });

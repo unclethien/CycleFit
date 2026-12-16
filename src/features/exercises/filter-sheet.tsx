@@ -50,11 +50,11 @@ export const FACETS: readonly { facet: ListFacet; label: string; common?: true }
   { facet: "equipment", label: "Equipment", common: true },
   { facet: "movementPattern", label: "Movement", common: true },
   { facet: "bodyRegion", label: "Region", common: true },
-  { facet: "modality", label: "Modality" },
+  { facet: "modality", label: "Type" },
   { facet: "category", label: "Category" },
   { facet: "difficulty", label: "Difficulty" },
   { facet: "mechanics", label: "Mechanics" },
-  { facet: "laterality", label: "Laterality" },
+  { facet: "laterality", label: "Sides" },
 ];
 
 const asOptions = (values: readonly string[]): FacetOption[] =>
@@ -228,7 +228,7 @@ export function openFacetSheet(props: {
 // Keyed on the sort-key union, so a new key without a label fails to compile.
 const SORT_LABELS: Record<ExerciseSortKey, string> = {
   name: "Name",
-  modality: "Modality",
+  modality: "Type",
   difficulty: "Difficulty",
   category: "Category",
   bodyRegion: "Body region",

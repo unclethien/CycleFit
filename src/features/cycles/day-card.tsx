@@ -5,6 +5,7 @@ import { uuidv7 } from "uuidv7";
 
 import { Icon } from "@/components/icon";
 import { Button, FieldError, Row, Switch, TextField } from "@/components/nx";
+import { TargetText } from "@/components/target-text";
 import { toast, type SheetHandle } from "@/features/ui/sheet-store";
 import { dayDate, exerciseLine, groupTitle } from "@/lib/cycles/describe";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
@@ -503,9 +504,28 @@ export function DayCard({
                         }
                         subtitle={
                           <>
-                            {exercise === undefined
-                              ? ""
-                              : exerciseLine(exercise, unitSystem)}
+                            {exercise === undefined ? (
+                              ""
+                            ) : (
+                              <TargetText
+                                text={exerciseLine(
+                                  {
+                                    ...exercise,
+                                    laterality: lateralities?.get(exercise.exerciseId),
+                                  },
+                                  unitSystem,
+                                )}
+                                spoken={exerciseLine(
+                                  {
+                                    ...exercise,
+                                    laterality: lateralities?.get(exercise.exerciseId),
+                                  },
+                                  unitSystem,
+                                  undefined,
+                                  "spoken",
+                                )}
+                              />
+                            )}
                             {strategy === "manual" ? null : (
                               <span className="nx-label">
                                 {PROGRESSION_STRATEGY_LABELS[strategy]}

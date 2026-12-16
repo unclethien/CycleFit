@@ -1,5 +1,6 @@
 "use client";
 
+import { TargetText } from "@/components/target-text";
 import {
   actionLabel,
   ALLOWED_ACTION_SCOPE_LABELS,
@@ -11,6 +12,21 @@ import {
   type RefreshCandidate,
   type RefreshCandidateSource,
 } from "@/lib/reviews/contract";
+import { formatTarget, type TargetForm } from "@/lib/workouts/target-copy";
+
+/**
+ * A replacement's sets and rep range, as every screen writes a target. It
+ * names no load, so the unit passed is never written.
+ */
+function candidateTarget(candidate: RefreshCandidate, form: TargetForm): string {
+  return (
+    formatTarget(
+      { sets: candidate.sets, reps: { min: candidate.repMin, max: candidate.repMax } },
+      "kg",
+      form,
+    ) ?? ""
+  );
+}
 
 /**
  * What the engine says may be done next, and what may not be done yet.
@@ -110,7 +126,10 @@ function ActionRow({
               <div className="nx-move-main">
                 <p className="nx-move-title">{candidate.name}</p>
                 <p className="nx-move-text">
-                  {candidate.sets} × {candidate.repMin}–{candidate.repMax}
+                  <TargetText
+                    text={candidateTarget(candidate, "compact")}
+                    spoken={candidateTarget(candidate, "spoken")}
+                  />
                 </p>
               </div>
               <span className="nx-label">

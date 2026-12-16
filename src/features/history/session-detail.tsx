@@ -2,11 +2,12 @@ import Link from "next/link";
 
 import { Icon } from "@/components/icon";
 import { Row, Section } from "@/components/nx";
+import { TargetText } from "@/components/target-text";
 import {
   deferredSlotIdsOf,
   timeBudgetOf,
 } from "@/domain/workouts/session-start-context";
-import { entryUnitFor } from "@/lib/workouts/load-units";
+import { entryUnitFor, fromKilograms } from "@/lib/workouts/load-units";
 import { setVariantFor } from "@/lib/workouts/modality";
 import {
   formatSessionDate,
@@ -15,6 +16,7 @@ import {
   statusLabel,
 } from "@/lib/workouts/session-display";
 import { summarizeSetMeasurements } from "@/lib/workouts/set-summary";
+import { formatTarget, type TargetForm } from "@/lib/workouts/target-copy";
 import { setTally } from "@/lib/workouts/workout-summary";
 import type { SessionDetail } from "@/server/repositories/session-history";
 
@@ -282,8 +284,8 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
  *
  * A swap keeps the log and its set rows, so one slot's done sets can belong
  * to more than one exercise, and only their tick times say which side of the
- * swap each fell on. A set ticked at or after the moment is the exercise now
- * in the slot. A set ticked before it was done before the swap: on the
+ * swap each fell on. A set ticked after the moment is the exercise now in
+ * the slot. A set ticked before it was done before the swap: on the
  * exercise the plan asked for, as far as the record can tell, so it is listed
  * under that name in a part of its own. The log keeps the latest swap's moment
  * only, so where the slot is back on the planned exercise an earlier set may
@@ -416,9 +418,9 @@ function SetResult({
 
 /**
  * A done set in the words the logger uses. A lift that takes a load, done with
- * no weight in any of its load columns, says "No weight", as the logger's cell
- * does once the set is ticked, rather than leaving the reader to notice a
- * missing number. The logger's test is the same: the set's variant records a
+ * no weight in any of its load columns, says "No weight" (the logger's
+ * narrower cell says "No kg" or "No lb" once the set is ticked), rather than
+ * leaving the reader to notice a missing number. The logger's test is the same: the set's variant records a
  * load, the exercise is not assisted, and its equipment puts a load on it.
  */
 function summarizeResult(set: LoggedSet, exercise: Exercise, unit: Unit): string {
@@ -522,26 +524,42 @@ function isEmptyCapture(snapshot: Exercise["targetSnapshot"]): boolean {
   );
 }
 
-/** A frozen target in the same words a performed set is summarised in. */
-function summarizeGoal(goal: TargetSet, unit: Unit): string {
-  const values = goal.values;
-  return summarizeSetMeasurements(
-    {
-      ...values,
-      side: goal.side,
-      isWarmup: goal.isWarmup,
-      bodyweightKg: null,
-      loadKg: values.loadKg?.toString() ?? null,
-      addedLoadKg: values.addedLoadKg?.toString() ?? null,
-      assistedLoadKg: values.assistedLoadKg?.toString() ?? null,
-      distanceM: values.distanceM?.toString() ?? null,
-      speedKmh: values.speedKmh?.toString() ?? null,
-      inclinePct: values.inclinePct?.toString() ?? null,
-      // A target is what was asked for, not how a set felt: no word for it.
-      rir: null,
-      rpe: null,
-      effortScale: null,
-    },
-    unit,
-  );
+/**
+ * A frozen target for one set, in the words every screen writes a target in
+ * ("8 reps · 60 kg"), with a cardio set's speed and incline after it. A target
+ * is what was asked for, not how a set felt: no word for that.
+ */
+function summarizeGoal(goal: TargetSet, unit: Unit) {
+  const { values } = goal;
+  const shown = (kg: number | null) => (kg === null ? null : fromKilograms(kg, unit));
+  const amount = (form: TargetForm) =>
+    formatTarget(
+      {
+        reps: values.reps,
+        seconds: values.reps === null ? values.durationSeconds : null,
+        metres:
+          values.reps === null && values.durationSeconds === null
+            ? values.distanceM
+            : null,
+        load: shown(values.loadKg),
+        addedLoad: shown(values.addedLoadKg),
+        assistedLoad: shown(values.assistedLoadKg),
+      },
+      unit,
+      form,
+    );
+  const distance = (form: TargetForm) =>
+    values.distanceM !== null &&
+    (values.reps !== null || values.durationSeconds !== null)
+      ? formatTarget({ metres: values.distanceM }, unit, form)
+      : null;
+  const extras = [
+    values.speedKmh === null ? null : `${String(values.speedKmh)} km/h`,
+    values.inclinePct === null ? null : `${String(values.inclinePct)}% incline`,
+  ];
+  const line = (form: TargetForm, join: string) =>
+    [amount(form), distance(form), ...extras]
+      .filter((part) => part !== null)
+      .join(join) || "—";
+  return <TargetText text={line("compact", " · ")} spoken={line("spoken", ", ")} />;
 }

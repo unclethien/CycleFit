@@ -44,25 +44,28 @@ export const TRAINING_CYCLE_SOURCE_LABELS: Record<
   string | null
 > = {
   manual: null,
-  deterministic: "Starter template",
+  deterministic: "Standard plan",
   ai: "Suggested by AI",
 };
 
-/** The progression rules as the builder names them, with a one-line hint each. */
+/**
+ * The progression rules in a lifter's words, with a one-line hint each: what
+ * the rule makes the next workout ask for, never the engine's name for it.
+ */
 export const PROGRESSION_STRATEGY_LABELS: Record<
   (typeof PROGRESSION_STRATEGIES)[number],
   string
 > = {
-  manual: "Manual",
-  linear: "Linear",
-  double_progression: "Double progression",
-  amrap_based: "AMRAP-based",
-  time_progression: "Time progression",
-  bodyweight_progression: "Bodyweight progression",
-  repetition_progression: "Repetition progression",
-  percentage_based: "Percentage of max",
+  manual: "Set by you",
+  linear: "Add weight",
+  double_progression: "Reps, then weight",
+  amrap_based: "Last set all out",
+  time_progression: "Longer holds",
+  bodyweight_progression: "Reps, sets, then weight",
+  repetition_progression: "More reps",
+  percentage_based: "Share of your max",
   training_max: "Training max",
-  volume_progression: "Volume progression",
+  volume_progression: "More sets",
   wave_531: "5/3/1 waves",
 };
 
@@ -85,7 +88,7 @@ export const PROGRESSION_STRATEGY_HINTS: Record<
 
 /** Said where the four loaded-reps rules are offered, and where they are not. */
 export const LOADED_REPS_STRATEGY_NOTE =
-  "Percentage, training-max, volume and wave rules need an exercise logged with a weight and reps.";
+  "Share of your max, Training max, More sets and 5/3/1 waves need an exercise logged with a weight and reps.";
 
 /** One line under each group kind in the builder's picker. */
 export const EXERCISE_GROUP_KIND_HINTS: Record<

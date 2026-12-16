@@ -231,7 +231,7 @@ export function applyCardioBlock(
     return {
       days: stripped,
       warnings: [
-        `Cardio was left off: it needs a session of at least ${String(MIN_MINUTES_FOR_CARDIO)} minutes, and yours is ${String(profile.maxWorkoutMinutes)}.`,
+        `Cardio was left off: it needs a workout of at least ${String(MIN_MINUTES_FOR_CARDIO)} minutes, and yours is ${String(profile.maxWorkoutMinutes)}.`,
       ],
     };
   }
@@ -297,7 +297,7 @@ export function applyCardioBlock(
     }
 
     if (minutesOf(candidate, pool) > profile.maxWorkoutMinutes) {
-      warnings.add(`Cardio was left off ${day.name}: its lifting fills the session.`);
+      warnings.add(`Cardio was left off ${day.name}: its lifting fills the workout.`);
       return day;
     }
     const dropped = day.exercises.length - lifting.exercises.length;

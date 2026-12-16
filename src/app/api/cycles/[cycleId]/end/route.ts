@@ -16,7 +16,7 @@ import { endActiveCycle } from "@/server/services/plan-ending";
 export const dynamic = "force-dynamic";
 
 const FAILURES = {
-  not_found: ["not_found", "That cycle does not exist."],
+  not_found: ["not_found", "That plan does not exist."],
   not_active: ["conflict", "Only the active plan can be ended."],
   workout_in_progress: [
     "conflict",

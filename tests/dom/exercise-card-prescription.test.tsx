@@ -5,6 +5,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MANUAL_SET_SEQUENCE_REASON } from "@/domain/workouts/planned-set-prescription";
 import { AppSyncProvider } from "@/features/offline/app-sync-provider";
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
 import { resetUi } from "@/features/ui/sheet-store";
@@ -250,7 +251,7 @@ describe("a prescribed exercise", () => {
     await userEvent.click(screen.getByTestId(`why-${logId}`));
 
     const sheet = await screen.findByTestId(`why-sheet-${logId}`);
-    expect(sheet.textContent).toContain("65 kg × 8");
+    expect(sheet.textContent).toContain("8 reps · 65 kg");
     expect(sheet.textContent).toContain(
       "Top of the rep range in every set. 5 kg more, back to 8 reps.",
     );
@@ -442,6 +443,67 @@ describe("a started exercise's header", () => {
     expect(sheet.textContent).not.toContain("—");
   });
 
+  it("gives sets with targets of their own their reason once, in a lifter's words", async () => {
+    // A workout started before the wording changed: the old sentence is both
+    // the engine's reason and the one frozen beside the target.
+    const old =
+      "Individual warm-up or varying set targets use manual progression so one repeated target cannot replace the sequence.";
+    const { payload, id } = await started(
+      snapshot({
+        policy: "off",
+        kind: "off",
+        unit: "kg",
+        weight: null,
+        reps: null,
+        sets: null,
+        seconds: null,
+        why: [old],
+      }),
+    );
+    const log = payload.activeSession!.exerciseLogs[0]!;
+    log.targetSnapshot = { ...log.targetSnapshot!, reason: old };
+    await renderSnapshot(payload);
+
+    await userEvent.click(await screen.findByTestId(`why-${id}`));
+    const sheet = await screen.findByTestId(`why-sheet-${id}`);
+    expect(sheet.textContent?.split(MANUAL_SET_SEQUENCE_REASON)).toHaveLength(2);
+    expect(sheet.textContent).not.toMatch(/manual progression/i);
+  });
+
+  it("reads a reason frozen in old words once, beside the engine's reason in new ones", async () => {
+    const { payload, id } = await started();
+    const log = payload.activeSession!.exerciseLogs[0]!;
+    log.targetSnapshot = {
+      ...log.targetSnapshot!,
+      reason: "Top of the rep range in every set — 5 kg more, back to 8 reps.",
+    };
+    await renderSnapshot(payload);
+
+    await userEvent.click(await screen.findByTestId(`why-${id}`));
+    const sheet = await screen.findByTestId(`why-sheet-${id}`);
+    expect(
+      sheet.textContent?.split(
+        "Top of the rep range in every set. 5 kg more, back to 8 reps.",
+      ),
+    ).toHaveLength(2);
+    expect(sheet.textContent).not.toContain("every set — 5 kg");
+  });
+
+  it("reads a reason frozen in old words in new ones when the engine gave no verdict", async () => {
+    const { payload, id } = await started(snapshot(null));
+    const log = payload.activeSession!.exerciseLogs[0]!;
+    log.targetSnapshot = {
+      ...log.targetSnapshot!,
+      reason: "Stalled 3 sessions — deload to 55 kg.",
+    };
+    await renderSnapshot(payload);
+
+    await userEvent.click(await screen.findByTestId(`why-${id}`));
+    const sheet = await screen.findByTestId(`why-sheet-${id}`);
+    expect(sheet.textContent).toContain("Stalled 3 workouts. Deload to 55 kg.");
+    expect(sheet.textContent).not.toMatch(/sessions/i);
+  });
+
   it("does not repeat the target in a notice under the header", async () => {
     const { payload, id } = await started();
     await renderSnapshot(payload);
@@ -481,6 +543,56 @@ describe("a started exercise's header", () => {
     expect((await screen.findByTestId(`why-sheet-${id}`)).textContent).toContain(
       reason,
     );
+  });
+
+  it("says a tempo every set shares with the target, in one line", async () => {
+    const base = snapshot(UP);
+    base.todayPlan!.plannedExercises[0]!.plannedSets = {
+      version: 1,
+      items: [1, 2, 3].map((setNumber) => ({
+        setNumber,
+        role: "working" as const,
+        reps: 8,
+        durationSeconds: null,
+        tempo: "3010",
+      })),
+    };
+    const { payload, id } = await started(base);
+    await renderSnapshot(payload);
+
+    const head = await screen.findByTestId(`exercise-target-${id}`);
+    expect(head.textContent).toBe("3 × 8 · 65 kg · Tempo 3010");
+    expect(head.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe(
+      "3 sets of 8 at 65 kilograms at tempo 3 0 1 0",
+    );
+  });
+
+  it("keeps the working sets' tempo on the head when a warm-up has none", async () => {
+    const base = snapshot(UP);
+    base.todayPlan!.plannedExercises[0]!.plannedSets = {
+      version: 1,
+      items: [
+        {
+          setNumber: 1,
+          role: "warmup" as const,
+          reps: 8,
+          durationSeconds: null,
+          tempo: null,
+        },
+        ...[2, 3, 4].map((setNumber) => ({
+          setNumber,
+          role: "working" as const,
+          reps: 8,
+          durationSeconds: null,
+          tempo: "3010",
+        })),
+      ],
+    };
+    const { payload, id } = await started(base);
+    await renderSnapshot(payload);
+
+    const head = await screen.findByTestId(`exercise-target-${id}`);
+    expect(head.textContent).toContain("Tempo 3010");
   });
 
   it("puts no effort on the head or in a column when the plan targets one", async () => {

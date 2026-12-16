@@ -334,14 +334,15 @@ describe("a loaded lift ticked with no weight", () => {
     expect(document.activeElement).toBe(cell);
   });
 
-  it("says No weight in a done set's empty weight cell", async () => {
+  it("says No kg in a done set's empty weight cell", async () => {
     await cache(snapshot({ done: [{ loadKg: null, reps: 8 }] }));
     renderLogger();
 
     const cell = (await screen.findByTestId(
       `set-load-${setIds[0]!}`,
     )) as HTMLInputElement;
-    expect(cell.placeholder).toBe("No weight");
+    // As short as "Add kg", so it fits a 320px phone at every text size.
+    expect(cell.placeholder).toBe("No kg");
     // Stated, not flagged: logging reps only was a choice.
     expect(cell.getAttribute("aria-invalid")).toBeNull();
   });

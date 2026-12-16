@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, sql, type SQL } from "drizzle-orm";
 
 import type { MuscleRole } from "@/domain/muscles/body-regions";
 import type { HistorySetRow } from "@/domain/progression/from-cyclefit";
@@ -35,12 +35,17 @@ import { parseNumeric } from "@/lib/numeric";
 /**
  * The aggregates behind `/stats`.
  *
- * Every one of them counts COMPLETED, non-warm-up sets. `start_session`
- * materializes a set row for every set the plan asked for, so an aggregate over
- * all rows would shade a heatmap by what was planned and colour a body map by
- * exercises the user opened and walked away from. Warm-ups are excluded for the
- * same reason the progression engine drops them: they are not training the
- * screen is being asked about.
+ * Every one of them reads COMPLETED sets. `start_session` materializes a set
+ * row for every set the plan asked for, so an aggregate over all rows would
+ * shade a heatmap by what was planned and colour a body map by exercises the
+ * user opened and walked away from.
+ *
+ * Counts of sets and workouts include warm-ups, by the rule the logger, the
+ * finish sheet and History count by (PRODUCT_SPEC "Counting sets"): a warm-up
+ * counts like any set, so a day with only warm-ups on it is a day trained.
+ * Anything measured by load reads working sets only — volume, records and the
+ * estimated-1RM curve — for the reason the progression engine drops warm-ups:
+ * their load is not the lift's.
  *
  * The arithmetic happens in SQL rather than in a page of TypeScript over the
  * whole history, per ARCHITECTURE.md — the heatmap alone spans half a year of
@@ -51,16 +56,15 @@ import { parseNumeric } from "@/lib/numeric";
  * every query here joins up to the session and filters there.
  */
 
-/** A completed, non-warm-up set of a session belonging to this user. */
-const workingSetOf = (userId: string) =>
-  and(
-    eq(workoutSessions.userId, userId),
-    eq(setLogs.completed, true),
-    eq(setLogs.isWarmup, false),
-  );
+/** A completed set, warm-ups included, of a session belonging to this user. */
+const completedSetOf = (userId: string) =>
+  and(eq(workoutSessions.userId, userId), eq(setLogs.completed, true));
+
+/** A working set: what volume and every load-measured figure read. */
+const isWorkingSet = eq(setLogs.isWarmup, false);
 
 /**
- * Sets, not rows, among the rows `workingSetOf` keeps: a set is one exercise
+ * Sets, not rows, among the rows `completedSetOf` keeps: a set is one exercise
  * log's set number, so a one-sided set's left and right rows are one set, and
  * it counts only once no side of it is left undone. The rule `setTally` and
  * `completedSetCount()` count by, so Stats and History agree. Volume still sums
@@ -106,7 +110,8 @@ const localDay = sql<string>`to_char(
  *
  * The SQL form of `setVolumeKg` in `@/domain/stats/volume`, which holds the
  * one volume rule and says why bodyweight and assistance add nothing. Summed
- * only together with `countsTowardVolume`, so every read counts the same sets.
+ * only together with `countsTowardVolume` and only over working sets
+ * (`volumeKgSum`), so every read counts the same sets.
  */
 const setVolumeKg = sql`(
   coalesce(${setLogs.loadKg}, 0) + coalesce(${setLogs.addedLoadKg}, 0)
@@ -119,6 +124,14 @@ const setVolumeKg = sql`(
 const countsTowardVolume = inArray(workoutSessions.status, [
   ...VOLUME_WORKOUT_STATUSES,
 ]);
+
+/**
+ * The volume of the rows in a group, working sets only: the rows beside them
+ * include warm-ups, which the counts take and volume does not. `where` narrows
+ * it further, as the grid does to finished workouts.
+ */
+const volumeKgSum = (where?: SQL) =>
+  sql<number>`coalesce(sum(${setVolumeKg}) filter (where ${isWorkingSet}${where ? sql` and ${where}` : sql``}), 0)::float8`;
 
 export type HeatmapDay = {
   /** `YYYY-MM-DD` in the zone the session was recorded in. */
@@ -157,14 +170,14 @@ export async function readHeatmap(
       date: localDay,
       sessions: sessionCount(),
       sets: setCount(),
-      volumeKg: sql<number>`coalesce(sum(${setVolumeKg}) filter (where ${countsTowardVolume}), 0)::float8`,
+      volumeKg: volumeKgSum(countsTowardVolume),
     })
     .from(setLogs)
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
     .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
     .where(
       and(
-        workingSetOf(userId),
+        completedSetOf(userId),
         // Two filters for one boundary. The local-day comparison is the real
         // one; the instant is an index-friendly prefilter, kept a day wide of
         // it because no zone is more than fourteen hours from UTC, so a day
@@ -198,8 +211,9 @@ export type MuscleLoadRow = {
 };
 
 /**
- * Completed working sets per exercise in the window, joined to what each
- * exercise trains.
+ * Completed sets per exercise in the window, warm-ups included, joined to what
+ * each exercise trains. An exercise with no whole set in the window is left
+ * out, so a lone side ticked shows on no region and in no region's list.
  *
  * The set count is per EXERCISE and repeats on that exercise's muscle rows, so
  * the caller can weigh the roles and fold them onto body regions without
@@ -219,8 +233,9 @@ export async function readMuscleLoad(
     .from(setLogs)
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
     .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
-    .where(and(workingSetOf(userId), gte(workoutSessions.startedAt, since)))
+    .where(and(completedSetOf(userId), gte(workoutSessions.startedAt, since)))
     .groupBy(exerciseLogs.exerciseId)
+    .having(sql`${setCount()} > 0`)
     .as("per_exercise");
 
   return (
@@ -255,7 +270,10 @@ export type LoggedExercise = {
   name: string;
   slug: string;
   modality: string;
-  /** Sessions this exercise has completed working sets in. */
+  /**
+   * Workouts with a whole set of this exercise in them, warm-ups included: the
+   * rule every other workout count on Stats follows.
+   */
   sessions: number;
   /** ISO instant of the most recent of them, for "most recent first". */
   lastPerformedAt: string;
@@ -285,8 +303,12 @@ export type LoggedExercises = {
  *
  * The progress chart's picker reads from here rather than from the catalog: a
  * curve of an exercise that was never performed is an empty chart, and offering
- * three thousand of them to find the four that have a line is not a picker.
- * `sessions` counts every session of the lift's history.
+ * three thousand of them to find the four that have a line is not a picker. So
+ * a lift is listed only once it has a completed working row (a lone side
+ * counts), the only kind the curve plots; a lift only ever warmed up has no
+ * line to show. Once listed,
+ * `sessions` counts every workout of the lift's history by the counting rule,
+ * warm-ups included, so a workout where it was only warmed up still counts.
  */
 export async function readLoggedExercises(userId: string): Promise<LoggedExercises> {
   const rows = await db
@@ -295,16 +317,20 @@ export async function readLoggedExercises(userId: string): Promise<LoggedExercis
       name: exercises.name,
       slug: exercises.slug,
       modality: sql<string>`${exercises.modality}`,
-      sessions: sql<number>`count(distinct ${workoutSessions.id})::int`,
-      lastPerformedAt: sql<Date>`max(${workoutSessions.startedAt})`,
+      sessions: sessionCount(),
+      lastPerformedAt: sql<Date>`max(${workoutSessions.startedAt}) filter (where ${wholeSet})`,
     })
     .from(setLogs)
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
     .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
     .innerJoin(exercises, eq(exercises.id, exerciseLogs.exerciseId))
-    .where(and(workingSetOf(userId), visibleExercisesFor(userId)))
+    .where(and(completedSetOf(userId), visibleExercisesFor(userId)))
     .groupBy(exercises.id, exercises.name, exercises.slug, exercises.modality)
-    .orderBy(sql`max(${workoutSessions.startedAt}) desc`, asc(exercises.id))
+    .having(and(sql`bool_or(${isWorkingSet})`, sql`${setCount()} > 0`))
+    .orderBy(
+      sql`max(${workoutSessions.startedAt}) filter (where ${wholeSet}) desc`,
+      asc(exercises.id),
+    )
     // One past the cap says whether the list was cut, without a second count.
     .limit(MAX_LOGGED_EXERCISES + 1);
 
@@ -642,7 +668,8 @@ const localWeek = sql<string>`to_char(
  * activity grid's tile sums, so the bars and the tile cannot disagree. Bodyweight
  * is not folded in and assistance is not subtracted: a bodyweight or assisted
  * set counts as a SET with no volume, and a hold or a run counts as a set too —
- * their reps are null, so their volume is zero without a special case.
+ * their reps are null, so their volume is zero without a special case. A
+ * warm-up counts as a set and adds no volume, as the volume rule says.
  *
  * `sinceDay` is a local calendar date, for the reason `readHeatmap` gives: a
  * window over local weeks measured as an instant slices the oldest week.
@@ -655,7 +682,7 @@ export async function readWeeklyVolume(
     .select({
       weekStart: localWeek.as("week_start"),
       exerciseId: exerciseLogs.exerciseId,
-      volumeKg: sql<number>`coalesce(sum(${setVolumeKg}), 0)::float8`.as("volume_kg"),
+      volumeKg: volumeKgSum().as("volume_kg"),
       sets: setCount().as("sets"),
     })
     .from(setLogs)
@@ -663,7 +690,7 @@ export async function readWeeklyVolume(
     .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
     .where(
       and(
-        workingSetOf(userId),
+        completedSetOf(userId),
         // The volume rule's workouts: finished ones only.
         countsTowardVolume,
         // The instant is an index-friendly prefilter, a day wide of the real
