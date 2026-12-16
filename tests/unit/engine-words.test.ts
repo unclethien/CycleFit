@@ -211,21 +211,28 @@ const WRITTEN: readonly string[] = SCANNED.flatMap(sourceFiles).flatMap(writtenC
  * The server's own sentences: refusals and errors a screen shows as the server
  * wrote them, and the reasons the coach is handed and may repeat. Left out are
  * the prompts (instructions to a model, which name the engine's fields), the
- * gateway that stands in for a model in tests, the column names of the
- * spreadsheet the exercise catalogue is imported from, and the start checks,
- * which refuse a payload that no copy of the app ever sends and so read as a
- * fault.
+ * gateway that stands in for a model in tests, and the column names of the
+ * spreadsheet the exercise catalogue is imported from.
  */
 const SERVER_SCANNED = ["src/server", "src/app/api"];
 const SERVER_KEPT = [
   "src/server/ai/prompts/",
   "src/server/ai/gateway/fake-gateway.ts",
   "src/server/imports/exercise-database/parser.ts",
-  "src/server/repositories/session-start-validation.ts",
 ];
-/** A fault in the app's own template, which reaches a log and never a screen. */
+/**
+ * Faults rather than refusals: the app's own template failing its gates, which
+ * reaches a log, and the start checks that refuse a payload no copy of the app
+ * ever sends. The rest of the start checks are refusals a lifter can meet, and
+ * are held to the same words.
+ */
 const DEVELOPER_ONLY = new Set([
   "The deterministic first cycle failed its own gates: {}",
+  "Frozen session provenance does not match the start.",
+  "Captured targets do not match their exercise slot.",
+  "Captured target set identities do not match the workout.",
+  "Captured target roles do not match the original prescription.",
+  "Captured target modality does not match its original exercise.",
 ]);
 
 const SERVER_WRITTEN: readonly string[] = SERVER_SCANNED.flatMap(sourceFiles)
