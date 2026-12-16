@@ -76,7 +76,7 @@ async function onboard(page: Page, weekdays: number[]): Promise<void> {
   await fillYourWeek(page, { weekdays });
   await fillEquipment(page);
   await submitOnboarding(page);
-  // Saving plans a first cycle from the starter template and opens it. These
+  // Saving plans a first cycle from the standard plan and opens it. These
   // journeys build their own instead, so that draft is left where it is.
   await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
 }
@@ -346,7 +346,7 @@ test.describe("plan controls in a browser", () => {
       const approve = page.getByTestId("reset-plan-approve");
       await expect(approve).toBeVisible({ timeout: 30_000 });
       await expect(page.getByTestId("reset-plan-summary")).toBeVisible();
-      await expect(approve).toContainText("Starter template");
+      await expect(approve).toContainText("Standard plan");
       // No model behind this deployment, so there is no second opinion to ask.
       await expect(page.getByTestId("reset-plan-redraft")).toHaveCount(0);
 

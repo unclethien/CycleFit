@@ -2179,7 +2179,7 @@ describe("the coach's words for a day of training", () => {
         },
       });
 
-    expect(plan("deterministic")).toContain('"source":"Starter template"');
+    expect(plan("deterministic")).toContain('"source":"Standard plan"');
     expect(plan("ai")).toContain('"source":"Suggested by AI"');
     expect(plan("manual")).toContain('"source":"Written by you"');
     expect(plan("ai")).toContain('"progressionRule":"Share of your max"');

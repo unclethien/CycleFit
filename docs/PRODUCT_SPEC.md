@@ -825,7 +825,7 @@ and the editor's week groups all read these weeks.
   Below that Body shows the muscle map and a stacked weekly volume trend over 4,
   8 or 12 weeks, one region per exercise so the stack is real tonnage; a region
   trained without external load (bodyweight, assisted, timed, distance) counts its sets
-  with zero volume and is one tap away rather than dropped. Exercises marks the
+  with zero volume ("6 sets, no volume") and is one tap away rather than dropped. Exercises marks the
   sessions that set an estimated-1RM record on the curve, from the stored
   estimates rather than from the plotted points, so a capped window cannot claim
   a record the lifter had already beaten. Every chart carries a summary
