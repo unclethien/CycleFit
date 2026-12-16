@@ -171,7 +171,7 @@ test.describe("recording a set", () => {
       await check(first).click();
       await page.getByTestId(/^no-weight-[0-9a-f-]{36}-reps-only$/).click();
       await expect(check(first)).toHaveText("Done");
-      await expect(field(first, "load")).toHaveAttribute("placeholder", "No weight");
+      await expect(field(first, "load")).toHaveAttribute("placeholder", "No kg");
       await shoot(page, testInfo, "no-weight-done");
 
       const second = await secondRow(barbell);
@@ -219,7 +219,7 @@ test.describe("recording a set", () => {
       const reloaded = rows(await cardFor(page, SECOND_BARBELL)).first();
       await expect(check(reloaded)).toHaveText("Done", { timeout: 30_000 });
       await expect(field(reloaded, "load")).toHaveValue("");
-      await expect(field(reloaded, "load")).toHaveAttribute("placeholder", "No weight");
+      await expect(field(reloaded, "load")).toHaveAttribute("placeholder", "No kg");
       await expect(field(reloaded, "reps")).toHaveValue("5");
       await shoot(page, testInfo, "cleared-weight-after-reload");
 
