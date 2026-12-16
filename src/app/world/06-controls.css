@@ -1,0 +1,370 @@
+@layer components.nx {
+  /* ------------------------------------------------------------- button -- */
+  .nx-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: var(--nx-fs-button);
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--nx-fg);
+    background: var(--nx-surface);
+    border-radius: var(--nx-r);
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-btn .icn {
+    font-size: var(--nx-icon-sm);
+  }
+  .nx-btn:active {
+    background: var(--nx-raised);
+  }
+  .nx-btn[data-variant="primary"] {
+    background: var(--nx-ok);
+    color: var(--nx-on-ok);
+    box-shadow: none;
+  }
+  .nx-btn[data-variant="primary"]:active {
+    background: var(--nx-ok-press);
+  }
+  .nx-btn[data-variant="tinted"] {
+    background: var(--nx-add-bg);
+    color: var(--nx-fg);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-ok-fg) 40%, transparent);
+  }
+  .nx-btn[data-variant="danger"] {
+    color: var(--nx-danger);
+  }
+  .nx-btn[data-variant="ghost"] {
+    background: transparent;
+    box-shadow: none;
+  }
+  .nx-btn[data-variant="ghost"]:active {
+    background: var(--nx-raised);
+  }
+  /* Smaller type, same 44px target. */
+  .nx-btn[data-size="sm"] {
+    padding: 0 10px;
+    font-size: var(--nx-fs-button-sm);
+  }
+  .nx-btn[data-size="xs"] {
+    padding: 0 8px;
+    font-size: var(--nx-fs-button-xs);
+  }
+  .nx-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* ------------------------------------------------------------ youtube -- */
+  /* YouTube's play mark in its own red: the third-party brand exception to
+     the Three Meanings Rule (DESIGN.md). The red stays inside the mark; the
+     button or row around it is an ordinary one. */
+  .nx-yt-mark {
+    display: block;
+    flex: none;
+    width: 20px;
+    height: 20px;
+  }
+  .nx-row > .nx-yt-mark {
+    width: 24px;
+    height: 24px;
+  }
+  .nx-yt-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* -------------------------------------------------------------- check -- */
+  .nx-check {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    flex: none;
+  }
+  .nx-check-box {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--nx-r);
+    box-shadow: inset 0 0 0 1.5px var(--nx-faint);
+    color: transparent;
+    transition:
+      background-color var(--nx-fast) var(--nx-ease),
+      color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-check-box .icn {
+    font-size: var(--nx-icon-md);
+    --icon-stroke: 2.4;
+    visibility: hidden;
+  }
+  .nx-check[aria-checked="true"] .nx-check-box {
+    background: var(--nx-ok);
+    color: var(--nx-on-ok);
+    box-shadow: none;
+  }
+  .nx-check[aria-checked="true"] .nx-check-box .icn {
+    visibility: visible;
+  }
+  .nx-check:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* ------------------------------------------------------------- fields -- */
+  .nx-input {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 12px;
+    /* 16px keeps iOS from zooming the page on focus. */
+    font-size: var(--nx-fs-input);
+    color: var(--nx-fg);
+    background: var(--nx-bg);
+    border: 1px solid var(--nx-faint);
+    border-radius: var(--nx-r);
+    transition: border-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-input::placeholder {
+    color: var(--nx-muted);
+  }
+  .nx-input:focus-visible {
+    outline: none;
+    border-color: var(--nx-now);
+    box-shadow: inset 0 0 0 1px var(--nx-now);
+  }
+  .nx-input[aria-invalid="true"] {
+    border-color: var(--nx-danger);
+  }
+  .nx-input:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  textarea.nx-input {
+    min-height: 88px;
+    padding: 10px 12px;
+    line-height: 1.4;
+    resize: vertical;
+  }
+  .nx-search {
+    position: relative;
+  }
+  .nx-search > .icn {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: var(--nx-icon-sm);
+    color: var(--nx-muted);
+    pointer-events: none;
+  }
+  .nx-search > .nx-input {
+    padding-left: 36px;
+    padding-right: 44px;
+  }
+  /* The field draws its own clear button; the browser's would be a second. */
+  .nx-search > .nx-input::-webkit-search-cancel-button,
+  .nx-search > .nx-input::-webkit-search-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
+  }
+  .nx-search > .nx-search-clear {
+    position: absolute;
+    right: 0;
+    top: 0;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    color: var(--nx-muted);
+  }
+  .nx-field-error {
+    display: block;
+    margin-top: 4px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    color: var(--nx-danger);
+  }
+
+  /* ------------------------------------------------------------ stepper -- */
+  .nx-stepper {
+    display: grid;
+    grid-template-columns: 56px 1fr 56px;
+    align-items: stretch;
+    background: var(--nx-surface);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+    overflow: hidden;
+  }
+  .nx-stepper > button {
+    display: grid;
+    place-items: center;
+    min-height: 48px;
+    font-size: var(--nx-icon-lg);
+    color: var(--nx-fg);
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-stepper > button:first-child {
+    border-right: 1px solid var(--nx-border);
+  }
+  .nx-stepper > button:last-child {
+    border-left: 1px solid var(--nx-border);
+  }
+  .nx-stepper > button:active {
+    background: var(--nx-raised);
+  }
+  .nx-stepper-value {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .nx-stepper-value > input {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    text-align: center;
+    font-size: var(--nx-fs-figure);
+    font-weight: 700;
+    color: var(--nx-fg);
+    background: transparent;
+    border: 0;
+    border-radius: var(--nx-r);
+  }
+  .nx-stepper-value > input:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--nx-now);
+  }
+  .nx-stepper-unit {
+    font-size: var(--nx-fs-label);
+    font-style: normal;
+    color: var(--nx-muted);
+    margin-right: 8px;
+  }
+  .nx-stepper-label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: var(--nx-fs-label);
+    font-weight: 600;
+    color: var(--nx-muted);
+  }
+
+  /* ---------------------------------------------------------- segmented -- */
+  .nx-seg {
+    display: flex;
+    padding: 2px;
+    gap: 2px;
+    background: var(--nx-raised);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+  }
+  .nx-seg > button {
+    flex: 1 1 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 8px;
+    font-size: var(--nx-fs-button-sm);
+    font-weight: 500;
+    color: var(--nx-muted);
+    border-radius: calc(var(--nx-r) - 2px);
+    transition:
+      background-color var(--nx-fast) var(--nx-ease),
+      color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-seg > button[aria-pressed="true"] {
+    background: var(--nx-bg);
+    color: var(--nx-fg);
+    font-weight: 600;
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+  }
+
+  /* ------------------------------------------------------------- switch -- */
+  .nx-switch {
+    display: inline-grid;
+    place-items: center;
+    min-width: 52px;
+    min-height: 44px;
+    flex: none;
+  }
+  .nx-switch-track {
+    position: relative;
+    width: 40px;
+    height: 22px;
+    border-radius: var(--nx-r-pill);
+    background: var(--nx-raised);
+    box-shadow: inset 0 0 0 1px var(--nx-faint);
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-switch-knob {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 16px;
+    height: 16px;
+    border-radius: var(--nx-r-circle);
+    background: var(--nx-fg);
+    transition: transform var(--nx-fast) var(--nx-ease);
+  }
+  .nx-switch[aria-checked="true"] .nx-switch-track {
+    background: var(--nx-ok);
+    box-shadow: none;
+  }
+  .nx-switch[aria-checked="true"] .nx-switch-knob {
+    background: var(--nx-on-ok);
+    transform: translateX(18px);
+  }
+  .nx-switch:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* ------------------------------------------------------------- slider -- */
+  .nx-slider {
+    position: relative;
+    min-height: 44px;
+    touch-action: none;
+    cursor: pointer;
+    border-radius: var(--nx-r);
+  }
+  .nx-slider-track {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    top: 50%;
+    height: 6px;
+    margin-top: -3px;
+    border-radius: var(--nx-r-pill);
+    background: var(--nx-raised);
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+  }
+  .nx-slider-fill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    border-radius: var(--nx-r-pill);
+    background: var(--nx-ok-fg);
+  }
+  .nx-slider-knob {
+    position: absolute;
+    top: 50%;
+    width: 20px;
+    height: 20px;
+    margin: -10px 0 0 -10px;
+    border-radius: var(--nx-r-circle);
+    background: var(--nx-fg);
+    box-shadow: 0 0 0 1px var(--nx-border);
+  }
+}

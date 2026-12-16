@@ -1,0 +1,312 @@
+@layer components.nx {
+  /* ---------------------------------------------------------- box, rows -- */
+  .nx-box {
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+    overflow: hidden;
+  }
+  .nx-box-head {
+    padding: 10px 12px;
+    background: var(--nx-surface);
+    border-bottom: 1px solid var(--nx-border);
+    font-size: var(--nx-fs-box-head);
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .nx-box-foot {
+    margin-top: 6px;
+    padding: 0 2px;
+    font-size: var(--nx-fs-caption);
+    color: var(--nx-muted);
+  }
+  .nx-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 56px;
+    padding: 8px 12px;
+    text-align: left;
+    color: var(--nx-fg);
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-row:last-child {
+    border-bottom: 0;
+  }
+  .nx-row[data-tappable="true"] {
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-row[data-tappable="true"]:active {
+    background: var(--nx-raised);
+  }
+  .nx-row[data-danger="true"] {
+    color: var(--nx-danger);
+  }
+  .nx-row:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .nx-row-icon {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    flex: none;
+    border-radius: var(--nx-r);
+    background: var(--nx-raised);
+    color: var(--nx-tint, var(--nx-muted));
+  }
+  .nx-row-icon .icn {
+    font-size: var(--nx-icon-sm);
+  }
+  .nx-row-main {
+    display: grid;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .nx-row-title {
+    font-size: var(--nx-fs-row-title);
+    font-weight: 500;
+    line-height: 1.3;
+  }
+  .nx-row-sub {
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.3;
+    color: var(--nx-muted);
+  }
+  .nx-row-value {
+    flex: none;
+    font-size: var(--nx-fs-secondary);
+    color: var(--nx-muted);
+  }
+  .nx-row > .icn {
+    flex: none;
+    font-size: var(--nx-icon-sm);
+    color: var(--nx-muted);
+  }
+  /* Icons inside text keep their px size while the words beside them grow. */
+  .nx-seg > button .icn,
+  .nx-set-add .icn,
+  .nx-dayjump-btn .icn,
+  .nx-row-value .icn {
+    font-size: var(--nx-icon-in-secondary);
+  }
+  .nx-label .icn {
+    font-size: var(--nx-icon-in-label);
+  }
+  .nx-row > .nx-row-mark {
+    color: var(--nx-ok-fg);
+  }
+
+  /* -------------------------------------------------------------- media -- */
+  .nx-media {
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+  }
+  /* A square box of its own, so the exercise's space is held before the file
+     arrives and the sets below it never move when it does. The dataset draws
+     every animation square; one that is not is letterboxed on the white. */
+  .nx-media-play {
+    position: relative;
+    display: block;
+    width: 180px;
+    aspect-ratio: 1 / 1;
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+    overflow: hidden;
+    background: #ffffff; /* the dataset's animations are drawn on white */
+  }
+  .nx-media-play img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  /* In the logger on a short screen (an SE-class phone with the rest dock up)
+     the full size would leave the open set under the dock, so it is drawn
+     smaller from the start. Decided by the screen and not by a tick, so
+     nothing resizes under a thumb mid-set. Not the Start tab's briefing, which
+     shares the page class and has no set to keep clear. The compact and mini
+     sizes below are smaller still. */
+  @media (max-height: 700px) {
+    .nx-workout:not(.nx-brief) .nx-media-play {
+      width: 128px;
+    }
+  }
+  .nx-media[data-compact="true"] .nx-media-play {
+    width: 90px;
+  }
+  .nx-media[data-size="mini"] .nx-media-play {
+    width: 64px;
+  }
+  /* Compact, the logger's default: the picture and its size control share
+     one line, so the demo costs the set table 64px and not a stacked picture
+     and button. */
+  .nx-media[data-size="mini"] {
+    grid-auto-flow: column;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+  }
+  /* Phone landscape in the logger: the demo collapses to one touch-sized
+     picture, still a tap to play or pause, and the size control goes, since a
+     larger picture would leave no set on a 390px-tall screen. The choice
+     stays stored for the phone held upright. */
+  @media (max-height: 480px) {
+    .nx-workout:not(.nx-brief) .nx-media-play {
+      width: 44px;
+    }
+    .nx-workout:not(.nx-brief) .nx-media > .nx-btn,
+    .nx-workout:not(.nx-brief) .nx-media-hint {
+      display: none;
+    }
+    .nx-workout:not(.nx-brief) .nx-ex-media {
+      padding-block: 4px;
+    }
+    /* The bars above the first set close up, so the open set's steppers fit
+       under them on a 390px-tall screen too. The head keeps its 44px buttons. */
+    .nx-workout:not(.nx-brief) .nx-focusbar {
+      margin-bottom: 4px;
+    }
+    .nx-workout:not(.nx-brief) .nx-ex-head {
+      padding-block: 4px;
+    }
+    /* A folded head is one line: with less padding its buttons would hang
+       past the card's edge and be clipped, so they reach 4px less. */
+    .nx-workout:not(.nx-brief) .nx-ex-head > :is(.nx-iconbtn, .nx-ex-fold) {
+      margin-block: -4px;
+    }
+  }
+  /* A file that did not arrive: one line in the square's place. */
+  .nx-media-failed {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    column-gap: 8px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
+  .nx-media-hint {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    font-size: var(--nx-fs-caption);
+    font-weight: 600;
+    color: var(--nx-fg);
+    background: var(--nx-bg);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r-pill);
+  }
+  .nx-media-hint .icn {
+    font-size: var(--nx-icon-xs);
+  }
+
+  /* --------------------------------------------------------- page, head -- */
+  /* The screen column. Its top padding is the screen's only top inset; a
+     sticky header cancels it with a negative margin and puts it back inside
+     its own box (see `.nx-workhdr`). */
+  .nx-page {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: calc(var(--sat) + 8px) 16px calc(24px + var(--nx-bubble-clearance));
+  }
+  /* The body sets tabular figures for the chrome. Mona Sans draws
+     its tabular zero dotted, which reads as code in a sentence or a name, so
+     the world sets proportional figures and only figures that change in place
+     or line up in a column (clocks, set cells, the set count) opt back in with
+     `tabular-nums`. A static total or a start time stays proportional. */
+  .nx-page,
+  .nx-sheet,
+  .nx-toast {
+    font-variant-numeric: normal;
+  }
+  .nx-pagehdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 4px 0 16px;
+  }
+  .nx-pagehdr h1 {
+    font-size: var(--nx-fs-headline);
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .nx-iconbtn {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    flex: none;
+    color: var(--nx-fg);
+    border-radius: var(--nx-r);
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-iconbtn .icn {
+    font-size: var(--nx-icon-lg);
+  }
+  .nx-iconbtn:active {
+    background: var(--nx-raised);
+  }
+  .nx-iconbtn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+  .nx-iconbtn[data-variant="go"] {
+    color: var(--nx-ok-fg);
+  }
+  .nx-iconbtn[data-variant="go"] .icn {
+    --icon-stroke: 2.4;
+  }
+  .nx-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 600;
+    color: var(--nx-now);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .nx-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 22px;
+    padding: 0 8px;
+    font-size: var(--nx-fs-label);
+    font-weight: 600;
+    color: var(--nx-muted);
+    border-radius: var(--nx-r-pill);
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+  }
+  .nx-label > i {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--nx-r-circle);
+    box-shadow: inset 0 0 0 2px currentColor;
+  }
+  .nx-label[data-tone="sending"] > i {
+    background: var(--nx-now);
+    box-shadow: none;
+  }
+  .nx-count {
+    flex: none;
+    padding: 0 8px;
+    font-size: var(--nx-fs-caption);
+    font-weight: 600;
+    line-height: 20px;
+    color: var(--nx-muted);
+    background: var(--nx-raised);
+    border-radius: var(--nx-r-pill);
+  }
+}
