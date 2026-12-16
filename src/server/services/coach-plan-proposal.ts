@@ -200,7 +200,7 @@ export type EditDraftOutcome =
   | { ok: false; reason: EditFailure; message: string };
 
 export const EDIT_MESSAGES: Record<EditFailure, string> = {
-  not_found: "That cycle does not exist.",
+  not_found: "That plan does not exist.",
   not_active: "Only the current active plan can be edited.",
   stale_revision: "The plan changed. Refresh it before editing again.",
   invalid_edit: "That edit names something the plan does not offer.",
