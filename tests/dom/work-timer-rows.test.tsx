@@ -56,6 +56,7 @@ function snapshot(options: {
   modality: string;
   targetDurationSeconds?: number | null;
   sets?: number;
+  side?: "both" | "left" | "right";
 }): WorkoutSnapshotPayload {
   const count = options.sets ?? 1;
   setIds = Array.from({ length: count }, () => newOperationId());
@@ -86,7 +87,7 @@ function snapshot(options: {
             setNumber: index + 1,
             isWarmup: false,
             completed: false,
-            side: "both" as const,
+            side: options.side ?? "both",
             loadKg: null,
             addedLoadKg: null,
             assistedLoadKg: null,
@@ -270,6 +271,40 @@ describe("the work timer", () => {
 
     expect(screen.getByText("Working on The exercise")).toBeTruthy();
     // The sheet has no heading, so the same line names the dialog.
+    expect(
+      screen.getByRole("dialog", { name: "Working on The exercise" }),
+    ).toBeTruthy();
+  });
+
+  it("names the side of a one-sided set being timed, on screen and in what it announces", async () => {
+    await cache(
+      snapshot({ modality: "timed", targetDurationSeconds: 30, side: "left" }),
+    );
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
+
+    expect(screen.getByTestId("work-side").textContent).toBe("Left side · 0:30");
+    expect(
+      screen.getByRole("dialog", { name: "Working on The exercise, left side" }),
+    ).toBeTruthy();
+    // The live line is read whole, so reaching the target says the side too.
+    const live = screen.getByTestId("work-timer").querySelector("[aria-live]")!;
+    expect(live.getAttribute("aria-atomic")).toBe("true");
+    expect(live.textContent).toBe("Working on The exercise. Left side · 0:30");
+
+    await jumpTo(Date.now() + 31_000);
+
+    expect(live.textContent).toBe("Target reached. Left side · 0:30");
+  });
+
+  it("says no side for a set done with both", async () => {
+    await cache(snapshot({ modality: "timed", targetDurationSeconds: 30 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
+
+    expect(screen.queryByTestId("work-side")).toBeNull();
     expect(
       screen.getByRole("dialog", { name: "Working on The exercise" }),
     ).toBeTruthy();

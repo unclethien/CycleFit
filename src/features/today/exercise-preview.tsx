@@ -1,9 +1,12 @@
 "use client";
 
-import Link from "next/link";
-
 import { Button, Media } from "@/components/nx";
 import { YoutubeLinks } from "@/features/exercises/youtube-links";
+import { OnlineOnlyLink, useServerUnreachable } from "@/features/offline/online-only";
+import {
+  hasExerciseDetails,
+  openExerciseDetails,
+} from "@/features/workouts/exercise-card-sheets";
 import type { EntryUnit } from "@/lib/workouts/load-units";
 import { summarizeWorkingSets } from "@/lib/workouts/set-summary";
 import type {
@@ -21,7 +24,8 @@ type ExerciseName = WorkoutSnapshotPayload["exerciseNames"][number];
  *
  * Everything drawn comes from the offline snapshot, so the sheet opens in
  * airplane mode; only the ways out (YouTube, the library page) need a
- * network. The YouTube buttons sit straight under the name, above the
+ * network, and with none the exercise's saved details stand in for the
+ * library page. The YouTube buttons sit straight under the name, above the
  * animation, so how to do the movement is the first thing the sheet offers. "Last time" reads the same fields, in the same order, as the
  * logger's card, so the preview and the logger never disagree about history.
  */
@@ -42,6 +46,11 @@ export function ExercisePreview({
   unit: EntryUnit;
   close: () => void;
 }) {
+  // With no connection the library page cannot open, so the details this
+  // phone saved with the workout stand in for it; null when there are none.
+  const savedDetails = row?.details;
+  const offlineDetails =
+    useServerUnreachable() && hasExerciseDetails(savedDetails) ? savedDetails : null;
   const previous = exercise.previousPerformanceSummary
     ? previousSummaryCopy(exercise.previousPerformanceSummary, unit)
     : exercise.previousPerformance
@@ -89,9 +98,24 @@ export function ExercisePreview({
         </p>
       ) : null}
 
-      {row?.slug ? (
+      {/*
+        Offline, the saved details open on top of the preview. A copy saved
+        before details were carried has none, and then the link stays and says
+        it needs a connection.
+      */}
+      {offlineDetails !== null ? (
+        <Button
+          size="sm"
+          variant="plain"
+          className="justify-self-start"
+          data-testid="exercise-preview-details"
+          onClick={() => openExerciseDetails({ name, details: offlineDetails })}
+        >
+          Exercise details
+        </Button>
+      ) : row?.slug ? (
         // The sheet stack outlives a navigation, so the link closes it first.
-        <Link
+        <OnlineOnlyLink
           href={`/library/${row.slug}`}
           className="nx-btn justify-self-start"
           data-variant="plain"
@@ -100,7 +124,7 @@ export function ExercisePreview({
           onClick={close}
         >
           Exercise details
-        </Link>
+        </OnlineOnlyLink>
       ) : null}
 
       <Button className="w-full" onClick={close}>

@@ -1,9 +1,12 @@
 "use client";
 
+import type { Ref } from "react";
+
 import { Icon } from "@/components/icon";
 import { Button, Media } from "@/components/nx";
 import { ItemMenu, type ItemMenuAction } from "@/components/ui/item-menu";
 import type { ExerciseLog } from "@/features/workouts/exercise-card-types";
+import { revealSetRow } from "@/features/workouts/reveal-unit";
 import { columnFor, FIELD_HEADINGS } from "@/features/workouts/set-row-fields";
 import type { PrescriptionKind } from "@/domain/progression/next-prescription";
 import type { EntryUnit } from "@/lib/workouts/load-units";
@@ -34,6 +37,7 @@ export function ExerciseHead({
   logId,
   name,
   partnerLabel,
+  partnerName,
   verdict,
   headTarget,
   finished,
@@ -45,6 +49,8 @@ export function ExerciseHead({
   name: string;
   /** `A1`, `A2` … when this exercise is a partner in a superset or circuit. */
   partnerLabel: string | null;
+  /** The chip in full for a screen reader: `Superset Triceps, exercise 1 of 2`. */
+  partnerName: string | null;
   /** The engine's verdict pill, or null when there is none. */
   verdict: { kind: PrescriptionKind; label: string } | null;
   headTarget: string;
@@ -68,9 +74,16 @@ export function ExerciseHead({
         {/* Focusable by script only: Next hands focus to the new exercise's name. */}
         <h2 className="nx-ex-name" tabIndex={-1} data-testid={`exercise-name-${logId}`}>
           {partnerLabel === null ? null : (
-            <span className="nx-chip nx-chip-partner" data-testid={`partner-${logId}`}>
+            <span
+              className="nx-chip nx-chip-partner"
+              aria-hidden="true"
+              data-testid={`partner-${logId}`}
+            >
               {partnerLabel}
             </span>
+          )}
+          {partnerName === null ? null : (
+            <span className="sr-only">{`${partnerName}: `}</span>
           )}
           {verdict === null ? null : (
             <span
@@ -189,12 +202,9 @@ export function ExerciseDiff({
 export function ExerciseNotes({
   log,
   retired,
-  cue,
 }: {
   log: Pick<ExerciseLog, "id" | "painFlag" | "substituted" | "substitutionReason">;
   retired: boolean;
-  /** The nudge to the next partner, shown only right after a set was completed. */
-  cue: string | null;
 }) {
   return (
     <>
@@ -225,19 +235,48 @@ export function ExerciseNotes({
           {log.substitutionReason ? `: ${log.substitutionReason}` : null}
         </p>
       ) : null}
-
-      {/* Announced: the user has just tapped a check and may be watching the rest bar. */}
-      {cue === null ? null : (
-        <p
-          className="nx-ex-note"
-          data-tone="now"
-          aria-live="polite"
-          data-testid={`cue-${log.id}`}
-        >
-          {cue}
-        </p>
-      )}
     </>
+  );
+}
+
+/**
+ * The way to the superset partner whose turn it is, shown only right after a
+ * set was completed: its name, and the set its row is for.
+ *
+ * Under the card's head and outside its folding body, so a partner that folds
+ * on its last set keeps the way to the next one. Announced: the user has just
+ * tapped a check and may be watching the rest bar. A button, because the
+ * partner's row is usually off the screen: one tap goes there instead of a long
+ * scroll between efforts. Its arrow points the way the row lies.
+ */
+export function ExerciseCue({
+  logId,
+  name,
+  setId,
+  upward,
+  buttonRef,
+}: {
+  logId: string;
+  name: string | null;
+  setId: string | null;
+  upward: boolean;
+  buttonRef: Ref<HTMLButtonElement>;
+}) {
+  return (
+    <div className="nx-ex-cue" aria-live="polite">
+      {name === null || setId === null ? null : (
+        <Button
+          ref={buttonRef}
+          variant="tinted"
+          size="sm"
+          trailingIcon={upward ? "chevronUp" : "chevronDown"}
+          data-testid={`cue-${logId}`}
+          onClick={() => revealSetRow(setId)}
+        >
+          {`Next: ${name}`}
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -272,24 +311,15 @@ export function SetColumnHeadings({
   );
 }
 
-/** Add a set, and on a finished exercise the way on to the next one. */
+/** Add a set, under the sets. */
 export function ExerciseFoot({
   logId,
   addDisabled,
   onAdd,
-  finished,
-  onNext,
 }: {
   logId: string;
   addDisabled: boolean;
   onAdd: () => void;
-  finished: boolean;
-  /**
-   * Moves on to the next exercise, offered at the foot of a finished card that
-   * has one. Null when there is nothing to move to, or when the screen shows
-   * every exercise at once and there is no "next" to be taken to.
-   */
-  onNext: (() => void) | null;
 }) {
   return (
     <div className="nx-ex-foot">
@@ -303,13 +333,36 @@ export function ExerciseFoot({
       >
         Add set
       </Button>
-      {/*
-        At the foot of the finished exercise, where the last tick leaves
-        the thumb: the focus bar above stays where it is, and this saves
-        the trip back up to it.
-      */}
-      {finished && onNext !== null ? (
+    </div>
+  );
+}
+
+/**
+ * The way on from a finished exercise: Next exercise, or Finish workout on the
+ * last one, in the same place.
+ *
+ * Outside the folding body, so folding the card after its last rating keeps
+ * it: the next step stays where the last tick left the thumb, and "Finish
+ * workout early" further down never ends up in its place.
+ */
+export function ExerciseOnward({
+  logId,
+  onNext,
+  onFinish,
+  buttonRef,
+}: {
+  logId: string;
+  onNext: (() => void) | null;
+  onFinish: (() => void) | null;
+  buttonRef: Ref<HTMLButtonElement>;
+}) {
+  if (onNext === null && onFinish === null) return null;
+
+  return (
+    <div className="nx-ex-onward">
+      {onNext !== null ? (
         <Button
+          ref={buttonRef}
           variant="primary"
           size="sm"
           icon="chevronRight"
@@ -318,7 +371,18 @@ export function ExerciseFoot({
         >
           Next exercise
         </Button>
-      ) : null}
+      ) : (
+        <Button
+          ref={buttonRef}
+          variant="primary"
+          size="sm"
+          icon="flag"
+          data-testid={`card-finish-${logId}`}
+          onClick={onFinish ?? undefined}
+        >
+          Finish workout
+        </Button>
+      )}
     </div>
   );
 }

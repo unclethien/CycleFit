@@ -1120,7 +1120,9 @@ test.describe("asking the coach in a browser", () => {
       await page.goto("/today");
       const upcoming = page.getByTestId("today-workout-upcoming");
       await expect(upcoming).toBeVisible({ timeout: 20_000 });
-      await expect(upcoming).toContainText(
+      // Today's title says when the plan starts, so the card under it does
+      // not say it a second time.
+      await expect(page.getByTestId("today-title")).toHaveText(
         `Your new plan starts ${shownDate(tomorrow)}`,
       );
       await expect(upcoming).toContainText("No planned workout until then");

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 
 import { Icon } from "@/components/icon";
 import { useWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
@@ -12,6 +12,7 @@ import {
   summarizeHeatmap,
   type HeatmapCell,
 } from "@/lib/stats/heatmap-grid";
+import { useMonthLabelFit } from "@/lib/stats/month-label-fit";
 import {
   cycleDayCountOf,
   type SnapshotTodayPlanPayload,
@@ -72,6 +73,9 @@ export function TodayGraph({ enabled }: { enabled: boolean }) {
     };
   }, [days]);
 
+  const gridRef = useRef<HTMLDivElement>(null);
+  useMonthLabelFit(gridRef, grid?.columns);
+
   const cycle = useMemo(
     () => cycleDates(cycleStartsOn, cycleDays),
     [cycleStartsOn, cycleDays],
@@ -99,7 +103,7 @@ export function TodayGraph({ enabled }: { enabled: boolean }) {
         <CycleHeading position={position} />
       )}
       <div className="nx-graph-box">
-        <div className="nx-graph-grid" aria-hidden="true">
+        <div ref={gridRef} className="nx-graph-grid" aria-hidden="true">
           <span />
           {DAY_LABELS.map((label, row) => (
             <span key={row} className="nx-graph-day">
@@ -107,7 +111,11 @@ export function TodayGraph({ enabled }: { enabled: boolean }) {
             </span>
           ))}
           {grid.columns.map((column) => [
-            <span key={`m-${column.cells[0]?.date ?? ""}`} className="nx-graph-month">
+            <span
+              key={`m-${column.cells[0]?.date ?? ""}`}
+              className="nx-graph-month"
+              data-end={column.labelEnds || undefined}
+            >
               {column.monthLabel}
             </span>,
             ...column.cells.map((cell) => (
@@ -163,22 +171,32 @@ function CycleHeading({ position }: { position: CyclePosition }) {
       <span data-testid="cycle-day">
         {day} of {days}
       </span>
+      {/*
+        Each trailing item is one unbreakable unit with its dot, its icon and
+        its words; the space before it is the only place a line may break.
+      */}
       {sessions > 0 ? (
-        <span className="nx-graph-title-more">
-          <span aria-hidden="true"> · </span>
-          <span data-testid="cycle-sessions">
-            {sessions} {sessions === 1 ? "session" : "sessions"}
+        <>
+          {" "}
+          <span className="nx-graph-title-more">
+            <span aria-hidden="true">· </span>
+            <span data-testid="cycle-sessions">
+              {sessions} {sessions === 1 ? "session" : "sessions"}
+            </span>
           </span>
-        </span>
+        </>
       ) : null}
       {streak > 0 ? (
-        <span className="nx-graph-title-more">
-          <span aria-hidden="true"> · </span>
-          <span data-testid="cycle-streak">
-            <Icon name="flame" />
-            {streak}-week streak
+        <>
+          {" "}
+          <span className="nx-graph-title-more">
+            <span aria-hidden="true">· </span>
+            <span data-testid="cycle-streak">
+              <Icon name="flame" />
+              {streak}-week streak
+            </span>
           </span>
-        </span>
+        </>
       ) : null}
     </h2>
   );

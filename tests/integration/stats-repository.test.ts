@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { uuidv7 } from "uuidv7";
 
 import { MUSCLE_REGIONS, loadByRegion } from "@/domain/muscles/body-regions";
+import { volumeOfSets } from "@/domain/stats/volume";
 import { db, pool } from "@/server/db/client";
 import {
   exerciseLogs,
@@ -73,6 +74,8 @@ const dayAgo = (days: number): string => daysAgo(days).toISOString().slice(0, 10
 
 type SetSpec = {
   setNumber?: number;
+  /** One side of a one-sided set; its other side shares the set number. */
+  side?: "both" | "left" | "right";
   completed?: boolean;
   isWarmup?: boolean;
   loadKg?: string | null;
@@ -123,6 +126,7 @@ async function logSession(input: {
       id: uuidv7(),
       exerciseLogId: logId,
       setNumber: spec.setNumber ?? index + 1,
+      side: spec.side ?? "both",
       completed: spec.completed ?? true,
       isWarmup: spec.isWarmup ?? false,
       loadKg: spec.loadKg ?? null,
@@ -875,6 +879,51 @@ describe("readWeeklyVolume", () => {
     expect(days.reduce((sum, day) => sum + day.volumeKg, 0)).toBe(550);
   });
 
+  it("counts an unfinished workout's sets in no volume figure and a finished one's in all of them", async () => {
+    const exerciseId = catalog.idByIndex[0] as string;
+    const finished: SetSpec[] = [
+      { loadKg: "100.00", reps: 5 },
+      { bodyweightKg: "80.00", addedLoadKg: "10.00", reps: 5 },
+    ];
+    await logSession({ userId, exerciseId, startedAt: daysAgo(1), sets: finished });
+    await logSession({
+      userId,
+      exerciseId,
+      startedAt: daysAgo(1),
+      status: "active",
+      sets: [{ loadKg: "60.00", reps: 5 }],
+    });
+    await logSession({
+      userId,
+      exerciseId,
+      startedAt: daysAgo(1),
+      status: "abandoned",
+      sets: [{ loadKg: "40.00", reps: 10 }],
+    });
+
+    // The post-workout summary applies the rule to the finished workout's sets.
+    const summary = volumeOfSets(
+      finished.map((spec) => ({
+        completed: spec.completed ?? true,
+        isWarmup: spec.isWarmup ?? false,
+        reps: spec.reps ?? null,
+        loadKg: spec.loadKg ?? null,
+        addedLoadKg: spec.addedLoadKg ?? null,
+      })),
+    );
+    expect(summary).toBe(550);
+
+    const weekly = await readWeeklyVolume(userId, dayAgo(21));
+    expect(weekly.reduce((sum, row) => sum + row.volumeKg, 0)).toBe(summary);
+
+    // The grid still marks the day with all three workouts, because it shows
+    // activity; only the volume it reports follows the rule.
+    const days = await readHeatmap(userId, dayAgo(21));
+    expect(days).toEqual([
+      { date: dayAgo(1), sessions: 3, sets: 4, volumeKg: summary },
+    ]);
+  });
+
   it("adds up the exercises of a week without counting one twice", async () => {
     // Both exercises are filed under chest, and each names its broad group and
     // a specific muscle. One region, one total.
@@ -921,5 +970,101 @@ describe("readWeeklyVolume", () => {
     // A bar that grows while it is being read is not a trend, and a window is
     // measured in whole local days for the reason `readHeatmap` gives.
     expect(await readWeeklyVolume(userId, dayAgo(21))).toEqual([]);
+  });
+});
+
+/**
+ * A one-sided set is one set, counted once both of its sides are in: the rule
+ * the logger, the finish sheet and History count by. Its volume is the rows'
+ * own, so a side that was lifted still adds its load.
+ */
+describe("one-sided sets", () => {
+  /** Set 1 with both sides in, set 2 with only the left side. */
+  const oneSided: SetSpec[] = [
+    { setNumber: 1, side: "left", loadKg: "50.00", reps: 5 },
+    { setNumber: 1, side: "right", loadKg: "50.00", reps: 5 },
+    { setNumber: 2, side: "left", loadKg: "50.00", reps: 5 },
+    { setNumber: 2, side: "right", completed: false, loadKg: "50.00", reps: 5 },
+  ];
+
+  it("counts each set once on the activity grid, and its volume by the rows", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(3),
+      sets: oneSided,
+    });
+
+    const days = await readHeatmap(userId, dayAgo(30));
+
+    expect(days).toHaveLength(1);
+    expect(days[0]?.sets).toBe(1);
+    expect(days[0]?.volumeKg).toBe(750);
+  });
+
+  it("leaves a day off the activity grid when no set on it is whole", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(3),
+      sets: [
+        { setNumber: 1, side: "left", loadKg: "50.00", reps: 5 },
+        { setNumber: 1, side: "right", completed: false, loadKg: "50.00", reps: 5 },
+      ],
+    });
+
+    expect(await readHeatmap(userId, dayAgo(30))).toEqual([]);
+  });
+
+  it("counts only the workouts with a whole set on a day that has one", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(3),
+      sets: [{ setNumber: 1, loadKg: "60.00", reps: 5 }],
+    });
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: new Date(daysAgo(3).getTime() + 60 * 60 * 1000),
+      status: "abandoned",
+      sets: [
+        { setNumber: 1, side: "left", loadKg: "50.00", reps: 5 },
+        { setNumber: 1, side: "right", completed: false, loadKg: "50.00", reps: 5 },
+      ],
+    });
+
+    const days = await readHeatmap(userId, dayAgo(30));
+
+    expect(days).toHaveLength(1);
+    expect(days[0]?.sessions).toBe(1);
+    expect(days[0]?.sets).toBe(1);
+  });
+
+  it("counts each set once against the muscles it trained", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(1),
+      sets: oneSided,
+    });
+
+    const rows = await readMuscleLoad(userId, daysAgo(14));
+
+    expect(rows.length).toBeGreaterThan(0);
+    expect(new Set(rows.map((row) => row.sets))).toEqual(new Set([1]));
+  });
+
+  it("counts each set once in the weekly bars, and its volume by the rows", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(1),
+      sets: oneSided,
+    });
+
+    expect(await readWeeklyVolume(userId, dayAgo(21))).toEqual([
+      { weekStart: "2026-03-09", region: "chest", volumeKg: 750, sets: 1 },
+    ]);
   });
 });

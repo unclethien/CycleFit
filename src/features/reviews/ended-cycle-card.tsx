@@ -1,10 +1,10 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import Link from "next/link";
 import { z } from "zod";
 
 import { Icon } from "@/components/icon";
+import { OnlineOnlyLink } from "@/features/offline/online-only";
 import { profileToday } from "@/lib/dates/profile-today";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { cycleKeys } from "@/lib/query/keys";
@@ -93,7 +93,7 @@ export function EndedCycleCard({ cycle: ended }: { cycle: ListedCycle }) {
         <p>
           Your cycle finished. Review it, and plan the next fortnight from what it says.
         </p>
-        <Link
+        <OnlineOnlyLink
           href={`/review/${ended.id}?measure=1`}
           className="nx-btn"
           data-variant="primary"
@@ -101,7 +101,7 @@ export function EndedCycleCard({ cycle: ended }: { cycle: ListedCycle }) {
         >
           <Icon name="chartLine" />
           <span>Review this cycle</span>
-        </Link>
+        </OnlineOnlyLink>
       </div>
     </section>
   );

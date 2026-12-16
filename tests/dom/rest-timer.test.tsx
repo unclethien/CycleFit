@@ -1,7 +1,14 @@
 import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -561,6 +568,23 @@ describe("the rest between sets", () => {
     expect(screen.getByTestId("rest-timer")).toBeTruthy();
   });
 
+  it("names the minus and plus 15 buttons starting with the words they show", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await openRestActions();
+
+    const less = screen.getByTestId("rest-subtract");
+    const more = screen.getByTestId("rest-add");
+    expect(less.textContent).toBe("−15 s");
+    expect(more.textContent).toBe("+15 s");
+    expect(less.getAttribute("aria-label")).toBe("−15 seconds rest");
+    expect(more.getAttribute("aria-label")).toBe("+15 seconds rest");
+    expect(screen.getByRole("button", { name: "−15 seconds rest" })).toBe(less);
+    expect(screen.getByRole("button", { name: "+15 seconds rest" })).toBe(more);
+  });
+
   it("takes fifteen seconds off from the revealed actions", async () => {
     await cache(snapshot());
     renderLogger();
@@ -733,6 +757,233 @@ describe("the rest between sets", () => {
  * the manual cycle builder can already save a superset day — this is a workout
  * a user can build today, not a rehearsal for D4's superset UI.
  */
+/**
+ * A phone held sideways: the screen is too short for the set just ticked, its
+ * question and the next set above the dock, so a fresh rest brings the next
+ * set of the same exercise clear of it. Nothing else moves the page.
+ *
+ * The test DOM lays nothing out, so the dock and each set's main line are
+ * given the places a 390 px tall screen puts them: the dock laid out with its
+ * top at 334 (drawn 24 px lower while it rises in) and a set line ending at
+ * 408, under it.
+ */
+describe("the rest on a short screen", () => {
+  const DOCK_TOP = 334;
+  const LINE_BOTTOM = 408;
+
+  function rect(top: number, bottom: number): DOMRect {
+    return {
+      top,
+      bottom,
+      left: 0,
+      right: 844,
+      width: 844,
+      height: bottom - top,
+      x: 0,
+      y: top,
+      toJSON: () => ({}),
+    } as DOMRect;
+  }
+
+  function holdSideways(): ReturnType<typeof vi.fn> {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-height: 480px)",
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }));
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      // Mid-way through rising into place, as it is when the rest starts.
+      if (this.id === "timer") return rect(DOCK_TOP + 24, 390 + 24);
+      if (this.classList.contains("nx-set-line")) return rect(360, LINE_BOTTOM);
+      return rect(0, 0);
+    });
+    // Where the dock is laid out, which its entrance does not move.
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.id === "timer" ? DOCK_TOP : 0;
+    });
+    // Either way of moving the page counts as a move.
+    const scrollBy = vi.fn();
+    vi.stubGlobal("scrollBy", scrollBy);
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      value: scrollBy,
+      configurable: true,
+    });
+    return scrollBy;
+  }
+
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  });
+
+  /** Lets the effects of the last change run, so "not called" means not called. */
+  async function settle(): Promise<void> {
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  }
+
+  it("brings the next set's line clear of the closed dock when a set is ticked", async () => {
+    const scrollBy = holdSideways();
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+
+    // Only as far as the line needs to clear the dock's real top, with a small
+    // gap: not the whole open set against the space kept for the open actions.
+    await waitFor(() => expect(scrollBy).toHaveBeenCalledTimes(1));
+    expect(scrollBy).toHaveBeenCalledWith({
+      top: LINE_BOTTOM - (DOCK_TOP - 8),
+      behavior: "smooth",
+    });
+  });
+
+  it("leaves the page where it is when it opens on a rest already running", async () => {
+    const scrollBy = holdSideways();
+    const cached = snapshot();
+    const [first] = cached.activeSession?.exerciseLogs[0]?.setLogs ?? [];
+    if (first) {
+      first.completed = true;
+      first.completedAt = new Date(Date.now() - 10_000).toISOString();
+    }
+    await cache(cached);
+    renderLogger();
+
+    await screen.findByTestId("rest-timer");
+    await settle();
+
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  it("does not move when an untick hands the rest back to an earlier set", async () => {
+    const scrollBy = holdSideways();
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+    // Two ticks a moment apart, so the second is the later set.
+    await settle();
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[1]}`));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`complete-set-${setIds[1]}`).getAttribute("data-state"),
+      ).toBe("done"),
+    );
+    await settle();
+    scrollBy.mockClear();
+    // Past the guard that takes a quick second tap for a bounce, not an untick.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2_000);
+
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[1]}`));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`complete-set-${setIds[1]}`).getAttribute("data-state"),
+      ).not.toBe("done"),
+    );
+    // The rest is set 1's again, and still up.
+    expect(screen.getByTestId("rest-timer")).toBeTruthy();
+    await settle();
+
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  it("does not move while the lifter is typing in a field", async () => {
+    const scrollBy = holdSideways();
+    await cache(snapshot());
+    renderLogger();
+
+    const field = (await screen.findByTestId(`set-row-${setIds[1]}`)).querySelector(
+      "input",
+    );
+    expect(field).not.toBeNull();
+    act(() => field!.focus());
+
+    // A tick that leaves the field focused, as a keyboard's own key can.
+    fireEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+    await settle();
+
+    expect(document.activeElement).toBe(field);
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  it("never moves to a superset partner's set when the group's rest starts", async () => {
+    const scrollBy = holdSideways();
+    await cache(supersetSnapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await userEvent.click(await screen.findByTestId(`complete-set-${partnerSetId}`));
+    await screen.findByTestId("rest-timer");
+    await settle();
+
+    // The next open set is A1's second, in another card: the partner cue is
+    // the way there, not the page moving under the finger.
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The dock's height, published on the root while it is up so a toast can sit
+ * on its top edge. The test DOM lays nothing out, so the dock is given a
+ * height and a bottom safe-area padding.
+ */
+describe("the dock's published height", () => {
+  function sizeDock(height: number, inset: number): void {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.id === "timer" ? height : 0;
+    });
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+      const style = real(element, pseudo);
+      if ((element as HTMLElement).id !== "timer") return style;
+      return { ...style, paddingBottom: `${inset}px` } as CSSStyleDeclaration;
+    });
+  }
+
+  const published = (): string =>
+    document.documentElement.style.getPropertyValue("--nx-restbar-height");
+
+  it("is the dock's height above the safe area while resting, and gone once skipped", async () => {
+    sizeDock(90, 34);
+    await cache(snapshot());
+    renderLogger();
+    expect(published()).toBe("");
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+    expect(published()).toBe("56px");
+
+    await openRestActions();
+    await userEvent.click(screen.getByTestId("rest-skip"));
+    expect(published()).toBe("");
+  });
+
+  it("is never negative, and is taken away when the logger closes", async () => {
+    sizeDock(0, 34);
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+    expect(published()).toBe("0px");
+
+    cleanup();
+    expect(published()).toBe("");
+  });
+});
+
 describe("the cue when a rest ends", () => {
   beforeEach(() => {
     vi.mocked(playRestCue).mockClear();

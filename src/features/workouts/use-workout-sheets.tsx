@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 
 import { Button } from "@/components/nx";
@@ -18,11 +18,7 @@ import {
   pendingSetEdits,
   type PendingSetEdit,
 } from "@/features/workouts/pending-set-edits";
-import {
-  AbandonConfirm,
-  FinishSheet,
-  type FinishMissRow,
-} from "@/features/workouts/finish-workout";
+import { FinishSheet, type FinishMissRow } from "@/features/workouts/finish-workout";
 import { WorkoutDaySheet } from "@/features/workouts/workout-day-sheet";
 import type { WorkoutDayUnit } from "@/features/workouts/workout-day-sheet";
 import { missesIfFinished } from "@/domain/progression/finish-misses";
@@ -45,15 +41,11 @@ import {
   moveInWalk,
   type FocusChoice,
 } from "@/lib/workouts/workout-focus";
-import {
-  completedSetCount,
-  personalRecords,
-  volumeKg,
-} from "@/lib/workouts/workout-summary";
+import { personalRecords, setTally, volumeKg } from "@/lib/workouts/workout-summary";
 
 /**
  * The sheets the logger opens over a workout: the exercise list, the weigh-in
- * and the finish and discard confirmations. The held set's own sheet lives with
+ * and the finish sheet, which also holds the way to discard or abandon. The held set's own sheet lives with
  * its clock in `use-work-timer.tsx`.
  *
  * `openSheet` stores the closure it is handed and `<Sheets />` re-runs it only
@@ -341,6 +333,7 @@ export function useFinishSheet({
         session={active}
         records={finishRecords}
         misses={finishMisses}
+        offerLeave
         unit={unit}
         zone={zone}
         engine={engine}
@@ -367,7 +360,8 @@ export function useFinishSheet({
       : [
           active.id,
           active.startedAt,
-          completedSetCount(active),
+          // Done and planned: an added or removed set changes the count line.
+          Object.values(setTally(active.exerciseLogs)).join("/"),
           volumeKg(active),
           finishRecords
             .map((record) => `${record.exerciseLogId}:${String(record.loadKg)}`)
@@ -393,10 +387,17 @@ export function useFinishSheet({
     latestBody.current = makeBody;
   });
 
-  return () =>
-    afterPendingSetEdits(() => {
-      finishSheet.current = openSheet(latestBody.current, { kind: "center" });
-    });
+  // One function for the workout's life: it reaches the cards, which are
+  // memoised, and reads everything it needs through the refs above.
+  return useCallback(
+    () =>
+      afterPendingSetEdits(() => {
+        // A bottom sheet: a phone's full width and most of its height, so the
+        // summary, both questions and both answers fit a 320 px screen.
+        finishSheet.current = openSheet(latestBody.current, { kind: "sheet" });
+      }),
+    [],
+  );
 }
 
 /**
@@ -532,35 +533,5 @@ function PendingEditsQuestion({
       </div>
       <OnSheetClosed onClosed={onClosed} />
     </div>
-  );
-}
-
-/**
- * The discard or abandon confirmation. It needs no re-registering: it reads the
- * session id and whether anything is logged, and neither can change while the
- * confirmation is open.
- */
-export function openAbandonSheet({
-  session,
-  discard,
-  engine,
-  db,
-}: {
-  session: SnapshotActiveSessionPayload;
-  discard: boolean;
-  engine: Engine;
-  db: Db;
-}): void {
-  openSheet(
-    (close) => (
-      <AbandonConfirm
-        session={session}
-        engine={engine}
-        db={db}
-        close={close}
-        discard={discard}
-      />
-    ),
-    { kind: "center" },
   );
 }

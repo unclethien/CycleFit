@@ -260,7 +260,10 @@ zero load (supports BW, BW+load, BW−assistance).
 
 Volume and records read the external load only. **Volume** is the sum of (load +
 added load) × reps over completed working sets, everywhere it is shown: the
-Overview tile, the weekly body-region bars and the post-workout summary. A plain
+Overview tile, the weekly body-region bars and the post-workout summary. Only
+finished workouts count, including one ended early; an abandoned or still-open
+workout's sets stay in History and add no volume. Each figure names the span it
+covers, such as "Last 26 weeks". A plain
 bodyweight set and an assisted set add 0, and a weighted pull-up adds its plate.
 An assisted lift (band or machine help, flagged on the exercise) records the
 help in assisted_load and never in load, so it sets no heaviest-set or
@@ -314,8 +317,8 @@ Groups: normal/superset/circuit — grouping independent of exercise identity.
 **Trained day.** One rule decides whether a day can still be moved or
 deleted, and whether a plan can start on it: a day is trained when a workout on it is open or finished, or was
 abandoned after at least one set was logged. A workout started by mistake and
-abandoned with nothing logged is discarded: the header offers "Discard workout"
-while no set is logged ("Abandon" after one), it works offline like any
+abandoned with nothing logged is discarded: the Finish sheet offers "Discard workout"
+while no set is logged ("Abandon workout" after one), it works offline like any
 abandon, and the day stays open to swap, rotate, edit, start a plan on and delete. The
 session row is never deleted; history shows it as "Discarded" and the cycle
 review does not count it as an abandoned workout. Swap, rest-day rotation, the
@@ -503,8 +506,9 @@ and the editor's week groups all read these weeks.
 
 ## 13. Workout experience requirements
 
-- **Today screen** (`/today`): a greeting by time of day and name, then at most
-  four blocks, in this order.
+- **Today screen** (`/today`): the day's workout as the title ("Push", "Rest
+  day") under a small greeting by time of day and name, then at most four
+  blocks, in this order.
   1. The workout slot: today's workout with its estimated minutes, start, "short
      on time" and take rest today, each exercise opening a preview with its
      videos and what was done last time; or the rest-day, nothing-planned and
@@ -699,10 +703,32 @@ and the editor's week groups all read these weeks.
     browser's back button drops an unapplied correction.
   - **One counter.** The header's "done / total" sets is the only count of
     progress; the position bar below it says where the walk is, never how much is
-    done.
+    done. The Finish sheet states the same count once: "4 sets logged" when
+    every set is in, "4 of 6 sets logged" before.
+  - **Counting sets.** A set is one exercise's set number. A one-sided set
+    has a left and a right row under one number and counts once, when both
+    sides are ticked; a warm-up counts like any set. The header, the day
+    list's count per step, the Finish sheet, History and the trained-day rule all count
+    this way, so a workout abandoned with only one side of a set ticked is
+    discarded, not trained. Planned totals count a planned set once whichever
+    side it is done on, so a one-sided "3 × 8" reads "3 × 8 · each side" on
+    the Start tab and in the logger.
+  - **The header.** Home on the left, the day's name (wrapping onto a second
+    line rather than cut short), the counter and the clock, and one labelled
+    Finish button. Discard and Abandon are the Finish sheet's secondary
+    action, under Finish and Keep going, and ask before they act.
 - **One exercise at a time, and the list**: the logger shows one exercise (or
   one superset or circuit) on screen, with its position in the workout and
-  previous and next to walk it. A list sheet shows the whole day: tap an
+  previous and next to walk it. The position counts what is walked, so a
+  superset is one step: "3 of 7", or "5 of 5 · Superset Triceps", where only
+  the group's name may be cut short. A finished card folds, and "Next
+  exercise" ("Finish workout" on the last step) stays below it and takes
+  focus when the fold was the logger's and not the lifter's own; nothing
+  moves on by itself. In a superset each partner wears a chip ("A1", "A2"
+  for a lettered group, "A", "B" for a named one, read out in full), and the
+  card a round started on offers "Next: <partner>", which brings that
+  partner's next open set into view; after the last partner it points back
+  to the first, and it goes once the group is done. A list sheet shows the whole day: tap an
   exercise to go there, move one up or down, or skip one, which sends it to
   the end of the walk where "Undo" puts it back. Skipping and reordering only
   change the order the workout is walked in. They are kept in the browser tab
@@ -800,6 +826,22 @@ claim server persistence for local-only data. Queue survives refresh, PWA
 close/reopen, network loss. Offline scope = active workout, not a DB replica.
 The count of unsynced changes is said in Today's status row. Details:
 docs/OFFLINE_SYNC.md.
+
+Only Today and the workout open offline; every other page lands on one static
+offline page. While the server is out of reach (the phone reports no
+connection, a write could not get through, or Today's status row says Offline),
+the ways to those pages say so before they are tapped: Today's links, the cycle
+review among them, carry a small "Needs connection" label, the Plan, Stats
+and Library tabs read quieter and say "needs connection" in their accessible
+name, and the Settings button says it too. They stay tappable,
+because the connection may be back before the app notices. The offline page
+names where the lifter was going ("Library needs a connection") from a closed
+list of places, never the address itself. The workout's saved copy carries each
+planned and logged exercise's details in words (description when the catalogue
+has one, muscles, equipment), so the details open with no network: from the
+exercise's preview on Today in place of the library link, and from the
+exercise's menu in the logger. A copy saved before the details were carried
+offers no details until one online refresh.
 
 The one-off duration above is decided on the device, so it works with no
 network — but only from a plan whose saved copy carries the server's signed

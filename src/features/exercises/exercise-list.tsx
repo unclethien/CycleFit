@@ -95,7 +95,7 @@ export function ExerciseList({
 
   return (
     <>
-      <div className="nx-box" data-testid="exercise-list">
+      <div className="nx-box nx-exgrid" data-testid="exercise-list">
         {rows.map((row) => (
           <ExerciseItem key={row.id} row={row} />
         ))}

@@ -388,10 +388,17 @@ resolves "done" from the queue and the snapshot together
 `finish_session` whose day is today's plan day is the newest statement and wins,
 so a workout finished offline reads as done before any server has heard of it
 (and links nowhere, since History is a server render); otherwise
-`todayPlan.completedToday` speaks. "Start another" sends an additive
-`repeat: true` on `start_session`; the server refuses a second start of a
-day finished for the same plan date that does not carry it, however many plan
-edits came after the finish, and a client that predates the flag never sends it.
+`todayPlan.completedToday` speaks. The done card's repeat button ("Repeat Push",
+named after the day) sends an additive `repeat: true` on `start_session`; the
+server refuses a second start of a day finished for the same plan date that does
+not carry it, however many plan edits came after the finish, and a client that
+predates the flag never sends it. The repeat is built from the saved copy, so
+while the server is reachable the button waits, disabled and saying why, while
+the finish is still queued on the phone; once the refresh after it lands, the
+server's `completedToday` says the day is done and its Last column shows the
+workout just finished. A later refresh that fails does not hold it again. Offline it starts at once from the copy
+the phone has, which predates that workout, so its Last column shows the
+workout before it, or nothing when there was none.
 A day finished for another date and since moved here is refused with or without
 the flag. A repeated day counts once everywhere
 that counts days: the cycle's `sessionsDone` counts distinct plan days, and the

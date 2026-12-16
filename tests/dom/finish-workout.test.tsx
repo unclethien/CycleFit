@@ -221,6 +221,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/**
+ * Leaving without finishing lives in the finish sheet: the header has one
+ * Finish, and the sheet's own Discard or Abandon opens the confirmation.
+ */
+async function openLeave(): Promise<void> {
+  await userEvent.click(await screen.findByTestId("finish-workout"));
+  await userEvent.click(await screen.findByTestId("abandon-workout"));
+}
+
 describe("finishing a workout", () => {
   it("queues one finish operation against the session", async () => {
     await cache(snapshot({ completedSets: 3 }));
@@ -328,13 +337,25 @@ describe("finishing a workout", () => {
     expect(screen.getByTestId("finish-pr-count").textContent).toBe("—");
   });
 
-  it("reports how many sets were actually logged", async () => {
+  it("states the sets logged once, against the sets planned while some are open", async () => {
     await cache(snapshot({ completedSets: 1 }));
     renderLogger();
 
     await userEvent.click(await screen.findByTestId("finish-workout"));
     expect((await screen.findByTestId("finish-set-count")).textContent).toBe(
-      "1 set logged",
+      "1 of 3 sets logged",
+    );
+    // One statement of the count: the tiles no longer repeat it.
+    expect(screen.getByTestId("finish-form").textContent).not.toMatch(/Sets\d/);
+  });
+
+  it("says only the sets logged once every planned set is in", async () => {
+    await cache(snapshot({ completedSets: 3 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("finish-workout"));
+    expect((await screen.findByTestId("finish-set-count")).textContent).toBe(
+      "3 sets logged",
     );
   });
 
@@ -357,7 +378,7 @@ describe("finishing a workout", () => {
 
     await userEvent.click(await screen.findByTestId("finish-workout"));
     expect((await screen.findByTestId("finish-set-count")).textContent).toBe(
-      "0 sets logged",
+      "0 of 3 sets logged",
     );
 
     // Answered before the workout moves on, because the correction must not cost
@@ -373,7 +394,9 @@ describe("finishing a workout", () => {
       ).toBe("true"),
     );
     await waitFor(() =>
-      expect(screen.getByTestId("finish-set-count").textContent).toBe("1 set logged"),
+      expect(screen.getByTestId("finish-set-count").textContent).toBe(
+        "1 of 3 sets logged",
+      ),
     );
 
     expect(screen.getByTestId("finish-notes")).toHaveProperty("value", "Knee tight");
@@ -420,7 +443,7 @@ describe("what a workout remembers on this tab", () => {
     sessionStorage.setItem(key(), JSON.stringify([`${logId}:exercise`]));
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await openLeave();
     await userEvent.click(await screen.findByTestId("abandon-session"));
 
     await waitFor(async () => expect(await endOperations()).toHaveLength(1));
@@ -452,11 +475,11 @@ describe("an Undo still on screen when the workout ends", () => {
     await cache(snapshot({ completedSets: 2 }));
     renderLogger();
 
-    await screen.findByTestId("abandon-workout");
+    await screen.findByTestId("finish-workout");
     act(() => toast("Set removed.", { label: "Undo", run: vi.fn() }));
     expect(screen.getByTestId("toast-action")).toBeDefined();
 
-    await userEvent.click(screen.getByTestId("abandon-workout"));
+    await openLeave();
     await userEvent.click(screen.getByTestId("abandon-session"));
 
     await waitFor(async () => expect(await endOperations()).toHaveLength(1));
@@ -560,7 +583,7 @@ describe("abandoning a workout", () => {
     await cache(snapshot({ completedSets: 2 }));
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await openLeave();
 
     // Nothing is queued by opening the confirmation — only by answering it.
     expect(await endOperations()).toHaveLength(0);
@@ -571,7 +594,7 @@ describe("abandoning a workout", () => {
     await cache(snapshot({ completedSets: 2 }));
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await openLeave();
 
     // The applier keeps every log by design, so the confirmation must not leave
     // someone believing they are about to delete two sets of work.
@@ -582,7 +605,7 @@ describe("abandoning a workout", () => {
     await cache(snapshot({ completedSets: 0 }));
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await openLeave();
 
     const dialog = screen.getByRole("dialog", { name: "Discard this workout?" });
     expect(within(dialog).getByTestId("abandon-confirm").textContent).toContain(
@@ -595,7 +618,7 @@ describe("abandoning a workout", () => {
     await cache(snapshot({ completedSets: 0 }));
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await openLeave();
     await userEvent.click(screen.getByTestId("abandon-session"));
 
     await waitFor(async () => expect(await endOperations()).toHaveLength(1));
@@ -608,7 +631,7 @@ describe("abandoning a workout", () => {
     await cache(snapshot({ completedSets: 2 }));
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await openLeave();
     await userEvent.click(screen.getByTestId("abandon-cancel"));
 
     expect(screen.queryByTestId("abandon-confirm")).toBeNull();
@@ -621,7 +644,7 @@ describe("abandoning a workout", () => {
     await cache(snapshot({ completedSets: 2 }));
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await openLeave();
 
     const dialog = screen.getByRole("dialog", { name: "Abandon this workout?" });
     const abandon = within(dialog).getByTestId("abandon-session");
@@ -636,6 +659,7 @@ describe("abandoning a workout", () => {
     const user = userEvent.setup();
     await cache(snapshot({ completedSets: 2 }));
     renderLogger();
+    await user.click(await screen.findByTestId("finish-workout"));
     (await screen.findByTestId("abandon-workout")).focus();
 
     // The press that opens the confirmation keeps repeating inside it.
@@ -653,7 +677,7 @@ describe("abandoning a workout", () => {
     );
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await openLeave();
     await userEvent.click(screen.getByTestId("abandon-session"));
 
     expect((await screen.findByTestId("abandon-error")).textContent).toContain(
@@ -672,7 +696,7 @@ describe("abandoning a workout", () => {
     await cache(snapshot({ completedSets: 2 }));
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await openLeave();
     await userEvent.click(screen.getByTestId("abandon-session"));
 
     await waitFor(async () => expect(await endOperations()).toHaveLength(1));
@@ -687,7 +711,7 @@ describe("abandoning a workout", () => {
     await cache(snapshot({ completedSets: 2 }));
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await openLeave();
     await userEvent.click(screen.getByTestId("abandon-session"));
 
     await waitFor(async () => expect(await endOperations()).toHaveLength(1));

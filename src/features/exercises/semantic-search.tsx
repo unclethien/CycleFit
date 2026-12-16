@@ -5,7 +5,6 @@ import { useState } from "react";
 
 import { Button, Row, SearchField } from "@/components/nx";
 import { isStaleAccountError } from "@/lib/query/account-fetch";
-import { HttpError } from "@/lib/query/client";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { ExerciseItem } from "./exercise-list";
 import type { SemanticMatch } from "@/server/services/exercise-search";
@@ -13,25 +12,21 @@ import type { SemanticMatch } from "@/server/services/exercise-search";
 /**
  * Semantic search — the "Meaning" half of the library's search mode.
  *
- * `ENABLE_EMBEDDINGS` is false by default and pinned false for e2e, so
- * `/api/exercises/search` answering 503 is the ordinary case here, not an edge.
- * The backend went out of its way to make that distinguishable: only a
- * switched-off capability gets 503 `unavailable`, while a misconfiguration or a
- * dead embedding endpoint gets 500. This component is the other half of that
- * decision — 503 retires the mode through `onUnavailable`, and anything else
- * says the search is broken. Collapsing the two would either advertise a
- * feature this deployment does not offer, or bury a real outage behind a
- * "coming soon" notice.
+ * `ENABLE_EMBEDDINGS` is false by default and pinned false for e2e. The library
+ * page reads the same setting and offers this mode only where it is on, so a
+ * lifter is never handed a search the deployment cannot run. What reaches
+ * this component is a search that can run, and a request that fails is a
+ * fault of that one request: the query stays in the field and Retry asks
+ * again. A failure never takes the mode away, or one dropped connection would
+ * remove it for the rest of the visit.
  *
  * A mutation rather than a query: this fires on submit, each request costs an
  * external embedding call, and nothing should re-run it on focus or reconnect.
  */
 
-const HIDE_STATUS = 503;
-
 type SemanticResponse = { rows: SemanticMatch[]; model: string };
 
-export function SemanticSearch({ onUnavailable }: { onUnavailable: () => void }) {
+export function SemanticSearch() {
   const [query, setQuery] = useState("");
 
   const search = useMutation({
@@ -39,19 +34,13 @@ export function SemanticSearch({ onUnavailable }: { onUnavailable: () => void })
       fetchJson<SemanticResponse>(
         `/api/exercises/search?q=${encodeURIComponent(text)}`,
       ),
-    onError: (error: Error) => {
-      // Latched by the parent: once the deployment has said it does not offer
-      // this, asking again on every submit can only get the same answer.
-      if (error instanceof HttpError && error.status === HIDE_STATUS) {
-        onUnavailable();
-      }
-    },
   });
 
   const rows = search.data?.rows ?? [];
-  // The parent unmounts this on 503; until it does, the answer is not a fault.
-  const retired =
-    search.error instanceof HttpError && search.error.status === HIDE_STATUS;
+  const run = () => {
+    const text = query.trim();
+    if (text.length > 0) search.mutate(text);
+  };
 
   return (
     <div className="grid gap-3" data-testid="semantic-search">
@@ -59,8 +48,7 @@ export function SemanticSearch({ onUnavailable }: { onUnavailable: () => void })
         className="nx-libsearch"
         onSubmit={(event) => {
           event.preventDefault();
-          const text = query.trim();
-          if (text.length > 0) search.mutate(text);
+          run();
         }}
       >
         <SearchField
@@ -82,16 +70,26 @@ export function SemanticSearch({ onUnavailable }: { onUnavailable: () => void })
         </Button>
       </form>
 
-      {/* Reached only for a genuine fault, since 503 unmounts the whole
-          mode — so it says the search is broken rather than absent. */}
-      {search.isError && !retired && !isStaleAccountError(search.error) ? (
+      {/* One line, and the query is still in the field above it. */}
+      {search.isError && !isStaleAccountError(search.error) ? (
         <p
-          className="nx-note"
+          className="nx-note nx-retryline"
           data-tone="error"
           role="alert"
           data-testid="semantic-error"
         >
-          Semantic search failed. {search.error.message}
+          <span>Search did not work.</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            // What the field holds now: an edit made after the failure is
+            // what the lifter means to search for.
+            disabled={search.isPending || query.trim().length === 0}
+            onClick={run}
+            data-testid="semantic-retry"
+          >
+            Retry
+          </Button>
         </p>
       ) : null}
 
@@ -101,7 +99,7 @@ export function SemanticSearch({ onUnavailable }: { onUnavailable: () => void })
             <Row icon="sparkles" title="No close matches." />
           </div>
         ) : (
-          <div className="nx-box" data-testid="semantic-results">
+          <div className="nx-box nx-exgrid" data-testid="semantic-results">
             {rows.map((row) => (
               <ExerciseItem
                 key={row.id}

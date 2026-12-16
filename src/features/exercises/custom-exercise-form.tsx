@@ -4,7 +4,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useForm, useWatch } from "react-hook-form";
+import { useEffect, useRef } from "react";
+import { useForm, useWatch, type FieldErrors } from "react-hook-form";
 
 import { Icon } from "@/components/icon";
 import { Button, FieldError, Row, SelectRow, Switch, TextField } from "@/components/nx";
@@ -133,6 +134,28 @@ export function CustomExerciseForm({
   };
 
   const errors = form.formState.errors;
+  const muscleField = useRef<HTMLDivElement>(null);
+
+  const focusMuscles = useRef(false);
+
+  // The name is a registered input, so the form focuses it itself. The muscle
+  // picks are set by hand and cannot be: when they are the only thing wrong,
+  // focus moves to their field, which brings its message into view.
+  const onInvalid = (invalid: FieldErrors<CreateCustomExerciseInput>) => {
+    if (invalid.name === undefined && invalid.muscleSlugs !== undefined) {
+      focusMuscles.current = true;
+    }
+  };
+
+  // Focus waits for the render that draws the message and ties it to the
+  // field, so a screen reader reads it as focus lands.
+  const muscleError = errors.muscleSlugs?.message;
+  useEffect(() => {
+    if (focusMuscles.current && muscleError !== undefined) {
+      focusMuscles.current = false;
+      muscleField.current?.focus();
+    }
+  });
 
   return (
     <main className="nx-page">
@@ -163,8 +186,9 @@ export function CustomExerciseForm({
         onSubmit={(event) => {
           // Swallowed here only: the mutation's own error state still shows
           // the message below, and an unhandled rejection would be noise.
-          void form.handleSubmit((values) =>
-            create.mutateAsync(values).catch(() => undefined),
+          void form.handleSubmit(
+            (values) => create.mutateAsync(values).catch(() => undefined),
+            onInvalid,
           )(event);
         }}
       >
@@ -244,6 +268,8 @@ export function CustomExerciseForm({
           onFlip={(slug) => flip("muscleSlugs", slug)}
           error={errors.muscleSlugs?.message}
           errorTestId="muscle-error"
+          fieldRef={muscleField}
+          fieldTestId="muscle-field"
         />
 
         <PickBox
@@ -298,6 +324,11 @@ export function CustomExerciseForm({
 /**
  * A box of toggle pills, one per taxonomy entry. Each pill is a pressed or
  * unpressed button; the ticked ones fill with the ramp's quiet green and a check.
+ *
+ * Its message sits under the heading, before the pills: a list of fifty
+ * muscles would push one placed after it off the screen, and the form would
+ * seem to ignore the press. The box itself can take focus, so a refused
+ * submit can lead the reader to it.
  */
 function PickBox({
   title,
@@ -308,6 +339,8 @@ function PickBox({
   onFlip,
   error,
   errorTestId,
+  fieldRef,
+  fieldTestId,
 }: {
   title: string;
   testId: string;
@@ -317,11 +350,26 @@ function PickBox({
   onFlip: (slug: string) => void;
   error: string | undefined;
   errorTestId: string;
+  fieldRef?: React.Ref<HTMLDivElement>;
+  fieldTestId?: string;
 }) {
+  const headingId = `${testId}-heading`;
+  const errorId = `${testId}-error`;
   return (
     <section>
-      <div className="nx-box">
-        <h2 className="nx-box-head">{title}</h2>
+      <div
+        ref={fieldRef}
+        className="nx-box nx-pickfield"
+        role="group"
+        tabIndex={-1}
+        aria-labelledby={headingId}
+        aria-describedby={error ? errorId : undefined}
+        data-testid={fieldTestId}
+      >
+        <h2 className="nx-box-head" id={headingId}>
+          {title}
+        </h2>
+        <FieldError message={error} testId={errorTestId} id={errorId} />
         <div className="nx-picks" data-testid={testId}>
           {options.map((option) => {
             const on = picked.includes(option.slug);
@@ -343,7 +391,6 @@ function PickBox({
           })}
         </div>
       </div>
-      <FieldError message={error} testId={errorTestId} />
     </section>
   );
 }

@@ -41,6 +41,7 @@ import {
   getInspirationList,
   nameCandidate,
   processInspiration,
+  submitInspirationSchema,
   submitInspirationUrl,
   uploadInspirationMedia,
   type CandidateDecision,
@@ -393,6 +394,93 @@ describe("a link the person pasted", () => {
     expect((await drainInspirations(userId, {}, deps())).processed).toEqual([
       submitted.inspiration.id,
     ]);
+  });
+
+  it("keeps a title typed for the link, over whatever the link would give", async () => {
+    const submitted = await submitInspirationUrl(
+      userId,
+      submitInspirationSchema.parse({
+        url: "https://www.instagram.com/reel/typed123/",
+        title: "  Banded pull-apart  ",
+      }),
+      deps({ http: neverRequested, lookup: neverLookedUp }),
+    );
+    if (!submitted.ok) throw new Error(`submit refused: ${submitted.reason}`);
+
+    expect(submitted.inspiration.title).toBe("Banded pull-apart");
+    const [row] = await db
+      .select({ title: inspirations.title })
+      .from(inspirations)
+      .where(eq(inspirations.id, submitted.inspiration.id));
+    expect(row?.title).toBe("Banded pull-apart");
+  });
+
+  it("keeps a typed title over a title the fetched link does give", async () => {
+    const http = { http: loopback, lookup: () => Promise.resolve(V4) };
+    // The same link untitled first, so the title being beaten is a real one.
+    const fetched = await submitInspirationUrl(
+      userId,
+      await servesMedia(VIDEO_BYTES, "video/mp4"),
+      deps(http),
+    );
+    if (!fetched.ok) throw new Error(`submit refused: ${fetched.reason}`);
+    expect(fetched.inspiration.title).toBe("clip");
+
+    const typed = await submitInspirationUrl(
+      userId,
+      submitInspirationSchema.parse({
+        url: await servesMedia(VIDEO_BYTES, "video/mp4"),
+        title: "Banded pull-apart",
+      }),
+      deps(http),
+    );
+    if (!typed.ok) throw new Error(`submit refused: ${typed.reason}`);
+
+    expect(typed.inspiration.title).toBe("Banded pull-apart");
+    const [row] = await db
+      .select({ title: inspirations.title })
+      .from(inspirations)
+      .where(eq(inspirations.id, typed.inspiration.id));
+    expect(row?.title).toBe("Banded pull-apart");
+  });
+
+  it("names a link without a typed title exactly as it did before", async () => {
+    const link = "https://www.instagram.com/reel/untitled123/";
+    const asText = await submitInspirationUrl(
+      userId,
+      link,
+      deps({ http: neverRequested, lookup: neverLookedUp }),
+    );
+    const withoutTitle = await submitInspirationUrl(
+      userId,
+      submitInspirationSchema.parse({ url: link }),
+      deps({ http: neverRequested, lookup: neverLookedUp }),
+    );
+    const withNull = await submitInspirationUrl(
+      userId,
+      submitInspirationSchema.parse({ url: link, title: null }),
+      deps({ http: neverRequested, lookup: neverLookedUp }),
+    );
+    if (!asText.ok || !withoutTitle.ok || !withNull.ok)
+      throw new Error("submit refused");
+
+    expect(withoutTitle.inspiration.title).toBe(asText.inspiration.title);
+    expect(withNull.inspiration.title).toBe(asText.inspiration.title);
+  });
+
+  it("accepts the title shape an upload accepts, and nothing longer", () => {
+    const url = "https://example.com/clip";
+    expect(submitInspirationSchema.parse({ url }).title).toBeUndefined();
+    expect(
+      submitInspirationSchema.safeParse({ url, title: "x".repeat(200) }).success,
+    ).toBe(true);
+    expect(
+      submitInspirationSchema.safeParse({ url, title: "x".repeat(201) }).success,
+    ).toBe(false);
+    expect(submitInspirationSchema.safeParse({ url, title: "   " }).success).toBe(
+      false,
+    );
+    expect(submitInspirationSchema.safeParse({ url, extra: 1 }).success).toBe(false);
   });
 
   it("stores the bytes a fetchable link served", async () => {

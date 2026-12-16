@@ -302,7 +302,7 @@ describe("the workout list", () => {
     await userEvent.click(screen.getByTestId(`day-jump-${logIds[CURL]}`));
 
     expect(screen.queryByTestId("workout-day-sheet")).toBeNull();
-    expect(screen.getByTestId("focus-position").textContent).toBe("Exercise 3 of 3");
+    expect(screen.getByTestId("focus-position").textContent).toBe("3 of 3");
     expect(onScreen(await unit(CURL))).toBe(true);
     expect(onScreen(await unit(SQUAT))).toBe(false);
     // Closing the list hands focus back to the control that opened it.
@@ -376,7 +376,7 @@ describe("reordering the walk", () => {
     await userEvent.click(screen.getByTestId(`day-up-${logIds[CURL]}`));
     await userEvent.click(screen.getByTestId(`day-jump-${logIds[CURL]}`));
 
-    expect(screen.getByTestId("focus-position").textContent).toBe("Exercise 1 of 3");
+    expect(screen.getByTestId("focus-position").textContent).toBe("1 of 3");
     expect(screen.getByTestId("focus-previous").hasAttribute("disabled")).toBe(true);
 
     await userEvent.click(screen.getByTestId("focus-next"));
@@ -384,7 +384,7 @@ describe("reordering the walk", () => {
 
     await userEvent.click(screen.getByTestId("focus-next"));
     expect(screen.getByTestId("focus-position").textContent).toBe(
-      "Superset A · 2 exercises",
+      "3 of 3 · Superset A",
     );
   });
 
@@ -395,7 +395,7 @@ describe("reordering the walk", () => {
     await openList();
     await userEvent.click(screen.getByTestId(`day-down-${logIds[SQUAT]}`));
 
-    expect(screen.getByTestId("focus-position").textContent).toBe("Exercise 2 of 3");
+    expect(screen.getByTestId("focus-position").textContent).toBe("2 of 3");
     expect(onScreen(await unit(SQUAT))).toBe(true);
   });
 
@@ -468,7 +468,7 @@ describe("skipping an exercise", () => {
     await userEvent.click(screen.getByTestId(`day-skip-${logIds[SQUAT]}`));
 
     expect(screen.getByTestId("focus-position").textContent).toBe(
-      "Superset A · 2 exercises",
+      "1 of 3 · Superset A",
     );
     expect(onScreen(await unit(SUPERSET))).toBe(true);
     expect(onScreen(await unit(SQUAT))).toBe(false);
@@ -482,7 +482,7 @@ describe("skipping an exercise", () => {
     await openList();
     await userEvent.click(screen.getByTestId(`day-skip-${logIds[CURL]}`));
 
-    expect(screen.getByTestId("focus-position").textContent).toBe("Exercise 1 of 3");
+    expect(screen.getByTestId("focus-position").textContent).toBe("1 of 3");
     expect(onScreen(await unit(SQUAT))).toBe(true);
   });
 
@@ -513,7 +513,7 @@ describe("skipping an exercise", () => {
 
     await userEvent.click(screen.getByTestId("focus-next"));
     expect(screen.getByTestId("focus-position").textContent).toBe(
-      "Superset A · 2 exercises",
+      "3 of 3 · Superset A",
     );
     expect(screen.getByTestId("focus-next").hasAttribute("disabled")).toBe(true);
   });
@@ -617,7 +617,8 @@ describe("remembering the order", () => {
     await userEvent.click(screen.getByTestId(`day-jump-${logIds[SUPERSET]}`));
     expect(window.sessionStorage.getItem(walkKey())).not.toBeNull();
 
-    await userEvent.click(screen.getByTestId("abandon-workout"));
+    await userEvent.click(screen.getByTestId("finish-workout"));
+    await userEvent.click(await screen.findByTestId("abandon-workout"));
     await userEvent.click(await screen.findByTestId("abandon-session"));
 
     await waitFor(() => expect(window.sessionStorage.getItem(walkKey())).toBeNull());

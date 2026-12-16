@@ -187,9 +187,16 @@ export type SubmitRefusal =
 export type SubmitOutcome =
   { ok: true; inspiration: InspirationListItem } | { ok: false; reason: SubmitRefusal };
 
+/**
+ * A link, and optionally the title the person typed for it: the same shape the
+ * upload route takes for a file's title.
+ */
 export const submitInspirationSchema = z.strictObject({
   url: z.string().min(1).max(2048),
+  title: z.string().trim().min(1).max(200).nullable().optional(),
 });
+
+export type SubmitInspiration = z.infer<typeof submitInspirationSchema>;
 
 /**
  * One link in.
@@ -197,12 +204,17 @@ export const submitInspirationSchema = z.strictObject({
  * A resolver that cannot fetch the bytes is not a failure: the entry is stored
  * with `needs_upload` and the screen asks for the file, which is the whole
  * reason the inbox never depends on scraping.
+ *
+ * A title the person typed wins over one the link carries: they named it for
+ * themselves, and the page's own title is only the fallback.
  */
 export async function submitInspirationUrl(
   userId: string,
-  url: string,
+  submission: string | SubmitInspiration,
   deps: InspirationServiceDeps = {},
 ): Promise<SubmitOutcome> {
+  const { url, title: typedTitle = null } =
+    typeof submission === "string" ? { url: submission } : submission;
   const resolved = resolveDeps(deps);
   const resolution = await resolveInspirationUrl(url, {
     ...(resolved.http ? { http: resolved.http } : {}),
@@ -223,7 +235,7 @@ export async function submitInspirationUrl(
   const id = await createInspiration(db, {
     userId,
     sourceUrl: url,
-    title: resolution.title,
+    title: typedTitle ?? resolution.title,
     resolver: resolution.resolver,
     needsUpload: resolution.kind === "upload_needed",
   });

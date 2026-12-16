@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  getSyncEngine,
   resetSyncEngine,
   SyncEngineProvider,
 } from "@/features/offline/sync-engine-provider";
@@ -18,6 +19,8 @@ import { newOperationId } from "@/lib/offline/uuid";
 import { profileToday } from "@/lib/dates/profile-today";
 import { materializeSession } from "@/lib/workouts/materialize-session";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
+
+import { accountWrapper, resetTestAccount } from "../fixtures/account-provider";
 
 /**
  * What Today's workout box says once a day has been trained, left open, cut for
@@ -108,6 +111,13 @@ function snapshot(
     },
     ...extra,
   } as Snapshot;
+}
+
+function json(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
 }
 
 /** The snapshot answers; the operations endpoint does not, as in a gym. */
@@ -209,6 +219,7 @@ function renderCard(): void {
         <Sheets />
       </SyncEngineProvider>
     </QueryClientProvider>,
+    { wrapper: accountWrapper(userId) },
   );
 }
 
@@ -266,6 +277,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetTestAccount();
   resetUi();
   resetSyncEngine();
   vi.unstubAllGlobals();
@@ -278,7 +290,7 @@ describe("a day already trained", () => {
     endedAt: "2026-08-29T16:00:00.000Z",
   };
 
-  it("says done and links the workout, with Start another instead of Start", async () => {
+  it("says done and links the workout, offering to repeat it by name instead of Start", async () => {
     stubServer(snapshot(plan({ completedToday: finished })));
     renderCard();
 
@@ -288,11 +300,21 @@ describe("a day already trained", () => {
     expect(screen.getByTestId("today-done-view").getAttribute("href")).toBe(
       `/history/${finished.sessionId}`,
     );
-    expect(screen.getByTestId("start-another")).toBeDefined();
+    // One tap starts a whole second workout, so the button says exactly that.
+    expect(screen.getByTestId("start-another").textContent).toBe("Repeat Lower A");
     expect(screen.queryByTestId("start-workout")).toBeNull();
   });
 
-  it("starts the day again only through Start another, which says it is a repeat", async () => {
+  it("names the repeat plainly when the day has no name", async () => {
+    stubServer(snapshot(plan({ name: null, completedToday: finished })));
+    renderCard();
+
+    expect((await screen.findByTestId("start-another")).textContent).toBe(
+      "Repeat workout",
+    );
+  });
+
+  it("starts the day again only through the repeat button, which says it is a repeat", async () => {
     const today = plan({ completedToday: finished });
     stubServer(snapshot(today));
     renderCard();
@@ -332,6 +354,138 @@ describe("a day already trained", () => {
     // A link into History would land on a page the server cannot render yet.
     expect(screen.queryByTestId("today-done-view")).toBeNull();
     expect(screen.queryByTestId("start-workout")).toBeNull();
+  });
+
+  it("holds the repeat online until the finished workout has reached the server", async () => {
+    const today = plan();
+    // The server answers, but the finish is still on its way: the copy it
+    // would start from predates the workout just finished.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        url.startsWith("/api/workouts/ops")
+          ? new Promise<Response>(() => {})
+          : Promise.resolve(
+              new Response(JSON.stringify(snapshot(today)), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              }),
+            ),
+      ),
+    );
+    await queueWorkout(today, "finish_session");
+    renderCard();
+
+    const repeat = await screen.findByTestId("start-another");
+    await waitFor(() => expect((repeat as HTMLButtonElement).disabled).toBe(true));
+    const reason = document.getElementById(
+      repeat.getAttribute("aria-describedby") ?? "",
+    );
+    expect(reason?.textContent).toBe(
+      "Saving this workout first, so the repeat starts from it.",
+    );
+    await userEvent.click(repeat);
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("lifts the hold once the finish has synced and the server's copy says so", async () => {
+    const today = plan();
+    let finished: { sessionId: string; endedAt: string } | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/workouts/ops")) {
+          type Sent = { operationId: string; kind: string; entityId: string };
+          const body = JSON.parse(String(init?.body ?? "{}")) as Partial<Sent> & {
+            operations?: Sent[];
+          };
+          // One operation at a time, or a batch of them.
+          const finish = [body, ...(body.operations ?? [])].find(
+            (op) => op.kind === "finish_session",
+          );
+          if (finish?.entityId !== undefined) {
+            finished = {
+              sessionId: finish.entityId,
+              endedAt: "2026-08-29T16:00:00.000Z",
+            };
+          }
+          return json(
+            body.operations === undefined
+              ? { ok: true }
+              : {
+                  applied: body.operations.map(({ operationId }) => ({ operationId })),
+                  stopped: null,
+                },
+          );
+        }
+        return json(snapshot(plan({ ...today, completedToday: finished })));
+      }),
+    );
+    await queueWorkout(today, "finish_session");
+    renderCard();
+
+    const repeat = await screen.findByTestId("start-another");
+    await waitFor(() => expect((repeat as HTMLButtonElement).disabled).toBe(false));
+    expect(repeat.hasAttribute("aria-describedby")).toBe(false);
+    expect(screen.queryByTestId("start-another-held")).toBeNull();
+    expect(await listAllOps(getOfflineDb(userId))).toEqual([]);
+  });
+
+  it("does not hold the repeat when a later refresh fails with nothing queued", async () => {
+    const today = plan({ completedToday: finished });
+    await writeSnapshot(getOfflineDb(userId), snapshot(today));
+    // Something unrelated is sent and applied, and the refresh after it
+    // fails: the server already had the finish, so nothing is being saved.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/workouts/ops")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            operations?: { operationId: string }[];
+          };
+          return json(
+            body.operations === undefined
+              ? { ok: true }
+              : {
+                  applied: body.operations.map(({ operationId }) => ({ operationId })),
+                  stopped: null,
+                },
+          );
+        }
+        return new Response("unavailable", { status: 503 });
+      }),
+    );
+    await queueWorkout(plan({ workoutDayId: newOperationId() }), "abandon_session");
+    renderCard();
+
+    const repeat = await screen.findByTestId("start-another");
+    await waitFor(async () =>
+      expect(await listAllOps(getOfflineDb(userId))).toEqual([]),
+    );
+    await waitFor(() =>
+      expect(getSyncEngine(userId)?.getState().snapshotStale).toBe(true),
+    );
+    expect((repeat as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByTestId("start-another-held")).toBeNull();
+  });
+
+  it("keeps the repeat open offline, where the finish cannot be sent anyway", async () => {
+    const today = plan();
+    loseSignal();
+    stubServer(snapshot(today));
+    await queueWorkout(today, "finish_session");
+    renderCard();
+
+    const repeat = await screen.findByTestId("start-another");
+    expect((repeat as HTMLButtonElement).disabled).toBe(false);
+    expect(repeat.hasAttribute("aria-describedby")).toBe(false);
+
+    await userEvent.click(repeat);
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/workout"));
+    const starts = (await listAllOps(getOfflineDb(userId))).filter(
+      (op) => op.kind === "start_session",
+    );
+    expect(starts.at(-1)?.payload).toMatchObject({ repeat: true });
   });
 
   it("keeps the day open after a workout that was abandoned", async () => {
@@ -434,7 +588,7 @@ describe("a copy cached before the server said whether the day was done", () => 
     expect(start.textContent).toBe("Start workout");
   });
 
-  it("does not hold back Start another, which already knows the day is done", async () => {
+  it("does not hold back the repeat button, which already knows the day is done", async () => {
     stubServer(snapshot(plan({ completedToday: finished })));
     renderCard();
 
@@ -483,6 +637,8 @@ describe("a workout left open", () => {
     await userEvent.click(await screen.findByTestId("end-forgotten-workout"));
 
     expect(await screen.findByTestId("finish-session")).toBeDefined();
+    // The card keeps its own Discard beside End, so the sheet adds no second one.
+    expect(screen.queryByTestId("abandon-workout")).toBeNull();
   });
 
   it("names the lift a forgotten workout would miss when it is ended from Today", async () => {
@@ -772,6 +928,54 @@ describe("a plan cut for another day", () => {
   });
 });
 
+describe("links to pages that only load online", () => {
+  const finished = {
+    sessionId: "01936b3c-0000-7000-8000-0000000000ab",
+    endedAt: "2026-08-29T16:00:00.000Z",
+  };
+
+  it("say they need a connection while the server is out of reach, and still go", async () => {
+    loseSignal();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    await writeSnapshot(
+      getOfflineDb(userId),
+      snapshot(plan({ completedToday: finished })),
+    );
+    renderCard();
+
+    const view = await screen.findByTestId("today-done-view");
+    await waitFor(() => expect(view.textContent).toContain("Needs connection"));
+    // The name a screen reader hears says it too, and the link is still a link.
+    expect(view.textContent).toBe("View workout Needs connection");
+    expect(view.getAttribute("href")).toBe(`/history/${finished.sessionId}`);
+  });
+
+  it("say nothing extra while the server answers", async () => {
+    stubServer(snapshot(plan({ completedToday: finished })));
+    renderCard();
+
+    const view = await screen.findByTestId("today-done-view");
+    expect(view.textContent).toBe("View workout");
+    expect(screen.queryByTestId("needs-connection")).toBeNull();
+  });
+
+  it("mark the way to plan a cycle when nothing is planned and the phone is offline", async () => {
+    loseSignal();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    await writeSnapshot(getOfflineDb(userId), snapshot(null));
+    renderCard();
+
+    const link = await screen.findByTestId("today-plan-link");
+    await waitFor(() => expect(link.textContent).toContain("Needs connection"));
+  });
+});
+
 describe("a plan that was built and never started", () => {
   const draft = {
     id: "01936b3c-0000-7000-8000-0000000000d1",
@@ -1040,6 +1244,7 @@ describe("a workout of your own beside a day with nothing to start", () => {
           <Sheets />
         </SyncEngineProvider>
       </QueryClientProvider>,
+      { wrapper: accountWrapper(userId) },
     );
 
     expect(await screen.findByTestId("today-workout-none")).toBeDefined();

@@ -2324,6 +2324,20 @@ describe("a live plan read as a record", () => {
     expect(screen.getByTestId("day-estimate-0")).toBeTruthy();
   });
 
+  it("names an exercise row from the words it shows, its target included", () => {
+    renderEditor(planned());
+
+    const row = screen.getByTestId("exercise-row-0-0");
+    expect(row.getAttribute("aria-label")).toBe(
+      `${SQUAT.name}, 3 × 8–12 · 60 kg · rest 1:30, Double progression`,
+    );
+    expect(
+      screen.getByRole("button", {
+        name: `${SQUAT.name}, 3 × 8–12 · 60 kg · rest 1:30, Double progression`,
+      }),
+    ).toBe(row);
+  });
+
   it("opens an exercise's details from its row, as a button", async () => {
     const user = userEvent.setup();
     renderEditor(planned());

@@ -171,7 +171,7 @@ test.describe("catching up a skipped day in a browser", () => {
       await expect(card).toBeVisible({ timeout: 20_000 });
       await expect(card).toContainText("Missed");
       await expect(card).toContainText("Push");
-      await expect(page.getByTestId("today-workout")).toContainText("Pull");
+      await expect(page.getByTestId("today-title")).toHaveText("Pull");
       await expect(page.getByTestId("start-workout")).toBeEnabled();
 
       // --- the preview lists every day that moves; nothing has moved yet -----
@@ -195,10 +195,9 @@ test.describe("catching up a skipped day in a browser", () => {
       await expect(page.getByTestId("today-catch-up")).toHaveCount(0, {
         timeout: 30_000,
       });
-      await expect(page.getByTestId("today-workout")).toContainText("Push", {
+      await expect(page.getByTestId("today-title")).toHaveText("Push", {
         timeout: 20_000,
       });
-      await expect(page.getByTestId("today-workout")).not.toContainText("Pull");
 
       expectSlid(before, await firstDays(cycleId));
       const applied = await planState(cycleId);
@@ -245,7 +244,7 @@ test.describe("catching up a skipped day in a browser", () => {
 
       expectSlid(before, await firstDays(cycleId));
       await page.goto("/today");
-      await expect(page.getByTestId("today-workout")).toContainText("Push", {
+      await expect(page.getByTestId("today-title")).toHaveText("Push", {
         timeout: 20_000,
       });
       await expect(page.getByTestId("today-catch-up")).toHaveCount(0);

@@ -188,6 +188,63 @@ describe("<BodySegment />", () => {
     expect(vi.mocked(openSheet)).toHaveBeenCalledTimes(1);
   });
 
+  it("opens a region from its row as the figure does and marks it on both", async () => {
+    stubMuscles(jsonBody({ chest: 6, biceps: 3 }));
+
+    renderBodySegment();
+
+    const row = await screen.findByTestId("body-row-chest");
+    expect(row.tagName).toBe("BUTTON");
+    expect(row.getAttribute("aria-pressed")).toBe("false");
+
+    await userEvent.click(row);
+
+    expect(vi.mocked(openSheet)).toHaveBeenCalledTimes(1);
+    expect(row.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("body-row-biceps").getAttribute("aria-pressed")).toBe(
+      "false",
+    );
+    // The figure may still be loading its shapes; once drawn, it shows the same region.
+    await waitFor(() => {
+      expect(
+        screen.getAllByTestId("body-region-chest")[0]?.getAttribute("data-selected"),
+      ).toBe("true");
+    });
+
+    await userEvent.click(screen.getAllByTestId("body-region-biceps")[0] as Element);
+    expect(row.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByTestId("body-row-biceps").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+
+  it("gives every worked region a row to open it by, however many there are", async () => {
+    // Some regions are a few pixels tall on the figure, so a region left
+    // without a row could only be opened by a precise tap on the drawing.
+    const load: RegionLoad = {
+      chest: 12,
+      "upper-back": 10,
+      quadriceps: 9,
+      hamstring: 8,
+      gluteal: 7,
+      biceps: 6,
+      triceps: 5,
+      calves: 1,
+    };
+    stubMuscles(jsonBody(load));
+
+    renderBodySegment();
+
+    await screen.findByTestId("body-row-chest");
+    for (const region of Object.keys(load) as BodyRegion[]) {
+      const row = screen.getByTestId(`body-row-${region}`);
+      expect(row.tagName).toBe("BUTTON");
+    }
+
+    await userEvent.click(screen.getByTestId("body-row-calves"));
+    expect(vi.mocked(openSheet)).toHaveBeenCalledTimes(1);
+  });
+
   it("says so when the window holds no completed sets", async () => {
     stubMuscles(jsonBody({}));
 

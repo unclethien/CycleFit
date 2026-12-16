@@ -19,7 +19,6 @@ import { useWakeLock } from "@/features/workouts/use-wake-lock";
 import { useWalkOrder } from "@/features/workouts/use-walk-order";
 import { useWorkTimer } from "@/features/workouts/use-work-timer";
 import {
-  openAbandonSheet,
   afterPendingSetEdits,
   useBodyweightPrompt,
   useDaySheet,
@@ -37,11 +36,11 @@ import { restAnchorFor } from "@/lib/workouts/rest-timer";
 import {
   applyWalkOrder,
   currentEntryLogId,
-  focusPositionLabel,
+  focusPosition,
   resolveFocusIndex,
   type FocusChoice,
 } from "@/lib/workouts/workout-focus";
-import { completedSetCount } from "@/lib/workouts/workout-summary";
+import { setTally } from "@/lib/workouts/workout-summary";
 
 /**
  * The logger: the workout being performed, read entirely from this device.
@@ -349,13 +348,19 @@ function ActiveWorkout() {
   /** One unit at a time, which is meaningless with a single unit. */
   const focused = blocks.length > 1;
 
-  const totalSets = active.exerciseLogs.reduce((n, log) => n + log.setLogs.length, 0);
-  const doneSets = completedSetCount(active);
+  // Sets, not rows: a one-sided set's two sides are one set (`setTally`).
+  const { done: doneSets, total: totalSets } = setTally(active.exerciseLogs);
   const exercisesDone = active.exerciseLogs.filter(
     (log) => log.setLogs.length > 0 && log.setLogs.every((set) => set.completed),
   ).length;
   const allDone =
     active.exerciseLogs.length > 0 && exercisesDone === active.exerciseLogs.length;
+  /**
+   * The last unit's card holds Finish workout once it is done, which with
+   * every set in is whenever that unit is on screen. One loud Finish is
+   * enough, so the bottom one steps back while the card's shows.
+   */
+  const cardHoldsFinish = allDone && (!focused || focusIndex === walk.length - 1);
 
   /**
    * The exercise the most recently completed set belongs to, which is where the
@@ -424,18 +429,6 @@ function ActiveWorkout() {
         ops={ops}
         doneSets={doneSets}
         totalSets={totalSets}
-        onAbandon={() => {
-          // Abandoning keeps every logged set, so a correction to one is
-          // settled first, as it is before Finish.
-          afterPendingSetEdits(() =>
-            openAbandonSheet({
-              session: active,
-              discard: doneSets === 0,
-              engine,
-              db,
-            }),
-          );
-        }}
         onFinish={openFinish}
       />
 
@@ -452,7 +445,7 @@ function ActiveWorkout() {
       */}
       {focused ? (
         <WorkoutFocusControls
-          position={focusPositionLabel(walk[focusIndex]!, focusIndex, walk.length)}
+          position={focusPosition(walk[focusIndex]!, focusIndex, walk.length)}
           hasPrevious={focusIndex > 0}
           hasNext={focusIndex < walk.length - 1}
           onPrevious={() => focusUnit(focusIndex - 1)}
@@ -480,18 +473,20 @@ function ActiveWorkout() {
         stoppedWork={stopped}
         onStartWork={startWork}
         onStopWork={stopWork}
+        onFinish={openFinish}
         nameFor={nameFor}
       />
 
       {/*
         Last on the screen, below the exercises, because that is the order the
-        workout happens in. Loud only once every exercise is done; before that
+        workout happens in. Loud only once every exercise is done, and only
+        while the last card is not already showing Finish workout; before that
         it is the quiet way out for a workout cut short. The screen's one other
         setting sits beside it, where it is found and then left alone.
       */}
       <div className="nx-workout-end">
         <Button
-          variant={allDone ? "primary" : "plain"}
+          variant={allDone && !cardHoldsFinish ? "primary" : "plain"}
           icon="flag"
           className="w-full"
           data-testid="finish-workout-bottom"

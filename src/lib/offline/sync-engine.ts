@@ -381,11 +381,15 @@ export class SyncEngine {
     if (typeof window === "undefined") return () => {};
 
     const onOnline = () => this.inBackground(this.triggerDrain());
+    // Nothing to send while offline, but the screens marking what needs a
+    // connection should hear about it now, not at the next write.
+    const onOffline = () => this.inBackground(this.refreshState());
     const onVisibility = () => {
       if (!document.hidden) this.inBackground(this.triggerDrain());
     };
 
     window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
     document.addEventListener("visibilitychange", onVisibility);
 
     // Any committed refresh — the screen's own, another tab's, a retry here —
@@ -400,6 +404,7 @@ export class SyncEngine {
 
     return () => {
       window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
       document.removeEventListener("visibilitychange", onVisibility);
       unsubscribe();
       this.stop();
@@ -532,6 +537,7 @@ export class SyncEngine {
     const discarded = await discardOperation(this.db, opId);
     if (discarded) {
       this.failures.delete(discarded.queueGroup);
+      await this.forgetNetworkFailureIfQueueEmpty();
       await this.notify();
       // The operations behind it were blocked by it, not by anything of their own.
       this.inBackground(this.drain());
@@ -544,10 +550,21 @@ export class SyncEngine {
     const discarded = await discardQueueGroup(this.db, queueGroup);
     if (discarded.length > 0) {
       this.failures.delete(queueGroup);
+      await this.forgetNetworkFailureIfQueueEmpty();
       await this.notify();
       this.inBackground(this.drain());
     }
     return discarded;
+  }
+
+  /**
+   * A network failure is remembered against the work that hit it. Once the
+   * lifter has discarded all of that work there is nothing left to try, and
+   * no request will come along to clear the flag, so it would otherwise keep
+   * the app reporting the server out of reach until a reload.
+   */
+  private async forgetNetworkFailureIfQueueEmpty(): Promise<void> {
+    if ((await listAllOps(this.db)).length === 0) this.networkFailed = false;
   }
 
   /**

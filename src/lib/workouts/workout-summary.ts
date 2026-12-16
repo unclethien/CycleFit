@@ -1,3 +1,4 @@
+import { volumeOfSets } from "@/domain/stats/volume";
 import { profileToday } from "@/lib/dates/profile-today";
 import { shiftDate } from "@/lib/cycles/start-date";
 import { isValidTimeZone } from "@/lib/profile/timezone";
@@ -35,41 +36,56 @@ export type PersonalRecord = {
   previousLoadKg: number;
 };
 
-/** Sets that were performed, counted over the whole session. */
-export function completedSetCount(session: SnapshotActiveSessionPayload): number {
-  return session.exerciseLogs.reduce(
-    (total, log) => total + log.setLogs.filter((set) => set.completed).length,
-    0,
-  );
+/** The two fields of a set row that decide how it counts. */
+type CountedLog = {
+  setLogs: readonly { setNumber: number; completed: boolean }[];
+};
+
+/**
+ * Sets done against sets there are, by the one counting rule every screen uses
+ * (PRODUCT_SPEC "Counting sets"): a planned set is one set, warm-ups included,
+ * and a one-sided set is one set whose two sides share its number. It counts
+ * as done once both sides are.
+ *
+ * The rows are not the sets: a one-sided exercise of three sets is six rows,
+ * and counting rows made a workout announced as six sets open at nought of
+ * nine. The SQL `completedSetCount()` applies the same rule, so History shows
+ * the number the finish sheet showed.
+ */
+export function setTally(logs: readonly CountedLog[]): { done: number; total: number } {
+  let done = 0;
+  let total = 0;
+
+  for (const log of logs) {
+    const sets = new Map<number, boolean>();
+    for (const row of log.setLogs) {
+      sets.set(row.setNumber, (sets.get(row.setNumber) ?? true) && row.completed);
+    }
+    total += sets.size;
+    for (const complete of sets.values()) if (complete) done += 1;
+  }
+
+  return { done, total };
+}
+
+/** Sets that were performed, counted over the whole session by `setTally`'s rule. */
+export function completedSetCount(session: {
+  exerciseLogs: readonly CountedLog[];
+}): number {
+  return setTally(session.exerciseLogs).done;
 }
 
 /**
- * Load moved, in kilograms: the sum of (load + added) × reps over completed
- * working sets.
+ * Load moved, in kilograms, by the one volume rule in `@/domain/stats/volume`:
+ * (load + added) × reps over completed working sets.
  *
- * The external load only, the rule `readHeatmap` and `readWeeklyVolume` apply
- * in SQL, so the finish sheet agrees with the Overview tile. A plain bodyweight
- * set and an assisted set add nothing — the body is not weighed in and
- * assistance is not subtracted — and a weighted pull-up adds its plate. A set
- * with no reps contributes nothing, so timed and distance work, which have no
- * volume in this sense, are left out.
+ * The sheet shows what this workout will add once it is finished, which is
+ * what the Overview tile, the weekly bars and the trend then count. A plain
+ * bodyweight set and an assisted set add nothing, a weighted pull-up adds its
+ * plate, and timed and distance work, which have no reps, add nothing.
  */
 export function volumeKg(session: SnapshotActiveSessionPayload): number {
-  let total = 0;
-
-  for (const log of session.exerciseLogs) {
-    for (const set of log.setLogs) {
-      if (!set.completed || set.isWarmup || set.reps === null) continue;
-
-      total += externalLoadKg(set) * set.reps;
-    }
-  }
-
-  return Math.round(total * 100) / 100;
-}
-
-function externalLoadKg(set: SetLog): number {
-  return Number(set.loadKg ?? 0) + Number(set.addedLoadKg ?? 0);
+  return volumeOfSets(session.exerciseLogs.flatMap((log) => log.setLogs));
 }
 
 /** Whole seconds since the workout started, never negative. */

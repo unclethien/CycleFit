@@ -43,7 +43,9 @@ const MODES = [
   { value: "meaning", label: "Meaning" },
 ] as const;
 
-const NO_FACETS: Pick<ExerciseListParams, ListFacet> = {
+/** What All restores: no facet and the default status. Sort is not a filter. */
+const NO_FILTERS: Pick<ExerciseListParams, ListFacet | "active"> = {
+  active: true,
   muscle: [],
   equipment: [],
   modality: [],
@@ -58,9 +60,16 @@ const NO_FACETS: Pick<ExerciseListParams, ListFacet> = {
 export function LibraryScreen({
   taxonomy,
   initialParams,
+  meaningSearch = false,
 }: {
   taxonomy: ExerciseTaxonomy;
   initialParams: ExerciseListParams;
+  /**
+   * Whether this deployment can run a search by meaning. Read from the
+   * server's setting rather than learned from a failed request, so the mode is
+   * either offered for the whole visit or never shown.
+   */
+  meaningSearch?: boolean;
 }) {
   const pathname = usePathname();
 
@@ -72,7 +81,6 @@ export function LibraryScreen({
   });
   const [typed, setTyped] = useState(initialParams.q ?? "");
   const [mode, setMode] = useState<SearchMode>("keyword");
-  const [meaningOff, setMeaningOff] = useState(false);
 
   const change = (patch: Partial<ExerciseListParams>) =>
     setParams((current) => ({ ...current, ...patch, pageIndex: 0 }));
@@ -123,11 +131,19 @@ export function LibraryScreen({
   const rows = list.data?.pages.flatMap((page) => page.rows) ?? [];
   const total = list.data?.pages[0]?.totalCount ?? 0;
 
-  const facetsOn = FACETS.some(({ facet }) => params[facet].length > 0);
+  // Status narrows the list as a facet does, so it counts here too: All is lit
+  // only when nothing narrows it.
+  const filtersOn =
+    params.active !== true || FACETS.some(({ facet }) => params[facet].length > 0);
+  // Filters out of sight in More filters are counted on its button, so a
+  // narrowed list always says by how much from the row above it. Status is a
+  // filter; sort is not, and only lights the button.
+  const hiddenFacets = FACETS.filter((entry) => !entry.common);
+  const hiddenCount =
+    hiddenFacets.reduce((total, { facet }) => total + params[facet].length, 0) +
+    (params.active === true ? 0 : 1);
   const moreOn =
-    params.active !== true ||
-    params.sortKey !== "name" ||
-    params.sortDirection !== "asc";
+    hiddenCount > 0 || params.sortKey !== "name" || params.sortDirection !== "asc";
 
   const openFacet = (facet: ListFacet, label: string) =>
     openFacetSheet({
@@ -148,10 +164,18 @@ export function LibraryScreen({
         sortDirection: params.sortDirection,
       },
       onChange: change,
+      facets: hiddenFacets.map(({ facet, label }) => ({
+        facet,
+        label,
+        options: facetOptions(facet, taxonomy),
+        selected: params[facet],
+      })),
+      onFacetChange: (facet, values) =>
+        change({ [facet]: values } as Partial<ExerciseListParams>),
     });
 
   return (
-    <main className="nx-page">
+    <main className="nx-page nx-library">
       <header className="nx-pagehdr">
         <div>
           <h1>Library</h1>
@@ -164,13 +188,18 @@ export function LibraryScreen({
         {/* The two ways in for an exercise the catalog lacks: from a saved
             clip, or typed in by hand. */}
         <div className="nx-pagehdr-acts">
+          {/* Named in words: a sparkle alone says nothing about saved clips.
+              The spoken name starts with the visible word, so saying it works. */}
           <Link
             href="/inspiration"
-            className="nx-iconbtn"
-            aria-label="Inspiration inbox"
+            className="nx-btn"
+            data-variant="ghost"
+            data-size="sm"
+            aria-label="Inbox of saved clips"
             data-testid="inspiration-link"
           >
             <Icon name="sparkles" />
+            <span>Inbox</span>
           </Link>
           <Link
             href="/library/new"
@@ -184,9 +213,9 @@ export function LibraryScreen({
       </header>
 
       <div className="grid gap-3">
-        {/* Meaning search removes itself once the deployment says it has no
-            embeddings, leaving the keyword search alone. */}
-        {meaningOff ? null : (
+        {/* No Meaning option at all where the deployment has no embeddings:
+            the keyword search is the whole of the search there. */}
+        {meaningSearch ? (
           <Segmented
             options={MODES}
             value={mode}
@@ -194,15 +223,10 @@ export function LibraryScreen({
             aria-label="Search mode"
             testId="search-mode"
           />
-        )}
+        ) : null}
 
-        {mode === "meaning" ? (
-          <SemanticSearch
-            onUnavailable={() => {
-              setMeaningOff(true);
-              setMode("keyword");
-            }}
-          />
+        {meaningSearch && mode === "meaning" ? (
+          <SemanticSearch />
         ) : (
           <>
             <SearchField
@@ -219,13 +243,13 @@ export function LibraryScreen({
               <button
                 type="button"
                 className="nx-facet"
-                aria-pressed={!facetsOn}
-                onClick={() => change(NO_FACETS)}
+                aria-pressed={!filtersOn}
+                onClick={() => change(NO_FILTERS)}
                 data-testid="facet-all"
               >
                 All
               </button>
-              {FACETS.map(({ facet, label }) => {
+              {FACETS.filter((entry) => entry.common).map(({ facet, label }) => {
                 const picked = params[facet].length;
                 return (
                   <button
@@ -251,7 +275,10 @@ export function LibraryScreen({
                 onClick={openMore}
                 data-testid="facet-more"
               >
-                <span>More</span>
+                <span>
+                  More filters
+                  {hiddenCount > 0 ? ` · ${String(hiddenCount)}` : ""}
+                </span>
                 <Icon name="chevronDown" />
               </button>
             </div>
