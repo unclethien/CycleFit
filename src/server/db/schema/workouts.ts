@@ -406,6 +406,14 @@ export const exerciseLogs = pgTable(
     targetSnapshot: jsonb("target_snapshot").$type<ExerciseTargetSnapshot>(),
     substituted: boolean("substituted").notNull().default(false),
     substitutionReason: text("substitution_reason"),
+    /**
+     * When the latest substitution was made, on the clock that stamps a set's
+     * `completed_at` (the phone's, pulled back to the server's now when ahead),
+     * so a set ticked before the swap can be told from one ticked after it.
+     * Null when nothing was substituted, and on rows substituted before this
+     * column existed, which are read as swapped before every tick.
+     */
+    substitutedAt: timestampTz("substituted_at"),
     painFlag: boolean("pain_flag").notNull().default(false),
     notes: text("notes"),
     exerciseNameSnapshot: text("exercise_name_snapshot").notNull(),

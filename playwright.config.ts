@@ -75,7 +75,9 @@ const serverEnv = {
   // whole with notifications switched off.
   ENABLE_PUSH: "false",
   DEFAULT_TIMEZONE: "America/Chicago",
-  MEDIA_STORAGE_PATH: "/tmp/cyclefit-e2e-media",
+  // Overridable so two runs on one machine, each with its own database and
+  // ports, do not share one media folder.
+  MEDIA_STORAGE_PATH: process.env.E2E_MEDIA_PATH ?? "/tmp/cyclefit-e2e-media",
 };
 
 export default defineConfig({

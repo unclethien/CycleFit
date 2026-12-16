@@ -27,6 +27,7 @@ import {
 import { formatLoad, fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
 import { finishedMessage } from "@/lib/workouts/sync-message";
 import { clearWalkChoice } from "@/lib/workouts/walk-order-storage";
+import { clearRepsOnly } from "@/features/workouts/set-row-fields";
 import type { SnapshotActiveSessionPayload } from "@/lib/workouts/snapshot";
 import {
   clockLabel,
@@ -118,8 +119,9 @@ async function endWorkout(input: {
     return;
   }
 
-  // The order chosen for this workout goes with it.
+  // The order chosen for this workout goes with it, and so does "Log reps only".
   clearWalkChoice(input.sessionId);
+  clearRepsOnly(input.sessionId);
 
   // An Undo or a Tick again still on screen would queue a set behind the end of
   // its workout, which the server refuses once the session is closed.

@@ -358,12 +358,8 @@ export function RewriteRemainingControl({
             </div>
           </fieldset>
         ) : (
-          <fieldset
-            disabled={busy}
-            className="nx-control-body"
-            data-testid="rewrite-remaining-approve"
-          >
-            <legend className="nx-control-title">Rewrite ready</legend>
+          <div className="nx-control-body" data-testid="rewrite-remaining-ready">
+            <h3 className="nx-control-title">Rewrite ready</h3>
             <p data-testid="rewrite-remaining-summary">{rewrite.summary}</p>
             {rewrite.changedExercises.some((change) => change.change === "added") ? (
               <p className="text-nx-muted" data-testid="rewrite-remaining-changed-note">
@@ -385,42 +381,57 @@ export function RewriteRemainingControl({
                 })}
               </ul>
             ) : null}
-            <p className="text-nx-muted">
-              Approving replaces these days. Until then your current plan is the one
-              that counts.
-            </p>
-            <div className="nx-control-acts">
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => void approve()}
-                data-testid="rewrite-remaining-approve-button"
-              >
-                {busy ? "Applying…" : "Approve rewrite"}
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => void keep()}
-                data-testid="rewrite-remaining-keep"
-              >
-                Keep the plan as it is
-              </Button>
-            </div>
-          </fieldset>
+          </div>
         )}
         <DraftingProgress state={drafting} className="nx-drafting-boxed" />
-        <FieldError message={error ?? undefined} testId="rewrite-remaining-error" />
+        {rewrite === null ? (
+          <FieldError message={error ?? undefined} testId="rewrite-remaining-error" />
+        ) : null}
       </section>
       {rewrite === null ? null : (
-        <PlanDiffPanel
-          diff={rewrite.diff}
-          unit={entryUnitFor(unitSystem)}
-          warnings={rewrite.warnings}
-          source={rewrite.source === "model" ? "ai" : "deterministic"}
-          fallbackReason={rewrite.fallbackReason}
-          heading="Changes to the days ahead"
-          note={null}
-        />
+        <>
+          <PlanDiffPanel
+            diff={rewrite.diff}
+            unit={entryUnitFor(unitSystem)}
+            warnings={rewrite.warnings}
+            source={rewrite.source === "model" ? "ai" : "deterministic"}
+            fallbackReason={rewrite.fallbackReason}
+            heading="Changes to the days ahead"
+            note={null}
+          />
+          {/* The decision comes after the comparison it is about. */}
+          <section className="nx-box nx-control">
+            <fieldset
+              disabled={busy}
+              className="nx-control-body"
+              data-testid="rewrite-remaining-approve"
+            >
+              <legend className="nx-control-title">Approve the rewrite</legend>
+              <p className="text-nx-muted">
+                Approving replaces these days. Until then your current plan is the one
+                that counts.
+              </p>
+              <div className="nx-control-acts">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void approve()}
+                  data-testid="rewrite-remaining-approve-button"
+                >
+                  {busy ? "Applying…" : "Approve rewrite"}
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => void keep()}
+                  data-testid="rewrite-remaining-keep"
+                >
+                  Keep the plan as it is
+                </Button>
+              </div>
+            </fieldset>
+            <FieldError message={error ?? undefined} testId="rewrite-remaining-error" />
+          </section>
+        </>
       )}
     </>
   );

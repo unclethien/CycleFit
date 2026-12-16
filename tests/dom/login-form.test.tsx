@@ -123,6 +123,76 @@ describe("login form", () => {
     expect(documentReplacements()).toEqual([]);
   });
 
+  it("reports empty fields at each field, links them, focuses the first, and sends nothing", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.click(screen.getByTestId("signin-button"));
+
+    const usernameInput = screen.getByTestId("username-input");
+    const passwordInput = screen.getByTestId("password-input");
+    const usernameError = await screen.findByTestId("username-error");
+    const passwordError = screen.getByTestId("password-error");
+
+    expect(usernameError.textContent).toMatch(/username/i);
+    expect(passwordError.textContent).toMatch(/password/i);
+    expect(usernameError.id).toBeTruthy();
+    expect(passwordError.id).toBeTruthy();
+    expect(usernameInput.getAttribute("aria-invalid")).toBe("true");
+    expect(usernameInput.getAttribute("aria-describedby")).toBe(usernameError.id);
+    expect(passwordInput.getAttribute("aria-invalid")).toBe("true");
+    expect(passwordInput.getAttribute("aria-describedby")).toBe(passwordError.id);
+    expect(document.activeElement).toBe(usernameInput);
+    expect(screen.queryByTestId("auth-error")).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+
+    await user.type(usernameInput, "sam");
+    expect(screen.queryByTestId("username-error")).toBeNull();
+
+    await user.click(screen.getByTestId("signin-button"));
+    expect(screen.queryByTestId("username-error")).toBeNull();
+    expect(await screen.findByTestId("password-error")).toBeDefined();
+    expect(document.activeElement).toBe(passwordInput);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("does not enforce the password length rule on sign-in", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByTestId("username-input"), "sam");
+    await user.type(screen.getByTestId("password-input"), "x");
+    await user.click(screen.getByTestId("signin-button"));
+
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("password-error")).toBeNull();
+  });
+
+  it("maps server validation and internal failures to plain sentences", async () => {
+    const user = userEvent.setup();
+    request.mockRejectedValueOnce(
+      new HttpError(400, "Request body failed validation."),
+    );
+    renderForm();
+
+    await user.type(screen.getByTestId("username-input"), "bad name");
+    await user.type(screen.getByTestId("password-input"), "x");
+    await user.click(screen.getByTestId("signin-button"));
+
+    expect((await screen.findByTestId("auth-error")).textContent).toBe(
+      "Sign-in failed.",
+    );
+
+    request.mockRejectedValueOnce(new HttpError(500, "Request failed (500)"));
+    await user.click(screen.getByTestId("signin-button"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("auth-error").textContent).toBe(
+        "Could not sign in right now. Try again.",
+      ),
+    );
+  });
+
   it("signs in with a passkey without touching the password route", async () => {
     const user = userEvent.setup();
     renderForm();

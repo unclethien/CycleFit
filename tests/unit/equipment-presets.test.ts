@@ -126,19 +126,20 @@ describe("gym types", () => {
   });
 
   it("all include bodyweight and none is empty", () => {
-    expect(GYM_TYPES).toHaveLength(4);
+    expect(GYM_TYPES).toHaveLength(5);
     for (const type of GYM_TYPES) {
       expect(type.slugs.length).toBeGreaterThan(0);
       expect(type.slugs).toContain("bodyweight");
     }
   });
 
-  it("hold the sizes the accepted design settled on", () => {
+  it("hold the sizes the accepted design settled on, including bodyweight only", () => {
     expect(Object.fromEntries(GYM_TYPES.map((t) => [t.id, t.slugs.length]))).toEqual({
       commercial: 31,
       home: 20,
       hotel: 8,
       minimal: 6,
+      bodyweight: 1,
     });
   });
 

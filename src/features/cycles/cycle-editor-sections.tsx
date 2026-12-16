@@ -138,6 +138,7 @@ export function PlanWeeks({
   modalities,
   assisteds,
   loadNotes,
+  rowProblems,
   patternSlugs,
   onOpenSheet,
   onNameExercise,
@@ -152,6 +153,8 @@ export function PlanWeeks({
   modalities: Map<string, string | null>;
   assisteds: Map<string, boolean>;
   loadNotes: ReadonlyMap<string, { text: string; loadKg: number }>;
+  /** Why the server last refused each row, by planned-exercise id. */
+  rowProblems: ReadonlyMap<string, string>;
   patternSlugs: Map<string, string | null>;
   onOpenSheet: (handle: SheetHandle) => void;
   onNameExercise: (exercise: NamedExercise) => void;
@@ -181,6 +184,7 @@ export function PlanWeeks({
               modalities={modalities}
               assisteds={assisteds}
               loadNotes={loadNotes}
+              rowProblems={rowProblems}
               patternSlugs={patternSlugs}
               onOpenSheet={onOpenSheet}
               onNameExercise={onNameExercise}

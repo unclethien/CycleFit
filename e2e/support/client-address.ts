@@ -42,6 +42,8 @@ export const CLIENT_ADDRESS = {
   restPreference: "192.0.2.45",
   safeArea: "192.0.2.17",
   securityHeaders: "192.0.2.43",
+  setRecording: "192.0.2.61",
+  settingsSaveBar: "192.0.2.52",
   stats: "192.0.2.14",
   swPrivateCache: "192.0.2.19",
   swUpdate: "192.0.2.42",

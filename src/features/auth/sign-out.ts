@@ -10,6 +10,7 @@ import { toast } from "@/features/ui/sheet-store";
 import { activeAccount } from "@/lib/auth/active-account";
 import { replaceDocumentLocation } from "@/lib/auth/document-navigation";
 import { removeDeviceData } from "@/lib/offline/device-data";
+import { clearOnboardingDraft } from "@/lib/onboarding/draft-storage";
 import { existingPushSubscription } from "@/lib/push/client";
 import { pushUnsubscribeSchema } from "@/lib/push/contract";
 
@@ -218,6 +219,7 @@ async function leaveDevice(
   owner: string | null,
   options: SignOutOptions,
 ): Promise<DeviceClearOutcome | null> {
+  clearOnboardingDraft();
   const [, deviceData] = await Promise.all([
     unsubscribe(subscription),
     clearDevice(owner, options),
