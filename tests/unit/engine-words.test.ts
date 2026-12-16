@@ -36,6 +36,7 @@ const ENGINE_WORDS = [
   /\bcaptured\b/i,
   /\bdeterministic\b/i,
   /\bprescriptions?\b/i,
+  /\bprescrib(e|es|ed|ing)\b/i,
   /\bsyncing\b/i,
   /\bqueued\b/i,
   /\b(modality|laterality)\b/i,
