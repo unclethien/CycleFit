@@ -672,7 +672,7 @@ and the editor's week groups all read these weeks.
     exercise in this workout on this tab. A substitute is asked about afresh,
     and the answer is forgotten when the workout is finished or abandoned. No
     bar weight is guessed. The empty weight of a set still to do reads "Add kg"
-    or "Add lb"; a done set's reads "No weight". Emptying a stored cell of a
+    or "Add lb"; a done set's reads "No kg" or "No lb". Emptying a stored cell of a
     done set and applying it clears the stored value (and, for a weight, the
     unit it was entered in).
   - **A cell takes a plain number, within what a set can hold.** Every

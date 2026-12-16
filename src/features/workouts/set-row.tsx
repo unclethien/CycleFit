@@ -776,11 +776,13 @@ export const SetRow = memo(function SetRow({
    * What an empty weight cell of a loaded lift says instead of a dash: what it
    * is waiting for while the set is ahead, and plainly that none was logged
    * once it is done. Not a warning either way; the tick asks if it matters.
+   * Both are as short as the unit allows, so they fit a 320px phone at the
+   * largest text size.
    */
   const emptyHint = (field: MeasuredField): string | null =>
     field === "load" && takesLoad && variant.kind !== "assisted"
       ? set.completed
-        ? "No weight"
+        ? `No ${unit}`
         : `Add ${unit}`
       : null;
   /*

@@ -2140,7 +2140,7 @@
   .nx-set-input::placeholder {
     color: var(--nx-muted);
   }
-  /* An empty weight on a loaded lift says "Add kg" or "No weight", not a dash. */
+  /* An empty weight on a loaded lift says "Add kg" or "No kg", not a dash. */
   .nx-set-input[data-hint="true"]::placeholder {
     font-size: var(--nx-fs-input);
     font-weight: 600;
