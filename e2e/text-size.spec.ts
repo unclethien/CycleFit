@@ -40,6 +40,33 @@ async function textSize(page: Page, percent: number): Promise<void> {
 }
 
 /**
+ * Every visible empty weight cell's hint, with the width its text needs in the
+ * hint's own font and the width the cell leaves it inside its padding.
+ */
+async function emptyWeightHints(
+  page: Page,
+): Promise<{ hint: string; room: number; needs: number }[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll<HTMLInputElement>("input[data-hint='true']")]
+      .filter((input) => input.getClientRects().length > 0 && input.value === "")
+      .map((input) => {
+        const style = getComputedStyle(input);
+        const hint = getComputedStyle(input, "::placeholder");
+        const context = document.createElement("canvas").getContext("2d")!;
+        context.font = `${hint.fontWeight} ${hint.fontSize} ${hint.fontFamily}`;
+        return {
+          hint: input.placeholder,
+          room:
+            input.getBoundingClientRect().width -
+            parseFloat(style.paddingLeft) -
+            parseFloat(style.paddingRight),
+          needs: context.measureText(input.placeholder).width,
+        };
+      }),
+  );
+}
+
+/**
  * Every visible element that ends past the right edge of the screen, and every
  * control cut off by a box that clips its overflow. A scroller of its own
  * holds what is wider than it on purpose (a strip that scrolls sideways), and
@@ -335,26 +362,7 @@ test.describe("a larger system text size", () => {
         ).toBeVisible({ timeout: 20_000 });
         for (const percent of [100, 115, 135]) {
           await textSize(page, percent);
-          const hints = await page.evaluate(() =>
-            [...document.querySelectorAll<HTMLInputElement>("input[data-hint='true']")]
-              .filter(
-                (input) => input.getClientRects().length > 0 && input.value === "",
-              )
-              .map((input) => {
-                const style = getComputedStyle(input);
-                const hint = getComputedStyle(input, "::placeholder");
-                const context = document.createElement("canvas").getContext("2d")!;
-                context.font = `${hint.fontWeight} ${hint.fontSize} ${hint.fontFamily}`;
-                return {
-                  hint: input.placeholder,
-                  room:
-                    input.getBoundingClientRect().width -
-                    parseFloat(style.paddingLeft) -
-                    parseFloat(style.paddingRight),
-                  needs: context.measureText(input.placeholder).width,
-                };
-              }),
-          );
+          const hints = await emptyWeightHints(page);
           expect(hints.length).toBeGreaterThan(0);
           for (const { hint, room, needs } of hints) {
             expect(needs, `${hint} at ${String(percent)}%`).toBeLessThanOrEqual(room);
@@ -384,5 +392,44 @@ test.describe("a larger system text size", () => {
         expect(check!.y + check!.height).toBeLessThanOrEqual(phone.height);
       });
     }
+
+    // Last in the file: it ticks a set, which the checks above would see.
+    test("shows the whole hint on a set ticked with no weight", async () => {
+      await page.setViewportSize(PHONES[1]);
+      await page.goto("/workout");
+      const row = page
+        .getByTestId(/^set-row-/)
+        .filter({ visible: true })
+        .filter({ has: page.locator("input[data-hint='true']") })
+        .first();
+      await expect(row).toBeVisible({ timeout: 20_000 });
+      const setId = (await row.getAttribute("data-testid"))!.replace(/^set-row-/, "");
+
+      // Reps but no weight: the lift asks once, and Log reps only keeps it so.
+      await page.getByTestId(`set-load-${setId}`).fill("");
+      await page.getByTestId(`set-reps-${setId}`).fill("8");
+      await page.getByTestId(`complete-set-${setId}`).click();
+      await page.getByTestId(`no-weight-${setId}-reps-only`).click();
+      await expect(page.getByTestId(`complete-set-${setId}`)).toHaveText("Done", {
+        timeout: 20_000,
+      });
+
+      for (const phone of PHONES) {
+        await page.setViewportSize(phone);
+        for (const percent of [100, 115, 135]) {
+          await textSize(page, percent);
+          const ticked = (await emptyWeightHints(page)).filter(({ hint }) =>
+            hint.startsWith("No "),
+          );
+          expect(ticked.length, `${String(phone.width)} px`).toBeGreaterThan(0);
+          for (const { hint, room, needs } of ticked) {
+            expect(
+              needs,
+              `${hint} at ${String(percent)}% on ${String(phone.width)} px`,
+            ).toBeLessThanOrEqual(room);
+          }
+        }
+      }
+    });
   });
 });
