@@ -196,7 +196,7 @@ export const ROLE_WEIGHTS: Record<MuscleRole, number> = {
 export type MuscleLoadRow = {
   exerciseId: string;
   exerciseName: string;
-  /** Completed working sets of this exercise in the window. */
+  /** Completed sets of this exercise in the window, warm-ups included, counted by the whole-set rule. */
   sets: number;
   muscleSlug: string;
   role: MuscleRole;

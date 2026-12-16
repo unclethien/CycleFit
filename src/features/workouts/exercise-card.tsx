@@ -34,6 +34,7 @@ import {
   capturedTargetFor,
   previousSummaryCopy,
   planRepRange,
+  sharedTempo,
   targetLine,
   targetSnapshotForDisplay,
 } from "@/lib/workouts/target-copy";
@@ -78,22 +79,6 @@ const MAX_SETS_PER_EXERCISE = 40;
 
 /** Up to three measurements share one line under a column heading; more wrap. */
 const COMPACT_FIELD_LIMIT = 3;
-
-/**
- * The one tempo the planned working sets agree on, or null when they differ or
- * there is none: shown once on the exercise rather than under every set. A
- * warm-up without a tempo does not hide it, as on Plan; with no working sets,
- * the warm-ups' tempo is the exercise's.
- */
-function sharedTempo(planned: PlannedExercise | null): string | null {
-  const items = planned?.plannedSets?.items ?? [];
-  const working = items.filter((item) => item.role !== "warmup");
-  const tempos = new Set(
-    (working.length > 0 ? working : items).map((item) => item.tempo),
-  );
-  const [only] = tempos;
-  return tempos.size === 1 && only ? only : null;
-}
 
 /**
  * Memoized: a tap on one set re-renders the card that holds it and no other.
@@ -372,7 +357,9 @@ export const ExerciseCard = memo(function ExerciseCard({
       : sets.filter((set) => set.setNumber === lastSet.setNumber).map((set) => set.id);
   const canRemove = sets.length > sides.length && lastSetRowIds.length > 0;
 
-  const tempo = variantHasField(variant, "reps") ? sharedTempo(planned) : null;
+  const tempo = variantHasField(variant, "reps")
+    ? sharedTempo(planned?.plannedSets)
+    : null;
   const headTarget =
     targetLine(snapshot, unit, planRepRange(slotPlanned), "compact", tempo) ?? "";
   const headTargetSpoken =
