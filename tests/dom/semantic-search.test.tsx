@@ -78,7 +78,7 @@ describe("semantic search affordance", () => {
         JSON.stringify({
           error: {
             code: "unavailable",
-            message: "Semantic search is not enabled on this deployment.",
+            message: "Search by meaning is switched off on this server.",
             details: { reason: "disabled" },
           },
         }),

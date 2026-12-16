@@ -165,9 +165,9 @@ export async function lockOwnedActiveSession(
     .for("update")
     .limit(1);
 
-  if (!session) return notFound("That workout session does not exist.");
+  if (!session) return notFound("That workout does not exist.");
   if (session.status !== "active") {
-    return conflict("That workout session is already finalized.");
+    return conflict("That workout has already ended.");
   }
 
   return { ok: true, sessionId: session.id };

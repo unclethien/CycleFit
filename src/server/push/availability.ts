@@ -15,5 +15,5 @@ import { apiError } from "@/server/http/request";
  */
 export function pushUnavailable(): NextResponse | null {
   if (env.ENABLE_PUSH) return null;
-  return apiError("not_found", "Notifications are not enabled on this deployment.");
+  return apiError("not_found", "Notifications are switched off on this server.");
 }

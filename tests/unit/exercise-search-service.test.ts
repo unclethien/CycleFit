@@ -183,7 +183,7 @@ describe("semanticSearchExercises", () => {
     expect(result).toEqual({
       ok: false,
       reason: "disabled",
-      message: "Semantic search is not enabled on this deployment.",
+      message: "Search by meaning is switched off on this server.",
     });
     // The whole point of the check: no embedding call, no vector query.
     expect(fetchSpy).not.toHaveBeenCalled();
