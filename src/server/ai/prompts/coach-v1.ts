@@ -31,6 +31,12 @@ import type {
  * name, the exercise names the offers point at — is fenced as data
  * (docs/AI_SAFETY.md, "Prompt injection").
  *
+ * Version eighteen is a vocabulary pass. The coach is told to call a day of
+ * training a workout, never a session, and the prompt's own words now do the
+ * same: the rewrite legend names the workout to open with, and the history
+ * block counts completedWorkouts. The reasons the server hands over say
+ * workout too. No rule, action or limit changed.
+ *
  * Version seventeen strips the fence markers from the exercise names in the
  * history block, as the plan block already did for the same names. No rule
  * changed.
@@ -107,7 +113,7 @@ import type {
  * days are in the history block, as what was logged.
  */
 
-export const COACH_PROMPT_VERSION = "coach-v17";
+export const COACH_PROMPT_VERSION = "coach-v18";
 
 const PERSONALITY: Record<CoachPreferences["coachPersonality"], string> = {
   supportive:
@@ -172,6 +178,7 @@ const VOICE = [
   "When you describe a workout, name the one or two things that matter rather than listing every exercise, unless the user asks for the full list.",
   'Speak of days as a person would: "today", "tomorrow", "Friday". Do not restate a full date the user can already see; give one only when the answer depends on it, such as the day a plan would end.',
   "Mention a caveat only when it changes what the user should decide. A proposal appears for the user to review with its reason and what happens to their logged workouts, so do not repeat those in the reply.",
+  'Call one day of training a "workout", never a "session", and the minutes it may run its "workout length".',
   "Short paragraphs, plain text.",
 ].join("\n");
 
@@ -235,9 +242,7 @@ function userMessage(input: CoachReplyInput): string {
     `${BLOCK.open} label="history">`,
     context.history.length === 0
       ? "No completed workouts are recorded for the exercises in this plan."
-      : compact(
-          context.history.map((entry) => ({ ...entry, name: sanitize(entry.name) })),
-        ),
+      : compact(context.history.map(historyData)),
     BLOCK.close,
     "",
     ...offerSection(input),
@@ -269,6 +274,22 @@ function compact(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) =>
     item === null ? undefined : item,
   );
+}
+
+/**
+ * One exercise's log, key by key, in the order the type declares them. The
+ * count is named for what the coach should call it: a key that says session
+ * is a word the model then says back.
+ */
+function historyData(entry: CoachContext["history"][number]) {
+  return {
+    exerciseId: entry.exerciseId,
+    name: sanitize(entry.name),
+    completedWorkouts: entry.completedSessions,
+    lastPerformedOn: entry.lastPerformedOn,
+    lastWorkingSets: entry.lastWorkingSets,
+    painFlagged: entry.painFlagged,
+  };
 }
 
 /** The profile fields the coach may be shown, key by key. */
@@ -771,7 +792,7 @@ function offerLegend(
       : []),
     ...(hasRewriteStartWith
       ? [
-          "rewriteStartWith lists name keys, one per training day of this plan. When the user names the session the rewritten days should open with (\"start with Pull\"), put that session's name, as its key resolves in exercise-names and copied exactly, in the rewrite_days proposal's startWith, and keep the wish for anything else; otherwise startWith is null. Never write a name that is not listed. The app puts that session on the first workout the rewrite replaces when it can, and otherwise keeps the planner's own order and says so on the card, so do not add a warning of your own.",
+          "rewriteStartWith lists name keys, one per training day of this plan. When the user names the workout the rewritten days should open with (\"start with Pull\"), put that workout's name, as its key resolves in exercise-names and copied exactly, in the rewrite_days proposal's startWith, and keep the wish for anything else; otherwise startWith is null. Never write a name that is not listed. The app puts that workout on the first day the rewrite replaces when it can, and otherwise keeps the planner's own order and says so on the card, so do not add a warning of your own.",
         ]
       : []),
     ...(controlKinds.has("extend_plan")

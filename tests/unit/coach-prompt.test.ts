@@ -426,10 +426,10 @@ describe("today's check-in in the prompt", () => {
 
   it("is a new prompt generation, because it changed what the model is told", () => {
     // `ai_runs.prompt_version` is how a reply is traced back to the text that
-    // produced it. v17 strips the fence markers from the exercise names in the
-    // history block, so a reply to a user whose exercise name carried one was
-    // read against a different history block under v16.
-    expect(COACH_PROMPT_VERSION).toBe("coach-v17");
+    // produced it. v18 tells the coach to say workout rather than session and
+    // renames the history block's count to completedWorkouts, so a reply that
+    // said session was read against different words under v17.
+    expect(COACH_PROMPT_VERSION).toBe("coach-v18");
   });
 
   it("answers a greeting with a greeting, not the day's workout, and closes without an offer", () => {
@@ -2067,5 +2067,35 @@ describe("the day-edit offer in the prompt", () => {
         COACH_INPUT_BYTE_BUDGET * 0.12,
       );
     }
+  });
+});
+
+describe("the coach's words for a day of training", () => {
+  const input = coachReplyInput({
+    offers: [
+      {
+        kind: "rewrite_days",
+        available: true,
+        reason: null,
+        startWithDays: ["Push", "Pull"],
+      },
+    ],
+  });
+  const VOCABULARY_LINE =
+    'Call one day of training a "workout", never a "session", and the minutes it may run its "workout length".';
+
+  it("tells the coach to say workout, never session", () => {
+    const system = systemText(input);
+    const voice = system.slice(system.indexOf("Voice."), system.indexOf("Rules."));
+
+    expect(voice).toContain(VOCABULARY_LINE);
+  });
+
+  it("shows the coach no other word for a workout, in the rules, the legend or the log", () => {
+    const prompt = `${systemText(input).replace(VOCABULARY_LINE, "")}\n${userMessage(input)}`;
+
+    expect(userMessage(input)).toContain("rewriteStartWith lists name keys");
+    expect(userMessage(input)).toContain('"completedWorkouts":2');
+    expect(prompt.match(/\b(sessions?|deployment)\b/gi) ?? []).toEqual([]);
   });
 });
