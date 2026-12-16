@@ -170,6 +170,40 @@ test.describe("forced colours", () => {
     expect(todayCheck.currentTabLabelPlate).toBe("none");
     expect(todayCheck.primaryLabelPlate).toBe("none");
 
+    // With no connection, the tabs and the Settings button whose pages need
+    // one keep their quieter mark in the system's colour for unavailable.
+    // A computed colour shows a system colour only when the stylesheet sets
+    // it, so it is compared with a probe's resolved GrayText.
+    await page.context().setOffline(true);
+    await expect(page.getByTestId("nav-plan")).toHaveAttribute(
+      "data-needs-connection",
+      "true",
+      { timeout: 20_000 },
+    );
+    const marks = await page.evaluate(() => {
+      const probe = document.createElement("i");
+      probe.style.color = "GrayText";
+      document.body.append(probe);
+      const grayText = getComputedStyle(probe).color;
+      probe.remove();
+      const color = (selector: string) =>
+        getComputedStyle(document.querySelector(selector)!).color;
+      return {
+        grayText,
+        plan: color('[data-testid="nav-plan"] .icn'),
+        today: color('[data-testid="nav-today"] .icn'),
+        settings: color('[data-testid="settings-link"]'),
+      };
+    });
+    expect(marks.plan).toBe(marks.grayText);
+    expect(marks.settings).toBe(marks.grayText);
+    expect(marks.today).not.toBe(marks.grayText);
+    await page.context().setOffline(false);
+    await expect(page.getByTestId("nav-plan")).not.toHaveAttribute(
+      "data-needs-connection",
+      { timeout: 20_000 },
+    );
+
     // On Settings, selected weekdays have a distinct background from unselected ones.
     await page.goto("/settings");
     const sunday = page.getByTestId("preferences-pick-day-0");
@@ -225,6 +259,53 @@ test.describe("forced colours", () => {
     expect(ring.outlineStyle).toBe("solid");
     expect(ring.outlineColor).toBe(ring.highlightText);
     expect(ring.outlineColor).not.toBe(ring.background);
+
+    // A muscle row open on the figure and a row the keyboard is on are told
+    // apart: the open one carries a highlight bar on its start edge, the
+    // keyboard one the ring, and a row that is both carries both.
+    const rankRows = await page.evaluate(() => {
+      const probe = document.createElement("i");
+      probe.style.backgroundColor = "Highlight";
+      document.body.append(probe);
+      const highlight = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      const host = document.createElement("div");
+      host.className = "nx-ranks";
+      host.innerHTML = `
+        <button type="button" class="nx-rank" aria-pressed="true"><span>Chest</span></button>
+        <button type="button" class="nx-rank" aria-pressed="false"><span>Biceps</span></button>
+        <button type="button" class="nx-rank" aria-pressed="true"><span>Calves</span></button>`;
+      document.body.append(host);
+      const [open, focused, both] = Array.from(
+        host.querySelectorAll<HTMLButtonElement>(".nx-rank"),
+      );
+      const read = (row: HTMLButtonElement) => {
+        const style = getComputedStyle(row);
+        return {
+          focusVisible: row.matches(":focus-visible"),
+          outline: style.outlineStyle,
+          outlineColor: style.outlineColor,
+          bar: Number.parseFloat(style.borderInlineStartWidth),
+          barColor: style.borderInlineStartColor,
+        };
+      };
+      focused!.focus();
+      const focusedRow = read(focused!);
+      const openRow = read(open!);
+      both!.focus();
+      const bothRow = read(both!);
+      host.remove();
+      return { highlight, open: openRow, focused: focusedRow, both: bothRow };
+    });
+    expect(rankRows.focused.focusVisible).toBe(true);
+    expect(rankRows.open.outline).toBe("none");
+    expect(rankRows.open.bar).toBeGreaterThan(2);
+    expect(rankRows.open.barColor).toBe(rankRows.highlight);
+    expect(rankRows.focused.outline).toBe("solid");
+    expect(rankRows.focused.outlineColor).toBe(rankRows.highlight);
+    expect(rankRows.focused.bar).toBe(0);
+    expect(rankRows.both.outline).toBe("solid");
+    expect(rankRows.both.bar).toBe(rankRows.open.bar);
 
     // States no journey step reaches are read from the stylesheet itself: an
     // unavailable primary button, a drafting bar and the lift a chart draws.
@@ -323,5 +404,42 @@ test.describe("forced colours", () => {
     expect(states.otherSection.background).not.toBe(states.highlight);
     expect(states.currentSection.plate).toBe("none");
     expect(states.currentDay).toBeGreaterThan(states.otherDay);
+  });
+  test("says a link needs a connection in the colour of the button it sits in", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ forcedColors: "active" });
+    await page.goto("/~offline");
+
+    const colours = await page.evaluate(() => {
+      const host = document.createElement("main");
+      host.className = "nx-page";
+      host.innerHTML = ["primary", "tinted"]
+        .map(
+          (variant) =>
+            `<a class="nx-btn" href="#" data-variant="${variant}">Review this cycle <span class="nx-needs-connection">Needs connection</span></a>`,
+        )
+        .join("");
+      document.body.append(host);
+      const result = [...host.querySelectorAll<HTMLElement>(".nx-btn")].map(
+        (button) => {
+          button.style.transition = "none";
+          const style = getComputedStyle(button);
+          return {
+            variant: button.dataset.variant,
+            button: style.color,
+            fill: style.backgroundColor,
+            mark: getComputedStyle(button.querySelector(".nx-needs-connection")!).color,
+          };
+        },
+      );
+      host.remove();
+      return result;
+    });
+
+    for (const { button, fill, mark } of colours) {
+      expect(mark).toBe(button);
+      expect(mark).not.toBe(fill);
+    }
   });
 });

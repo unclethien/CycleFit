@@ -66,6 +66,10 @@ function snapshot(options: {
   rounds?: number | null;
   /** Sets per exercise; one by default. */
   setCount?: number;
+  /** Sets for each exercise in turn, where they differ. */
+  setCounts?: number[];
+  /** Every partner's modality; strength by default. */
+  modality?: "strength" | "timed";
 }): WorkoutSnapshotPayload {
   const { rows } = options;
   const exerciseIds = rows.map(() => newOperationId());
@@ -73,8 +77,10 @@ function snapshot(options: {
 
   logIds = rows.map(() => newOperationId());
   const setCount = options.setCount ?? 1;
-  roundSetIds = rows.map(() =>
-    Array.from({ length: setCount }, () => newOperationId()),
+  const setsOf = (index: number) => options.setCounts?.[index] ?? setCount;
+  const modality = options.modality ?? "strength";
+  roundSetIds = rows.map((_, index) =>
+    Array.from({ length: setsOf(index) }, () => newOperationId()),
   );
   setIds = roundSetIds.map((ids) => ids[0]!);
 
@@ -148,13 +154,13 @@ function snapshot(options: {
         position: index,
         groupId: row.groupPosition === null ? null : GROUP_ID,
         groupPosition: row.groupPosition,
-        sets: setCount,
-        repMin: 8,
+        sets: setsOf(index),
+        repMin: modality === "timed" ? null : 8,
         repMax: null,
         targetLoadKg: null,
         targetRir: null,
         targetRpe: null,
-        targetDurationSeconds: null,
+        targetDurationSeconds: modality === "timed" ? 30 : null,
         targetDistanceM: null,
         targetAssistedLoadKg: null,
         restSeconds: 120,
@@ -167,7 +173,7 @@ function snapshot(options: {
     exerciseNames: rows.map((row, index) => ({
       id: exerciseIds[index]!,
       name: row.name,
-      modality: "strength",
+      modality,
       laterality: "bilateral",
       substitutionFor: [],
       mediaGifPath: null,
@@ -244,12 +250,23 @@ describe("a superset on the logger", () => {
     expect(screen.getByTestId(`partner-${logIds[1]}`).textContent).toBe("A2");
   });
 
-  it("uses the group's own label when the planner set one", async () => {
+  it("letters the partners of a group named with a word rather than gluing a number to its name", async () => {
     await cache(snapshot({ rows: PAIR, label: "Finisher" }));
     renderLogger();
 
-    expect((await screen.findByTestId(`partner-${logIds[0]}`)).textContent).toBe(
-      "Finisher1",
+    expect((await screen.findByTestId(`partner-${logIds[0]}`)).textContent).toBe("A");
+    expect(screen.getByTestId(`partner-${logIds[1]}`).textContent).toBe("B");
+    expect(screen.getByTestId(`group-label-${GROUP_ID}`).textContent).toBe("Finisher");
+  });
+
+  it("names each partner in full for a screen reader", async () => {
+    await cache(snapshot({ rows: PAIR, label: "Finisher" }));
+    renderLogger();
+
+    const heading = await screen.findByTestId(`exercise-name-${logIds[0]}`);
+    expect(heading.textContent).toContain("Superset Finisher, exercise 1 of 2: ");
+    expect(screen.getByTestId(`partner-${logIds[0]}`).getAttribute("aria-hidden")).toBe(
+      "true",
     );
   });
 
@@ -384,15 +401,32 @@ describe("the nudge to the next partner", () => {
     expect(screen.queryByTestId(`cue-${logIds[0]}`)).toBeNull();
   });
 
-  it("names the next partner once the first one's set is done", async () => {
+  it("names the next partner on a button once the first one's set is done", async () => {
     await cache(snapshot({ rows: PAIR }));
     renderLogger();
 
     await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
 
     const cue = await screen.findByTestId(`cue-${logIds[0]}`);
-    expect(cue.textContent).toContain("A2");
-    expect(cue.textContent).toContain("Dumbbell row");
+    expect(cue.tagName).toBe("BUTTON");
+    expect(cue.textContent).toBe("Next: Dumbbell row");
+  });
+
+  it("takes focus to the partner's open set when the cue is tapped, and only then", async () => {
+    await cache(snapshot({ rows: PAIR }));
+    renderLogger();
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId(`cue-${logIds[0]}`);
+    // The tick itself never moves the page.
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByTestId(`cue-${logIds[0]}`));
+
+    const row = screen.getByTestId(`set-row-${setIds[1]}`);
+    expect(row.contains(document.activeElement)).toBe(true);
+    scrollTo.mockRestore();
   });
 
   /**
@@ -402,11 +436,13 @@ describe("the nudge to the next partner", () => {
    * appears on the card whose set was just completed AND only while a partner
    * remains.
    */
-  it("says nothing after the last partner of the group", async () => {
+  it("says nothing after the last partner of the group's final round", async () => {
     await cache(snapshot({ rows: PAIR }));
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[1]}`));
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId(`cue-${logIds[0]}`);
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[1]}`));
 
     await waitFor(() =>
       expect(
@@ -414,6 +450,29 @@ describe("the nudge to the next partner", () => {
       ).toBe("true"),
     );
     expect(screen.queryByTestId(`cue-${logIds[1]}`)).toBeNull();
+  });
+
+  it("points back to the first partner's next set after the last partner of a round", async () => {
+    await cache(snapshot({ rows: PAIR, setCount: 2 }));
+    renderLogger();
+
+    await userEvent.click(
+      await screen.findByTestId(`complete-set-${roundSetIds[0]![0]}`),
+    );
+    await screen.findByTestId(`cue-${logIds[0]}`);
+    await userEvent.click(screen.getByTestId(`complete-set-${roundSetIds[1]![0]}`));
+
+    const cue = await screen.findByTestId(`cue-${logIds[1]}`);
+    expect(cue.textContent).toBe("Next: Bench press");
+
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    await userEvent.click(cue);
+    expect(
+      screen
+        .getByTestId(`set-row-${roundSetIds[0]![1]}`)
+        .contains(document.activeElement),
+    ).toBe(true);
+    scrollTo.mockRestore();
   });
 
   it("moves to the partner whose set was completed most recently", async () => {
@@ -442,5 +501,116 @@ describe("the nudge to the next partner", () => {
     await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
 
     expect(screen.queryByTestId(`cue-${logIds[0]}`)).toBeNull();
+  });
+});
+
+/** Whether anything above the element hides it. */
+function onScreen(element: HTMLElement): boolean {
+  for (
+    let node: HTMLElement | null = element;
+    node !== null;
+    node = node.parentElement
+  ) {
+    if (node.hidden) return false;
+  }
+  return true;
+}
+
+describe("the nudge and the way on when a partner folds", () => {
+  it("keeps the cue in sight and hands it focus when a partner folds on the final round", async () => {
+    await cache(snapshot({ rows: PAIR, setCount: 2 }));
+    renderLogger();
+
+    await userEvent.click(
+      await screen.findByTestId(`complete-set-${roundSetIds[0]![0]}`),
+    );
+    await userEvent.click(screen.getByTestId(`complete-set-${roundSetIds[1]![0]}`));
+    await userEvent.click(screen.getByTestId(`complete-set-${roundSetIds[0]![1]}`));
+    await userEvent.click(
+      await screen.findByTestId(`feel-${roundSetIds[0]![1]}-right`),
+    );
+
+    const card = screen.getByTestId(`exercise-${logIds[0]}`);
+    await waitFor(() => expect(card.getAttribute("data-folded")).toBe("true"));
+    const cue = screen.getByTestId(`cue-${logIds[0]}`);
+    expect(cue.textContent).toBe("Next: Dumbbell row");
+    expect(onScreen(cue)).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(cue));
+  });
+
+  it("keeps the cue in sight when a timed partner folds on its tick", async () => {
+    await cache(snapshot({ rows: PAIR, modality: "timed" }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+
+    const card = screen.getByTestId(`exercise-${logIds[0]}`);
+    await waitFor(() => expect(card.getAttribute("data-folded")).toBe("true"));
+    const cue = await screen.findByTestId(`cue-${logIds[0]}`);
+    expect(onScreen(cue)).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(cue));
+  });
+
+  it("hands focus to the way on when the group finishes on a partner before the last", async () => {
+    await cache(snapshot({ rows: PAIR, setCounts: [2, 1] }));
+    renderLogger();
+
+    await userEvent.click(
+      await screen.findByTestId(`complete-set-${roundSetIds[0]![0]}`),
+    );
+    await userEvent.click(screen.getByTestId(`complete-set-${roundSetIds[1]![0]}`));
+    await userEvent.click(
+      await screen.findByTestId(`feel-${roundSetIds[1]![0]}-right`),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`exercise-${logIds[1]}`).getAttribute("data-folded"),
+      ).toBe("true"),
+    );
+
+    await userEvent.click(screen.getByTestId(`complete-set-${roundSetIds[0]![1]}`));
+    await userEvent.click(
+      await screen.findByTestId(`feel-${roundSetIds[0]![1]}-right`),
+    );
+
+    const finish = await screen.findByTestId(`card-finish-${logIds[1]}`);
+    expect(onScreen(finish)).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(finish));
+  });
+
+  it("leaves focus on the tick that ended the group when an earlier partner folds", async () => {
+    await cache(snapshot({ rows: PAIR }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    const tick = screen.getByTestId(`complete-set-${setIds[1]}`);
+    await userEvent.click(tick);
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`exercise-${logIds[0]}`).getAttribute("data-folded"),
+      ).toBe("true"),
+    );
+    expect(await screen.findByTestId(`feel-${setIds[1]}-right`)).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(document.activeElement).toBe(tick);
+  });
+});
+
+describe("the cue's arrow", () => {
+  const UP = "m5.6 14.6 6.4-6.2 6.4 6.2";
+  const arrow = (cue: HTMLElement) => cue.querySelector("svg path")?.getAttribute("d");
+
+  it("points down to a partner below and up to a partner above", async () => {
+    await cache(snapshot({ rows: PAIR, setCount: 2 }));
+    renderLogger();
+
+    await userEvent.click(
+      await screen.findByTestId(`complete-set-${roundSetIds[0]![0]}`),
+    );
+    expect(arrow(await screen.findByTestId(`cue-${logIds[0]}`))).not.toBe(UP);
+
+    await userEvent.click(screen.getByTestId(`complete-set-${roundSetIds[1]![0]}`));
+    expect(arrow(await screen.findByTestId(`cue-${logIds[1]}`))).toBe(UP);
   });
 });

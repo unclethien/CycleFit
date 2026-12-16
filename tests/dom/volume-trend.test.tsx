@@ -73,6 +73,17 @@ describe("<VolumeTrend />", () => {
     });
   });
 
+  it("names the weeks its figures cover beside them", async () => {
+    stubVolume(body([]));
+
+    renderTrend();
+    expect(screen.getByTestId("volume-span").textContent).toContain("last 8 weeks");
+    await screen.findByTestId("volume-empty");
+    await userEvent.click(screen.getByTestId("pick-volume-window-12"));
+
+    expect(screen.getByTestId("volume-span").textContent).toContain("last 12 weeks");
+  });
+
   it("asks the server for the window that was picked", async () => {
     const asked = stubVolume(body([]));
 
@@ -123,8 +134,11 @@ describe("<VolumeTrend />", () => {
 
     // The numbers themselves are in the table rather than in the sentence: a
     // paragraph of twelve weekly figures is not something anybody can skim.
+    // Hidden by a wrapper rather than on the table itself, which keeps its
+    // width when clipped and widened the page.
     const table = screen.getByTestId("volume-table");
-    expect(table.className).toContain("sr-only");
+    expect(table.parentElement?.tagName).toBe("DIV");
+    expect(table.parentElement?.className).toBe("sr-only");
     expect(table.textContent).toContain("Chest");
     expect(table.textContent).toContain("4k");
   });

@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { Icon } from "@/components/icon";
+import { Button } from "@/components/nx";
 import { StatusRow } from "@/components/ui/status-row";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { CycleStrip } from "@/features/workouts/cycle-strip";
@@ -26,9 +27,13 @@ import { elapsedSeconds, formatElapsed } from "@/lib/workouts/workout-summary";
 
 /**
  * The sticky header of the logger: the day, how many sets are in against how
- * many are planned, the clock, the way out at either end, why the workout is
- * shorter than the plan when it is, what the queue says about it, and where
- * today sits in the cycle.
+ * many are planned, the clock, Home on the left and one labelled Finish on the
+ * right, why the workout is shorter than the plan when it is, what the queue
+ * says about it, and where today sits in the cycle.
+ *
+ * Leaving without finishing (Discard, or Abandon once a set is logged) is in
+ * the finish sheet, not here: an X four pixels from Home was a workout ended
+ * by a thumb that meant to go home.
  */
 export function WorkoutHeader({
   session,
@@ -37,7 +42,6 @@ export function WorkoutHeader({
   ops,
   doneSets,
   totalSets,
-  onAbandon,
   onFinish,
 }: {
   session: SnapshotActiveSessionPayload;
@@ -48,10 +52,11 @@ export function WorkoutHeader({
   ops: PendingOp[];
   doneSets: number;
   totalSets: number;
-  onAbandon: () => void;
   onFinish: () => void;
 }) {
   const { engine, db, state: syncState, queueOwnerId } = useSyncEngine();
+  const header = useRef<HTMLElement>(null);
+  usePublishedHeight(header);
 
   /**
    * The accepted shorter version, if this workout is one.
@@ -122,7 +127,7 @@ export function WorkoutHeader({
   };
 
   return (
-    <header className="nx-workhdr" data-testid="workout-header">
+    <header ref={header} className="nx-workhdr" data-testid="workout-header">
       <div className="nx-workhdr-bar">
         {/*
           The tab bar is hidden in the logger, so the way out is in the header
@@ -137,15 +142,6 @@ export function WorkoutHeader({
         >
           <Icon name="house" />
         </Link>
-        <button
-          type="button"
-          className="nx-iconbtn"
-          aria-label={doneSets === 0 ? "Discard workout" : "Abandon workout"}
-          data-testid="abandon-workout"
-          onClick={onAbandon}
-        >
-          <Icon name="xmark" />
-        </button>
         <div className="nx-workhdr-title">
           <h1 data-testid="workout-title">{title}</h1>
           {/* A label on a bare span is not read; the words ride beside the figure. */}
@@ -159,16 +155,22 @@ export function WorkoutHeader({
           </span>
         </div>
         <Elapsed startedAt={session.startedAt} />
-        <button
-          type="button"
-          className="nx-iconbtn"
-          data-variant="go"
-          aria-label="Finish workout"
+        {/*
+          A word, not a check: the check is what records a set, and the same
+          mark here read as one more set to tick. The sheet it opens is where
+          a workout is finished, discarded or abandoned.
+        */}
+        <Button
+          size="sm"
+          variant="tinted"
+          icon="flag"
+          className="nx-workhdr-finish"
+          aria-haspopup="dialog"
           data-testid="finish-workout"
           onClick={onFinish}
         >
-          <Icon name="check" />
-        </button>
+          Finish
+        </Button>
       </div>
 
       {/*
@@ -199,6 +201,59 @@ export function WorkoutHeader({
       </div>
     </header>
   );
+}
+
+/**
+ * Publishes the header's height as `--nx-workhdr-height` on `html`, where the
+ * page's top scroll padding reads it (`world.css`), so a field reached with
+ * Shift+Tab comes to rest below the header and not under it. The header grows
+ * past its usual height with a wrapped title, the time note or a failed-sync
+ * Review button, and the stylesheet's fallback only covers the usual one.
+ *
+ * The padding over the notch is left out: the stylesheet adds the top safe
+ * area itself. Only while the header is stuck: on a short screen (a phone held
+ * sideways) the stylesheet lets it scroll away and keeps no reserve for it,
+ * and an inline value would bring that reserve back, so it is removed instead.
+ * Removed when the logger goes, so no other page inherits it.
+ */
+function usePublishedHeight(header: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    const element = header.current;
+    if (element === null || typeof ResizeObserver !== "function") return;
+    const root = document.documentElement;
+
+    const publish = () => {
+      const style = getComputedStyle(element);
+      if (style.position !== "sticky") {
+        root.style.removeProperty("--nx-workhdr-height");
+        return;
+      }
+      // The padding above the title is the safe area plus 8px; the safe area
+      // is the stylesheet's to add, the 8px is the header's own.
+      const overNotch = Math.max(0, (parseFloat(style.paddingTop) || 0) - 8);
+      const height = Math.max(
+        0,
+        Math.ceil(element.getBoundingClientRect().height - overNotch),
+      );
+      root.style.setProperty("--nx-workhdr-height", `${String(height)}px`);
+    };
+
+    publish();
+    const observer = new ResizeObserver(publish);
+    observer.observe(element);
+    // Turning the phone can change whether the header sticks without changing
+    // its size, so the short-screen breakpoint asks again.
+    const short =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(max-height: 480px)")
+        : null;
+    short?.addEventListener("change", publish);
+    return () => {
+      observer.disconnect();
+      short?.removeEventListener("change", publish);
+      root.style.removeProperty("--nx-workhdr-height");
+    };
+  }, [header]);
 }
 
 /**

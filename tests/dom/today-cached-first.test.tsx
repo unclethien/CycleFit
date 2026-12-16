@@ -80,6 +80,16 @@ vi.mock("next/link", () => ({
 
 const OWNER_WORKOUT = "Cached Push Day";
 const OTHER_WORKOUT = "Someone Else's Pull Day";
+/**
+ * The saved day on screen: its card, under a page title that names it. The
+ * card does not repeat the name the title already says.
+ */
+async function findSavedWorkout(): Promise<void> {
+  expect(await screen.findByTestId("today-workout")).toBeDefined();
+  await waitFor(() =>
+    expect(screen.getByTestId("today-title").textContent).toBe(OWNER_WORKOUT),
+  );
+}
 
 const PREFERENCES = {
   unitSystem: "metric",
@@ -237,8 +247,10 @@ describe("today before the network has answered", () => {
 
     renderToday(owner);
 
-    expect(await screen.findByText(OWNER_WORKOUT)).toBeDefined();
+    await findSavedWorkout();
     expect(screen.getByTestId("start-workout")).toBeDefined();
+    // The title is the day, read from the same saved copy, not held for the network.
+    expect(screen.getByTestId("today-title").textContent).toBe(OWNER_WORKOUT);
     // Nothing on the screen says it is still loading something the workout
     // does not need, and the date is not held back with it.
     expect(screen.queryByText("Loading…")).toBeNull();
@@ -263,14 +275,14 @@ describe("today before the network has answered", () => {
 
     renderToday(owner);
 
-    expect(await screen.findByText(OWNER_WORKOUT)).toBeDefined();
+    await findSavedWorkout();
     await waitFor(() =>
       expect(
         fetchedUrls().some((url) => url.startsWith("/api/workouts/snapshot")),
       ).toBe(true),
     );
     expect(screen.queryByTestId("today-workout-loading")).toBeNull();
-    expect(screen.getByText(OWNER_WORKOUT)).toBeDefined();
+    await findSavedWorkout();
   });
 
   it("never shows another account's saved workout", async () => {
@@ -302,7 +314,7 @@ describe("today before the network has answered", () => {
 
     renderToday(owner);
 
-    expect(await screen.findByText(OWNER_WORKOUT)).toBeDefined();
+    await findSavedWorkout();
 
     await act(async () => {
       session.resolve(signedInAs(someoneElse));
@@ -326,7 +338,7 @@ describe("today before the network has answered", () => {
 
     renderToday(owner);
 
-    expect(await screen.findByText(OWNER_WORKOUT)).toBeDefined();
+    await findSavedWorkout();
 
     await act(async () => {
       session.resolve({ kind: "session", user: null });
@@ -348,7 +360,7 @@ describe("today before the network has answered", () => {
 
     renderToday(owner);
 
-    expect(await screen.findByText(OWNER_WORKOUT)).toBeDefined();
+    await findSavedWorkout();
     expect(router.replace).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -457,7 +469,7 @@ describe("an ended cycle and a workout the saved copy does not know about", () =
 
     // The cycle list has landed and the saved copy holds no session, yet the
     // live read could still say one is under way.
-    expect(await screen.findByText(OWNER_WORKOUT)).toBeDefined();
+    await findSavedWorkout();
     await waitFor(() =>
       expect(fetchedUrls().some((url) => url.startsWith("/api/cycles"))).toBe(true),
     );
@@ -466,7 +478,7 @@ describe("an ended cycle and a workout the saved copy does not know about", () =
     });
     expect(screen.queryByTestId("cycle-ended")).toBeNull();
     // Nor does the saved workout give way to a loading line meanwhile.
-    expect(screen.getByText(OWNER_WORKOUT)).toBeDefined();
+    await findSavedWorkout();
     expect(screen.queryByTestId("today-workout-loading")).toBeNull();
 
     await act(async () => {

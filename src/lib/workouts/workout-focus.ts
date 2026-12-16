@@ -1,4 +1,5 @@
 import type { WorkoutBlock } from "./exercise-groups";
+import { setTally } from "./workout-summary";
 
 /**
  * Which unit of the workout is on screen, in focused mode.
@@ -11,22 +12,16 @@ import type { WorkoutBlock } from "./exercise-groups";
  * rest timer already depends on.
  */
 
-/** Sets counted over a whole unit, so a superset reports the group's total. */
+/**
+ * Sets counted over a whole unit, so a superset reports the group's total.
+ * Counted by `setTally`'s rule: a one-sided set is one set, done when both
+ * sides are.
+ */
 export function blockSetProgress(block: WorkoutBlock): {
   done: number;
   total: number;
 } {
-  let done = 0;
-  let total = 0;
-
-  for (const entry of block.entries) {
-    for (const set of entry.log.setLogs) {
-      total += 1;
-      if (set.completed) done += 1;
-    }
-  }
-
-  return { done, total };
+  return setTally(block.entries.map((entry) => entry.log));
 }
 
 /**
@@ -154,17 +149,22 @@ export function moveInWalk(
   return next;
 }
 
-/** What the bar calls the unit: one exercise of n, or the group it belongs to. */
-export function focusPositionLabel(
+/**
+ * Where the unit stands in the walk, and what it is when that needs saying.
+ *
+ * The position counts walk units, which is not the exercise count every other
+ * screen gives: a superset of two exercises is one unit. So the position never
+ * calls itself "Exercise 3 of 7" beside a briefing that said six exercises; it
+ * is "3 of 7", and a group names itself after it.
+ */
+export function focusPosition(
   block: WorkoutBlock,
   index: number,
   count: number,
-): string {
-  if (block.group === null) return `Exercise ${index + 1} of ${count}`;
+): { position: string; unit: string | null } {
+  const position = `${String(index + 1)} of ${String(count)}`;
+  if (block.group === null) return { position, unit: null };
 
   const kind = block.group.kind === "circuit" ? "Circuit" : "Superset";
-  const named = block.label ? `${kind} ${block.label}` : kind;
-  const size = block.entries.length;
-
-  return `${named} · ${size} ${size === 1 ? "exercise" : "exercises"}`;
+  return { position, unit: block.label ? `${kind} ${block.label}` : kind };
 }

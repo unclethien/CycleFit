@@ -14,6 +14,7 @@ import {
   lastSetCompletedAt,
   personalRecords,
   recordThresholdKg,
+  setTally,
   startedLabel,
   volumeKg,
 } from "@/lib/workouts/workout-summary";
@@ -147,10 +148,57 @@ function planned(previousSets: PreviousSet[] | null): PlannedExercise {
 describe("completedSetCount", () => {
   it("counts performed sets across every exercise, warm-ups included", () => {
     const s = session([
-      { sets: [set(), set({ completed: false }), set({ isWarmup: true })] },
+      {
+        sets: [
+          set({ setNumber: 1, isWarmup: true }),
+          set({ setNumber: 2 }),
+          set({ setNumber: 3, completed: false }),
+        ],
+      },
       { sets: [set()] },
     ]);
     expect(completedSetCount(s)).toBe(3);
+  });
+
+  it("counts a one-sided set once, and only when both sides are done", () => {
+    const s = session([
+      {
+        sets: [
+          set({ setNumber: 1, side: "left" }),
+          set({ setNumber: 1, side: "right" }),
+          set({ setNumber: 2, side: "left" }),
+          set({ setNumber: 2, side: "right", completed: false }),
+        ],
+      },
+    ]);
+    expect(completedSetCount(s)).toBe(1);
+  });
+});
+
+describe("setTally", () => {
+  it("counts each planned set once, a one-sided set's two sides as one set", () => {
+    const s = session([
+      {
+        sets: [
+          set({ setNumber: 1 }),
+          set({ setNumber: 2, completed: false }),
+          set({ setNumber: 3, completed: false }),
+        ],
+      },
+      {
+        sets: [
+          set({ setNumber: 1, side: "left" }),
+          set({ setNumber: 1, side: "right", completed: false }),
+          set({ setNumber: 2, side: "left", completed: false }),
+          set({ setNumber: 2, side: "right", completed: false }),
+        ],
+      },
+    ]);
+    expect(setTally(s.exerciseLogs)).toEqual({ done: 1, total: 5 });
+  });
+
+  it("is zero over a workout with no sets", () => {
+    expect(setTally([])).toEqual({ done: 0, total: 0 });
   });
 });
 

@@ -164,10 +164,23 @@ describe("the inbox list and submit endpoints", () => {
 
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ inspiration: LIST_ITEM });
-    expect(stubs.submit).toHaveBeenCalledWith(
-      "user-id",
-      "https://example.test/clip.mp4",
+    expect(stubs.submit).toHaveBeenCalledWith("user-id", {
+      url: "https://example.test/clip.mp4",
+    });
+  });
+
+  it("passes a title typed for the link on, trimmed", async () => {
+    stubs.submit.mockResolvedValue({ ok: true, inspiration: LIST_ITEM });
+
+    const response = await submitRoute(
+      jsonRequest("", { url: "https://example.test/clip.mp4", title: " Pull-apart " }),
     );
+
+    expect(response.status).toBe(201);
+    expect(stubs.submit).toHaveBeenCalledWith("user-id", {
+      url: "https://example.test/clip.mp4",
+      title: "Pull-apart",
+    });
   });
 
   it("names the refused host so the screen can say why nothing was fetched", async () => {

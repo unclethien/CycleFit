@@ -17,10 +17,11 @@ import {
 import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
 
 /**
- * The library's filters. Nine facets, each a button over the list that opens
- * a sheet of its values; a tenth sheet, More, holds status and sort. Every
- * change is written straight back to the screen's one param object, which is
- * the query key, so the list behind the sheet refetches as values are ticked.
+ * The library's filters. Nine facets, each a sheet of its values. The four
+ * that narrow the catalogue most are buttons over the list; the other five sit
+ * in More filters with status and sort. Every change is written straight back
+ * to the screen's one param object, which is the query key, so the list behind
+ * the sheet refetches as values are ticked.
  */
 
 /** The param fields that hold a facet's picked values. */
@@ -37,14 +38,20 @@ export type ListFacet =
 
 export type FacetOption = { value: string; label: string };
 
-/** Button order: what it works and what it needs first, the catalog's own classifications after. */
-export const FACETS: readonly { facet: ListFacet; label: string }[] = [
-  { facet: "muscle", label: "Muscle" },
-  { facet: "equipment", label: "Equipment" },
+/**
+ * Button order: what it works and what it needs first, the catalog's own
+ * classifications after. `common` marks the four shown over the list: measured
+ * on the catalogue, one ticked value of these leaves the smallest share of it
+ * (equipment about 11%, movement 20%, muscle 24%, region 31%, weighting each
+ * value by how many exercises carry it); the rest leave 34% to 82%.
+ */
+export const FACETS: readonly { facet: ListFacet; label: string; common?: true }[] = [
+  { facet: "muscle", label: "Muscle", common: true },
+  { facet: "equipment", label: "Equipment", common: true },
+  { facet: "movementPattern", label: "Movement", common: true },
+  { facet: "bodyRegion", label: "Region", common: true },
   { facet: "modality", label: "Modality" },
-  { facet: "bodyRegion", label: "Region" },
   { facet: "category", label: "Category" },
-  { facet: "movementPattern", label: "Movement" },
   { facet: "difficulty", label: "Difficulty" },
   { facet: "mechanics", label: "Mechanics" },
   { facet: "laterality", label: "Laterality" },
@@ -233,6 +240,14 @@ const SORT_OPTIONS = EXERCISE_SORT_KEYS.map((value) => ({
   label: SORT_LABELS[value],
 }));
 
+/** A facet as More filters lists it: its values and what is ticked now. */
+export type MoreFacet = {
+  facet: ListFacet;
+  label: string;
+  options: FacetOption[];
+  selected: readonly string[];
+};
+
 export type MoreState = Pick<
   ExerciseListParams,
   "active" | "sortKey" | "sortDirection"
@@ -257,22 +272,70 @@ const statusOf = (active: MoreState["active"]): StatusValue =>
 function MoreSheet({
   state,
   onChange,
+  facets = [],
+  onFacetChange,
   close,
 }: {
   state: MoreState;
   onChange: (patch: Partial<MoreState>) => void;
+  facets?: readonly MoreFacet[] | undefined;
+  onFacetChange?: ((facet: ListFacet, values: string[]) => void) | undefined;
   close: () => void;
 }) {
   const [shown, setShown] = useState<MoreState>(state);
+  // Its own copy, as the facet sheet keeps one: the counts on the rows follow
+  // what the facet sheet stacked over this one hands back.
+  const [picked, setPicked] = useState<Partial<Record<ListFacet, readonly string[]>>>(
+    () => Object.fromEntries(facets.map((entry) => [entry.facet, entry.selected])),
+  );
 
   const commit = (patch: Partial<MoreState>) => {
     setShown((current) => ({ ...current, ...patch }));
     onChange(patch);
   };
 
+  const openFacet = (entry: MoreFacet) =>
+    openFacetSheet({
+      facet: entry.facet,
+      label: entry.label,
+      options: entry.options,
+      selected: picked[entry.facet] ?? [],
+      onChange: (values) => {
+        setPicked((current) => ({ ...current, [entry.facet]: values }));
+        onFacetChange?.(entry.facet, values);
+      },
+    });
+
   return (
     <div className="grid gap-4">
-      <h3>More</h3>
+      <h3>More filters</h3>
+
+      {facets.length > 0 ? (
+        <div className="nx-box">
+          {facets.map((entry) => {
+            const count = picked[entry.facet]?.length ?? 0;
+            return (
+              <button
+                key={entry.facet}
+                type="button"
+                className="nx-row"
+                data-tappable="true"
+                aria-haspopup="dialog"
+                onClick={() => openFacet(entry)}
+                data-testid={`more-facet-${entry.facet}`}
+              >
+                <span className="nx-row-main">
+                  <span className="nx-row-title">{entry.label}</span>
+                </span>
+                <span className="nx-row-value tabular-nums">
+                  {count > 0 ? `${String(count)} picked` : "Any"}
+                </span>
+                <Icon name="chevronRight" />
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       <section className="grid gap-2">
         <h4 className="nx-sheet-head">Status</h4>
@@ -323,6 +386,9 @@ function MoreSheet({
 export function openMoreSheet(props: {
   state: MoreState;
   onChange: (patch: Partial<MoreState>) => void;
+  /** The facets not shown over the list, opened from here. */
+  facets?: readonly MoreFacet[];
+  onFacetChange?: (facet: ListFacet, values: string[]) => void;
 }): SheetHandle {
   return openSheet((close) => <MoreSheet {...props} close={close} />);
 }

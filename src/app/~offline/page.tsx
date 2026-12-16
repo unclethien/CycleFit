@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { FortnightMark } from "@/components/nx/fortnight-mark";
+import { OfflineDestination } from "@/features/offline/offline-destination";
 
 export const metadata: Metadata = { title: "Offline" };
 
@@ -14,6 +15,8 @@ export const metadata: Metadata = { title: "Offline" };
  *
  * Fully self-contained — no data fetching, or it could not render offline. The
  * mark is plain SVG drawn from the world's tokens, so it needs nothing either.
+ * One static document for every address: the place the lifter was going is
+ * named on the device from the address bar, never cached per address.
  */
 export default function OfflinePage() {
   return (
@@ -22,9 +25,8 @@ export default function OfflinePage() {
         <FortnightMark />
         <h1>You&rsquo;re offline</h1>
         <p className="nx-entry-lead">
-          This screen needs a connection, but logging a workout does not. Open Today and
-          keep training; everything you log is saved on your phone and syncs when
-          you&rsquo;re back online.
+          <OfflineDestination /> Open Today and keep training; everything you log is
+          saved on your phone and syncs when you&rsquo;re back online.
         </p>
       </header>
       {/*

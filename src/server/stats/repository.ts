@@ -11,6 +11,7 @@ import {
   type RecordEntry,
   type RecordHistoryPoint,
 } from "@/domain/stats/records";
+import { VOLUME_WORKOUT_STATUSES } from "@/domain/stats/volume";
 import {
   bucketWeeklyVolume,
   type ExerciseWeekRow,
@@ -59,6 +60,34 @@ const workingSetOf = (userId: string) =>
   );
 
 /**
+ * Sets, not rows, among the rows `workingSetOf` keeps: a set is one exercise
+ * log's set number, so a one-sided set's left and right rows are one set, and
+ * it counts only once no side of it is left undone. The rule `setTally` and
+ * `completedSetCount()` count by, so Stats and History agree. Volume still sums
+ * the rows: a side that was lifted moved its load.
+ *
+ * The tables are named literally, as `completedSetCount()` names them: the
+ * inner `set_logs` is aliased, and the outer columns must stay qualified.
+ */
+const wholeSet = sql`not exists (
+    select 1 from "set_logs" side
+    where side."exercise_log_id" = "set_logs"."exercise_log_id"
+      and side."set_number" = "set_logs"."set_number"
+      and not side."completed"
+  )`;
+
+const setCount = () =>
+  sql<number>`count(distinct ("set_logs"."exercise_log_id", "set_logs"."set_number")) filter (where ${wholeSet})::int`;
+
+/**
+ * Workouts by the same rule: one counts on a day only with a whole set on it,
+ * so a workout left with one side of a set ticked does not add to a day that
+ * another workout put on the grid.
+ */
+const sessionCount = () =>
+  sql<number>`count(distinct ${workoutSessions.id}) filter (where ${wholeSet})::int`;
+
+/**
  * The local calendar day a session belongs to.
  *
  * Bucketed in the zone the workout was RECORDED in, not the one the reader is
@@ -75,18 +104,21 @@ const localDay = sql<string>`to_char(
 /**
  * Kilograms of volume one set contributes: (load + added) × reps.
  *
- * The external load only, and the one definition both volume reads share.
- * Bodyweight is not folded in, because a pull-up at the lifter's own mass would
- * put a hundred kilograms of "volume" into a day that added no load. Assistance
- * is not subtracted either: a machine taking weight off is not negative
- * training, and an assisted rep adds nothing — its achievement is a smaller
- * assistance, which the records carry. So a plain bodyweight set and an
- * assisted set both add zero, a weighted pull-up adds its plate, and a hold or
- * a run (reps null) adds zero without a special case.
+ * The SQL form of `setVolumeKg` in `@/domain/stats/volume`, which holds the
+ * one volume rule and says why bodyweight and assistance add nothing. Summed
+ * only together with `countsTowardVolume`, so every read counts the same sets.
  */
 const setVolumeKg = sql`(
   coalesce(${setLogs.loadKg}, 0) + coalesce(${setLogs.addedLoadKg}, 0)
 ) * coalesce(${setLogs.reps}, 0)`;
+
+/**
+ * The workout statuses whose sets count toward volume, as a condition:
+ * `VOLUME_WORKOUT_STATUSES`, finished workouts only.
+ */
+const countsTowardVolume = inArray(workoutSessions.status, [
+  ...VOLUME_WORKOUT_STATUSES,
+]);
 
 export type HeatmapDay = {
   /** `YYYY-MM-DD` in the zone the session was recorded in. */
@@ -94,10 +126,11 @@ export type HeatmapDay = {
   sessions: number;
   sets: number;
   /**
-   * Completed working volume in kilograms: (load + added) × reps, the external
-   * load only. The post-workout summary (`volumeKg` in
-   * `@/lib/workouts/workout-summary`) applies the same rule, so the tile above
-   * the grid agrees with the summary the lifter read an hour earlier.
+   * Volume in kilograms by the one rule in `@/domain/stats/volume`: finished
+   * workouts only, even though `sessions` and `sets` count every workout of the
+   * day, because the grid shows activity and an abandoned or open workout was
+   * still activity. The post-workout summary, the weekly bars and the trend
+   * apply the same rule, so the tile agrees with each of them.
    */
   volumeKg: number;
 };
@@ -122,9 +155,9 @@ export async function readHeatmap(
   const rows = await db
     .select({
       date: localDay,
-      sessions: sql<number>`count(distinct ${workoutSessions.id})::int`,
-      sets: sql<number>`count(*)::int`,
-      volumeKg: sql<number>`coalesce(sum(${setVolumeKg}), 0)::float8`,
+      sessions: sessionCount(),
+      sets: setCount(),
+      volumeKg: sql<number>`coalesce(sum(${setVolumeKg}) filter (where ${countsTowardVolume}), 0)::float8`,
     })
     .from(setLogs)
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
@@ -141,6 +174,10 @@ export async function readHeatmap(
       ),
     )
     .groupBy(localDay)
+    // A day whose ticked rows are only lone sides holds no whole set: it is
+    // not a day with training in it, so its square, the Sessions tile and the
+    // week streak all leave it out alike.
+    .having(sql`${setCount()} > 0`)
     .orderBy(asc(localDay));
 
   return rows.map((row) => ({
@@ -177,7 +214,7 @@ export async function readMuscleLoad(
   const perExercise = db
     .select({
       exerciseId: exerciseLogs.exerciseId,
-      sets: sql<number>`count(*)::int`.as("sets"),
+      sets: setCount().as("sets"),
     })
     .from(setLogs)
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
@@ -598,7 +635,8 @@ const localWeek = sql<string>`to_char(
 )`;
 
 /**
- * Weekly training volume per body region, over completed sessions.
+ * Weekly training volume per body region, by the one rule in
+ * `@/domain/stats/volume`: finished workouts only.
  *
  * Volume is (load + added) × reps in kilograms, the same `setVolumeKg` the
  * activity grid's tile sums, so the bars and the tile cannot disagree. Bodyweight
@@ -618,7 +656,7 @@ export async function readWeeklyVolume(
       weekStart: localWeek.as("week_start"),
       exerciseId: exerciseLogs.exerciseId,
       volumeKg: sql<number>`coalesce(sum(${setVolumeKg}), 0)::float8`.as("volume_kg"),
-      sets: sql<number>`count(*)::int`.as("sets"),
+      sets: setCount().as("sets"),
     })
     .from(setLogs)
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
@@ -626,9 +664,8 @@ export async function readWeeklyVolume(
     .where(
       and(
         workingSetOf(userId),
-        // Finished workouts only: an open session's sets are still being
-        // logged, and a bar that grows while it is being read is not a trend.
-        eq(workoutSessions.status, "completed"),
+        // The volume rule's workouts: finished ones only.
+        countsTowardVolume,
         // The instant is an index-friendly prefilter, a day wide of the real
         // local-day comparison — see `readHeatmap`.
         sql`${workoutSessions.startedAt} >= (${sinceDay}::date - interval '1 day')`,

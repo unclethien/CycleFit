@@ -610,6 +610,12 @@
   .nx-tab[aria-current="page"] .icn {
     --icon-stroke: 2;
   }
+  /* A tab whose page only loads online, while the server is out of reach:
+     the icon goes faint and the label keeps its readable colour, so it reads
+     quieter and stays legible. Still a link: the signal can lag. */
+  .nx-tab[data-needs-connection] .icn {
+    color: var(--nx-faint);
+  }
   .nx-tab-pill {
     display: grid;
     place-items: center;
@@ -711,13 +717,22 @@
   }
 
   /* -------------------------------------------------------------- toast -- */
+  /* Placed from the fixed furniture: over the tab bar where it shows, and over
+     whatever is docked on it (the briefing's Start, the Settings save bar).
+     Centred with auto margins rather than a half-width shift, which would cap
+     its width at half the screen and break a short line in two. */
   .nx-toast {
     position: fixed;
-    left: 50%;
-    bottom: calc(var(--bottom-nav-height) + 40px + var(--sab));
+    left: 0;
+    right: 0;
+    bottom: calc(
+      var(--nx-tabbar-clearance) + max(var(--nx-dock-clearance), 32px) + 8px
+    );
     z-index: 200;
+    width: fit-content;
     max-width: min(88vw, 420px);
-    transform: translate(-50%, 4px);
+    margin-inline: auto;
+    transform: translateY(4px);
     padding: 10px 14px;
     font-size: var(--nx-fs-secondary);
     font-weight: 500;
@@ -736,7 +751,7 @@
   }
   .nx-toast[data-shown="true"] {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: none;
   }
   .nx-toast:empty {
     padding: 0;
@@ -1260,6 +1275,55 @@
   .nx-media[data-size="mini"] .nx-media-play {
     width: 64px;
   }
+  /* Compact, the logger's default: the picture and its size control share
+     one line, so the demo costs the set table 64px and not a stacked picture
+     and button. */
+  .nx-media[data-size="mini"] {
+    grid-auto-flow: column;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+  }
+  /* Phone landscape in the logger: the demo collapses to one touch-sized
+     picture, still a tap to play or pause, and the size control goes, since a
+     larger picture would leave no set on a 390px-tall screen. The choice
+     stays stored for the phone held upright. */
+  @media (max-height: 480px) {
+    .nx-workout:not(.nx-brief) .nx-media-play {
+      width: 44px;
+    }
+    .nx-workout:not(.nx-brief) .nx-media > .nx-btn,
+    .nx-workout:not(.nx-brief) .nx-media-hint {
+      display: none;
+    }
+    .nx-workout:not(.nx-brief) .nx-ex-media {
+      padding-block: 4px;
+    }
+    /* The bars above the first set close up, so the open set's steppers fit
+       under them on a 390px-tall screen too. The head keeps its 44px buttons. */
+    .nx-workout:not(.nx-brief) .nx-focusbar {
+      margin-bottom: 4px;
+    }
+    .nx-workout:not(.nx-brief) .nx-ex-head {
+      padding-block: 4px;
+    }
+    /* A folded head is one line: with less padding its buttons would hang
+       past the card's edge and be clipped, so they reach 4px less. */
+    .nx-workout:not(.nx-brief) .nx-ex-head > :is(.nx-iconbtn, .nx-ex-fold) {
+      margin-block: -4px;
+    }
+  }
+  /* A file that did not arrive: one line in the square's place. */
+  .nx-media-failed {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    column-gap: 8px;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
   .nx-media-hint {
     position: absolute;
     left: 6px;
@@ -1395,36 +1459,67 @@
     background: var(--nx-bg);
     border-bottom: 1px solid var(--nx-border);
   }
-  /* A field reached by keyboard comes to rest under the stuck header. 108px
-     covers the title row, time note and status line (the plain header is about
-     79px). A header that grows past that publishes its own height. */
+  /* A field reached by keyboard comes to rest under the stuck header. The
+     header publishes its measured height (`workout-header.tsx`), so a wrapped
+     title, the time note or a Review button are cleared too; 108px, the title
+     row with the time note and status line, holds until it has. */
   html:has(.nx-workhdr) {
     scroll-padding-top: calc(var(--sat) + var(--nx-workhdr-height, 108px));
+  }
+  /* Phone landscape: a stuck header would hold over a quarter of a 390px
+     screen, so it scrolls away with the page and the set rows get the
+     height. It is still the first thing on the page, a scroll to the top
+     away, and nothing is stuck for a scrolled-to field to clear. */
+  @media (max-height: 480px) {
+    .nx-workhdr {
+      position: static;
+      margin-bottom: 4px;
+      padding-bottom: 6px;
+    }
+    html:has(.nx-workhdr) {
+      --nx-workhdr-height: 0px;
+      /* Outright as well: an inline height on the root outranks the line above. */
+      scroll-padding-top: var(--sat);
+    }
   }
   .nx-workhdr-bar {
     display: flex;
     align-items: flex-start;
     gap: 4px;
   }
-  /* The title's box is the row's full height, so its top edge is the header's
-     padding edge and its text still centres on the two buttons. */
+  /* The title's box is at least the row's height, so its text centres on the
+     buttons. A name too long for a narrow phone wraps to a second line rather
+     than shrinking to its first letter, and the count follows it. */
   .nx-workhdr-title {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: 0 8px;
     flex: 1 1 auto;
     min-width: 0;
+    min-height: 44px;
     padding-left: 2px;
   }
   .nx-workhdr-title h1 {
     min-width: 0;
     font-size: var(--nx-fs-headline);
-    line-height: 44px;
+    line-height: 1.2;
     font-weight: 700;
     letter-spacing: -0.01em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    /* Words stay whole; only a word longer than the line itself is broken. */
+    overflow-wrap: break-word;
+    hyphens: auto;
+  }
+  /* Beside the clock and a labelled Finish a 320px phone leaves the name about
+     110px, where the headline size would put one word on each line. */
+  @media (max-width: 359px) {
+    .nx-workhdr-title h1 {
+      font-size: var(--nx-fs-title);
+    }
+  }
+  /* The one action on the right, labelled; it never gives up its word. */
+  .nx-workhdr-finish {
+    flex: none;
   }
   .nx-workhdr-clock {
     flex: none;
@@ -1510,13 +1605,24 @@
     padding: 0 4px;
     text-align: center;
   }
+  /* The position always shows whole; only the group's name after it may be
+     cut short on a narrow phone. */
   .nx-focusbar-title {
+    display: flex;
+    justify-content: center;
+    gap: 0.3em;
     font-size: var(--nx-fs-box-head);
     font-weight: 600;
     line-height: 1.3;
+    white-space: nowrap;
+  }
+  .nx-focusbar-pos {
+    flex: none;
+  }
+  .nx-focusbar-unit {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   /* ------------------------------------------------ workout list sheet -- */
@@ -1805,9 +1911,22 @@
     background: transparent;
     box-shadow: none;
   }
-  /* The way on sits at the far end, away from the Add set it must not be mistaken for. */
-  .nx-ex-foot .nx-btn[data-variant="primary"] {
-    margin-left: auto;
+  /* The way on from a finished exercise, outside the folding body so a fold
+     keeps it. At the far end, away from the Add set it must not be mistaken
+     for. */
+  .nx-ex-onward {
+    display: flex;
+    justify-content: flex-end;
+    /* Room for the 2px focus ring 2px out from the button: the card clips. */
+    padding: 6px;
+    border-top: 1px solid var(--nx-border);
+  }
+  /* The cue to a superset partner: the "now" tone, as a button to go there.
+     Always in the card for its live region, so it takes room only with one. */
+  .nx-ex-cue:not(:empty) {
+    padding: 4px 8px;
+    background: var(--nx-now-tint);
+    border-bottom: 1px solid var(--nx-border);
   }
   .nx-ex-error {
     margin-top: 6px;
@@ -2223,6 +2342,13 @@
     line-height: 1.35;
     color: var(--nx-muted);
   }
+  /* The side held on a one-sided lift, in the text colour: both sides look
+     the same on the clock, so this line is what tells them apart. */
+  .nx-worktimer-side {
+    display: block;
+    font-size: var(--nx-fs-body);
+    color: var(--nx-fg);
+  }
   .nx-worktimer-clock {
     font-size: var(--nx-fs-display);
     font-weight: 700;
@@ -2259,6 +2385,10 @@
   .nx-tally > div:nth-child(-n + 2) {
     border-bottom: 1px solid var(--nx-border);
   }
+  /* An odd one out takes the whole last row rather than half of it. */
+  .nx-tally > div:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
   .nx-tally dt {
     font-size: var(--nx-fs-caption);
     font-weight: 600;
@@ -2275,6 +2405,31 @@
   }
   .nx-finish-pr > .icn {
     color: var(--nx-ok-fg);
+  }
+  /* Finish and Keep going stay at the foot of the sheet while the questions
+     scroll under them, so a short phone never cuts either one off.
+     A sticky box stops at its scroll container's padding, so the negative
+     inset carries it down over that padding to the container's own edge, and
+     nothing shows under it. Only the bottom sheet meets the home indicator;
+     the centred dialog has no safe area to clear. */
+  .nx-finish-actions {
+    position: sticky;
+    bottom: -16px;
+    z-index: 1;
+    margin: 0 -16px;
+    padding: 8px 16px;
+    background: var(--nx-bg);
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-sheet .nx-finish-actions {
+    bottom: calc(-1 * (20px + var(--sab)));
+    padding-bottom: calc(8px + var(--sab));
+  }
+  /* The way out without finishing: apart, plain and last. */
+  .nx-finish-leave {
+    justify-self: center;
+    background: transparent;
+    box-shadow: none;
   }
   .nx-bw-read {
     display: flex;
@@ -2413,6 +2568,16 @@
     letter-spacing: -0.01em;
     text-wrap: balance;
   }
+  /* The greeting is one quiet line above the day's workout. It keeps its line
+     while the static shell has no clock to fill it, so the title never moves. */
+  .nx-todayhdr-greeting {
+    min-height: 1.35em;
+    margin-bottom: 2px;
+    overflow-wrap: anywhere;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
   .nx-todayhdr-date {
     margin-top: 4px;
     font-size: var(--nx-fs-secondary);
@@ -2421,6 +2586,11 @@
   }
   .nx-todayhdr > .nx-iconbtn {
     margin: -4px -10px 0 0;
+  }
+  /* Settings only loads online: while the server is out of reach the gear
+     reads quieter, and its name says why. */
+  .nx-todayhdr > .nx-iconbtn[data-needs-connection] {
+    color: var(--nx-faint);
   }
   .nx-today {
     display: grid;
@@ -2495,8 +2665,11 @@
   .nx-graph-title-more {
     font-weight: 400;
     color: var(--nx-muted);
+    white-space: nowrap;
   }
+  /* Inline, so the flame sits on its streak's line instead of breaking it. */
   .nx-graph-title-more .icn {
+    display: inline-block;
     margin-right: 4px;
     vertical-align: -0.125em;
     font-size: var(--nx-icon-sm);
@@ -2561,6 +2734,17 @@
   }
   .nx-graph-month {
     padding-bottom: 3px;
+  }
+  /* The last columns have no room to their right: the label ends at its
+     column's edge and runs inward, never across the box's border. */
+  .nx-graph-month[data-end] {
+    display: flex;
+    justify-content: flex-end;
+  }
+  /* Measured, at the widths where the newest month's label would come too
+     close: the label before it gives way and keeps its place in the row. */
+  .nx-graph-month[data-crowded] {
+    visibility: hidden;
   }
   .nx-graph-day {
     display: flex;
@@ -4476,6 +4660,15 @@
   .nx-note[data-tone="error"] {
     color: var(--nx-danger);
   }
+  /* A failed request said in one line, with the way to ask again at its end. */
+  .nx-note.nx-retryline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-block: 4px;
+  }
   /* The square at the start of an exercise row and in the detail header.
      The dataset's stills are drawn on white, so a real picture sits on white
      in both themes; the placeholder is a dumbbell on the raised ground. */
@@ -4494,29 +4687,43 @@
   .nx-exrow .nx-count {
     flex: none;
   }
-  /* The facet buttons: one scrolling line of bordered menu buttons, each with
-     its caret. A button with values picked reads in full ink on the raised
-     ground; "All" is pressed when none is. */
+  /* From 600px the library leaves the 560px column and its lists spread into
+     as many columns as fit, each at least a readable row wide. */
+  @media (min-width: 600px) {
+    .nx-page.nx-library {
+      max-width: 960px;
+    }
+    .nx-exgrid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    }
+    /* Each row's line hangs one pixel below it, over the top edge of the row
+       beneath. Under the last line it falls on the box's own edge, which
+       clips it, so the box's border is the only line at the bottom however
+       many columns there are, while the row itself stays inside the box and
+       its keyboard ring shows whole. A border, not a fill, so forced colours
+       keep the line. */
+    .nx-exgrid > .nx-row {
+      position: relative;
+      border-bottom: 0;
+    }
+    .nx-exgrid > .nx-row::after {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      bottom: -1px;
+      border-top: 1px solid var(--nx-border);
+      pointer-events: none;
+    }
+  }
+  /* The facet buttons: bordered menu buttons, each with its caret, wrapping
+     onto a second line rather than scrolling, so More filters and its count
+     are in sight on a phone. A button with values picked reads in full ink on
+     the raised ground; "All" is pressed when none is. */
   .nx-facets {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
-    margin: 0 -16px;
-    padding: 0 16px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    scroll-padding-inline: 16px;
-  }
-  .nx-facets::-webkit-scrollbar {
-    display: none;
-  }
-  /* With room for them, the buttons wrap rather than scroll off the column. */
-  @media (min-width: 600px) {
-    .nx-facets {
-      flex-wrap: wrap;
-      margin: 0;
-      padding: 0;
-      overflow: visible;
-    }
   }
   .nx-facet {
     display: inline-flex;
@@ -4927,16 +5134,68 @@
   .nx-imp-name .nx-row-mark {
     color: var(--nx-muted);
   }
-  /* What the day asked for sits back; what was done reads at full strength. */
-  .nx-settarget .nx-row-title {
+  /* A workout's record: one row per set, what was done at full strength and
+     the target it was given sitting back beside it. A narrow screen wraps the
+     target under the result rather than cutting either short. */
+  .nx-setrecords {
+    display: grid;
+  }
+  .nx-setrecord {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-setrecord:last-child {
+    border-bottom: 0;
+  }
+  .nx-setrecord-set {
+    flex: none;
+    min-width: 5.5rem;
     font-size: var(--nx-fs-secondary);
-    font-weight: 400;
     color: var(--nx-muted);
   }
-  .nx-settarget .nx-row-value {
+  .nx-setrecord-pair {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    column-gap: 12px;
+    row-gap: 2px;
+    min-width: 0;
+  }
+  .nx-setrecord-value {
+    font-size: var(--nx-fs-row-title);
+    overflow-wrap: anywhere;
+  }
+  .nx-setrecord-goal {
+    font-size: var(--nx-fs-secondary);
+    color: var(--nx-muted);
+    overflow-wrap: anywhere;
+  }
+  /* The word that names a part, "Target", "Planned", "Performed": said in
+     text, so the difference never rests on colour alone. */
+  .nx-setpart-key {
+    font-size: var(--nx-fs-caption);
+    font-weight: 600;
     color: var(--nx-muted);
   }
-  .nx-row [data-state="missed"] {
+  .nx-setpart + .nx-setpart {
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-setpart-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    padding: 10px 12px 0;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 500;
+  }
+  .nx-setrecord [data-state="missed"] {
     color: var(--nx-muted);
     font-style: italic;
   }
@@ -5153,6 +5412,34 @@
   .nx-records .nx-tnum:not(.nx-tsmall) {
     font-weight: 600;
   }
+  /* One exercise and the bests it holds. The group spans the table and hands
+     its columns on, so every value still lines up under its heading. */
+  .nx-records > .nx-recgroup {
+    padding: 0;
+  }
+  .nx-recgroup > * {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    align-items: center;
+    padding: 0 12px;
+  }
+  /* The name spans the whole card: a long one would otherwise wrap inside
+     the first column the rows below hand on. */
+  .nx-recgroup-head {
+    display: block;
+    padding-top: 10px;
+    font-size: var(--nx-fs-row-title);
+    font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+  .nx-recgroup > .nx-trow {
+    min-height: 44px;
+  }
+  .nx-recgroup .nx-tmain > b {
+    font-size: var(--nx-fs-secondary);
+  }
   .nx-lifts {
     --nx-cols: minmax(0, 1fr) auto auto;
   }
@@ -5368,9 +5655,22 @@
     grid-template-columns: 96px minmax(0, 1fr) 64px;
     align-items: center;
     gap: 10px;
-    min-height: 32px;
+    width: 100%;
+    min-height: 44px;
     padding: 0 12px;
     font-size: var(--nx-fs-secondary);
+    text-align: left;
+    color: var(--nx-fg);
+    --nx-ring-offset: -2px;
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-rank:active {
+    background: var(--nx-raised);
+  }
+  /* The region open on the figure: the same "now" edge its outline takes. */
+  .nx-rank[aria-pressed="true"] {
+    background: var(--nx-now-tint);
+    box-shadow: inset 3px 0 0 var(--nx-now);
   }
   .nx-rank > span:first-child {
     overflow-wrap: anywhere;
@@ -6097,6 +6397,21 @@
   .nx-offline {
     min-height: 100dvh;
   }
+  /* A link to a page that only loads online, while the server is out of
+     reach: a quiet word after its text, outside the underline. */
+  .nx-needs-connection {
+    display: inline-block;
+    margin-left: 6px;
+    font-size: var(--nx-fs-caption);
+    font-weight: 500;
+    color: var(--nx-muted);
+  }
+  /* Grey on a filled button's colour cannot be read: there the word takes the
+     button's own text colour, and in forced colours the one paired with its
+     Highlight fill. Smaller and lighter is quiet enough. */
+  .nx-btn[data-variant="primary"] .nx-needs-connection {
+    color: inherit;
+  }
   a.nx-btn {
     text-decoration: none;
   }
@@ -6447,6 +6762,16 @@
     color: HighlightText;
     border-color: Highlight;
   }
+  /* The open row takes a bar on its start edge, not an outline, so the
+     keyboard ring stays its own mark and a row can carry both. The padding
+     gives back the bar's width, so the row does not shift. */
+  .nx-rank[aria-pressed="true"] {
+    border-inline-start: 6px solid Highlight;
+    padding-inline-start: 6px;
+  }
+  .nx-bodymap g[data-selected] path {
+    stroke: Highlight;
+  }
   .nx-gymtype[aria-pressed="true"] > .nx-gymtype-name,
   .nx-gymtype[aria-pressed="true"] > .nx-gymtype-hint,
   .nx-pattern-pick[aria-pressed="true"] .nx-pattern-pick-secondary {
@@ -6491,6 +6816,12 @@
   }
   .nx-tab[aria-current="page"] .nx-tab-pending {
     background: HighlightText;
+  }
+  /* A tab or the Settings button that needs a connection keeps its quieter
+     mark: the system's own colour for something not available right now. */
+  .nx-tab[data-needs-connection]:not([aria-current="page"]) .icn,
+  .nx-todayhdr > .nx-iconbtn[data-needs-connection] {
+    color: GrayText;
   }
   /* A ring drawn inside a Highlight fill has to be the colour paired with
      it, or it cannot be told from the fill. */
@@ -6601,8 +6932,14 @@ body.resting .app-shell {
   padding-bottom: calc(var(--bottom-nav-height) + 128px);
 }
 
-/* A toast raised while the rest dock is up (a PR on the set that started
-   the rest) floats above the dock instead of over its clock. */
-body.resting .nx-toast {
-  bottom: calc(var(--bottom-nav-height) + 136px + var(--sab));
+/* In the logger the toast sits on the rest dock's top edge, which the dock
+   publishes as `--nx-restbar-height` while it is up (`timer-bar.tsx`), and on
+   the screen's edge when no dock is up. Not on the room the logger reserves
+   for the dock: that reserve allows for the dock's open actions, and a toast
+   floated that high lands on the set rows above a closed dock, the set just
+   taken back among them. Unlayered, so it wins over the rule above. */
+html:has(.nx-workout:not(.nx-brief)) .nx-toast {
+  bottom: calc(
+    var(--nx-tabbar-clearance) + max(var(--nx-restbar-height, 0px) + 8px, 40px)
+  );
 }

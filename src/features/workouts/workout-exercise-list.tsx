@@ -12,7 +12,7 @@ import type {
   SnapshotExerciseNamePayload,
   SnapshotTodayPlanPayload,
 } from "@/lib/workouts/snapshot";
-import { blockSetProgress } from "@/lib/workouts/workout-focus";
+import { blockSetProgress, currentEntryLogId } from "@/lib/workouts/workout-focus";
 
 /**
  * The exercise boxes of the logger, in the plan's order, with supersets and
@@ -43,6 +43,7 @@ export function WorkoutExerciseList({
   stoppedWork,
   onStartWork,
   onStopWork,
+  onFinish,
   nameFor,
 }: {
   /** The units in the plan's order. */
@@ -68,6 +69,8 @@ export function WorkoutExerciseList({
   stoppedWork: StoppedWork | null;
   onStartWork: (setId: string) => void;
   onStopWork: (complete?: boolean) => void;
+  /** Opens the finish sheet, offered where Next would be on the last unit. */
+  onFinish: () => void;
   nameFor: (exerciseId: string) => string;
 }) {
   /** One function for every card, so a card that is not advancing keeps its props. */
@@ -78,10 +81,17 @@ export function WorkoutExerciseList({
 
   function card(
     entry: WorkoutEntry,
-    next: WorkoutEntry | null,
+    /** The partner whose turn it is and its next open set, inside a group. */
+    turn: ReturnType<typeof turnIn>,
     joined: boolean,
     /** Only an ungrouped block is its own row; a group's wrapper carries these. */
-    unitOptions: { hidden?: boolean; advance?: (() => void) | null } = {},
+    unitOptions: {
+      hidden?: boolean;
+      advance?: (() => void) | null;
+      finish?: (() => void) | null;
+      /** Where the card stands among its group's partners, top first. */
+      index?: number;
+    } = {},
   ) {
     /**
      * The exercise behind the log row, which carries the two columns that
@@ -96,14 +106,22 @@ export function WorkoutExerciseList({
     const exercise = exercisesById.get(entry.log.exerciseId);
 
     /**
-     * Shown only on the card whose set was just completed, and only while a
-     * partner follows it. A cue standing permanently beside every partner would
-     * be decoration; this one appears at the one moment it is an instruction.
+     * Shown only on the card whose set was just completed, and only while the
+     * round goes on in another partner: after the last partner of a round it
+     * points back to the first, and once the group is done it gives way to
+     * Next exercise. A cue standing permanently beside every partner would be
+     * decoration; this one appears at the one moment it is an instruction.
      */
     const cue =
-      next === null || entry.log.id !== anchorLogId
+      turn === null ||
+      entry.log.id !== anchorLogId ||
+      turn.entry.log.id === entry.log.id
         ? null
-        : `Go to ${next.partnerLabel ?? "the next exercise"} now: ${nameFor(next.log.exerciseId)}`;
+        : {
+            name: nameFor(turn.entry.log.exerciseId),
+            setId: turn.setId,
+            up: turn.index < (unitOptions.index ?? 0),
+          };
 
     return (
       <ExerciseCard
@@ -123,7 +141,10 @@ export function WorkoutExerciseList({
         assisted={exercise?.assisted ?? false}
         laterality={exercise?.laterality ?? null}
         partnerLabel={entry.partnerLabel}
-        cue={cue}
+        partnerName={entry.partnerName}
+        cueName={cue?.name ?? null}
+        cueSetId={cue?.setId ?? null}
+        cueUp={cue?.up ?? false}
         retired={exercise?.retired ?? false}
         joinedToPrevious={joined}
         sessionId={sessionId}
@@ -137,6 +158,7 @@ export function WorkoutExerciseList({
         onStartWork={onStartWork}
         onStopWork={onStopWork}
         onNext={unitOptions.advance ?? null}
+        onFinish={unitOptions.finish ?? null}
       />
     );
   }
@@ -150,18 +172,18 @@ export function WorkoutExerciseList({
          * and only while a unit follows it in the walk.
          */
         const blockProgress = blockSetProgress(block);
-        const advance =
-          focused &&
+        const blockDone =
           !unitHidden &&
-          focusIndex < walk.length - 1 &&
           blockProgress.total > 0 &&
-          blockProgress.done === blockProgress.total
-            ? advanceUnit
-            : null;
+          blockProgress.done === blockProgress.total;
+        const lastInWalk = !focused || focusIndex === walk.length - 1;
+        const advance = focused && blockDone && !lastInWalk ? advanceUnit : null;
+        /** The same place on the last unit of the walk holds Finish workout. */
+        const finish = blockDone && lastInWalk ? onFinish : null;
 
         return block.group === null ? (
           block.entries.map((entry) =>
-            card(entry, null, false, { hidden: unitHidden, advance }),
+            card(entry, null, false, { hidden: unitHidden, advance, finish }),
           )
         ) : (
           <li
@@ -187,16 +209,42 @@ export function WorkoutExerciseList({
             </div>
 
             <ol className="nx-group-list">
-              {block.entries.map((entry, entryIndex) =>
-                card(entry, block.entries[entryIndex + 1] ?? null, entryIndex > 0, {
+              {block.entries.map((entry, entryIndex) => {
+                const last = entryIndex === block.entries.length - 1;
+                return card(entry, turnIn(block), entryIndex > 0, {
                   // Once, on the last partner: the unit is finished together.
-                  advance: entryIndex === block.entries.length - 1 ? advance : null,
-                }),
-              )}
+                  advance: last ? advance : null,
+                  finish: last ? finish : null,
+                  index: entryIndex,
+                });
+              })}
             </ol>
           </li>
         );
       })}
     </ol>
   );
+}
+
+/**
+ * Whose turn it is in a group, and the set to do: the partner holding the
+ * lowest-numbered open set (`currentEntryLogId`), which after the last partner
+ * of a round is the first one again. Null once the group is done.
+ */
+function turnIn(
+  block: WorkoutBlock,
+): { entry: WorkoutEntry; setId: string; index: number } | null {
+  const logId = currentEntryLogId(block);
+  const index = block.entries.findIndex((each) => each.log.id === logId);
+  const entry = block.entries[index];
+  if (entry === undefined) return null;
+
+  const open = entry.log.setLogs
+    .filter((set) => !set.completed)
+    .reduce<(typeof entry.log.setLogs)[number] | null>(
+      (lowest, set) =>
+        lowest === null || set.setNumber < lowest.setNumber ? set : lowest,
+      null,
+    );
+  return open === null ? null : { entry, setId: open.id, index };
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ItemMenuAction } from "@/components/ui/item-menu";
 import { slotHistoryKg } from "@/domain/workouts/load-plausibility";
@@ -14,14 +14,19 @@ import {
   ExerciseFoot,
   ExerciseHead,
   ExerciseMedia,
+  ExerciseCue,
   ExerciseNotes,
+  ExerciseOnward,
   SetColumnHeadings,
 } from "@/features/workouts/exercise-card-parts";
 import {
   openSubstitutePicker,
+  hasExerciseDetails,
+  openExerciseDetails,
   openVideosSheet,
   openWhySheet,
 } from "@/features/workouts/exercise-card-sheets";
+import { revealOnward } from "@/features/workouts/reveal-unit";
 import { SetRow } from "@/features/workouts/set-row";
 import type { StoppedWork } from "@/features/workouts/set-row-fields";
 import { useExerciseCardWrites } from "@/features/workouts/use-exercise-card-writes";
@@ -96,7 +101,10 @@ export const ExerciseCard = memo(function ExerciseCard({
   assisted = false,
   laterality,
   partnerLabel,
-  cue,
+  partnerName = null,
+  cueName = null,
+  cueSetId = null,
+  cueUp = false,
   retired = false,
   joinedToPrevious = false,
   unitHidden = false,
@@ -113,6 +121,7 @@ export const ExerciseCard = memo(function ExerciseCard({
   onStartWork,
   onStopWork,
   onNext = null,
+  onFinish = null,
 }: {
   log: ExerciseLog;
   planned: PlannedExercise | null;
@@ -131,8 +140,18 @@ export const ExerciseCard = memo(function ExerciseCard({
   laterality: string | null;
   /** `A1`, `A2` … when this exercise is a partner in a superset or circuit. */
   partnerLabel: string | null;
-  /** The nudge to the next partner, shown only right after a set was completed. */
-  cue: string | null;
+  /** The chip in full: `Superset Triceps, exercise 1 of 2`. */
+  partnerName?: string | null;
+  /**
+   * The partner whose turn it is, by name, and the set its row is for: the
+   * cue to go there, shown only right after a set in this card was completed.
+   * Two plain values rather than one object, so the memoised card is not
+   * redrawn for a cue that did not change.
+   */
+  cueName?: string | null;
+  cueSetId?: string | null;
+  /** Whether the partner the cue goes to lies above this card. */
+  cueUp?: boolean;
   /** The library has retired this exercise; the plan still carries it. */
   retired?: boolean;
   /** Inside a superset, every partner after the first is joined by a `+`. */
@@ -173,6 +192,11 @@ export const ExerciseCard = memo(function ExerciseCard({
    * every exercise at once and there is no "next" to be taken to.
    */
   onNext?: (() => void) | null;
+  /**
+   * Opens the finish sheet, offered in Next's place on the last exercise of
+   * the walk once it is done. Null everywhere else.
+   */
+  onFinish?: (() => void) | null;
 }) {
   const { engine, db } = useSyncHandles();
   /*
@@ -276,6 +300,35 @@ export const ExerciseCard = memo(function ExerciseCard({
     feelOfSet(newestTick) === null;
   const folded = finished && (foldChoice ?? !holdsFeelLine);
 
+  /*
+   * When the card folds by itself (its last tick rated, or a tick that asks no
+   * rating), focus would be left in the hidden body and the way on could be
+   * below the screen. It is handed to Next, or Finish on the last exercise, or
+   * else to the cue to the partner whose turn it is. A superset finished on an
+   * earlier partner, after the last one had already folded, keeps its way on
+   * in that last card: focus goes there. Only focus left in this card moves: a
+   * partner that folds because another partner's tick ended the group leaves
+   * focus on that tick. Not on mount, and not when the lifter folded the card
+   * with its button.
+   */
+  const card = useRef<HTMLLIElement>(null);
+  const onward = useRef<HTMLButtonElement>(null);
+  const cueButton = useRef<HTMLButtonElement>(null);
+  const wasFolded = useRef(folded);
+  useEffect(() => {
+    const foldedNow = folded && !wasFolded.current && foldChoice === null;
+    wasFolded.current = folded;
+    if (!foldedNow || card.current === null) return;
+    const group = card.current.closest<HTMLElement>(".nx-group");
+    const control =
+      onward.current ??
+      cueButton.current ??
+      group?.querySelector<HTMLElement>(".nx-ex-onward button") ??
+      null;
+    if (control === null) return;
+    revealOnward(card.current, control);
+  }, [folded, foldChoice]);
+
   const previous = planned?.previousPerformance ?? null;
 
   /*
@@ -341,6 +394,8 @@ export const ExerciseCard = memo(function ExerciseCard({
    * but read only when it opens, so the pain label and the busy state are the
    * ones of that moment.
    */
+  // The words the saved copy carries about the exercise now in the slot.
+  const details = exerciseNames.find((entry) => entry.id === log.exerciseId)?.details;
   const menuActions: ItemMenuAction[] = [
     {
       key: "substitute",
@@ -366,6 +421,17 @@ export const ExerciseCard = memo(function ExerciseCard({
       onSelect: () => openVideosSheet({ logId: log.id, name, demoVideos }),
       testId: `videos-${log.id}`,
     },
+    ...(hasExerciseDetails(details)
+      ? [
+          {
+            key: "details",
+            label: "Exercise details",
+            icon: "info" as const,
+            onSelect: () => openExerciseDetails({ name, details }),
+            testId: `details-${log.id}`,
+          },
+        ]
+      : []),
     ...(canRemove && lastSetRowIds[0] !== undefined
       ? [
           {
@@ -394,6 +460,7 @@ export const ExerciseCard = memo(function ExerciseCard({
 
   return (
     <li
+      ref={card}
       className="nx-ex"
       hidden={unitHidden}
       data-testid={`exercise-${log.id}`}
@@ -411,6 +478,7 @@ export const ExerciseCard = memo(function ExerciseCard({
           logId={log.id}
           name={name}
           partnerLabel={partnerLabel}
+          partnerName={partnerName}
           verdict={
             prescription === null || chip === null
               ? null
@@ -423,6 +491,14 @@ export const ExerciseCard = memo(function ExerciseCard({
             setFoldChoice(!folded);
           }}
           menuActions={menuActions}
+        />
+
+        <ExerciseCue
+          logId={log.id}
+          name={cueName}
+          setId={cueSetId}
+          upward={cueUp}
+          buttonRef={cueButton}
         />
 
         <div className="nx-ex-body" hidden={folded}>
@@ -450,7 +526,7 @@ export const ExerciseCard = memo(function ExerciseCard({
             }}
           />
 
-          <ExerciseNotes log={log} retired={retired} cue={cue} />
+          <ExerciseNotes log={log} retired={retired} />
 
           {compact ? (
             <SetColumnHeadings
@@ -502,10 +578,17 @@ export const ExerciseCard = memo(function ExerciseCard({
             logId={log.id}
             addDisabled={busy || sets.length + sides.length > MAX_SETS_PER_EXERCISE}
             onAdd={() => void writes.add()}
-            finished={finished}
-            onNext={onNext}
           />
         </div>
+
+        {finished ? (
+          <ExerciseOnward
+            logId={log.id}
+            onNext={onNext}
+            onFinish={onFinish}
+            buttonRef={onward}
+          />
+        ) : null}
       </section>
 
       {writes.error ? (

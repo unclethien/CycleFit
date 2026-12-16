@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  getSyncEngine,
   resetSyncEngine,
   SyncEngineProvider,
 } from "@/features/offline/sync-engine-provider";
@@ -232,6 +233,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/**
+ * One page title, no heading level skipped, and no heading that repeats the
+ * one right above it.
+ */
+function expectSensibleOutline(): void {
+  const headings = Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, h6"));
+  expect(headings.filter((heading) => heading.tagName === "H1")).toHaveLength(1);
+  headings.forEach((heading, index) => {
+    if (index === 0) return expect(heading.tagName).toBe("H1");
+    const previous = headings[index - 1]!;
+    expect(Number(heading.tagName[1])).toBeLessThanOrEqual(
+      Number(previous.tagName[1]) + 1,
+    );
+    expect(heading.textContent).not.toBe(previous.textContent);
+  });
+}
+
 describe("today screen", () => {
   it("sends a user who has not onboarded to the setup form", async () => {
     renderScreen(false);
@@ -331,7 +349,7 @@ describe("today screen", () => {
     expect(screen.queryByTestId("today-workout-none")).toBeNull();
   });
 
-  it("greets the user by time of day and name, under a date the device wrote", async () => {
+  it("greets the user on a small line above the title, by time of day and name, over a date the device wrote", async () => {
     renderScreen(true);
 
     // The device's clock decides the bucket, here as in the screen; which hour
@@ -348,6 +366,10 @@ describe("today screen", () => {
       ),
     );
     expect(screen.getByTestId("today-greeting-name").textContent).toBe("Planner");
+    // The greeting is a line, not the heading: the heading is the day.
+    expect(screen.getByTestId("today-greeting").tagName).toBe("P");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).not.toContain(phrase);
     await waitFor(() =>
       expect(screen.getByTestId("today-greeting").parentElement?.textContent).toContain(
         new Date().toLocaleDateString(undefined, { weekday: "long" }),
@@ -359,7 +381,8 @@ describe("today screen", () => {
     // The shell is built once and precached (PWA.md §2); a greeting decided by
     // the build machine's hour would mismatch every device that opens it at
     // another hour, and React would throw the tree away. The server render
-    // therefore says only "Today", and the greeting is the client's business.
+    // therefore titles the page "Today" and leaves the greeting line empty;
+    // the greeting, like the day's workout, is the client's business.
     vi.stubGlobal(
       "fetch",
       vi.fn(() => new Promise<Response>(() => {})),
@@ -374,7 +397,8 @@ describe("today screen", () => {
       </TestAccountProvider>,
     );
 
-    expect(html).toContain('data-testid="today-greeting">Today</h1>');
+    expect(html).toContain('data-testid="today-greeting"></p>');
+    expect(html).toContain('data-testid="today-title">Today</h1>');
     expect(html).not.toContain("Good ");
   });
 
@@ -417,6 +441,25 @@ describe("today screen", () => {
     );
   });
 
+  it("marks the review link while the server is out of reach, and keeps it a link", async () => {
+    const cycleId = "01936b3c-0000-7000-8000-0000000000c1";
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      renderScreen(true, null, USER, [
+        { id: cycleId, status: "active", endsOn: "2020-01-01" },
+      ]);
+
+      const link = await screen.findByTestId("cycle-ended-link");
+      await waitFor(() =>
+        expect(link.hasAttribute("data-needs-connection")).toBe(true),
+      );
+      expect(link.textContent).toContain("Needs connection");
+      expect(link.getAttribute("href")).toBe(`/review/${cycleId}?measure=1`);
+    } finally {
+      online.mockRestore();
+    }
+  });
+
   it("offers a workout of your own under the review card, since no plan is waiting", async () => {
     renderScreen(true, null, USER, [
       {
@@ -453,6 +496,80 @@ describe("today screen", () => {
 
     expect(await screen.findByTestId("checkin")).toBeDefined();
     expect(screen.queryByTestId("cycle-ended")).toBeNull();
+  });
+
+  it("names the settings button as needing a connection while the server is out of reach", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      renderScreen(true);
+
+      const gear = await screen.findByTestId("settings-link");
+      await waitFor(() =>
+        expect(gear.getAttribute("aria-label")).toBe("Settings, needs connection"),
+      );
+      expect(gear.hasAttribute("data-needs-connection")).toBe(true);
+      expect(gear.getAttribute("href")).toBe("/settings");
+    } finally {
+      online.mockRestore();
+    }
+  });
+
+  it("marks the settings button the moment the phone goes offline with Today open, and clears it on reconnect", async () => {
+    renderScreen(true);
+    const gear = await screen.findByTestId("settings-link");
+    await waitFor(() =>
+      expect(getSyncEngine(USER.id)?.getState().initialized).toBe(true),
+    );
+    expect(gear.getAttribute("aria-label")).toBe("Settings");
+
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      window.dispatchEvent(new Event("offline"));
+      await waitFor(() =>
+        expect(gear.getAttribute("aria-label")).toBe("Settings, needs connection"),
+      );
+    } finally {
+      online.mockRestore();
+    }
+
+    window.dispatchEvent(new Event("online"));
+    await waitFor(() => expect(gear.getAttribute("aria-label")).toBe("Settings"));
+  });
+
+  it("marks the settings button whenever the status row says offline, even with the radio on", async () => {
+    // The browser reports a connection, nothing is queued, and the server
+    // does not answer: a captive portal or a dead upstream.
+    answerSession({ kind: "unreachable" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SyncEngineProvider userId={USER.id}>
+          <TodayScreen />
+        </SyncEngineProvider>
+      </QueryClientProvider>,
+      { wrapper: accountWrapper(USER.id) },
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("today-offline-notice").textContent).toContain(
+        "Offline.",
+      ),
+    );
+    expect(navigator.onLine).toBe(true);
+    expect(screen.getByTestId("settings-link").getAttribute("aria-label")).toBe(
+      "Settings, needs connection",
+    );
+  });
+
+  it("names the settings button plainly while the server answers", async () => {
+    renderScreen(true);
+
+    const gear = await screen.findByTestId("settings-link");
+    expect(gear.getAttribute("aria-label")).toBe("Settings");
+    expect(gear.hasAttribute("data-needs-connection")).toBe(false);
   });
 
   it("stays put when the status cannot be read", async () => {
@@ -619,6 +736,118 @@ describe("today in four blocks", () => {
       "today-graph",
       "today-status",
     ]);
+  });
+
+  it("titles the page with the day's workout, the greeting a line above it", async () => {
+    renderScreen(true, null, newUser(true), [], { plan: plan() });
+
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Push"),
+    );
+    const title = screen.getByTestId("today-title");
+    const greeting = screen.getByTestId("today-greeting");
+    expect(title.tagName).toBe("H1");
+    expect(greeting.nextElementSibling).toBe(title);
+    expect(greeting.textContent).toContain("Planner");
+
+    // The card under it does not say "Push" again, but keeps its size line.
+    const card = await screen.findByTestId("today-workout");
+    expect(card.querySelector(".nx-day-name")).toBeNull();
+    expect(card.querySelector(".nx-day-meta")?.textContent).toMatch(/exercise/);
+    expectSensibleOutline();
+  });
+
+  it("titles a rest day as one", async () => {
+    renderScreen(true, null, newUser(true), [], {
+      plan: plan({ isRest: true, name: null, plannedExercises: [] }),
+    });
+
+    expect(await screen.findByTestId("today-workout-rest")).toBeDefined();
+    await waitFor(() =>
+      expect(screen.getByTestId("today-title").textContent).toBe("Rest day"),
+    );
+    // The card carries nothing the title has not said, so it has no heading.
+    expect(screen.getByTestId("today-workout-rest").querySelector("h2")).toBeNull();
+    expectSensibleOutline();
+  });
+
+  it("titles a day with nothing planned once, with no card heading under it", async () => {
+    renderScreen(true);
+
+    const card = await screen.findByTestId("today-workout-none");
+    await waitFor(() =>
+      expect(screen.getByTestId("today-title").textContent).toBe(
+        "Nothing planned today",
+      ),
+    );
+    expect(card.querySelector("h2")).toBeNull();
+    expectSensibleOutline();
+  });
+
+  it("says a padded day name once, as the title, and not again under it", async () => {
+    renderScreen(true, null, newUser(true), [], { plan: plan({ name: "  Push " }) });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("today-title").textContent).toBe("Push"),
+    );
+    const card = await screen.findByTestId("today-workout");
+    expect(card.querySelector("h2")).toBeNull();
+    expect(card.querySelector(".nx-day-meta")?.textContent).toMatch(/exercise/);
+    expectSensibleOutline();
+  });
+
+  it("titles a blank day name as today's workout, once", async () => {
+    renderScreen(true, null, newUser(true), [], { plan: plan({ name: "   " }) });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("today-title").textContent).toBe("Today’s workout"),
+    );
+    expect((await screen.findByTestId("today-workout")).querySelector("h2")).toBeNull();
+    expectSensibleOutline();
+  });
+
+  it("keeps the workout's name on its box when the missed day's offer stands above it", async () => {
+    renderScreen(true, null, newUser(true), [], {
+      plan: plan({
+        planRevision: 2,
+        catchUp: { missed: [{ date: daysAgo(1), name: "Pull" }] },
+      }),
+    });
+
+    const offer = await screen.findByTestId("today-catch-up");
+    await waitFor(() =>
+      expect(screen.getByTestId("today-title").textContent).toBe("Push"),
+    );
+    const card = screen.getByTestId("today-workout");
+    // The offer's own heading sits between the title and the box, so the box
+    // names itself rather than reading as the missed workout's exercises.
+    expect(card.querySelector("h2 .nx-day-name")?.textContent).toBe("Push");
+    expect(
+      offer.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expectSensibleOutline();
+  });
+
+  it("keeps the rest day's heading when the missed day's offer stands above it", async () => {
+    renderScreen(true, null, newUser(true), [], {
+      plan: plan({
+        isRest: true,
+        name: null,
+        plannedExercises: [],
+        planRevision: 2,
+        catchUp: { missed: [{ date: daysAgo(1), name: "Pull" }] },
+      }),
+    });
+
+    await screen.findByTestId("today-catch-up");
+    await waitFor(() =>
+      expect(screen.getByTestId("today-title").textContent).toBe("Rest day"),
+    );
+    expect(
+      screen.getByTestId("today-workout-rest").querySelector("h2 .nx-day-name")
+        ?.textContent,
+    ).toBe("Rest day");
+    expectSensibleOutline();
   });
 
   it("still shows the workout when the onboarding status cannot be read, and holds back the check-in", async () => {

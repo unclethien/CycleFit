@@ -104,6 +104,7 @@ function lastRequest(): URLSearchParams {
 
 function renderLibrary(
   initial: Parameters<typeof exerciseListParamsSchema.parse>[0] = {},
+  meaningSearch = false,
 ): { queryClient: QueryClient } {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -114,6 +115,7 @@ function renderLibrary(
       <LibraryScreen
         taxonomy={TAXONOMY}
         initialParams={exerciseListParamsSchema.parse(initial)}
+        meaningSearch={meaningSearch}
       />
       <Sheets />
     </QueryClientProvider>,
@@ -265,6 +267,60 @@ describe("library server-side operations", () => {
     expect(screen.getByTestId("facet-muscle").textContent).toBe("Muscle · 1");
   });
 
+  it("names the Inbox in words beside its sparkle", async () => {
+    renderLibrary();
+    await waitForRequestAfter(0);
+
+    const inbox = screen.getByTestId("inspiration-link");
+    expect(inbox.textContent).toBe("Inbox");
+    expect(inbox.getAttribute("href")).toBe("/inspiration");
+    // A voice user says the word they see, so the spoken name starts with it.
+    const name = inbox.getAttribute("aria-label") ?? inbox.textContent;
+    expect(name.startsWith("Inbox")).toBe(true);
+  });
+
+  it("shows four common filters and keeps the rest under More filters", async () => {
+    renderLibrary();
+    await waitForRequestAfter(0);
+
+    for (const facet of ["muscle", "equipment", "movementPattern", "bodyRegion"]) {
+      expect(screen.getByTestId(`facet-${facet}`)).toBeDefined();
+    }
+    for (const facet of [
+      "modality",
+      "category",
+      "difficulty",
+      "mechanics",
+      "laterality",
+    ]) {
+      expect(screen.queryByTestId(`facet-${facet}`)).toBeNull();
+    }
+    expect(screen.getByTestId("facet-more").textContent).toBe("More filters");
+  });
+
+  it("filters from More filters and counts the filters it holds on its button", async () => {
+    const user = userEvent.setup();
+    renderLibrary({ modality: ["strength"] });
+    await waitForRequestAfter(0);
+    expect(screen.getByTestId("facet-more").textContent).toBe("More filters · 1");
+
+    const before = requested.length;
+    await user.click(screen.getByTestId("facet-more"));
+    expect(screen.getByTestId("more-facet-modality").textContent).toContain("1");
+    await user.click(screen.getByTestId("more-facet-difficulty"));
+    await user.click(screen.getByTestId("filter-difficulty-beginner"));
+    await waitForRequestAfter(before);
+    await user.click(screen.getByTestId("facet-done"));
+    expect(screen.getByTestId("more-facet-difficulty").textContent).toContain("1");
+    await user.click(screen.getByTestId("more-done"));
+
+    const params = lastRequest();
+    expect(params.getAll("difficulty")).toEqual(["beginner"]);
+    expect(params.getAll("modality")).toEqual(["strength"]);
+    expect(screen.getByTestId("facet-more").textContent).toBe("More filters · 2");
+    expect(screen.getByTestId("facet-more").getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("clears every facet from the All chip with one request", async () => {
     const user = userEvent.setup();
     renderLibrary({ muscle: ["chest"], equipment: ["barbell"] });
@@ -279,6 +335,30 @@ describe("library server-side operations", () => {
     expect(params.getAll("muscle")).toEqual([]);
     expect(params.getAll("equipment")).toEqual([]);
     expect(requested.length).toBe(before + 1);
+  });
+
+  it("treats a status filter as a filter: All is not lit and clears it too", async () => {
+    const user = userEvent.setup();
+    renderLibrary({ active: "false", muscle: ["chest"] });
+    await waitForRequestAfter(0);
+    expect(lastRequest().get("active")).toBe("false");
+
+    await user.click(screen.getByTestId("facet-muscle"));
+    await user.click(screen.getByTestId("filter-muscle-chest"));
+    await user.click(screen.getByTestId("facet-done"));
+    await waitFor(() => {
+      expect(lastRequest().getAll("muscle")).toEqual([]);
+    });
+    // Only the retired status narrows the list now, and All says so.
+    expect(screen.getByTestId("facet-all").getAttribute("aria-pressed")).toBe("false");
+
+    const before = requested.length;
+    await user.click(screen.getByTestId("facet-all"));
+    await waitForRequestAfter(before);
+
+    expect(lastRequest().get("active")).not.toBe("false");
+    expect(screen.getByTestId("facet-all").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("facet-more").textContent).toBe("More filters");
   });
 
   it("gives each distinct list state its own cache entry", async () => {
@@ -345,18 +425,37 @@ describe("library server-side operations", () => {
     expect(queries).toHaveLength(1);
   });
 
-  it("retires the Meaning mode when the deployment answers 503", async () => {
+  it("never offers the Meaning mode when the deployment cannot run it", async () => {
+    renderLibrary();
+    await waitForRequestAfter(0);
+
+    expect(screen.queryByTestId("pick-search-mode-meaning")).toBeNull();
+    expect(screen.queryByTestId("semantic-search")).toBeNull();
+    expect(screen.getByTestId("library-search")).toBeDefined();
+    expect(requested.some((url) => url.includes("/api/exercises/search"))).toBe(false);
+  });
+
+  it("keeps the query and offers Retry when a Meaning search fails", async () => {
     const user = userEvent.setup();
+    let searchFails = true;
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string) => {
         requested.push(input);
         if (input.includes("/api/exercises/search")) {
           return Promise.resolve(
-            new Response(
-              JSON.stringify({ error: { code: "unavailable", message: "off" } }),
-              { status: 503, headers: { "content-type": "application/json" } },
-            ),
+            searchFails
+              ? new Response(
+                  JSON.stringify({ error: { code: "internal", message: "down" } }),
+                  { status: 500, headers: { "content-type": "application/json" } },
+                )
+              : new Response(
+                  JSON.stringify({
+                    rows: [{ ...row(7), score: 0.91 }],
+                    model: "test",
+                  }),
+                  { status: 200, headers: { "content-type": "application/json" } },
+                ),
           );
         }
         return Promise.resolve(
@@ -367,21 +466,95 @@ describe("library server-side operations", () => {
         );
       }),
     );
-    renderLibrary();
+    renderLibrary({}, true);
     await waitForRequestAfter(0);
 
     await user.click(screen.getByTestId("pick-search-mode-meaning"));
     await user.type(screen.getByTestId("semantic-input"), "core, no kit");
     await user.click(screen.getByTestId("semantic-submit"));
 
-    // Back on the keyword search, with no way to ask again and no error shown:
-    // a switched-off capability is not a fault.
-    await waitFor(() => {
-      expect(screen.queryByTestId("semantic-search")).toBeNull();
-    });
-    expect(screen.queryByTestId("pick-search-mode-meaning")).toBeNull();
+    const error = await screen.findByTestId("semantic-error");
+    expect(error.textContent).toBe("Search did not work.Retry");
+    expect((screen.getByTestId("semantic-input") as HTMLInputElement).value).toBe(
+      "core, no kit",
+    );
+    expect(screen.getByTestId("pick-search-mode-meaning")).toBeDefined();
+
+    searchFails = false;
+    await user.click(screen.getByTestId("semantic-retry"));
+    await screen.findByTestId("semantic-results");
     expect(screen.queryByTestId("semantic-error")).toBeNull();
-    expect(screen.getByTestId("library-search")).toBeDefined();
+    const searches = requested.filter((url) => url.includes("/api/exercises/search"));
+    expect(searches).toHaveLength(2);
+    expect(searches[1]).toContain("q=core%2C%20no%20kit");
+  });
+
+  it("retries with what the field holds now, not the query that failed", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        requested.push(input);
+        const body = input.includes("/api/exercises/search")
+          ? { error: { code: "internal", message: "down" } }
+          : { rows: [], totalCount: 0, pageIndex: 0, pageSize: 25 };
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status: input.includes("/api/exercises/search") ? 500 : 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }),
+    );
+    renderLibrary({}, true);
+    await waitForRequestAfter(0);
+
+    await user.click(screen.getByTestId("pick-search-mode-meaning"));
+    const input = screen.getByTestId("semantic-input");
+    await user.type(input, "core, no kit");
+    await user.click(screen.getByTestId("semantic-submit"));
+    await screen.findByTestId("semantic-error");
+
+    await user.clear(input);
+    await user.type(input, "hip hinge");
+    await user.click(screen.getByTestId("semantic-retry"));
+
+    await waitFor(() => {
+      const searches = requested.filter((url) => url.includes("/api/exercises/search"));
+      expect(searches).toHaveLength(2);
+      expect(searches[1]).toContain("q=hip%20hinge");
+    });
+  });
+
+  it("offers no Retry for a field emptied after a failed search", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        requested.push(input);
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ error: { code: "internal", message: "down" } }),
+            {
+              status: 500,
+              headers: { "content-type": "application/json" },
+            },
+          ),
+        );
+      }),
+    );
+    renderLibrary({}, true);
+
+    await user.click(screen.getByTestId("pick-search-mode-meaning"));
+    const input = screen.getByTestId("semantic-input");
+    await user.type(input, "core");
+    await user.click(screen.getByTestId("semantic-submit"));
+    await screen.findByTestId("semantic-error");
+
+    await user.clear(input);
+    expect((screen.getByTestId("semantic-retry") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
   });
 });
 

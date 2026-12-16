@@ -692,7 +692,7 @@ describe("a correction left unapplied when the workout is finished", () => {
     expect(document.activeElement).toBe(screen.getByTestId("finish-workout"));
   });
 
-  it("hands focus back to Abandon when the slipped-digit check it led to is closed", async () => {
+  it("hands focus back to Finish, with neither the sheet nor Abandon open, when the slipped-digit check is closed", async () => {
     await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
     renderLogger();
 
@@ -700,13 +700,15 @@ describe("a correction left unapplied when the workout is finished", () => {
     await screen.findByTestId(`set-row-${first}`);
     await retype(`set-load-${first}`, "600");
 
-    await userEvent.click(screen.getByTestId("abandon-workout"));
+    await userEvent.click(screen.getByTestId("finish-workout"));
     await userEvent.click(await screen.findByTestId("pending-edits-apply"));
     await screen.findByTestId(`load-check-${first}`);
     await userEvent.keyboard("{Escape}");
 
     await waitFor(() => expect(screen.queryByTestId(`load-check-${first}`)).toBeNull());
-    expect(document.activeElement).toBe(screen.getByTestId("abandon-workout"));
+    expect(document.activeElement).toBe(screen.getByTestId("finish-workout"));
+    expect(screen.queryByTestId("finish-form")).toBeNull();
+    expect(screen.queryByTestId("abandon-confirm")).toBeNull();
   });
 
   it("opens the summary once a slipped-digit check is answered with the save", async () => {
@@ -739,7 +741,7 @@ describe("a correction left unapplied when the workout is finished", () => {
 });
 
 describe("a correction left unapplied at the other exits", () => {
-  it("asks before Abandon", async () => {
+  it("asks before the finish sheet that holds Abandon, and not again inside it", async () => {
     await cache(snapshot({ done: [{ loadKg: "60", reps: 5 }] }));
     renderLogger();
 
@@ -747,10 +749,12 @@ describe("a correction left unapplied at the other exits", () => {
     await screen.findByTestId(`set-row-${first}`);
     await retype(`set-reps-${first}`, "8");
 
-    await userEvent.click(screen.getByTestId("abandon-workout"));
+    await userEvent.click(screen.getByTestId("finish-workout"));
     await userEvent.click(await screen.findByTestId("pending-edits-apply"));
+    await userEvent.click(await screen.findByTestId("abandon-workout"));
 
     await screen.findByTestId("abandon-confirm");
+    expect(screen.queryByTestId("pending-edits")).toBeNull();
     expect(await opKinds()).toEqual(["edit_set"]);
   });
 
@@ -889,9 +893,9 @@ describe("a correction left in a done set while something else is saved", () => 
     expect(input(`set-reps-${first}`).value).toBe("7");
   }
 
+  // Abandon lives in the sheet Finish opens, so Finish is its exit too.
   it.each([
     ["Finish", "finish-workout"],
-    ["Abandon", "abandon-workout"],
     ["Back to Today", "leave-workout"],
   ])(
     "is still asked about at %s after its set's feel is tapped",
