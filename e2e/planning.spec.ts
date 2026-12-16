@@ -189,7 +189,7 @@ test.describe("onboarding and planning", () => {
       await expect(page.getByTestId("draft-restrictions-note")).toContainText(
         "No overhead pressing keeps",
       );
-      await expect(page.getByTestId("draft-source")).toContainText("Starter template");
+      await expect(page.getByTestId("draft-source")).toContainText("Standard plan");
       await expect(page.getByTestId("draft-summary")).toBeVisible();
       // No model behind this deployment, so there is nothing else to ask.
       await expect(page.getByTestId("regenerate-cycle")).toHaveCount(0);
@@ -247,7 +247,7 @@ test.describe("onboarding and planning", () => {
       await page.goto("/plan");
       const card = page.getByTestId(/^cycle-card-/).first();
       await expect(card).toContainText("Active");
-      await expect(card).toContainText("Starter template");
+      await expect(card).toContainText("Standard plan");
 
       // --- and the edit made just before starting is what went live --------
       // The whole point of saving before activating: two sets is what the

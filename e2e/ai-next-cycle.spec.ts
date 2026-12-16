@@ -173,7 +173,7 @@ test.describe("planning the next cycle with a model", () => {
       expect(nextCycleId).not.toBe(cycleId);
 
       // Not passed off as the model's work.
-      await expect(page.getByTestId("draft-source")).toContainText("Starter template");
+      await expect(page.getByTestId("draft-source")).toContainText("Standard plan");
       await expect(page.getByTestId("plan-diff-fallback")).toContainText(
         "the engine's plan",
       );

@@ -36,9 +36,7 @@ describe("GeneratedDraftBanner", () => {
   it("names the source in words a person reads", () => {
     renderBanner();
 
-    expect(screen.getByTestId("draft-source").textContent).toContain(
-      "Starter template",
-    );
+    expect(screen.getByTestId("draft-source").textContent).toContain("Standard plan");
     expect(screen.getByTestId("draft-source").textContent).not.toContain(
       "deterministic",
     );
