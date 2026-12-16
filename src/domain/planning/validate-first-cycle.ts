@@ -4,6 +4,7 @@ import {
   type CyclePlan,
 } from "@/lib/cycles/plan-input";
 import { planWeeks } from "@/lib/cycles/cycle-length";
+import { PROGRESSION_STRATEGY_LABELS } from "@/lib/cycles/labels";
 import { targetRirOf } from "@/domain/progression/effort";
 import {
   seededSourceOf,
@@ -661,12 +662,20 @@ function checkExercises(
        */
       const strategy = exercise.progressionStrategy ?? "manual";
       if (!strategyAllowsModality(strategy, candidate.modality, candidate.assisted)) {
+        // A rewrite shows this sentence to the lifter, so the rule goes by the
+        // name the plan screen gives it, never by its stored value.
+        const rule =
+          PROGRESSION_STRATEGY_LABELS[
+            strategy as keyof typeof PROGRESSION_STRATEGY_LABELS
+          ] ?? strategy;
+        const kind =
+          candidate.assisted === true
+            ? "an assisted"
+            : `${/^[aeiou]/.test(candidate.modality) ? "an" : "a"} ${candidate.modality}`;
         fail(
           7,
           `${path}.progressionStrategy`,
-          candidate.assisted === true
-            ? `${candidate.name} is an assisted exercise, so it cannot progress by "${strategy}", which reads a maximum in kilograms.`
-            : `${candidate.name} is a ${candidate.modality} exercise, so it cannot progress by "${strategy}", which reads a maximum in kilograms.`,
+          `${candidate.name} is ${kind} exercise, so it cannot use the "${rule}" rule, which needs a maximum in kilograms.`,
         );
       }
     }
