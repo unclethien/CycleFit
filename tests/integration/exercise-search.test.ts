@@ -231,7 +231,7 @@ describe("semanticSearchExercises capability check", () => {
     expect(result).toEqual({
       ok: false,
       reason: "disabled",
-      message: "Semantic search is not enabled on this deployment.",
+      message: "Search by meaning is switched off on this server.",
     });
   });
 });

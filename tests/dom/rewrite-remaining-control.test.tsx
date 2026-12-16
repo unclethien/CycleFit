@@ -326,7 +326,7 @@ describe("RewriteRemainingControl", () => {
           {
             error: {
               code: "conflict",
-              message: "Every workout still ahead already fits your session length.",
+              message: "Every workout still ahead already fits your workout length.",
               details: { reason: "nothing_to_trim" },
             },
           },

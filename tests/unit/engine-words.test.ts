@@ -123,10 +123,10 @@ const COMPOSED: readonly string[] = [
 
 /*
  * The modules a lifter reads from, scanned at the source so a sentence written
- * straight into a screen is held to the same words. Three files keep an engine
- * word on purpose: the table of old reasons exists to translate them, the edit
- * rules are written for the coach's prompt, and the operation check is a wire
- * contract the server reads.
+ * straight into a screen is held to the same words. Two files keep an engine
+ * word on purpose: the table of old reasons exists to translate them, and the
+ * operation check is a wire contract the server reads. The edit rules are
+ * scanned: their reasons are handed to the coach, which repeats them.
  */
 const SCANNED = [
   "src/features",
@@ -141,7 +141,6 @@ const SCANNED = [
 ];
 const KEPT = new Set([
   "src/domain/progression/legacy-why.ts",
-  "src/domain/planning/edit-permissions.ts",
   "src/lib/workouts/operations.ts",
 ]);
 /** Attributes that name things for code, not for the reader. */
@@ -182,6 +181,8 @@ function writtenCopy(path: string): string[] {
   const found: string[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
+    // A query is text for the database, not for the reader.
+    if (ts.isTaggedTemplateExpression(node) && node.tag.getText(file) === "sql") return;
     if (ts.isJsxAttribute(node) && CODE_ATTRIBUTES.has(node.name.getText(file))) return;
     let text: string | null = null;
     if (ts.isJsxText(node)) text = node.text;
@@ -205,14 +206,44 @@ function writtenCopy(path: string): string[] {
 
 const WRITTEN: readonly string[] = SCANNED.flatMap(sourceFiles).flatMap(writtenCopy);
 
+/*
+ * The server's own sentences: refusals and errors a screen shows as the server
+ * wrote them, and the reasons the coach is handed and may repeat. Left out are
+ * the prompts (instructions to a model, which name the engine's fields), the
+ * gateway that stands in for a model in tests, the column names of the
+ * spreadsheet the exercise catalogue is imported from, and the start checks,
+ * which refuse a payload that no copy of the app ever sends and so read as a
+ * fault.
+ */
+const SERVER_SCANNED = ["src/server", "src/app/api"];
+const SERVER_KEPT = [
+  "src/server/ai/prompts/",
+  "src/server/ai/gateway/fake-gateway.ts",
+  "src/server/imports/exercise-database/parser.ts",
+  "src/server/repositories/session-start-validation.ts",
+];
+/** A fault in the app's own template, which reaches a log and never a screen. */
+const DEVELOPER_ONLY = new Set([
+  "The deterministic first cycle failed its own gates: {}",
+]);
+
+const SERVER_WRITTEN: readonly string[] = SERVER_SCANNED.flatMap(sourceFiles)
+  .filter((path) => !SERVER_KEPT.some((kept) => path.startsWith(kept)))
+  .flatMap(writtenCopy)
+  .filter((line) => !DEVELOPER_ONLY.has(line.replace(/^\S+ /, "")));
+
 describe("the words the app speaks in", () => {
   it("reads enough copy to mean something", () => {
     expect(COMPOSED.length).toBeGreaterThan(300);
     expect(WRITTEN.length).toBeGreaterThan(3000);
+    expect(SERVER_WRITTEN.length).toBeGreaterThan(800);
   });
 
   it("never scans the coach's prompts", () => {
     expect(WRITTEN.some((line) => line.startsWith("src/server/"))).toBe(false);
+    expect(
+      SERVER_WRITTEN.some((line) => line.startsWith("src/server/ai/prompts/")),
+    ).toBe(false);
   });
 
   it.each(ENGINE_WORDS.map((word) => [String(word), word] as const))(
@@ -222,6 +253,15 @@ describe("the words the app speaks in", () => {
       expect(WRITTEN.filter((line) => word.test(line.replace(/^\S+ /, "")))).toEqual(
         [],
       );
+    },
+  );
+
+  it.each(ENGINE_WORDS.map((word) => [String(word), word] as const))(
+    "never says %s in a message the server sends to a screen or the coach",
+    (_, word) => {
+      expect(
+        SERVER_WRITTEN.filter((line) => word.test(line.replace(/^\S+ /, ""))),
+      ).toEqual([]);
     },
   );
 });

@@ -252,7 +252,7 @@ function prescribedBundle(
     return {
       ok: false,
       explanation:
-        "The engine has no first-session load to prescribe; the first working weight is the user's to choose.",
+        "The app has no weight to give before the first workout; the first working weight is the user's to choose.",
     };
   }
 

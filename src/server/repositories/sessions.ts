@@ -300,7 +300,7 @@ export async function substituteExercise(
     candidate.assisted !== original.assisted
   ) {
     return conflict(
-      "A substitute must match the exercise modality, laterality and assistance.",
+      "A substitute has to be the same type of exercise, on the same sides, with the same assistance.",
     );
   }
 
@@ -401,7 +401,7 @@ export async function finishSession(
     )
     .returning({ id: workoutSessions.id });
 
-  if (updated.length === 0) return notFound("That workout session does not exist.");
+  if (updated.length === 0) return notFound("That workout does not exist.");
 
   // Records and estimated one-rep maxes are written here, in the transaction
   // that closes the session: a finished workout and the records it set commit
@@ -476,7 +476,7 @@ export async function abandonSession(
     )
     .returning({ id: workoutSessions.id });
 
-  if (updated.length === 0) return notFound("That workout session does not exist.");
+  if (updated.length === 0) return notFound("That workout does not exist.");
 
   return { ok: true, detail: { sessionId: operation.entityId, status: "abandoned" } };
 }
