@@ -708,7 +708,7 @@ and the editor's week groups all read these weeks.
   - **Counting sets.** A set is one exercise's set number. A one-sided set
     has a left and a right row under one number and counts once, when both
     sides are ticked; a warm-up counts like any set. The header, the day
-    list's count per step, the Finish sheet, History and the trained-day rule all count
+    list's count per step, the Finish sheet, History, Stats and the trained-day rule all count
     this way, so a workout abandoned with only one side of a set ticked is
     discarded, not trained. Planned totals count a planned set once whichever
     side it is done on, so a one-sided "3 × 8" reads "3 × 8 · each side" on
@@ -797,7 +797,11 @@ and the editor's week groups all read these weeks.
   sessions, sets, volume (external load only, §9) and records set inside that
   same window, plus the standing records timeline — newest first, the category named in words, the
   achieving set and the value in the profile's unit; the list itself is not
-  windowed, because a best set from last year is still the record held. Body
+  windowed, because a best set from last year is still the record held. Every
+  count of sets and workouts on Stats (the heatmap and its tiles, the muscle
+  map, the weekly trend and the Lifts table) counts the way the logger does,
+  warm-ups included, so a day with only warm-ups on it is a day trained; volume,
+  records and the estimated-1RM curve read working sets only. Body
   opens on body weight — the current reading in the profile's unit, the date
   it was taken, the change since the oldest reading held, a line over the
   recorded days and the recent readings as rows — with a Log weight button that
