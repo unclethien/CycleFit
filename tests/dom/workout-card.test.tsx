@@ -315,6 +315,77 @@ describe("today's workout card", () => {
     expect(screen.getByText(/181\.9 lb/)).toBeDefined();
   });
 
+  it("says a tempo every working set shares, past a warm-up with none", async () => {
+    renderCard(
+      snapshot({
+        todayPlan: {
+          ...snapshot().todayPlan,
+          plannedExercises: [
+            {
+              ...plannedExercise(),
+              sets: 4,
+              plannedSets: {
+                version: 1,
+                items: [
+                  {
+                    setNumber: 1,
+                    role: "warmup",
+                    reps: 10,
+                    durationSeconds: null,
+                    tempo: null,
+                  },
+                  ...[2, 3, 4].map((setNumber) => ({
+                    setNumber,
+                    role: "working",
+                    reps: 6,
+                    durationSeconds: null,
+                    tempo: "3010",
+                  })),
+                ],
+              },
+            },
+          ],
+        },
+      }),
+    );
+
+    const list = await screen.findByTestId("today-exercise-list");
+    expect(list.textContent).toContain("Tempo 3010");
+    expect(
+      [...list.querySelectorAll('[role="img"]')].some((node) =>
+        node.getAttribute("aria-label")?.includes("at tempo 3 0 1 0"),
+      ),
+    ).toBe(true);
+  });
+
+  it("says no tempo when the working sets differ in it", async () => {
+    renderCard(
+      snapshot({
+        todayPlan: {
+          ...snapshot().todayPlan,
+          plannedExercises: [
+            {
+              ...plannedExercise(),
+              plannedSets: {
+                version: 1,
+                items: [1, 2, 3].map((setNumber) => ({
+                  setNumber,
+                  role: "working",
+                  reps: 6,
+                  durationSeconds: null,
+                  tempo: setNumber === 1 ? "3010" : "2010",
+                })),
+              },
+            },
+          ],
+        },
+      }),
+    );
+
+    const list = await screen.findByTestId("today-exercise-list");
+    expect(list.textContent).not.toMatch(/Tempo/);
+  });
+
   it("formats duration-based exercises as reps (time) not reps (count)", async () => {
     renderCard(
       snapshot({

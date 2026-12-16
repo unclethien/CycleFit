@@ -34,6 +34,7 @@ import {
   formatTarget,
   plannedTarget,
   planRepRange,
+  sharedTempo,
   targetLine,
   type TargetForm,
 } from "@/lib/workouts/target-copy";
@@ -933,8 +934,8 @@ export function exerciseName(
  * The target a planned exercise opens with today, as Today's list, the
  * briefing and the logger's header all write it: the sets the logger starts
  * on (the engine's target where it set one, else the plan's), the plan's rep
- * range while the reps are still its start, and "each side" for one-sided
- * work. The plan row's own line when no set names a number, and "" when the
+ * range while the reps are still its start, a tempo every working set shares,
+ * and "each side" for one-sided work. The plan row's own line when no set names a number, and "" when the
  * plan names nothing at all.
  */
 export function openingTarget(
@@ -944,13 +945,13 @@ export function openingTarget(
   form: TargetForm = "compact",
 ): string {
   const side = exerciseNames.find((row) => row.id === exercise.exerciseId)?.laterality;
+  const sets = openingTargets(exercise, side);
+  // A tempo belongs to counted reps, as in the logger's header.
+  const tempo = sets.some((set) => set.values.reps != null)
+    ? sharedTempo(exercise.plannedSets)
+    : null;
   return (
-    targetLine(
-      { sets: openingTargets(exercise, side) },
-      unit,
-      planRepRange(exercise),
-      form,
-    ) ??
+    targetLine({ sets }, unit, planRepRange(exercise), form, tempo) ??
     formatTarget(
       plannedTarget(exercise, unit, { eachSide: sidesFor(side).length === 2 }),
       unit,
