@@ -187,6 +187,23 @@ describe("readHeatmap", () => {
     expect(days[0]?.volumeKg).toBe(600);
   });
 
+  it("marks a day trained by warm-ups in a workout left unfinished, with no volume", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(3),
+      status: "abandoned",
+      sets: [{ isWarmup: true, loadKg: "20.00", reps: 10 }],
+    });
+
+    const days = await readHeatmap(userId, dayAgo(30));
+
+    expect(days).toHaveLength(1);
+    expect(days[0]?.sets).toBe(1);
+    expect(days[0]?.sessions).toBe(1);
+    expect(days[0]?.volumeKg).toBe(0);
+  });
+
   it("counts external load only: bodyweight and assisted reps add nothing", async () => {
     await logSession({
       userId,
@@ -394,6 +411,37 @@ describe("readLoggedExercises", () => {
     expect(listed.map((row) => row.id)).toEqual([first, second]);
     expect(listed[0]?.sessions).toBe(2);
     expect(truncated).toBe(false);
+  });
+
+  it("dates a lift by its last whole set, not by a lone side ticked later", async () => {
+    const first = catalog.idByIndex[0] as string;
+    const second = catalog.idByIndex[1] as string;
+    await logSession({
+      userId,
+      exerciseId: first,
+      startedAt: daysAgo(5),
+      sets: [{ reps: 5 }],
+    });
+    await logSession({
+      userId,
+      exerciseId: first,
+      startedAt: daysAgo(1),
+      sets: [
+        { setNumber: 1, side: "left", reps: 5 },
+        { setNumber: 1, side: "right", completed: false, reps: 5 },
+      ],
+    });
+    await logSession({
+      userId,
+      exerciseId: second,
+      startedAt: daysAgo(3),
+      sets: [{ reps: 5 }],
+    });
+
+    const { exercises: listed } = await readLoggedExercises(userId);
+
+    expect(listed.map((row) => row.id)).toEqual([second, first]);
+    expect(listed[1]?.lastPerformedAt).toBe(daysAgo(5).toISOString());
   });
 
   it("leaves out an exercise that was only warmed up or never finished", async () => {

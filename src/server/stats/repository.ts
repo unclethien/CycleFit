@@ -304,8 +304,9 @@ export type LoggedExercises = {
  * The progress chart's picker reads from here rather than from the catalog: a
  * curve of an exercise that was never performed is an empty chart, and offering
  * three thousand of them to find the four that have a line is not a picker. So
- * a lift is listed only once it has a completed working set, the only kind the
- * curve plots; a lift only ever warmed up has no line to show. Once listed,
+ * a lift is listed only once it has a completed working row (a lone side
+ * counts), the only kind the curve plots; a lift only ever warmed up has no
+ * line to show. Once listed,
  * `sessions` counts every workout of the lift's history by the counting rule,
  * warm-ups included, so a workout where it was only warmed up still counts.
  */
