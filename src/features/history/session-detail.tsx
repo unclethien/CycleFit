@@ -418,9 +418,9 @@ function SetResult({
 
 /**
  * A done set in the words the logger uses. A lift that takes a load, done with
- * no weight in any of its load columns, says "No weight", as the logger's cell
- * does once the set is ticked, rather than leaving the reader to notice a
- * missing number. The logger's test is the same: the set's variant records a
+ * no weight in any of its load columns, says "No weight" (the logger's
+ * narrower cell says "No kg" or "No lb" once the set is ticked), rather than
+ * leaving the reader to notice a missing number. The logger's test is the same: the set's variant records a
  * load, the exercise is not assisted, and its equipment puts a load on it.
  */
 function summarizeResult(set: LoggedSet, exercise: Exercise, unit: Unit): string {
