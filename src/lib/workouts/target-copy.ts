@@ -427,7 +427,9 @@ export type PlannedTargetRow = {
  * What a plan row asks for, for `formatTarget`: its sets, its range or hold,
  * and its loads in the user's unit. Set-by-set targets that agree read as one
  * target and ones that differ as a ladder; a tempo every working set shares is
- * named once. A distance is the target only when there are no reps and no hold.
+ * named once, and when every set is a warm-up the row's own line carries the
+ * warm-ups' tempo. A distance is the target only when there are no reps and no
+ * hold.
  */
 export function plannedTarget(
   row: PlannedTargetRow,
@@ -481,7 +483,8 @@ export function plannedTarget(
 
   const min = row.repMin ?? null;
   const max = row.repMax ?? null;
-  const timed = row.targetDurationSeconds != null && min === null && max === null;
+  const counted = min !== null || max !== null;
+  const timed = row.targetDurationSeconds != null && !counted;
   const distance =
     typeof row.targetDistanceM === "string"
       ? parseNumeric(row.targetDistanceM)
@@ -492,6 +495,8 @@ export function plannedTarget(
     reps: min === null && max === null ? null : { min, max },
     seconds: timed ? row.targetDurationSeconds : null,
     metres: min === null && max === null && !timed ? distance : null,
+    // A tempo belongs to counted reps.
+    tempo: counted ? sharedTempo(row.plannedSets) : null,
   };
 }
 
@@ -507,9 +512,9 @@ export function capturedTargetFor(
 
 /**
  * The one tempo the planned working sets agree on, or null when they differ or
- * there is none: said once on the exercise rather than under every set. A
- * warm-up without a tempo does not hide it, as on Plan; with no working sets,
- * the warm-ups' tempo is the exercise's.
+ * there is none: said once on the exercise. A warm-up without a tempo does not
+ * hide it; with no working sets, the warm-ups' tempo is the exercise's. Plan,
+ * Today, the briefing and the logger's header follow this one rule.
  */
 export function sharedTempo(
   plannedSets:

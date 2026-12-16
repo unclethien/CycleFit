@@ -313,6 +313,26 @@ describe("plannedTarget", () => {
     );
   });
 
+  it("keeps the plan row's line and adds the warm-ups' tempo when every set is a warm-up", () => {
+    const warmups = {
+      ...row,
+      sets: 2,
+      repMin: 8,
+      repMax: 8,
+      plannedSets: {
+        version: 1 as const,
+        items: [1, 2].map((setNumber) => ({
+          setNumber,
+          role: "warmup" as const,
+          reps: 8,
+          durationSeconds: null,
+          tempo: "3010",
+        })),
+      },
+    };
+    expect(formatTarget(plannedTarget(warmups, "kg"), "kg")).toBe("2 × 8 · Tempo 3010");
+  });
+
   it("lists the tempo per set when the same reps have different tempos", () => {
     const mixed = {
       ...row,
