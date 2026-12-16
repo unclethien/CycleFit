@@ -167,7 +167,7 @@ export async function lockOwnedActiveSession(
 
   if (!session) return notFound("That workout does not exist.");
   if (session.status !== "active") {
-    return conflict("That workout is already finished.");
+    return conflict("That workout has already ended.");
   }
 
   return { ok: true, sessionId: session.id };
