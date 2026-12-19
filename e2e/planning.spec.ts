@@ -302,15 +302,28 @@ test.describe("onboarding and planning", () => {
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("exercise-settings")).toHaveCount(0);
 
-      // The day's first accessory is bodyweight work, which logs reps and an
-      // added load, so there is no weight for a percentage to be taken of.
-      await page.getByTestId("exercise-row-0-2").click();
-      await page.getByTestId("progression-0-2").click();
-      await expect(page.getByTestId("pick-progression-0-2-training_max")).toHaveCount(
+      // A bodyweight accessory logs reps and an added load, so there is no
+      // weight for a percentage to be taken of. Found by name, not position:
+      // each day opens on its best-equipped lift, so where the bodyweight work
+      // lands depends on the day.
+      const rowIds = await page
+        .locator('[data-testid^="exercise-row-"]')
+        .filter({ hasText: "Air Squat Variation" })
+        .evaluateAll((rows) =>
+          rows.map((row) => row.getAttribute("data-testid") ?? ""),
+        );
+      const accessory = rowIds
+        .map((id) => /^exercise-row-(\d+)-(\d+)$/.exec(id))
+        .find((match) => match !== null && match[2] !== "0");
+      expect(accessory, "a bodyweight accessory in the plan").toBeDefined();
+      const at = `${accessory![1]}-${accessory![2]}`;
+      await page.getByTestId(`exercise-row-${at}`).click();
+      await page.getByTestId(`progression-${at}`).click();
+      await expect(page.getByTestId(`pick-progression-${at}-training_max`)).toHaveCount(
         0,
       );
       await expect(
-        page.getByTestId("pick-progression-0-2-double_progression"),
+        page.getByTestId(`pick-progression-${at}-double_progression`),
       ).toBeVisible();
       await page.keyboard.press("Escape");
       await page.keyboard.press("Escape");
