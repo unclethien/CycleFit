@@ -5,8 +5,10 @@
  * may touch Drizzle or server-only modules.
  *
  * Every slug in `RESTRICTION_EXAMPLES` and `MOVEMENT_PATTERN_PLAIN_NAMES` is
- * pinned against the forty movement-pattern slugs imported into the catalog so
- * a typo cannot silently select nothing.
+ * pinned against the movement-pattern slugs the catalog holds so a typo cannot
+ * silently select nothing: the workbook's forty, which stay in the catalog
+ * after the openGym import, and `knee-flexion`, which the openGym mapping adds
+ * for leg curls.
  */
 
 export const CATALOG_MOVEMENT_PATTERN_SLUGS = [
@@ -31,6 +33,7 @@ export const CATALOG_MOVEMENT_PATTERN_SLUGS = [
   "horizontal-push",
   "isometric-hold",
   "knee-dominant",
+  "knee-flexion",
   "lateral-flexion",
   "lateral-locomotion",
   "loaded-carry",
@@ -105,6 +108,7 @@ export const MOVEMENT_PATTERN_PLAIN_NAMES: Readonly<
   "vertical-pull": "Pull-ups & hanging pulls",
   "horizontal-pull": "Rows & horizontal pulling",
   "knee-dominant": "Deep knee bending (squats & lunges)",
+  "knee-flexion": "Leg curls",
   "hip-hinge": "Deadlifts & hip hinges",
   "hip-extension": "Glute bridges & hip thrusts",
   "hip-dominant": "Hip-driven lower body",
