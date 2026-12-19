@@ -58,13 +58,13 @@ const PLANK = {
 };
 
 /**
- * A catalog hold by its real name, with the modality the hold list gives it.
- * Before the list it was filed as bodyweight and planned by reps.
+ * A catalog hold by its real name, with the modality the catalog import gives
+ * it: isometric, so it is planned by time.
  */
-const FOREARM_PLANK = {
+const FRONT_PLANK = {
   id: "01936b3c-0000-7000-8000-0000000000a5",
-  name: "Bodyweight Forearm Plank",
-  modality: catalogModality("Bodyweight Forearm Plank"),
+  name: "Front Plank",
+  modality: catalogModality("Front Plank"),
 };
 
 type SentExercise = {
@@ -137,7 +137,7 @@ beforeEach(() => {
         return Promise.resolve(
           new Response(
             JSON.stringify({
-              rows: [SQUAT, PUSH_UP, ASSISTED_PULL_UP, PLANK, FOREARM_PLANK],
+              rows: [SQUAT, PUSH_UP, ASSISTED_PULL_UP, PLANK, FRONT_PLANK],
             }),
             {
               status: 200,
@@ -325,10 +325,10 @@ describe("exercise settings sheet", () => {
     expect(screen.queryByTestId("exercise-error-0-0")).toBeNull();
   });
 
-  it("plans a listed catalog hold by time only, with no weight and no effort", async () => {
+  it("plans a catalog hold by time only, with no weight and no effort", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await openSettings(user, FOREARM_PLANK);
+    await openSettings(user, FRONT_PLANK);
 
     expect(screen.getByTestId("duration-0-0-value")).toHaveProperty("value", "45");
     expect(screen.queryByTestId("rep-min-0-0")).toBeNull();

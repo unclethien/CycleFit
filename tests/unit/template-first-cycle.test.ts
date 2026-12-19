@@ -111,14 +111,14 @@ const trainingDays = (draft: PlanDraftPayload) =>
   draft.days.filter((day) => !day.isRest);
 
 describe("templateFirstCycle with the catalog's planks in the core slots", () => {
-  /** Real hold names from the catalog, given the modality the hold list gives them. */
+  /** Real hold names from the catalog, given the modality the catalog import gives them. */
   const HOLD_NAMES = [
-    "Bodyweight Forearm Plank",
-    "Bodyweight Side Plank",
-    "Bodyweight Hollow Body Hold",
-    "Bodyweight Reverse Plank",
-    "Bodyweight Kneeling Forearm Plank",
-    "Bodyweight Kneeling Side Plank",
+    "Front Plank",
+    "Side Plank",
+    "Hollow Hold",
+    "Reverse Plank",
+    "Kneeling Plank",
+    "Bent Knee Side Plank",
   ];
   let held = 0;
   const pool: PlanCandidate[] = POOL.map((candidate) => {

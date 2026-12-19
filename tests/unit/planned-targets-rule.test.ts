@@ -177,15 +177,15 @@ describe("the planned-target rule", () => {
   });
 });
 
-describe("a listed hold against the planned-target rule", () => {
-  const PUSH_UP = "Bodyweight Push Up";
-  const FOREARM_PLANK = "Bodyweight Forearm Plank";
+describe("a catalog hold against the planned-target rule", () => {
+  const PUSH_UP = "Push-Up";
+  const FRONT_PLANK = "Front Plank";
   const exercise = (name: string): CanonicalExercise => ({
     modality: catalogModality(name),
     laterality: "bilateral",
   });
 
-  it("still plans an unlisted bodyweight exercise by reps and refuses time on it", () => {
+  it("still plans a bodyweight exercise that is not a hold by reps and refuses time on it", () => {
     expect(catalogModality(PUSH_UP)).toBe("bodyweight");
     expect(plannedTargetKinds(exercise(PUSH_UP))).toEqual(["reps"]);
     expect(
@@ -196,8 +196,8 @@ describe("a listed hold against the planned-target rule", () => {
     });
   });
 
-  it("plans a listed hold by time, and refuses reps with the existing reason", () => {
-    const plank = exercise(FOREARM_PLANK);
+  it("plans a catalog hold by time, and refuses reps with the existing reason", () => {
+    const plank = exercise(FRONT_PLANK);
     expect(plank.modality).toBe("isometric");
     expect(plannedTargetKinds(plank)).toEqual(["time"]);
     expect(
@@ -212,7 +212,7 @@ describe("a listed hold against the planned-target rule", () => {
   it("plans no weight on a hold, though a set of it may log added weight", () => {
     // The added weight comes from what was logged last time; a planned row
     // carries no added-weight target and no load.
-    const plank = exercise(FOREARM_PLANK);
+    const plank = exercise(FRONT_PLANK);
     expect(allowsPlannedLoad(plank)).toBe(false);
     expect(
       plannedTargetProblem(plank, {
@@ -230,8 +230,8 @@ describe("a listed hold against the planned-target rule", () => {
     ).toBe("this exercise has no effort to plan.");
   });
 
-  it("starts a listed hold at the default hold time", () => {
-    expect(defaultPlannedTargets(exercise(FOREARM_PLANK))).toEqual({
+  it("starts a catalog hold at the default hold time", () => {
+    expect(defaultPlannedTargets(exercise(FRONT_PLANK))).toEqual({
       repMin: null,
       repMax: null,
       targetDurationSeconds: 45,
