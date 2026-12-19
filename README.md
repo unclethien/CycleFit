@@ -14,7 +14,7 @@ Design system: [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md).
 
 CycleFit's look is its own, the Contribution log world ([`DESIGN.md`](DESIGN.md)).
 Its progression engine is derived from
-[openGym](https://github.com/arvids-unavailable/openGym) (Duarte Santos, AGPL-3.0):
+[openGym](https://github.com/DuarteSantos8/openGym) (Duarte Santos, AGPL-3.0):
 openGym's progression policies are translated one for one from a pinned commit,
 along with a few other files (`docs/DESIGN_SYSTEM.md` §7). Every derived file
 carries an origin header; [`NOTICE.md`](NOTICE.md) records the commit and the

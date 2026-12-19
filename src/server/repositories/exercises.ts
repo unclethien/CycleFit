@@ -1212,7 +1212,7 @@ export type CreateCustomExerciseResult =
  * `createdBy` is not optional and not cosmetic. It is the only thing that marks
  * a row as hand-authored, and the importer's conflict guard keys on exactly
  * that: an exercise whose `created_by` is null is treated as importer-owned and
- * will be overwritten by the next workbook run. A row created without it is
+ * will be overwritten by the next catalog import. A row created without it is
  * therefore a row the user can lose without being told.
  *
  * One transaction: the exercise and its muscle/equipment links describe one

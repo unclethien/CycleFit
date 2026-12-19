@@ -30,9 +30,9 @@ import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
 /**
  * `/library/new`: an exercise the catalog does not have.
  *
- * The workbook only yields strength, bodyweight and isometric movements, so
- * this form is how timed, distance and cardio exercises come to exist at all,
- * which is why it offers all six modalities.
+ * The catalog holds lifts, holds and a handful of cardio machines, so this
+ * form is how most timed, distance and cardio exercises come to exist, which
+ * is why it offers all six modalities.
  *
  * It validates with `createCustomExerciseSchema`, the module the route handler
  * validates with (FRONTEND_DATA_ARCHITECTURE.md §6): the copy here helps the

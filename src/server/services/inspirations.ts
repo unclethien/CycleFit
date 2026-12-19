@@ -1086,7 +1086,7 @@ async function writeDecision(
         modality: decision.modality,
         // The user owns it, exactly as they own a hand-created exercise: the
         // importer's conflict guard reads a null `created_by` as its own and
-        // would overwrite the row on the next workbook run.
+        // would overwrite the row on the next catalog import.
         createdBy: userId,
         sourceId,
         attribution: INSPIRATION_ATTRIBUTION,
