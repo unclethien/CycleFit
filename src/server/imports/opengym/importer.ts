@@ -77,7 +77,7 @@ import {
 export type ImporterDatabase = NodePgDatabase<typeof schema>;
 
 /** The query builders a run needs; the transaction object satisfies it. */
-type QueryRunner = Pick<
+export type QueryRunner = Pick<
   ImporterDatabase,
   "select" | "selectDistinct" | "insert" | "update" | "delete"
 >;
@@ -269,7 +269,8 @@ function claimSlug(stem: string, taken: Set<string>): string {
   }
 }
 
-function takesLoad(equipmentSlugs: Iterable<string>): boolean {
+/** Whether any of the equipment puts an external load on the movement. */
+export function takesLoad(equipmentSlugs: Iterable<string>): boolean {
   for (const slug of equipmentSlugs) {
     if (LOADED_EQUIPMENT.includes(slug)) return true;
   }
@@ -388,11 +389,33 @@ async function upsertSource(tx: QueryRunner, commit: string): Promise<string> {
   return created.id;
 }
 
+/** Why a row is protected: the exercise ids each kind of reference names. */
+export type ProtectedReferences = {
+  /** Planned rows of a cycle that is not archived. */
+  livePlan: ReadonlySet<string>;
+  preference: ReadonlySet<string>;
+  /** Exercise-scoped movement restrictions. */
+  restriction: ReadonlySet<string>;
+  /** Remembered import name mappings. */
+  mapping: ReadonlySet<string>;
+};
+
+function idSet(rows: readonly { id: string | null }[]): Set<string> {
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (row.id !== null) ids.add(row.id);
+  }
+  return ids;
+}
+
 /**
- * Exercises something a person still relies on points at: a plan that is not
- * archived, a preference, an exercise restriction or a remembered import name.
+ * Exercises something a person still relies on points at, by kind: a plan that
+ * is not archived, a preference, an exercise restriction or a remembered
+ * import name.
  */
-async function loadProtectedIds(tx: QueryRunner): Promise<Set<string>> {
+export async function loadProtectedReferences(
+  tx: QueryRunner,
+): Promise<ProtectedReferences> {
   // One after another: a transaction is one connection, which runs one query
   // at a time.
   const planned = await tx
@@ -418,11 +441,22 @@ async function loadProtectedIds(tx: QueryRunner): Promise<Set<string>> {
     .selectDistinct({ id: schema.exerciseNameMappings.exerciseId })
     .from(schema.exerciseNameMappings);
 
-  const ids = new Set<string>();
-  for (const row of [...planned, ...preferred, ...restricted, ...mapped]) {
-    if (row.id !== null) ids.add(row.id);
-  }
-  return ids;
+  return {
+    livePlan: idSet(planned),
+    preference: idSet(preferred),
+    restriction: idSet(restricted),
+    mapping: idSet(mapped),
+  };
+}
+
+async function loadProtectedIds(tx: QueryRunner): Promise<Set<string>> {
+  const references = await loadProtectedReferences(tx);
+  return new Set([
+    ...references.livePlan,
+    ...references.preference,
+    ...references.restriction,
+    ...references.mapping,
+  ]);
 }
 
 /** Equipment slugs per exercise, for the load-taking comparison. */
@@ -956,10 +990,17 @@ function isWorkbookRow(catalog: Catalog, row: ExerciseRow): boolean {
   return row.sourceId !== null && catalog.workbookSourceIds.has(row.sourceId);
 }
 
-function describeMismatch(
-  row: ExerciseRow,
+/** The fields session start and History read from the live row. */
+export type LiveReadFields = Pick<ExerciseRow, "modality" | "laterality" | "assisted">;
+
+/**
+ * How adopting or updating to `spec` would change the four live-read fields,
+ * one phrase per field; empty when the row and the entry are compatible.
+ */
+export function describeMismatch(
+  row: LiveReadFields,
   rowLoaded: boolean,
-  spec: CatalogRowSpec,
+  spec: LiveReadFields,
   specLoaded: boolean,
 ): string[] {
   const differences: string[] = [];
@@ -967,7 +1008,7 @@ function describeMismatch(
     differences.push(`logged as ${row.modality} -> ${spec.modality}`);
   }
   if (row.laterality !== spec.laterality) {
-    differences.push(`sides ${String(row.laterality)} -> ${spec.laterality}`);
+    differences.push(`sides ${String(row.laterality)} -> ${String(spec.laterality)}`);
   }
   if (row.assisted !== spec.assisted) {
     differences.push(`assisted ${String(row.assisted)} -> ${String(spec.assisted)}`);

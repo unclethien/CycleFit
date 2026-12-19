@@ -19,7 +19,10 @@ import { z } from "zod";
  *   remembered import name still points at is kept as legacy instead.
  *
  * A workbook row the map does not name is retired by `--retire-workbook` unless
- * something protects it. An optional `note` records the review.
+ * something protects it. An optional `note` records the review. An adoption
+ * may also carry `expect`: the workbook row's four live-read fields as the
+ * review saw them, frozen so a test can check the entry still matches them
+ * without a database.
  *
  * Plain-node safe: the import script loads it as raw source.
  */
@@ -29,8 +32,22 @@ const OPENGYM_ID = /^\d{4,5}$/;
 
 const note = z.string().min(1).max(300).optional();
 
+/** The workbook row's live-read fields at review time. */
+export const adoptionExpectSchema = z.strictObject({
+  modality: z.string().min(1),
+  laterality: z.string().min(1).nullable(),
+  assisted: z.boolean(),
+  takesLoad: z.boolean(),
+});
+
+export type AdoptionExpect = z.infer<typeof adoptionExpectSchema>;
+
 export const adoptionOutcomeSchema = z.union([
-  z.strictObject({ openGymId: z.string().regex(OPENGYM_ID), note }),
+  z.strictObject({
+    openGymId: z.string().regex(OPENGYM_ID),
+    note,
+    expect: adoptionExpectSchema.optional(),
+  }),
   z.strictObject({ keep: z.enum(["legacy", "retire"]), note }),
 ]);
 
