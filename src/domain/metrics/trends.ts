@@ -81,9 +81,16 @@ function candidatesFor(modality: ExerciseModality): TrendCandidate[] {
   if (mode === "reps") {
     candidates.push({ metric: "e1rm", unit: "kg", read: bestE1rm });
   }
+  // A hold is measured by how long it was held. Its added weight is what the
+  // hold was done with, so a plank that went from 30 s to 60 s at the same
+  // +10 kg shows the seconds and not "10 kg to 10 kg".
+  const holdFirst = modality === "isometric";
+  if (holdFirst) {
+    candidates.push({ metric: "duration", unit: "s", read: bestDuration });
+  }
   candidates.push({ metric: "load", unit: "kg", read: bestLoad });
-  // A held or travelled duration; rep work is measured by its load, not its clock.
-  if (mode !== "reps") {
+  // A timed or travelled duration; rep work is measured by its load, not its clock.
+  if (mode !== "reps" && !holdFirst) {
     candidates.push({ metric: "duration", unit: "s", read: bestDuration });
   }
   candidates.push({ metric: "reps", unit: "reps", read: totalReps });

@@ -73,7 +73,8 @@ export type FixtureRow = {
 export const DEMO_CELL_TEXT = "Video Demonstration";
 export const EXPLANATION_CELL_TEXT = "In-Depth Explanation";
 
-function baseRow(
+/** A complete, well-formed row: a barbell bench press unless overridden. */
+export function baseRow(
   name: string,
   overrides: Partial<Record<keyof typeof COLUMN, CellValue>> = {},
 ): Partial<Record<keyof typeof COLUMN, CellValue>> {
@@ -298,7 +299,8 @@ function toAoa(rows: FixtureRow[]): CellValue[][] {
   return aoa;
 }
 
-function buildWorkbook(
+/** A workbook of the given rows, laid out like the source file. */
+export function buildWorkbook(
   rows: FixtureRow[],
   mutateHeader?: (headers: string[]) => void,
 ): Buffer {

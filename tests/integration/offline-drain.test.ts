@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { uuidv7 } from "uuidv7";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 import { createOfflineDb, readSnapshot, type OfflineDb } from "@/lib/offline/db";
 import {
@@ -13,6 +13,7 @@ import {
   listAllOps,
 } from "@/lib/offline/queue";
 import { createSyncEngine, type SyncEngine } from "@/lib/offline/sync-engine";
+import type * as ModalityModule from "@/lib/workouts/modality";
 import { db, pool } from "@/server/db/client";
 import { clientOperations, setLogs, users, workoutSessions } from "@/server/db/schema";
 import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
@@ -60,6 +61,27 @@ vi.mock("@/server/auth/middleware", () => ({
         : { ok: false, response: apiError("unauthorized", "Sign in required.") },
     ),
 }));
+
+/**
+ * Which build answers: today's, or the image the release rolls back to, whose
+ * isometric variant recorded seconds only and so refuses a hold's added
+ * weight. Only the variant table differs, so the rollback is the real
+ * validation and the real 409, not a scripted reply.
+ */
+const serverBuild = vi.hoisted(() => ({ beforeWeightedHolds: false }));
+
+vi.mock("@/lib/workouts/modality", async (importOriginal) => {
+  const actual = await importOriginal<typeof ModalityModule>();
+  return {
+    ...actual,
+    setVariantFor: (input: Parameters<typeof actual.setVariantFor>[0]) => {
+      const variant = actual.setVariantFor(input);
+      return serverBuild.beforeWeightedHolds && variant.kind === "isometric"
+        ? { kind: variant.kind, fields: ["duration"] as const }
+        : variant;
+    },
+  };
+});
 
 const { POST: postOperationRoute } = await import("@/app/api/workouts/ops/route");
 const { POST: postBatchRoute } = await import("@/app/api/workouts/ops/batch/route");
@@ -115,6 +137,7 @@ beforeEach(async () => {
   catalog = await seedCatalog();
 
   authenticated = true;
+  serverBuild.beforeWeightedHolds = false;
   signedInUser.id = uuidv7();
   await db.insert(users).values({
     id: signedInUser.id,
@@ -759,5 +782,110 @@ describe("ordering the server can see", () => {
       .from(workoutSessions)
       .where(eq(workoutSessions.id, start.entityId));
     expect(session?.status).toBe("completed");
+  });
+});
+
+describe("a weighted hold queued while the server is rolled back", () => {
+  it("parks it with its finish, keeps both across a reload, and lands the workout once after Retry on a compatible build", async () => {
+    const start = buildStartSession({ plan, dayOffset: 0 });
+    const holdLog = start.payload.exerciseLogs.find(
+      (log) =>
+        plannedForDay(plan, 0).find((row) => row.id === log.plannedExerciseId)
+          ?.modality === "isometric",
+    );
+    const holdSetId = holdLog?.setLogs[0]?.id;
+    expect(holdSetId).toBeDefined();
+
+    const holdPayload = {
+      completedAt: "2026-08-25T17:05:00.000Z",
+      durationSeconds: 45,
+      addedLoadKg: 10,
+      entryUnit: "kg" as const,
+    };
+    await enqueueOperation(offline, { operation: start, queueGroup: start.entityId });
+    const hold = await enqueueOperation(offline, {
+      operation: {
+        operationId: uuidv7(),
+        kind: "complete_set",
+        entityId: holdSetId!,
+        payload: holdPayload,
+      },
+      queueGroup: start.entityId,
+    });
+    const finish = await enqueueOperation(offline, {
+      operation: {
+        operationId: uuidv7(),
+        kind: "finish_session",
+        entityId: start.entityId,
+        payload: { completedAt: "2026-08-25T18:00:00.000Z" },
+      },
+      queueGroup: start.entityId,
+    });
+
+    // --- the rolled-back build: the start lands, the weighted hold is refused
+    serverBuild.beforeWeightedHolds = true;
+    const firstEngine = engine();
+    const refused = await firstEngine.drain();
+
+    expect(refused.sent).toBe(1);
+    expect(refused.failedGroups).toEqual([start.entityId]);
+    expect(refused.retryGroups).toEqual([]);
+    // A refusal is rolled back with its ledger claim, so a later retry is a
+    // first delivery, not a replay of the 409.
+    expect(await ledgerRowsFor(hold.opId)).toBe(0);
+    expect(await ledgerRowsFor(finish.opId)).toBe(0);
+    const [waiting] = await db
+      .select({ completed: setLogs.completed })
+      .from(setLogs)
+      .where(eq(setLogs.id, holdSetId!));
+    expect(waiting).toEqual({ completed: false });
+    const [stillOpen] = await db
+      .select({ status: workoutSessions.status })
+      .from(workoutSessions)
+      .where(eq(workoutSessions.id, start.entityId));
+    expect(stillOpen?.status).toBe("active");
+
+    // --- the app is closed and reopened: a new connection, nothing in memory
+    firstEngine.stop();
+    const name = offline.name;
+    offline.close();
+    offline = createOfflineDb(name);
+    const kept = await listAllOps(offline);
+    expect(kept.map(({ opId, status }) => ({ opId, status }))).toEqual([
+      { opId: hold.opId, status: "failed" },
+      { opId: finish.opId, status: "pending" },
+    ]);
+    expect(kept[0]).toMatchObject({ lastErrorCode: "conflict", payload: holdPayload });
+
+    // --- a compatible build is back, and the lifter taps Retry
+    serverBuild.beforeWeightedHolds = false;
+    const outcome = await engine().retry(start.entityId);
+
+    expect(outcome.sent).toBe(2);
+    expect(outcome.failedGroups).toEqual([]);
+    expect(await countPendingOps(offline)).toBe(0);
+    expect(await listAllOps(offline)).toEqual([]);
+    // The same operations, each applied exactly once.
+    expect(await ledgerRowsFor(start.operationId)).toBe(1);
+    expect(await ledgerRowsFor(hold.opId)).toBe(1);
+    expect(await ledgerRowsFor(finish.opId)).toBe(1);
+
+    const doneHolds = await db
+      .select({
+        id: setLogs.id,
+        durationSeconds: setLogs.durationSeconds,
+        addedLoadKg: setLogs.addedLoadKg,
+        entryUnit: setLogs.entryUnit,
+      })
+      .from(setLogs)
+      .where(and(eq(setLogs.exerciseLogId, holdLog!.id), eq(setLogs.completed, true)));
+    expect(doneHolds).toEqual([
+      { id: holdSetId, durationSeconds: 45, addedLoadKg: "10.00", entryUnit: "kg" },
+    ]);
+    const sessions = await db
+      .select({ id: workoutSessions.id, status: workoutSessions.status })
+      .from(workoutSessions)
+      .where(eq(workoutSessions.userId, signedInUser.id));
+    expect(sessions).toEqual([{ id: start.entityId, status: "completed" }]);
   });
 });

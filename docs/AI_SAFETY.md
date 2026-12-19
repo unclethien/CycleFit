@@ -134,8 +134,10 @@ approval):
     review writes one action per exercise from its first day, and the fill may
     give another day of the same exercise a different set count, which a hold
     keeps. A row naming **no**
-    action is treated as held: the review offered that exercise nothing it
-    could enact, so last cycle's targets are the only ones allowed. Only a row
+    action normally keeps last cycle's targets. A hold whose review explicitly
+    revises its time must cite that decision and carry the revised seconds.
+    This preserves the time reached during the cycle or the baseline after
+    adding weight. The planner omits conflicting choices for that hold. Only a row
     with no baseline at all is new, and then it must be a substitution the
     review offered whose replaced exercise is genuinely absent from the draft,
     carrying no more sets and reaching no further than that exercise's rep

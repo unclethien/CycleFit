@@ -386,6 +386,7 @@ describe("toExerciseConfig", () => {
       repsMin: 5,
       repsMax: 5,
       seconds: null,
+      maxSeconds: null,
       increment: undefined,
       isUpper: true,
       repsOnly: false,

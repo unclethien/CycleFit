@@ -456,6 +456,53 @@ describe("validateNextCycle", () => {
     expect(errors[0]?.path).toBe("days[3].exercises[1].sets");
   });
 
+  describe("a heavier hold's keep that restates the time", () => {
+    // The review's keep for a hold done with more weight proposes the time it
+    // builds back up from, against the 30 s the plan carried.
+    const PLANK_REBUILT: ReviewAction = {
+      ...PLANK_HELD,
+      current: { ...PLANK_HELD.proposed!, targetDurationSeconds: 30 },
+      proposed: { ...PLANK_HELD.proposed!, targetDurationSeconds: 25 },
+    };
+    const rebuilt = () =>
+      context({
+        actions: ACTIONS.map((action) =>
+          action.id === PLANK_HELD.id ? PLANK_REBUILT : action,
+        ),
+      });
+
+    it("accepts a draft that carries the new time under the keep", () => {
+      const payload = withDay(0, [
+        repRow(),
+        rowRow(),
+        holdRow({ targetDurationSeconds: 25, sourceType: "progression" }),
+      ]);
+
+      expect(errorsOf(payload, rebuilt())).toEqual([]);
+    });
+
+    it("refuses a stale hold time when the draft omits the review decision", () => {
+      const payload = withDay(0, [
+        repRow(),
+        rowRow(),
+        holdRow({ allowedActionId: null }),
+      ]);
+      expect(errorsOf(payload, rebuilt())).toMatchObject([
+        { gate: 12, path: "days[0].exercises[2].allowedActionId" },
+      ]);
+    });
+
+    it("refuses the old time under the keep that restated it", () => {
+      const errors = errorsOf(draft(), rebuilt());
+
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({
+        gate: 11,
+        path: "days[0].exercises[2].targetDurationSeconds",
+      });
+    });
+  });
+
   describe("an exercise trained on two days at different set counts", () => {
     /*
      * The review writes one action per exercise from its first appearance, so

@@ -30,6 +30,9 @@ import {
 } from "@/domain/planning/validate-first-cycle";
 import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { planDraftSchema } from "@/server/ai/schemas/plan-draft";
+import { plannedTargetProblem } from "@/domain/workouts/planned-targets";
+
+import { catalogModality } from "../fixtures/catalog-hold";
 
 /**
  * The template is the plan the app can always produce, so the claim under test
@@ -106,6 +109,75 @@ function contextFor(
 
 const trainingDays = (draft: PlanDraftPayload) =>
   draft.days.filter((day) => !day.isRest);
+
+describe("templateFirstCycle with the catalog's planks in the core slots", () => {
+  /** Real hold names from the catalog, given the modality the hold list gives them. */
+  const HOLD_NAMES = [
+    "Bodyweight Forearm Plank",
+    "Bodyweight Side Plank",
+    "Bodyweight Hollow Body Hold",
+    "Bodyweight Reverse Plank",
+    "Bodyweight Kneeling Forearm Plank",
+    "Bodyweight Kneeling Side Plank",
+  ];
+  let held = 0;
+  const pool: PlanCandidate[] = POOL.map((candidate) => {
+    if (bucketFor(candidate.patternSlug) !== "core") return candidate;
+    const name = HOLD_NAMES[held % HOLD_NAMES.length]!;
+    held += 1;
+    return {
+      ...candidate,
+      name,
+      modality: catalogModality(name),
+      equipmentSlug: "bodyweight",
+    };
+  });
+  const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
+
+  for (const [experience, seconds] of [
+    ["beginner", 30],
+    ["intermediate", 45],
+  ] as const) {
+    it(`holds a ${experience}'s planks for ${String(seconds)} s, and the gates and activation accept them`, () => {
+      const input = profile({ experience, maxWorkoutMinutes: 90 });
+      const draft = templateFirstCycle(input, pool, STARTS_ON);
+
+      const planks = draft.days
+        .flatMap((day) => day.exercises)
+        .filter((row) => HOLD_NAMES.includes(byId.get(row.exerciseId)?.name ?? ""));
+      expect(planks.length).toBeGreaterThan(0);
+      for (const row of planks) {
+        expect(row).toMatchObject({
+          repMin: null,
+          repMax: null,
+          targetDurationSeconds: seconds,
+          targetRir: null,
+          progressionStrategy: "time_progression",
+        });
+        // The rule activation asks of every stored row.
+        expect(
+          plannedTargetProblem(
+            { modality: byId.get(row.exerciseId)!.modality, laterality: "bilateral" },
+            {
+              plannedSets: row.plannedSets,
+              repMin: row.repMin,
+              repMax: row.repMax,
+              targetLoadKg: row.targetLoadKg,
+              targetRir: row.targetRir,
+              targetRpe: row.targetRpe,
+              targetDurationSeconds: row.targetDurationSeconds,
+            },
+          ),
+        ).toBeNull();
+      }
+
+      expect(planDraftSchema.safeParse(draft).success).toBe(true);
+      const result = validateFirstCycle(draft, contextFor(input, pool));
+      if (!result.ok) expect(result.errors).toEqual([]);
+      expect(result.ok).toBe(true);
+    });
+  }
+});
 
 describe("weekShape", () => {
   it("gives a short week full-body days and a long one a split", () => {

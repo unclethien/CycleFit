@@ -115,6 +115,18 @@ the history should not make.
 On an assisted exercise the weight is not a load at all; see "Reading the weight
 of an assisted exercise" below.
 
+On a hold (an `isometric` exercise, such as a plank matched from Strong's
+"Plank") the weight is the plate or bell held, so it is stored as
+`set_logs.added_load_kg`, never `load_kg`, converted and zero-handled the same
+way: `0` stays empty. A hold has no reps, so a `Reps` cell on it is dropped, and
+its `Seconds` are capped at 86,400, the logger's own limit. When only reps were
+supplied, the set still counts as completed. Its duration stays blank, and it
+cannot set a duration record. The original reps remain in the import record. This applies to a
+first import and to a resumed one alike, the whole Strong row stays in
+`raw_data`, and every other kind of exercise imports exactly as before. A hold's
+added weight adds no volume and sets no weight record; its record is the longest
+hold.
+
 ### Times
 
 The export's timestamps are local wall-clock with no offset, so they are resolved

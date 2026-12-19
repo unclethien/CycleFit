@@ -63,6 +63,12 @@ export type ExplanationArgs = {
    */
   action?: AllowedActionKind | undefined;
   offered?: boolean | undefined;
+  /**
+   * Why a held position keeps or resets its time without anything being
+   * missed: it is at the ceiling holds grow to, or it was held with more
+   * weight and builds back up from what it held there.
+   */
+  holdStep?: "ceiling" | "heavier" | undefined;
 };
 
 export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string> = {
@@ -132,6 +138,10 @@ export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string>
 /** Nothing called for a change: why a move is refused, or why one on offer stands. */
 function noChangeNeeded(args: ExplanationArgs): string {
   if (args.offered === true) {
+    if (args.action === "keep" && args.holdStep === "ceiling")
+      return `${subject(args)} was held for the full time in every set and is as long as a hold grows here, so add weight or move to a harder variation${at(args)}.`;
+    if (args.action === "keep" && args.holdStep === "heavier")
+      return `${subject(args)} was held with more weight, so the time builds back up from there${at(args)}.`;
     if (args.action === "substitute_exercise")
       return "Nothing in this cycle calls for a swap, but you can still choose a different exercise.";
     if (args.action === "keep")

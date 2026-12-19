@@ -1837,7 +1837,8 @@ describe("a workout logged outside the plan", () => {
 
     expect(cells(0)).toEqual(["set-load", "set-reps"]);
     expect(cells(1)).toEqual(["set-reps", "set-added-load"]);
-    expect(cells(3)).toEqual(["set-duration"]);
+    // The Plank is isometric: seconds, then an optional added weight.
+    expect(cells(3)).toEqual(["set-duration", "set-added-load"]);
     // The assisted flag is on the exercise's name row, so its box asks for
     // Assist rather than an added load.
     expect(cells(2)).toEqual(["set-reps", "set-assisted-load"]);
@@ -1959,6 +1960,6 @@ describe("a workout logged outside the plan", () => {
           .getByTestId(`set-row-${set.id}`)
           .querySelectorAll("input[data-testid]"),
       ].map((input) => input.getAttribute("data-testid")?.replace(`-${set.id}`, "")),
-    ).toEqual(["set-duration"]);
+    ).toEqual(["set-duration", "set-added-load"]);
   });
 });

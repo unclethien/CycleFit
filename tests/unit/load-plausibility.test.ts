@@ -272,30 +272,55 @@ describe("what never asks", () => {
     ).toBeNull();
   });
 
-  it("never needs asking where the work timer completes a set", () => {
-    // "Stop and complete set" saves without the tick's questions, which is safe
-    // only while no variant with a duration cell also has a load to check.
-    for (const modality of [
-      "strength",
-      "bodyweight",
-      "timed",
-      "distance",
-      "cardio",
-      "isometric",
-    ]) {
-      for (const flagged of [false, true]) {
-        const variant = setVariantFor({ modality, assisted: flagged });
-        if (!variant.fields.includes("duration")) continue;
-        expect(
-          loadToConfirm({
-            entry: { load: 9000, addedLoad: 9000 },
-            variant,
-            unit: "kg",
-            historyKg: null,
-            todayBestKg: null,
-          }),
-        ).toBeNull();
-      }
+  it("checks a hold's added weight the way it checks a bodyweight set's", () => {
+    // "Stop and complete set" asks the same questions as a tap, so a hold's
+    // added weight is held to the plate-on-the-belt rule from either path.
+    const hold = setVariantFor({ modality: "isometric" });
+
+    expect(
+      loadToConfirm({
+        entry: { load: 9000, addedLoad: 400 },
+        variant: hold,
+        unit: "kg",
+        historyKg: null,
+        todayBestKg: null,
+      }),
+    ).toEqual({ field: "addedLoad", value: 400, comparison: { kind: "ceiling" } });
+    expect(
+      loadToConfirm({
+        entry: { load: 9000, addedLoad: 20 },
+        variant: hold,
+        unit: "kg",
+        historyKg: 10,
+        todayBestKg: null,
+      }),
+    ).toBeNull();
+    expect(
+      loadToConfirm({
+        entry: { load: null, addedLoad: 21 },
+        variant: hold,
+        unit: "kg",
+        historyKg: 10,
+        todayBestKg: null,
+      }),
+    ).toEqual({
+      field: "addedLoad",
+      value: 21,
+      comparison: { kind: "history", referenceKg: 10 },
+    });
+  });
+
+  it("has nothing to check on the timed and cardio variants", () => {
+    for (const modality of ["timed", "distance", "cardio"]) {
+      expect(
+        loadToConfirm({
+          entry: { load: 9000, addedLoad: 9000 },
+          variant: setVariantFor({ modality }),
+          unit: "kg",
+          historyKg: null,
+          todayBestKg: null,
+        }),
+      ).toBeNull();
     }
   });
 

@@ -171,6 +171,22 @@ export const BODYWEIGHT_ADD_SET_WHY =
 export const BODYWEIGHT_NEW_SET_WHY =
   "Extra set added. {0} sets this time, back to {1} reps.";
 
+/**
+ * The hold a held position gets at its ceiling (`ExerciseConfig.maxSeconds`).
+ * Exported because the cycle review recognises it by its exact text and reads
+ * it as nothing to change rather than as a target that came up short.
+ */
+export const HOLD_CEILING_WHY =
+  "Held {0}s on every set. Add weight or move to a harder variation.";
+
+/**
+ * Said when the last workout held a position with more added weight than the
+ * one before it: the time starts again from what was held at the new weight.
+ * Not a miss and not a deload, so the streak of short workouts starts over
+ * here, and the cycle review recognises it by its exact text.
+ */
+export const HEAVIER_HOLD_WHY = "Heavier hold. Build back up from {0}s.";
+
 export type TargetEvaluation = "graded" | "legacy-unknown" | "non-evaluable";
 
 /** One finished session of a single exercise. */
@@ -192,6 +208,12 @@ export type ExerciseConfig = {
   repsMin?: number | null | undefined;
   repsMax?: number | null | undefined;
   seconds?: number | null | undefined;
+  /**
+   * The longest hold time progression grows to on its own. Null or absent
+   * means no ceiling, which is how a `timed` exercise progresses. A goal
+   * already above it is held, never lowered.
+   */
+  maxSeconds?: number | null | undefined;
   /** Per-exercise load step; falls back to `defaultIncrement`. */
   increment?: number | null | undefined;
   perSide?: boolean | undefined;
@@ -235,6 +257,12 @@ type SessionBase = {
   weight: number;
   ok: boolean;
   evaluation?: TargetEvaluation | undefined;
+  /**
+   * A hold done with more added weight than the workout before it, with work
+   * to rebuild from (`sessionsFor` sets it). It starts a new baseline, so it
+   * ends a run of short workouts rather than adding to one.
+   */
+  rebased?: boolean | undefined;
 };
 
 export type RepsSession = SessionBase & {
@@ -253,6 +281,13 @@ export type TimeSession = SessionBase & {
   goal: number;
   held: number[];
   best: number;
+  /**
+   * The heaviest load on a completed set with a positive duration, 0 for an
+   * unweighted hold, null when none qualifies. Never the load an unfinished set was asked for.
+   */
+  heaviest: number | null;
+  /** Positive durations of the completed sets at `heaviest`. */
+  heavyHeld: number[];
 };
 
 export type Session = RepsSession | TimeSession;
@@ -676,6 +711,16 @@ export function readSession(
   if (mode === "time") {
     const goal = num(target.seconds);
     const held = sets.map((set) => (set.done ? num(set.seconds) : 0));
+    const timed = performed.filter((set) => num(set.seconds) > 0);
+    const heaviest = timed.length
+      ? Math.max(0, ...timed.map((set) => num(set.weight)))
+      : null;
+    const heavyHeld =
+      heaviest === null
+        ? []
+        : timed
+            .filter((set) => sameLoad(num(set.weight), heaviest))
+            .map((set) => num(set.seconds));
     return {
       date: entry.date,
       evaluation: entry.evaluation,
@@ -683,6 +728,8 @@ export function readSession(
       goal,
       held,
       weight,
+      heaviest,
+      heavyHeld,
       best: Math.max(0, ...held),
       ok:
         entry.evaluation !== "non-evaluable" &&
@@ -722,7 +769,61 @@ export function sessionsFor(
   entries: readonly LoggedEntry[],
   fallback?: SessionTarget | null | undefined,
 ): Session[] {
-  return entries.filter(isPerformed).map((entry) => readSession(entry, fallback));
+  return markHeavierHolds(
+    entries.filter(isPerformed).map((entry) => readSession(entry, fallback)),
+  );
+}
+
+/** Loads within rounding of each other, whichever unit they were converted to. */
+const LOAD_TOLERANCE = 1e-6;
+
+function sameLoad(a: number, b: number): boolean {
+  return Math.abs(a - b) < LOAD_TOLERANCE;
+}
+
+/**
+ * Marks each hold done heavier than the hold before it.
+ *
+ * The comparison is with the latest earlier hold that completed a set, its
+ * heaviest completed load against this one's, an unweighted hold counting as
+ * zero. Only completed working sets with a time at the new heaviest load are
+ * work to rebuild from: a skipped set, a lighter back-off set and a side pair
+ * with a side missing (the grading adapter merges sides, and a pair is done only
+ * when both are) are not, so a session with none of it starts no baseline. A
+ * session that cannot be set against its target, or one from before targets
+ * were captured, whose sides arrive unpaired, starts none either.
+ */
+function markHeavierHolds(sessions: Session[]): Session[] {
+  let before: number | null = null;
+  return sessions.map((session) => {
+    if (
+      session.mode !== "time" ||
+      session.heaviest === null ||
+      session.evaluation === "non-evaluable" ||
+      session.evaluation === "legacy-unknown"
+    )
+      return session;
+
+    const rebased = before !== null && session.heaviest - before >= LOAD_TOLERANCE;
+    before = session.heaviest;
+    return rebased ? { ...session, rebased } : session;
+  });
+}
+
+/**
+ * Where a heavier hold builds back up from: its shortest qualifying time,
+ * rounded down to the step and never below one step. It grows no further than
+ * the ceiling, or than the goal when the lifter set one above the ceiling.
+ */
+function heavierHoldBaseline(
+  session: TimeSession,
+  increment: number,
+  ceiling: number | null,
+  goal: number,
+): number {
+  const shortest = Math.min(...session.heavyHeld);
+  const rounded = Math.max(increment, Math.floor(shortest / increment) * increment);
+  return ceiling === null ? rounded : Math.min(rounded, Math.max(ceiling, goal));
 }
 
 /** Whether a logged entry counts as a session that happened. */
@@ -736,11 +837,13 @@ export function isPerformed(entry: LoggedEntry): boolean {
 
 /** How many sessions in a row ended in a miss, counting back from the latest. */
 export function stallCount(
-  sessions: readonly Pick<Session, "ok" | "evaluation">[],
+  sessions: readonly Pick<Session, "ok" | "evaluation" | "rebased">[],
 ): number {
   let n = 0;
   for (let i = sessions.length - 1; i >= 0; i--) {
-    if (sessions[i]!.ok || sessions[i]!.evaluation === "non-evaluable") break;
+    const session = sessions[i]!;
+    // A heavier hold starts a new baseline, so the misses before it are over.
+    if (session.ok || session.evaluation === "non-evaluable" || session.rebased) break;
     n++;
   }
   return n;
@@ -834,13 +937,29 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
   const deloadAt = DELOAD_AFTER[policy];
 
   if (last.mode === "time") {
+    const goal = last.goal || num(config.seconds);
+    const ceiling = positive(config.maxSeconds);
+    /*
+     * More weight than last time with work to rebuild from: the time starts
+     * again from what was held at the new weight. Neither a miss nor a deload,
+     * whatever the clock said against the old target.
+     */
+    if (last.rebased) {
+      const seconds = heavierHoldBaseline(last, increment, ceiling, goal);
+      return { policy, kind: "hold", seconds, why: [HEAVIER_HOLD_WHY, seconds] };
+    }
     if (last.ok) {
-      const seconds = (last.goal || num(config.seconds)) + increment;
+      // At the ceiling the time stays, and a goal set above it is not lowered.
+      if (ceiling !== null && goal >= ceiling) {
+        return { policy, kind: "hold", seconds: goal, why: [HOLD_CEILING_WHY, goal] };
+      }
+      const seconds =
+        ceiling === null ? goal + increment : Math.min(goal + increment, ceiling);
       return {
         policy,
         kind: "up",
         seconds,
-        why: ["Held every set for the full time. Target up by {0}s.", increment],
+        why: ["Held every set for the full time. Target up by {0}s.", seconds - goal],
       };
     }
     if (stalls >= deloadAt) {

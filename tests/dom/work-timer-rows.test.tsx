@@ -57,6 +57,7 @@ function snapshot(options: {
   targetDurationSeconds?: number | null;
   sets?: number;
   side?: "both" | "left" | "right";
+  unitSystem?: "metric" | "imperial";
 }): WorkoutSnapshotPayload {
   const count = options.sets ?? 1;
   setIds = Array.from({ length: count }, () => newOperationId());
@@ -154,7 +155,7 @@ function snapshot(options: {
       },
     ],
     preferences: {
-      unitSystem: "imperial",
+      unitSystem: options.unitSystem ?? "imperial",
       effortScale: "rir",
       bodyweightKg: null,
       bodyweightRecordedOn: null,
@@ -276,27 +277,28 @@ describe("the work timer", () => {
     ).toBeTruthy();
   });
 
-  it("names the side of a one-sided set being timed, on screen and in what it announces", async () => {
-    await cache(
-      snapshot({ modality: "timed", targetDurationSeconds: 30, side: "left" }),
-    );
-    renderLogger();
+  it.each(["timed", "isometric"])(
+    "names the side of a one-sided %s set being timed, on screen and in what it announces",
+    async (modality) => {
+      await cache(snapshot({ modality, targetDurationSeconds: 30, side: "left" }));
+      renderLogger();
 
-    await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
+      await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
 
-    expect(screen.getByTestId("work-side").textContent).toBe("Left side · 0:30");
-    expect(
-      screen.getByRole("dialog", { name: "Working on The exercise, left side" }),
-    ).toBeTruthy();
-    // The live line is read whole, so reaching the target says the side too.
-    const live = screen.getByTestId("work-timer").querySelector("[aria-live]")!;
-    expect(live.getAttribute("aria-atomic")).toBe("true");
-    expect(live.textContent).toBe("Working on The exercise. Left side · 0:30");
+      expect(screen.getByTestId("work-side").textContent).toBe("Left side · 0:30");
+      expect(
+        screen.getByRole("dialog", { name: "Working on The exercise, left side" }),
+      ).toBeTruthy();
+      // The live line is read whole, so reaching the target says the side too.
+      const live = screen.getByTestId("work-timer").querySelector("[aria-live]")!;
+      expect(live.getAttribute("aria-atomic")).toBe("true");
+      expect(live.textContent).toBe("Working on The exercise. Left side · 0:30");
 
-    await jumpTo(Date.now() + 31_000);
+      await jumpTo(Date.now() + 31_000);
 
-    expect(live.textContent).toBe("Target reached. Left side · 0:30");
-  });
+      expect(live.textContent).toBe("Target reached. Left side · 0:30");
+    },
+  );
 
   it("says no side for a set done with both", async () => {
     await cache(snapshot({ modality: "timed", targetDurationSeconds: 30 }));
@@ -416,8 +418,13 @@ describe("stopping a timed set", () => {
       expect(ops[0]?.entityId).toBe(setIds[0]);
       expect(ops[0]?.payload).toMatchObject({ durationSeconds: 45 });
     });
+    // No added weight typed: none is sent, so the set stores null, not 0.
+    const [op] = await listAllOps(getOfflineDb(userId));
+    expect(op?.payload).not.toHaveProperty("addedLoadKg");
     expect(screen.queryByTestId("work-timer")).toBeNull();
     expect(screen.queryByTestId(`empty-set-${setIds[0]}`)).toBeNull();
+    expect(screen.queryByTestId(`load-check-${setIds[0]}`)).toBeNull();
+    expect(screen.queryByTestId(`duration-check-${setIds[0]}`)).toBeNull();
   });
 
   it("can be cancelled without filling in a time or recording anything", async () => {
@@ -492,6 +499,271 @@ describe("stopping a timed set", () => {
     await userEvent.click(toggle);
 
     expect(durationBox(setIds[0]!).value).toBe("30");
+  });
+});
+
+/**
+ * "Stop and complete set" saves the way a tap saves, so the questions a tap
+ * asks are asked here too: a hold's implausible added weight, and a time far
+ * past the target, which is what a timer left running produces. Until every
+ * question is confirmed nothing is saved and the stopped time stays in its
+ * cell; once they are, the set is saved exactly once.
+ */
+describe("stopping and completing a hold that needs a question", () => {
+  function addedLoadBox(setId: string): HTMLInputElement {
+    return screen.getByTestId(`set-added-load-${setId}`) as HTMLInputElement;
+  }
+
+  async function stopAndCompleteAfter(seconds: number): Promise<void> {
+    await userEvent.click(screen.getByTestId(`work-toggle-${setIds[0]}`));
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + seconds * 1000);
+    await userEvent.click(screen.getByTestId("work-stop-complete"));
+  }
+
+  async function opsNow() {
+    return listAllOps(getOfflineDb(userId));
+  }
+
+  it("asks about an implausible added weight and saves nothing until it is answered", async () => {
+    await cache(
+      snapshot({
+        modality: "isometric",
+        targetDurationSeconds: 45,
+        unitSystem: "metric",
+      }),
+    );
+    renderLogger();
+
+    await userEvent.type(
+      await screen.findByTestId(`set-added-load-${setIds[0]}`),
+      "400",
+    );
+    await stopAndCompleteAfter(45);
+
+    expect(await screen.findByTestId(`load-check-${setIds[0]}`)).toBeTruthy();
+    expect(screen.queryByTestId("work-timer")).toBeNull();
+    expect(durationBox(setIds[0]!).value).toBe("45");
+    expect(await opsNow()).toHaveLength(0);
+
+    await userEvent.click(screen.getByTestId(`load-check-${setIds[0]}-confirm`));
+
+    await waitFor(async () => {
+      const ops = await opsNow();
+      expect(ops.map((op) => op.kind)).toEqual(["complete_set"]);
+      expect(ops[0]?.payload).toMatchObject({ durationSeconds: 45, addedLoadKg: 400 });
+    });
+  });
+
+  it("keeps the stopped time and the weight in their cells when the weight is changed", async () => {
+    await cache(
+      snapshot({
+        modality: "isometric",
+        targetDurationSeconds: 45,
+        unitSystem: "metric",
+      }),
+    );
+    renderLogger();
+
+    await userEvent.type(
+      await screen.findByTestId(`set-added-load-${setIds[0]}`),
+      "400",
+    );
+    await stopAndCompleteAfter(45);
+    await userEvent.click(await screen.findByTestId(`load-check-${setIds[0]}-cancel`));
+
+    expect(screen.queryByTestId(`load-check-${setIds[0]}`)).toBeNull();
+    expect(durationBox(setIds[0]!).value).toBe("45");
+    expect(addedLoadBox(setIds[0]!).value).toBe("400");
+    expect(
+      screen.getByTestId(`set-row-${setIds[0]}`).getAttribute("data-completed"),
+    ).toBe("false");
+    expect(await opsNow()).toHaveLength(0);
+  });
+
+  it("asks before saving a time stopped 12 minutes into a 45-second hold", async () => {
+    await cache(snapshot({ modality: "isometric", targetDurationSeconds: 45 }));
+    renderLogger();
+
+    await screen.findByTestId(`work-toggle-${setIds[0]}`);
+    await stopAndCompleteAfter(720);
+
+    const question = await screen.findByTestId(`duration-check-${setIds[0]}`);
+    expect(question.textContent).toContain("That's 12:00. Keep it?");
+    expect(question.textContent).toContain("twice this set's 0:45 target");
+    expect(await opsNow()).toHaveLength(0);
+
+    await userEvent.click(screen.getByTestId(`duration-check-${setIds[0]}-cancel`));
+
+    expect(durationBox(setIds[0]!).value).toBe("720");
+    expect(
+      screen.getByTestId(`set-row-${setIds[0]}`).getAttribute("data-completed"),
+    ).toBe("false");
+    expect(await opsNow()).toHaveLength(0);
+  });
+
+  it("saves the long time once it is kept", async () => {
+    await cache(snapshot({ modality: "timed", targetDurationSeconds: 45 }));
+    renderLogger();
+
+    await screen.findByTestId(`work-toggle-${setIds[0]}`);
+    await stopAndCompleteAfter(720);
+    await userEvent.click(
+      await screen.findByTestId(`duration-check-${setIds[0]}-confirm`),
+    );
+
+    await waitFor(async () => {
+      const ops = await opsNow();
+      expect(ops.map((op) => op.kind)).toEqual(["complete_set"]);
+      expect(ops[0]?.payload).toMatchObject({ durationSeconds: 720 });
+    });
+  });
+
+  it("asks about a time over three minutes on a hold with no target", async () => {
+    await cache(snapshot({ modality: "isometric" }));
+    renderLogger();
+
+    await screen.findByTestId(`work-toggle-${setIds[0]}`);
+    await stopAndCompleteAfter(181);
+
+    expect(
+      (await screen.findByTestId(`duration-check-${setIds[0]}`)).textContent,
+    ).toContain("no target time");
+    expect(await opsNow()).toHaveLength(0);
+  });
+
+  it("asks nothing about a time at twice the target", async () => {
+    await cache(snapshot({ modality: "isometric", targetDurationSeconds: 45 }));
+    renderLogger();
+
+    await screen.findByTestId(`work-toggle-${setIds[0]}`);
+    await stopAndCompleteAfter(90);
+
+    await waitFor(async () => {
+      expect((await opsNow()).map((op) => op.kind)).toEqual(["complete_set"]);
+    });
+    expect(screen.queryByTestId(`duration-check-${setIds[0]}`)).toBeNull();
+  });
+
+  it("saves nothing when the time is changed, and asks no weight question after it", async () => {
+    await cache(
+      snapshot({
+        modality: "isometric",
+        targetDurationSeconds: 45,
+        unitSystem: "metric",
+      }),
+    );
+    renderLogger();
+
+    await userEvent.type(
+      await screen.findByTestId(`set-added-load-${setIds[0]}`),
+      "400",
+    );
+    await stopAndCompleteAfter(720);
+    await userEvent.click(
+      await screen.findByTestId(`duration-check-${setIds[0]}-cancel`),
+    );
+
+    expect(screen.queryByTestId(`load-check-${setIds[0]}`)).toBeNull();
+    expect(durationBox(setIds[0]!).value).toBe("720");
+    expect(addedLoadBox(setIds[0]!).value).toBe("400");
+    expect(await opsNow()).toHaveLength(0);
+  });
+
+  it("asks both questions on a long, heavy hold and saves once when both are kept", async () => {
+    await cache(
+      snapshot({
+        modality: "isometric",
+        targetDurationSeconds: 45,
+        unitSystem: "metric",
+      }),
+    );
+    renderLogger();
+
+    await userEvent.type(
+      await screen.findByTestId(`set-added-load-${setIds[0]}`),
+      "400",
+    );
+    await stopAndCompleteAfter(720);
+    await userEvent.click(
+      await screen.findByTestId(`duration-check-${setIds[0]}-confirm`),
+    );
+
+    expect(await screen.findByTestId(`load-check-${setIds[0]}`)).toBeTruthy();
+    expect(await opsNow()).toHaveLength(0);
+
+    await userEvent.click(screen.getByTestId(`load-check-${setIds[0]}-confirm`));
+
+    await waitFor(async () => {
+      const ops = await opsNow();
+      expect(ops.map((op) => op.kind)).toEqual(["complete_set"]);
+      expect(ops[0]?.payload).toMatchObject({ durationSeconds: 720, addedLoadKg: 400 });
+    });
+    // Let anything still settling finish, then check nothing was filed twice.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(await opsNow()).toHaveLength(1);
+  });
+
+  it("does not ask about a kept time again after the weight is changed", async () => {
+    await cache(
+      snapshot({
+        modality: "isometric",
+        targetDurationSeconds: 45,
+        unitSystem: "metric",
+      }),
+    );
+    renderLogger();
+
+    await userEvent.type(
+      await screen.findByTestId(`set-added-load-${setIds[0]}`),
+      "400",
+    );
+    await stopAndCompleteAfter(720);
+    await userEvent.click(
+      await screen.findByTestId(`duration-check-${setIds[0]}-confirm`),
+    );
+    await userEvent.click(await screen.findByTestId(`load-check-${setIds[0]}-cancel`));
+    expect(await opsNow()).toHaveLength(0);
+
+    await userEvent.clear(addedLoadBox(setIds[0]!));
+    await userEvent.type(addedLoadBox(setIds[0]!), "40");
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+
+    await waitFor(async () => {
+      const ops = await opsNow();
+      expect(ops.map((op) => op.kind)).toEqual(["complete_set"]);
+      expect(ops[0]?.payload).toMatchObject({ durationSeconds: 720, addedLoadKg: 40 });
+    });
+    expect(screen.queryByTestId(`duration-check-${setIds[0]}`)).toBeNull();
+    expect(screen.queryByTestId(`load-check-${setIds[0]}`)).toBeNull();
+  });
+
+  it("asks nothing on a plain Stop, which fills the time and saves nothing", async () => {
+    await cache(
+      snapshot({
+        modality: "isometric",
+        targetDurationSeconds: 45,
+        unitSystem: "metric",
+      }),
+    );
+    renderLogger();
+
+    await userEvent.type(
+      await screen.findByTestId(`set-added-load-${setIds[0]}`),
+      "400",
+    );
+    await userEvent.click(screen.getByTestId(`work-toggle-${setIds[0]}`));
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 720_000);
+    await userEvent.click(screen.getByTestId("work-stop"));
+
+    expect(durationBox(setIds[0]!).value).toBe("720");
+    expect(screen.queryByTestId(`duration-check-${setIds[0]}`)).toBeNull();
+    expect(screen.queryByTestId(`load-check-${setIds[0]}`)).toBeNull();
+    expect(
+      screen.getByTestId(`set-row-${setIds[0]}`).getAttribute("data-completed"),
+    ).toBe("false");
+    expect(await opsNow()).toHaveLength(0);
   });
 });
 

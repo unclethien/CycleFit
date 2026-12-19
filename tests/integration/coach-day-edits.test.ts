@@ -43,7 +43,11 @@ import {
 import { applyPlanChange } from "@/server/services/plan-controls";
 import { getPrescriptions } from "@/server/services/workout-prescriptions";
 import type { EnvelopeItem } from "@/lib/cycles/edit-proposal";
-import { COACH_EDIT_LIMITS, workingSetsOf } from "@/domain/planning/coach-edit-bounds";
+import {
+  COACH_EDIT_LIMITS,
+  COACH_EDIT_MESSAGES,
+  workingSetsOf,
+} from "@/domain/planning/coach-edit-bounds";
 import { planWeekOf } from "@/lib/cycles/cycle-length";
 import {
   EQUIPMENT_ITEMS,
@@ -911,7 +915,28 @@ describe("a coach proposal to add, remove and set targets", () => {
     );
     ok(await approve(outcome.requestId));
     const added = (await rowsOn(SECOND)).find((row) => row.exerciseId === exerciseId);
-    expect(added).toMatchObject({ sets: 3, repMin: null, repMax: null });
+    // The planner's default hold for an advanced lifter: Kai has no seconds to
+    // set, so the hold is added at that time.
+    expect(added).toMatchObject({
+      sets: 3,
+      repMin: null,
+      repMax: null,
+      targetDurationSeconds: 45,
+      progressionStrategy: "time_progression",
+    });
+
+    const edit = await refusalOf([
+      { mode: "coach_targets", plannedExerciseId: added!.id, repMin: 8, repMax: 10 },
+    ]);
+    expect(edit).toMatchObject({
+      reason: "out_of_bounds",
+      message: COACH_EDIT_MESSAGES.reps_not_applicable,
+    });
+    expect(await rowById(added!.id)).toMatchObject({
+      repMin: null,
+      repMax: null,
+      targetDurationSeconds: 45,
+    });
   });
 
   it("warns, rather than inventing a weight, when an added exercise has no history", async () => {

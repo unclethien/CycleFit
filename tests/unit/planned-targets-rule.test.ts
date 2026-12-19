@@ -14,6 +14,8 @@ import {
   type PlannedTargets,
 } from "@/domain/workouts/planned-targets";
 
+import { catalogModality } from "../fixtures/catalog-hold";
+
 /**
  * The one rule every place that judges a planned target asks: the set row's
  * variant decides which targets can be planned. Every target kind is run
@@ -172,6 +174,68 @@ describe("the planned-target rule", () => {
         reason: "plan it again.",
       }),
     ).toBe("Plan it again.");
+  });
+});
+
+describe("a listed hold against the planned-target rule", () => {
+  const PUSH_UP = "Bodyweight Push Up";
+  const FOREARM_PLANK = "Bodyweight Forearm Plank";
+  const exercise = (name: string): CanonicalExercise => ({
+    modality: catalogModality(name),
+    laterality: "bilateral",
+  });
+
+  it("still plans an unlisted bodyweight exercise by reps and refuses time on it", () => {
+    expect(catalogModality(PUSH_UP)).toBe("bodyweight");
+    expect(plannedTargetKinds(exercise(PUSH_UP))).toEqual(["reps"]);
+    expect(
+      plannedTargetProblem(exercise(PUSH_UP), { ...EMPTY, targetDurationSeconds: 45 }),
+    ).toEqual({
+      message: "targetDurationSeconds is not valid for a bodyweight exercise.",
+      reason: "this exercise is planned by reps, not time.",
+    });
+  });
+
+  it("plans a listed hold by time, and refuses reps with the existing reason", () => {
+    const plank = exercise(FOREARM_PLANK);
+    expect(plank.modality).toBe("isometric");
+    expect(plannedTargetKinds(plank)).toEqual(["time"]);
+    expect(
+      plannedTargetProblem(plank, { ...EMPTY, targetDurationSeconds: 45 }),
+    ).toBeNull();
+    expect(plannedTargetProblem(plank, { ...EMPTY, repMin: 8, repMax: 12 })).toEqual({
+      message: "rep range is not valid for a isometric exercise.",
+      reason: "this exercise is planned by time, not reps.",
+    });
+  });
+
+  it("plans no weight on a hold, though a set of it may log added weight", () => {
+    // The added weight comes from what was logged last time; a planned row
+    // carries no added-weight target and no load.
+    const plank = exercise(FOREARM_PLANK);
+    expect(allowsPlannedLoad(plank)).toBe(false);
+    expect(
+      plannedTargetProblem(plank, {
+        ...EMPTY,
+        targetDurationSeconds: 45,
+        targetLoadKg: "10.00",
+      })?.reason,
+    ).toBe("this exercise has no weight to plan.");
+    expect(
+      plannedTargetProblem(plank, {
+        ...EMPTY,
+        targetDurationSeconds: 45,
+        targetRir: 2,
+      })?.reason,
+    ).toBe("this exercise has no effort to plan.");
+  });
+
+  it("starts a listed hold at the default hold time", () => {
+    expect(defaultPlannedTargets(exercise(FOREARM_PLANK))).toEqual({
+      repMin: null,
+      repMax: null,
+      targetDurationSeconds: 45,
+    });
   });
 });
 
