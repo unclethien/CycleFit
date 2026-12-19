@@ -38,10 +38,24 @@
     }
   },
   "barbell-bicep-curl": {
-    "keep": "legacy"
+    "openGymId": "0031",
+    "note": "Owner review: Barbell Curl",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
   },
   "barbell-block-pull-deadlift": {
-    "keep": "legacy"
+    "openGymId": "6034",
+    "note": "Owner review: Barbell Deadlift from Blocks",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
   },
   "barbell-box-back-squat": {
     "keep": "legacy"
@@ -148,7 +162,14 @@
     "keep": "retire"
   },
   "bodyweight-crunch": {
-    "keep": "legacy"
+    "openGymId": "0274",
+    "note": "Owner review: Crunch Floor",
+    "expect": {
+      "modality": "bodyweight",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": false
+    }
   },
   "bodyweight-curtsy-lunge": {
     "openGymId": "6318",
@@ -189,7 +210,14 @@
     "keep": "retire"
   },
   "cable-reverse-grip-lat-pulldown": {
-    "keep": "legacy"
+    "openGymId": "5123",
+    "note": "Owner review: Cable Reverse Grip Pulldown",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
   },
   "cable-rope-decline-bench-skull-crusher": {
     "keep": "retire"
@@ -233,8 +261,8 @@
     "keep": "retire"
   },
   "double-dumbbell-arnold-press": {
-    "openGymId": "2137",
-    "note": "Match: Dumbbell Arnold Press",
+    "openGymId": "4108",
+    "note": "Owner review: Dumbbell Standing Arnold Press",
     "expect": {
       "modality": "strength",
       "laterality": "bilateral",
@@ -263,7 +291,14 @@
     }
   },
   "double-dumbbell-chest-fly": {
-    "keep": "legacy"
+    "openGymId": "0308",
+    "note": "Owner review: Dumbbell Fly",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
   },
   "double-dumbbell-close-grip-decline-bench-press": {
     "keep": "legacy"
@@ -278,10 +313,24 @@
     "keep": "retire"
   },
   "double-dumbbell-incline-bench-hammer-curl": {
-    "keep": "legacy"
+    "openGymId": "0320",
+    "note": "Owner review: Dumbbell Incline Hammer Curl",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
   },
   "double-dumbbell-incline-bench-prone-row": {
-    "keep": "legacy"
+    "openGymId": "0327",
+    "note": "Owner review: Dumbbell Incline Row",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
   },
   "double-dumbbell-romanian-deadlift": {
     "openGymId": "1459",
@@ -319,7 +368,14 @@
     "keep": "legacy"
   },
   "ez-bar-incline-bench-lying-tricep-extension": {
-    "keep": "legacy"
+    "openGymId": "0449",
+    "note": "Owner review: EZ Barbell Incline Triceps Extension",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
   },
   "kettlebell-sumo-deadlift": {
     "openGymId": "4046",

@@ -406,6 +406,23 @@ describe("names and text", () => {
     expect(joinInstructions([])).toBeNull();
   });
 
+  it("names the seated and the standing Arnold press apart", () => {
+    expect(rowFor("2137").name).toBe("Dumbbell Seated Arnold Press");
+    expect(rowFor("2137").slugStem).toBe("dumbbell-seated-arnold-press");
+    expect(rowFor("4108").name).toBe("Dumbbell Standing Arnold Press");
+  });
+
+  it("keeps a renamed entry unique among the bundle's names", () => {
+    const names = mapped.map(({ row }) => row.slugStem);
+    for (const id of Object.keys(OVERRIDES.names)) {
+      const stem = rowFor(id).slugStem;
+      expect(
+        names.filter((name) => name === stem),
+        id,
+      ).toHaveLength(1);
+    }
+  });
+
   it("keeps the bundle's description and numbers its instructions", () => {
     const entry = entryFor("0025");
     const row = toCatalogRow(entry, bundle.commit);

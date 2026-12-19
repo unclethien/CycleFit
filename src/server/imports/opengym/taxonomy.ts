@@ -13,6 +13,7 @@ import {
 import difficultyOverridesJson from "./data/difficulty-overrides.json" with { type: "json" };
 import equipmentOverridesJson from "./data/equipment-overrides.json" with { type: "json" };
 import modalityOverridesJson from "./data/modality-overrides.json" with { type: "json" };
+import nameOverridesJson from "./data/name-overrides.json" with { type: "json" };
 import patternOverridesJson from "./data/pattern-overrides.json" with { type: "json" };
 
 /**
@@ -290,12 +291,18 @@ export const modalityOverridesSchema = z.record(
   }),
 );
 
+export const nameOverridesSchema = z.record(
+  idSchema,
+  z.strictObject({ name: z.string().min(1).max(120), note }),
+);
+
 /** Parsed once at load: a malformed override file stops the import before any row. */
 export const OVERRIDES = {
   equipment: equipmentOverridesSchema.parse(equipmentOverridesJson),
   patterns: patternOverridesSchema.parse(patternOverridesJson),
   difficulty: difficultyOverridesSchema.parse(difficultyOverridesJson),
   modality: modalityOverridesSchema.parse(modalityOverridesJson),
+  names: nameOverridesSchema.parse(nameOverridesJson),
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -1135,7 +1142,7 @@ export function toCatalogRow(
   const rank1 = patterns[0];
   if (rank1 === undefined) throw new Error(`Entry ${entry.id} has no pattern`);
   const mechanics = mapMechanics(entry, rank1);
-  const name = titleCase(entry.name);
+  const name = titleCase(OVERRIDES.names[entry.id]?.name ?? entry.name);
   const exercisedb = entry.textSource === "exercisedb";
 
   return {
