@@ -727,6 +727,65 @@ describe("templateFirstCycle naming the exact lift", () => {
     expect(validateFirstCycle(draft, contextFor(input, pool)).ok).toBe(true);
   });
 
+  it("lets a leg day's hamstring accessory be a leg curl", () => {
+    const legCurl = lift("Lever Lying Leg Curl", "knee-flexion", "machine");
+    const pool = [
+      ...lowerBody().filter((candidate) => candidate.patternSlug !== "hip-extension"),
+      legCurl,
+      ...POOL,
+    ];
+    const input = split(6, 120);
+    const draft = templateFirstCycle(input, pool, STARTS_ON);
+
+    expect(
+      inOrder(namesOn(draft, pool, "Legs"), [
+        "Barbell Sumo Deadlift",
+        "Barbell High Bar Back Squat",
+        "Barbell Romanian Deadlift",
+        "Lever Lying Leg Curl",
+        "Barbell Back Rack Split Squat",
+      ]),
+    ).toBe(true);
+    expect(validateFirstCycle(draft, contextFor(input, pool)).ok).toBe(true);
+  });
+
+  it("shares the hamstring accessory between a hip thrust and a leg curl across the week", () => {
+    const legCurl = lift("Lever Lying Leg Curl", "knee-flexion", "machine");
+    const pool = [...lowerBody(), legCurl, ...POOL];
+    const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
+    const draft = templateFirstCycle(split(6, 120), pool, STARTS_ON);
+    const legDays = draft.days.filter((day) => day.name === "Legs");
+    const accessories = legDays
+      .slice(0, 2)
+      .map((day) =>
+        day.exercises
+          .map((exercise) => byId.get(exercise.exerciseId)?.name)
+          .find((name) => name === "Barbell Hip Thrust" || name === legCurl.name),
+      );
+
+    expect(legDays.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(accessories)).toEqual(new Set(["Barbell Hip Thrust", legCurl.name]));
+  });
+
+  it("never fills a squat slot with a leg curl", () => {
+    const legCurl = lift("Lever Lying Leg Curl", "knee-flexion", "machine");
+    const pool = [
+      ...lowerBody().filter((candidate) => candidate.patternSlug !== "knee-dominant"),
+      legCurl,
+      ...POOL.filter((candidate) => bucketFor(candidate.patternSlug) !== "knee"),
+    ];
+    const input = split(4);
+    const draft = templateFirstCycle(input, pool, STARTS_ON);
+
+    // A curl in the knee bucket would have filled the squat and split squat
+    // slots and kept this warning away.
+    expect(draft.warnings).toContain(
+      "No knee exercises are available with the equipment on hand.",
+    );
+    expect(bucketFor("knee-flexion")).toBe("hinge");
+    expect(validateFirstCycle(draft, contextFor(input, pool)).ok).toBe(true);
+  });
+
   it("keeps a leg day to knee, hinge and core work", () => {
     const pool = [...lowerBody(), ...POOL];
     const draft = templateFirstCycle(split(6), pool, STARTS_ON);

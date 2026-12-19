@@ -234,7 +234,15 @@ const romanianDeadlift: Slot = {
   bucket: "hinge",
   variants: ["romanian"],
 };
-const hipExtension: Slot = { patterns: ["hip-extension"], bucket: "hinge" };
+/**
+ * The leg day's hamstring accessory: a hip thrust or bridge, or a leg curl. A
+ * squat slot never takes a curl, because `knee-flexion` is in the hinge bucket,
+ * not the knee one.
+ */
+const hipExtension: Slot = {
+  patterns: ["hip-extension", "knee-flexion"],
+  bucket: "hinge",
+};
 const squat: Slot = {
   patterns: ["knee-dominant"],
   bucket: "knee",

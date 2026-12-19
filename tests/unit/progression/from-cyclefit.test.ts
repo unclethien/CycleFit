@@ -551,6 +551,30 @@ describe("end to end", () => {
     expect(p.weight).toBe(230);
   });
 
+  it("jumps 5 kg for a leg or back target and 2.5 kg for any other", () => {
+    const next = (targetMuscleSlugs: string[]) =>
+      nextPrescription(
+        toPrescriptionInput({
+          planned: plan,
+          facts: { modality: "strength", targetMuscleSlugs },
+          sessions: [session("s1", "2026-02-01T10:00:00.000Z", "60.00", [5, 5, 5])],
+          unit: "kg",
+        }),
+      );
+
+    // The broad group is the target, whatever specific muscle rides with it.
+    for (const target of [
+      ["quadriceps"],
+      ["hamstrings"],
+      ["glutes"],
+      ["back"],
+      ["back", "latissimus-dorsi"],
+    ]) {
+      expect(next(target), target.join(",")).toMatchObject({ kind: "up", weight: 65 });
+    }
+    expect(next(["chest"])).toMatchObject({ kind: "up", weight: 62.5 });
+  });
+
   it("reads a session with an unticked set as a miss", () => {
     const missed: HistorySession = {
       sessionId: "s1",

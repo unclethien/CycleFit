@@ -20,9 +20,9 @@ import { bucketFor } from "./pattern-slugs";
  * list the model was given and the list the draft is validated against must be
  * proven to be the same list.
  *
- * The cap is what keeps this honest at 3,240 exercises. A prompt naming every
- * knee-dominant movement in the catalog is not a prompt, and a pool the model
- * cannot read is a pool it will ignore.
+ * The cap is what keeps this honest at thousands of exercises. A prompt naming
+ * every knee-dominant movement in the catalog is not a prompt, and a pool the
+ * model cannot read is a pool it will ignore.
  */
 
 /** Per movement pattern, not per template bucket — buckets pool several patterns. */
@@ -212,15 +212,18 @@ function interleave<T>(queues: readonly (readonly T[])[]): T[] {
  * Kettlebell …" variants and left out the plain barbell bench press, so no
  * planner could build a flat-then-incline-then-decline chest day from it. The
  * same cap would leave the hip-hinge pattern with its cleans and swings and no
- * sumo deadlift, and the knee-dominant one, which has 1,300 exercises, with
- * only lunges.
+ * sumo deadlift, and the knee-dominant one, which held 1,300 exercises in the
+ * workbook catalog, with only lunges.
  *
  * Plain lifts come first: every exercise without a variation marker is offered
  * before any with one. Within that tier the picks rotate across style first —
  * bench angle for a press, which hinge for a hinge, squat or split squat or
  * lunge for a knee lift — and across equipment within a style, so twelve slots
  * hold one of each kind before a second of any. Lifts of no style the pool
- * names (a clean, a leg curl) take only the room the named styles leave.
+ * names (a clean, say) take only the room the named styles leave. Leg curls
+ * have their own pattern, `knee-flexion`, and so their own cap: they never
+ * crowd the squats out, and a pattern with no named style is simply spread
+ * across bench angle and equipment.
  * `rows` arrives in the deterministic easiest-first order, which settles every
  * tie the same way on every call.
  */
