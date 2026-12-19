@@ -29,9 +29,12 @@ export function benchAngleOf(name: string): BenchAngle {
   return "flat";
 }
 
-/** A close-grip press shifts the work toward the triceps and inner chest. */
+/**
+ * A close-grip press shifts the work toward the triceps and inner chest. The
+ * catalog spells it with a space or a hyphen ("Barbell Close-Grip Bench Press").
+ */
 export function isCloseGrip(name: string): boolean {
-  return /\bclose grip\b/i.test(name);
+  return /\bclose[- ]grip\b/i.test(name);
 }
 
 /**
@@ -53,7 +56,23 @@ export type HingeStyle =
  * deadlift with the word left off.
  */
 const PLAIN_DEADLIFT =
-  /^(?:(?:double|barbell|dumbbell|kettlebell|trap bar|hex bar|smith machine|machine|cable|landmine|band)\s+)*deadlift$/;
+  /^(?:(?:double|barbell|dumbbell|kettlebell|trap bar|hex bar|smith machine|smith|lever|machine|cable|landmine|band)\s+)*deadlift$/;
+
+/**
+ * The Romanian family by name: a Romanian deadlift or RDL, and the stiff- or
+ * straight-legged deadlift, which is the same hinge with the knees held
+ * straighter. The catalog writes it "Stiff Leg", "Stiff Legged" and "Straight
+ * Leg", so each spelling reads the same.
+ */
+const ROMANIAN_WORDS = /\b(?:romanian|stiff[- ]leg(?:ged)?|straight[- ]legs?)\b/;
+
+/**
+ * A hinge chained to another lift — "Romanian Deadlift to Squat", "RDL and
+ * Bent Over Row", "Deadlift with Biceps Curl" — is a complex, not the hinge a
+ * PT sheet writes on its own line. The other lift is named after the hinge.
+ */
+const CHAINED_LIFT =
+  /\b(?:deadlift|rdl)\b.*\b(?:row|shrug|squat|curl|press|lunge|clean|snatch)\b/;
 
 /**
  * The hinge a name describes. A block pull is a rack pull from a different
@@ -62,11 +81,20 @@ const PLAIN_DEADLIFT =
  */
 export function hingeStyleOf(name: string): HingeStyle {
   const lower = name.toLowerCase();
-  // A sumo deadlift high pull ends at the chin: a pull, not a deadlift.
-  if (/\bhigh pull\b/.test(lower)) return "other";
+  // A sumo deadlift high pull ends at the chin: a pull, not a deadlift. An
+  // "RDL stretch" is a hamstring stretch in the shape of one.
+  if (/\b(?:high pull|stretch)\b/.test(lower) || CHAINED_LIFT.test(lower)) {
+    return "other";
+  }
   if (/\b(?:rack pull|block pull)\b/.test(lower)) return "rack-pull";
+  // Before sumo: a sumo Romanian deadlift is a Romanian taken from a wide stance.
+  if (
+    /\brdl\b/.test(lower) ||
+    (ROMANIAN_WORDS.test(lower) && /\bdeadlift\b/.test(lower))
+  ) {
+    return "romanian";
+  }
   if (/\bsumo\b/.test(lower) && /\bdeadlift\b/.test(lower)) return "sumo";
-  if (/\b(?:romanian|rdl|stiff legged)\b/.test(lower)) return "romanian";
   if (/\bconventional deadlift\b/.test(lower) || PLAIN_DEADLIFT.test(lower)) {
     return "conventional";
   }
@@ -114,21 +142,68 @@ export function kneeStyleOf(name: string): KneeStyle {
  * a single-limb or offset loading. They are good exercises; they are not where
  * a training day starts, and a pool of twelve full of them has no room left for
  * the plain bench press.
+ *
+ * The openGym catalog adds two kinds the workbook never had. It records some
+ * lifts more than once — a numbered version, a camera angle, a form check, a
+ * demonstrator — and it has household stand-ins for gym kit: a bottle for a
+ * dumbbell, a towel, a table, a chair or a bed sheet for a cable, a bar or a
+ * bench. Both are
+ * second choices to the lift they copy.
  */
 const VARIATION_MARKERS = [
-  /\balternating\b/i,
+  // The workbook wrote "alternating"; the openGym catalog writes "alternate".
+  /\balternat(?:e|ing)\b/i,
   /\bbottoms up\b/i,
   /\bseesaw\b/i,
   /\btop down\b/i,
-  /\bsingle arm\b/i,
-  /\bsingle leg\b/i,
+  /\b(?:single|one) arm\b/i,
+  /\b(?:single|one)[- ]leg(?:ged)?\b/i,
   /\boffset\b/i,
   /\bpulse\b/i,
+  /\bv\. ?\d+\b|\bversion \d+\b|\b(?:pov|view|form check)\b|\((?:male|female|left|right)\)/i,
+  /\b(?:bottle|towel|under table|bed ?sheet|on (?:a )?chair)\b/i,
 ] as const;
 
 /** How many variation markers a name carries: zero for the plain lift. */
 export function variationPenalty(name: string): number {
   return VARIATION_MARKERS.filter((marker) => marker.test(name)).length;
+}
+
+/**
+ * How many words a name has. Among lifts that are equally plain, the shorter
+ * name is the more canonical one: "Dumbbell Bench Press" before "Dumbbell
+ * Lying Hammer Press" or "Band Alternate Incline Chest Press with Twist".
+ */
+export function wordCount(name: string): number {
+  return name.split(/\s+/).filter((word) => word.length > 0).length;
+}
+
+/**
+ * A chest press a trainer would write on a push day: a bench, chest, floor,
+ * incline or decline press, on a barbell, dumbbells, a machine or a cable. A dip or a push-up
+ * works the chest too, and is what a slot falls back to without one.
+ */
+export function isChestPress(name: string): boolean {
+  return /\b(?:bench|chest|floor|incline|decline) press\b/i.test(name);
+}
+
+/**
+ * A row: the horizontal pull a back day is built on. An upright row is
+ * shoulder work, a rear-delt row the rear shoulder, and a renegade row a plank
+ * with a row in it.
+ */
+export function isRow(name: string): boolean {
+  const lower = name.toLowerCase();
+  return /\brows?\b/.test(lower) && !/\b(?:upright|rear delt|renegade)\b/.test(lower);
+}
+
+/**
+ * A vertical pull a trainer would write on a back day: a pulldown, a pull-up or
+ * a chin-up. A pullover works the lats too, through the shoulder rather than
+ * the elbow, and is not the day's vertical pull.
+ */
+export function isVerticalPull(name: string): boolean {
+  return /\b(?:pull[- ]?downs?|pull[- ]?ups?|chin[- ]?ups?|chins?)\b/i.test(name);
 }
 
 /**
@@ -152,10 +227,13 @@ export function isShrug(name: string): boolean {
   return /\bshrug\b/i.test(name);
 }
 
-/** A lateral raise, the isolation a shoulder day finishes on. A prone raise works the rear delt instead. */
+/**
+ * A lateral raise, the isolation a shoulder day finishes on. A prone or rear
+ * lateral raise works the rear delt instead.
+ */
 export function isLateralRaise(name: string): boolean {
   const lower = name.toLowerCase();
-  return /\blateral raise\b/.test(lower) && !/\b(?:prone|powell)\b/.test(lower);
+  return /\blateral raises?\b/.test(lower) && !/\b(?:prone|powell|rear)\b/.test(lower);
 }
 
 /**

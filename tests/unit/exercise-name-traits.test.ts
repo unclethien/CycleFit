@@ -3,13 +3,17 @@ import { describe, expect, it } from "vitest";
 import {
   benchAngleOf,
   hingeStyleOf,
+  isChestPress,
   isCloseGrip,
   isFussyLift,
   isLateralRaise,
+  isRow,
   isShoulderPress,
   isShrug,
+  isVerticalPull,
   kneeStyleOf,
   variationPenalty,
+  wordCount,
 } from "@/domain/planning/exercise-name-traits";
 
 describe("benchAngleOf", () => {
@@ -30,6 +34,25 @@ describe("isCloseGrip", () => {
   it("spots a close-grip press", () => {
     expect(isCloseGrip("Barbell Close Grip Bench Press")).toBe(true);
     expect(isCloseGrip("Barbell Bench Press")).toBe(false);
+  });
+});
+
+describe("hingeStyleOf over the openGym spellings", () => {
+  it("reads a stiff- or straight-leg deadlift as the Romanian family", () => {
+    expect(hingeStyleOf("Dumbbell Stiff Leg Deadlift")).toBe("romanian");
+    expect(hingeStyleOf("Barbell Straight Leg Deadlift")).toBe("romanian");
+    expect(hingeStyleOf("Barbell Sumo Romanian Deadlift")).toBe("romanian");
+  });
+
+  it("reads a stretch or a hinge chained to another lift as no hinge", () => {
+    expect(hingeStyleOf("Dumbbell RDL Stretch")).toBe("other");
+    expect(hingeStyleOf("Dumbbell RDL to Jump Shrug")).toBe("other");
+    expect(hingeStyleOf("Dumbbell Romanian Deadlift to Squat")).toBe("other");
+  });
+
+  it("reads a Smith or lever deadlift as the plain pull from the floor", () => {
+    expect(hingeStyleOf("Smith Deadlift")).toBe("conventional");
+    expect(hingeStyleOf("Lever Deadlift")).toBe("conventional");
   });
 });
 
@@ -121,6 +144,113 @@ describe("variationPenalty", () => {
     expect(
       variationPenalty("Alternating Double Kettlebell Bottoms Up Incline Bench Press"),
     ).toBe(2);
+  });
+});
+
+describe("variationPenalty over the openGym spellings", () => {
+  it("marks alternate, one-arm and one-leg work", () => {
+    expect(variationPenalty("Band Alternate Low Row with Twist")).toBe(1);
+    expect(variationPenalty("Barbell One Arm Floor Press")).toBe(1);
+    expect(variationPenalty("Barbell One Leg Squat")).toBe(1);
+  });
+
+  it("marks a second recording of a lift the catalog already holds", () => {
+    expect(variationPenalty("Dumbbell Deadlift v. 2")).toBe(1);
+    expect(variationPenalty("Air Squat (Version 2)")).toBe(1);
+    expect(variationPenalty("Barbell Full Squat (Side POV)")).toBe(1);
+    expect(variationPenalty("Barbell Deadlift (Back View)")).toBe(1);
+    expect(variationPenalty("Deadlift Hips (Form Check)")).toBe(1);
+    expect(variationPenalty("Kneeling Push-Up (Male)")).toBe(1);
+  });
+
+  it("marks household stand-ins for gym kit", () => {
+    expect(variationPenalty("Bottle Weighted Front Squat")).toBe(1);
+    expect(variationPenalty("Assisted Standing Triceps Extension (With Towel)")).toBe(
+      1,
+    );
+    expect(variationPenalty("Biceps Curl Under Table")).toBe(1);
+    expect(variationPenalty("Biceps Curl with Bed Sheet")).toBe(1);
+    expect(variationPenalty("Seated Chest Press on a Chair")).toBe(1);
+  });
+
+  it("leaves real kit and real lifts alone", () => {
+    for (const name of [
+      "Lever Chair Squat",
+      "Assisted Pull-Up",
+      "Cable Low Fly",
+      "Band Bench Press",
+      "Barbell Bench Press",
+      "Dumbbell Goblet Squat",
+    ]) {
+      expect(variationPenalty(name), name).toBe(0);
+    }
+  });
+});
+
+describe("wordCount", () => {
+  it("counts the words of a name", () => {
+    expect(wordCount("Squat")).toBe(1);
+    expect(wordCount("Dumbbell Bench Press")).toBe(3);
+    expect(wordCount("  Barbell   Curl ")).toBe(2);
+  });
+});
+
+describe("isChestPress", () => {
+  it("reads a bench, chest, floor, incline or decline press", () => {
+    for (const name of [
+      "Barbell Bench Press",
+      "Lever Chest Press",
+      "Dumbbell Floor Press",
+      "Barbell Incline Press",
+      "Smith Decline Bench Press",
+    ]) {
+      expect(isChestPress(name), name).toBe(true);
+    }
+  });
+
+  it("leaves dips, push-ups and shoulder presses out", () => {
+    for (const name of [
+      "Assisted Chest Dip (Kneeling)",
+      "Push-Up",
+      "Lever Shoulder Press",
+    ]) {
+      expect(isChestPress(name), name).toBe(false);
+    }
+  });
+});
+
+describe("isRow", () => {
+  it("reads a row", () => {
+    expect(isRow("Cable Seated Row")).toBe(true);
+    expect(isRow("Inverted Row")).toBe(true);
+  });
+
+  it("leaves upright, rear-delt and renegade rows and rear-delt raises out", () => {
+    for (const name of [
+      "Dumbbell Upright Row",
+      "Rear Delt Row with Bed Sheet",
+      "Kettlebell Renegade Row",
+      "Barbell Incline Lying Rear Delt Raise",
+    ]) {
+      expect(isRow(name), name).toBe(false);
+    }
+  });
+});
+
+describe("isVerticalPull", () => {
+  it("reads a pulldown, a pull-up or a chin-up", () => {
+    for (const name of [
+      "Cable Pulldown",
+      "Assisted Pull-Up",
+      "Chin-Up",
+      "Weighted Chin Up",
+    ]) {
+      expect(isVerticalPull(name), name).toBe(true);
+    }
+  });
+
+  it("leaves a pullover out", () => {
+    expect(isVerticalPull("Barbell Pullover")).toBe(false);
   });
 });
 

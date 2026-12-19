@@ -146,16 +146,26 @@ export function pickCardioExercise(
 }
 
 /**
- * The low-impact cardio the user's equipment allows, in leg-day order, the
- * built-in row first at each step.
+ * The low-impact cardio the user's equipment allows, in leg-day order: the
+ * built-in rows through the whole order first, then any other row.
+ *
+ * A built-in row is never passed over for an imported one at an earlier step:
+ * the catalog's "Cycle Cross Trainer" is on the elliptical and reads as a bike,
+ * and would otherwise open an elliptical owner's leg day ahead of the built-in
+ * "Elliptical".
  */
 export function pickLowImpactCardio(
   pool: readonly PlanCandidate[],
 ): PlanCandidate | undefined {
-  const lowImpact = builtInsFirst(pool.filter(isLowImpactCardio));
-  for (const pattern of LOW_IMPACT_PREFERENCE) {
-    const found = lowImpact.find((candidate) => pattern.test(candidate.name));
-    if (found) return found;
+  const lowImpact = pool.filter(isLowImpactCardio);
+  for (const group of [
+    lowImpact.filter(isBuiltInCardio),
+    lowImpact.filter((candidate) => !isBuiltInCardio(candidate)),
+  ]) {
+    for (const pattern of LOW_IMPACT_PREFERENCE) {
+      const found = group.find((candidate) => pattern.test(candidate.name));
+      if (found) return found;
+    }
   }
   return undefined;
 }
