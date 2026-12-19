@@ -178,6 +178,12 @@ export const exercises = pgTable(
     slug: text("slug").notNull().unique(),
     /** No source column in the workbook; stays null on import. */
     description: text("description"),
+    /**
+     * How to do the movement, as the source's numbered steps joined into plain
+     * text, one step per line. Null when the source has none. Shown as plain
+     * text only, never as markup: it is third-party prose.
+     */
+    instructions: text("instructions"),
     modality: exerciseModality("modality").notNull(),
     laterality: exerciseLaterality("laterality"),
     category: text("category"),
