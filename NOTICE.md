@@ -11,9 +11,12 @@ the appearance, and four screens' markup), are derived from **openGym**,
 Copyright (C) 2026 Duarte Santos, licensed under the GNU AGPL v3.0. CycleFit's
 visual design is its own and copies nothing from openGym's.
 
-- Source: `github.com/arvids-unavailable/openGym` (a mirror; the original
-  `DuarteSantos8/openGym` no longer resolves)
-- Pinned commit: `c42ba6b98e3776af5981f20c05ba392238799670` (2026-08-03)
+- Source: `github.com/DuarteSantos8/openGym`
+- Pinned commit for the derived code: `c42ba6b98e3776af5981f20c05ba392238799670`
+  (2026-08-03). It was taken from `arvids-unavailable/openGym`, a mirror that
+  has since gone, which is why the file headers name the mirror. GitHub still
+  serves the commit by its hash from `DuarteSantos8/openGym`, though no branch
+  there contains it (checked 2026-12-18).
 
 Every file that contains copied or translated openGym code starts with a header
 naming the openGym path and this commit, for example:
@@ -104,6 +107,57 @@ position is in [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).
 
 ## Exercise Knowledge Base
 
-The exercise catalogue is imported from a personal-use-licensed Excel workbook.
-See the licensing note in [`README.md`](README.md) and
-[`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).
+Until the catalog import switches over, the live exercise catalogue is still the
+one imported from a personal-use-licensed Excel workbook. See the licensing note
+in [`README.md`](README.md) and [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).
+
+## Catalog data (openGym catalogue)
+
+The exercise catalog bundle in
+`src/server/imports/opengym/data/exercises.json` is a filtered copy of the
+**openGym** exercise catalogue (`catalogue/exercises/`), Copyright (C) 2026
+Duarte Santos and the openGym contributors.
+
+- Source: `github.com/DuarteSantos8/openGym`
+- Pinned commit: `1160bc003c7f568482331a089dcba18e6a472036` (2026-12-13)
+- Licence: **GNU AGPL v3.0**, like the rest of openGym's own work. Only the
+  entries whose equipment and category CycleFit uses are kept, and only their
+  text fields: names, body part, equipment, muscles, category, flags,
+  descriptions and instructions. `pnpm catalog:bundle` rebuilds the file from
+  the pinned commit.
+
+Entries marked `"textSource": "exercisedb"` keep names, muscles and
+instructions that originate from [**ExerciseDB v1**](https://exercisedb.dev/) by
+AscendAPI and reached openGym through
+[**hasaneyldrm/exercises-dataset**](https://github.com/hasaneyldrm/exercises-dataset),
+under the MIT licence below, quoted from openGym's own `NOTICE.md`. Their
+descriptions were written for openGym and are covered by its AGPL.
+
+```
+MIT License
+
+Copyright (c) 2026 Hasan Emir Yıldırım
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation and data files (the "Software"),
+to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+**No openGym media is included.** openGym's stills and animations
+(`catalogue/media/`) are licensed to openGym alone by Gym visual. The bundle
+script never fetches or reads them, and nothing in this repository or its
+images references them.
