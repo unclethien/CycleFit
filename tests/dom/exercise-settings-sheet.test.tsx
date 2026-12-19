@@ -9,6 +9,8 @@ import { Sheets } from "@/features/ui/sheets";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 import type { UnitSystem } from "@/lib/workouts/load-units";
 
+import { catalogModality } from "../fixtures/catalog-hold";
+
 /**
  * The exercise settings sheet, driven the way a user drives it: through the
  * editor, so what the sheet writes is what the save sends.
@@ -53,6 +55,16 @@ const PLANK = {
   id: "01936b3c-0000-7000-8000-0000000000a4",
   name: "Plank",
   modality: "isometric",
+};
+
+/**
+ * A catalog hold by its real name, with the modality the hold list gives it.
+ * Before the list it was filed as bodyweight and planned by reps.
+ */
+const FOREARM_PLANK = {
+  id: "01936b3c-0000-7000-8000-0000000000a5",
+  name: "Bodyweight Forearm Plank",
+  modality: catalogModality("Bodyweight Forearm Plank"),
 };
 
 type SentExercise = {
@@ -124,7 +136,9 @@ beforeEach(() => {
       if (url.startsWith("/api/exercises")) {
         return Promise.resolve(
           new Response(
-            JSON.stringify({ rows: [SQUAT, PUSH_UP, ASSISTED_PULL_UP, PLANK] }),
+            JSON.stringify({
+              rows: [SQUAT, PUSH_UP, ASSISTED_PULL_UP, PLANK, FOREARM_PLANK],
+            }),
             {
               status: 200,
               headers: { "content-type": "application/json" },
@@ -309,6 +323,32 @@ describe("exercise settings sheet", () => {
     await user.click(screen.getByTestId("exercise-settings-done-0-0"));
     expect(screen.getByTestId("exercise-row-0-0").textContent).toContain("3 × 45 s");
     expect(screen.queryByTestId("exercise-error-0-0")).toBeNull();
+  });
+
+  it("plans a listed catalog hold by time only, with no weight and no effort", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSettings(user, FOREARM_PLANK);
+
+    expect(screen.getByTestId("duration-0-0-value")).toHaveProperty("value", "45");
+    expect(screen.queryByTestId("rep-min-0-0")).toBeNull();
+    expect(screen.queryByTestId("pick-target-mode-0-0-reps")).toBeNull();
+    expect(screen.queryByTestId("pick-target-mode-0-0-time")).toBeNull();
+    // A hold may log added weight, but a plan carries no weight target for it.
+    expect(screen.queryByTestId("load-0-0")).toBeNull();
+    expect(screen.queryByTestId("exercise-settings-problem-0-0")).toBeNull();
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+    expect(screen.getByTestId("exercise-row-0-0").textContent).toContain("3 × 45 s");
+
+    const exercise = await savedExercise(user);
+    expect(exercise).toMatchObject({
+      targetDurationSeconds: 45,
+      repMin: null,
+      repMax: null,
+      targetLoadKg: null,
+      targetRir: null,
+      targetRpe: null,
+    });
   });
 
   it("keeps a hold planned by time while its seconds are retyped", async () => {

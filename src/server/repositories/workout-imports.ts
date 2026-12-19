@@ -26,6 +26,7 @@ import {
   workoutImportRecords,
   workoutSessions,
 } from "@/server/db/schema";
+import { importedSetMeasurements } from "@/server/imports/workouts/imported-set-measurements";
 import { visibleExercisesFor } from "@/server/repositories/exercises";
 import {
   lockOwnerRecords,
@@ -836,6 +837,10 @@ export function sessionKey(startedAt: Date, title: string): string {
 export type ImportedSetInput = {
   setNumber: number;
   isWarmup: boolean;
+  /**
+   * The file's weight, read as a load. The writer moves it to the added weight
+   * on a hold (`importedSetMeasurements`), once the modality is read beside it.
+   */
   loadKg: string | null;
   reps: number | null;
   durationSeconds: number | null;
@@ -971,6 +976,15 @@ export async function writeImportedSession(
       const setLogId = uuidv7();
       setLogByRecord.set(set.recordId, setLogId);
 
+      // Read against the modality the log just recorded, so a hold's set holds
+      // its seconds and added weight and never a load or reps.
+      const measured = importedSetMeasurements(snapshot.modality, {
+        loadKg: set.loadKg,
+        addedLoadKg: null,
+        reps: set.reps,
+        durationSeconds: set.durationSeconds,
+      });
+
       return {
         id: setLogId,
         exerciseLogId,
@@ -978,10 +992,11 @@ export async function writeImportedSession(
         isWarmup: set.isWarmup,
         completed: true,
         side: "both" as const,
-        loadKg: set.loadKg,
+        loadKg: measured.loadKg,
+        addedLoadKg: measured.addedLoadKg,
         assistedLoadKg: set.assistedLoadKg,
-        reps: set.reps,
-        durationSeconds: set.durationSeconds,
+        reps: measured.reps,
+        durationSeconds: measured.durationSeconds,
         distanceM: set.distanceM,
         rpe: set.rpe,
         // Only ever RPE: the export has no notion of reps in reserve, and

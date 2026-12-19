@@ -179,7 +179,9 @@ export function buildDeterministicDraft(
 
         const actions = byExercise.get(exercise.exerciseId) ?? [];
         const move = unblockedMove(actions, exercise.exerciseId);
-        const bundle = move === null ? currentOf(exercise) : bundleOf(move, exercise);
+        const carried = move ?? keepThatMoves(actions);
+        const bundle =
+          carried === null ? currentOf(exercise) : bundleOf(carried, exercise);
         const changed = !sameBundle(bundle, currentOf(exercise));
 
         if (!counted.has(exercise.exerciseId)) {
@@ -676,6 +678,23 @@ function unblockedMove(
   }
 
   return moves[0] ?? null;
+}
+
+/**
+ * An unblocked `keep` that still moves a target, or null.
+ *
+ * A hold can reach its ceiling or restart at a heavier weight during a
+ * cycle. In both cases the time to keep can differ from the original plan.
+ */
+function keepThatMoves(
+  actions: readonly AllowedActionView[],
+): AllowedActionView | null {
+  const keep = actions.find((action) => !action.blocked && action.action === "keep");
+  if (keep === undefined) return null;
+  const proposed = targetBundleSchema.safeParse(keep.proposed);
+  const current = targetBundleSchema.safeParse(keep.current);
+  if (!proposed.success || !current.success) return null;
+  return movedTargets(proposed.data, current.data) === null ? null : keep;
 }
 
 /** The action the draft enacts for one exercise: the move, else holding still. */

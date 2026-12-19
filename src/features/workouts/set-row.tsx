@@ -1,6 +1,11 @@
 "use client";
 
 import type { Feel } from "@/domain/progression/effort";
+import {
+  durationToConfirm,
+  NO_TARGET_CEILING_SECONDS,
+  type DurationQuestion,
+} from "@/domain/workouts/duration-plausibility";
 import type { TargetSet } from "@/domain/workouts/exercise-target-snapshot";
 import {
   loadToConfirm,
@@ -63,12 +68,14 @@ import {
 } from "@/lib/workouts/load-units";
 import { variantHasField, type SetVariant } from "@/lib/workouts/modality";
 import { feelOfSet, lastSetLabel, lastSetText } from "@/lib/workouts/set-summary";
+import { formatElapsed } from "@/lib/workouts/workout-summary";
 import {
   entryDiffers,
   entryIsBlank,
   isMeasured,
   MEASURED_FIELDS,
   previousSetFor,
+  displayedTargetValues,
   setEntryFor,
   tickedSinceSwap,
   type MeasuredField,
@@ -139,6 +146,25 @@ function loadQuestionCopy(
     title: `Is ${amount} right?`,
     body: `${compared} Check for a slipped digit before saving.`,
     confirmLabel: `Save ${amount}`,
+  };
+}
+
+/**
+ * The question a time far past the set's target asks: most often a work timer
+ * left running after the hold was done.
+ */
+function durationQuestionCopy(question: DurationQuestion): {
+  title: string;
+  body: string;
+} {
+  const compared =
+    question.comparison.kind === "target"
+      ? `That is more than twice this set's ${formatElapsed(question.comparison.targetSeconds)} target.`
+      : `That is over ${formatElapsed(NO_TARGET_CEILING_SECONDS)}, and this set has no target time to compare it with.`;
+
+  return {
+    title: `That's ${formatElapsed(question.seconds)}. Keep it?`,
+    body: `${compared} Check the timer was not left running before saving.`,
   };
 }
 
@@ -310,6 +336,8 @@ export const SetRow = memo(function SetRow({
   ].join("|");
   const prefilledKey = MEASURED_FIELDS.map((field) => prefilled[field]).join("|");
   const seeded = useRef({ storedKey, prefilledKey });
+  /** A time the lifter kept at the long-time question, which is not asked again. */
+  const keptDuration = useRef<number | null>(null);
   /** The weight cell, which "Add weight" opens with the number pad. */
   const loadInput = useRef<HTMLInputElement>(null);
   const touched = useRef(new Set<MeasuredField>());
@@ -331,6 +359,8 @@ export const SetRow = memo(function SetRow({
 
     if (last.storedKey !== storedKey) {
       written.current = null;
+      // A stored time is settled by the set itself; a swap's time is new.
+      keptDuration.current = null;
       touched.current.clear();
       setDraft(toDraft(prefilled));
       return;
@@ -644,12 +674,80 @@ export const SetRow = memo(function SetRow({
   }
 
   /**
-   * Saves the line, asking first when the load looks like a slipped digit.
-   * Resolves whether it was stored: false when the question was answered
-   * "Change it" or closed, which is what a caller waiting on it needs to know.
+   * A yes/no question whose answer a save waits on. Resolves true only when it
+   * is confirmed: "Change it" and closing the sheet any other way both answer
+   * false, and leave the cells as they are with nothing saved.
+   */
+  function ask(question: {
+    title: string;
+    body: string;
+    confirmLabel: string;
+    testId: string;
+  }): Promise<boolean> {
+    return new Promise((resolve) => {
+      let confirmed = false;
+      openConfirm({
+        ...question,
+        body: (
+          <>
+            {question.body}
+            <OnSheetClosed
+              onClosed={() => {
+                if (!confirmed) resolve(false);
+              }}
+            />
+          </>
+        ),
+        cancelLabel: "Change it",
+        primary: "cancel",
+        onConfirm: () => {
+          confirmed = true;
+          resolve(true);
+        },
+      });
+    });
+  }
+
+  /**
+   * Saves the line, asking first when the time looks like a timer left running
+   * (`duration-plausibility.ts`) and when the load looks like a slipped digit
+   * (`load-plausibility.ts`), in that order. Every question has to be
+   * confirmed before the one save; "Change it" on any of them saves nothing.
+   * A tap and the work timer's "Stop and complete set" both come through here.
+   *
+   * A time once kept is not asked about again on this set, so answering "Change
+   * it" to the weight that follows asks only about the weight next time. A load
+   * is asked about every time, as before.
+   *
+   * Resolves whether it was stored: false when a question was answered "Change
+   * it" or closed, which is what a caller waiting on it needs to know.
    */
   function checkThenStore(recorded: SetEntry): Promise<boolean> {
     if (refusedProblem()) return Promise.resolve(false);
+    const duration = durationToConfirm({
+      entry: recorded,
+      variant,
+      targetSeconds: displayedTargetValues(set, planned, target).durationSeconds,
+      settledSeconds: [
+        keptDuration.current,
+        set.completed ? set.durationSeconds : null,
+      ],
+    });
+    if (duration === null) return checkLoadThenStore(recorded);
+
+    return ask({
+      ...durationQuestionCopy(duration),
+      confirmLabel: "Keep it",
+      testId: `duration-check-${set.id}`,
+    }).then((kept) => {
+      if (!kept) return false;
+      keptDuration.current = duration.seconds;
+      return checkLoadThenStore(recorded);
+    });
+  }
+
+  /** The load half of `checkThenStore`, and the save itself. */
+  function checkLoadThenStore(recorded: SetEntry): Promise<boolean> {
     const question = loadToConfirm({
       entry: recorded,
       variant,
@@ -665,30 +763,10 @@ export const SetRow = memo(function SetRow({
     });
     if (question === null) return store(recorded);
 
-    return new Promise((resolve) => {
-      let confirmed = false;
-      const copy = loadQuestionCopy(question, unit);
-      openConfirm({
-        ...copy,
-        body: (
-          <>
-            {copy.body}
-            <OnSheetClosed
-              onClosed={() => {
-                if (!confirmed) resolve(false);
-              }}
-            />
-          </>
-        ),
-        cancelLabel: "Change it",
-        primary: "cancel",
-        testId: `load-check-${set.id}`,
-        onConfirm: () => {
-          confirmed = true;
-          void store(recorded).then(resolve);
-        },
-      });
-    });
+    return ask({
+      ...loadQuestionCopy(question, unit),
+      testId: `load-check-${set.id}`,
+    }).then((confirmed) => (confirmed ? store(recorded) : false));
   }
 
   /*
@@ -733,21 +811,22 @@ export const SetRow = memo(function SetRow({
    * cell by the adjustment above, so the same render that carries it records
    * the set. Once per stop, whatever re-renders follow.
    *
-   * A cell it cannot store is refused first, as a tap would refuse it: the
-   * stopped time stays in its cell and the set waits for the lifter to fix
-   * the other. It skips the questions `record` asks, which is safe only while
-   * no timed variant has a load cell: a write carries only the cells its
-   * variant shows, so a stop can never save a load. A variant that times a
-   * loaded set would have to ask here as well.
+   * It saves the way a tap saves, through `checkThenStore`: a cell it cannot
+   * store is refused, a time far past the target and a hold's implausible added
+   * weight are asked about, and only then is the set stored. While a question
+   * is open, or after "Change it", the stopped time stays in its cell and
+   * nothing is saved; with none due, the set completes at once. It never asks
+   * "Complete with nothing logged?" or the weightless-set question: the stop
+   * has just filled a time, and a variant with a duration has no load cell.
+   * Plain "Stop" only fills the cell and never comes here.
    */
   const completedStop = useRef("");
   useEffect(() => {
     if (stoppedWork === null || !stoppedWork.complete || set.completed) return;
     if (completedStop.current === stopKey) return;
     completedStop.current = stopKey;
-    if (refusedProblem()) return;
-    void store(entry);
-    // `store` and `entry` are of the render that carried the stop.
+    void checkThenStore(entry);
+    // `checkThenStore` and `entry` are of the render that carried the stop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stopKey]);
 

@@ -229,9 +229,21 @@ describe("policyFor", () => {
   });
 
   it("rejects a policy that makes no sense for the mode", () => {
-    expect(policyFor({ policy: "linear" }, null, "time")).toBe("off");
     expect(policyFor({ policy: "greyskull" }, null, "cardio")).toBe("off");
-    expect(policyFor({ policy: "double" }, null, "time")).toBe("off");
+    expect(policyFor({ policy: "linear" }, null, "cardio")).toBe("off");
+  });
+
+  it("runs any automatic rule on a timed exercise as time progression", () => {
+    for (const policy of ["linear", "double", "greyskull", "volume", "wave"] as const)
+      expect(policyFor({ policy }, null, "time")).toBe("time");
+    expect(policyFor({ policy: "time" }, null, "time")).toBe("time");
+  });
+
+  it("keeps manual, unknown and cycle-default rules off on a timed exercise", () => {
+    expect(policyFor({ policy: "off" }, null, "time")).toBe("off");
+    expect(policyFor({ policy: "invalid" as Policy }, null, "time")).toBe("off");
+    expect(policyFor({}, "linear", "time")).toBe("off");
+    expect(policyFor({}, null, "time")).toBe("off");
   });
 
   it("silently rejects an invalid policy by falling back to off", () => {

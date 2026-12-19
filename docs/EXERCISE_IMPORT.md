@@ -261,11 +261,49 @@ assigned by this importer.
 
 Derivation rules, in order:
 
+0. Exercise name (col B), trimmed, is on the hold list
+   (`HOLD_EXERCISE_NAMES` in
+   `src/server/imports/exercise-database/hold-exercises.ts`, an exact,
+   case-sensitive match) → `modality = 'isometric'`, whatever the equipment
+   or patterns say.
 1. Primary Equipment (col J) = `"Bodyweight"` **and** Secondary Equipment
    (col L) = `"None"` → `modality = 'bodyweight'`.
 2. Any of Movement Pattern #1-3 (cols V/W/X) = `"Isometric Hold"` →
    `modality = 'isometric'`.
 3. Otherwise → `modality = 'strength'` (default).
+
+### Why the hold list comes first
+
+An isometric exercise is planned and logged in seconds. The `"Isometric Hold"`
+tag alone cannot say which exercises those are:
+
+- Rule 1 wins over it, so Bodyweight Forearm Plank, Side Plank, L Sit and the
+  other bodyweight holds were filed as bodyweight and logged in reps.
+- Secondary equipment defeats rule 1 and the tag is often missing, so the
+  Copenhagen planks (on a bench) and the ring, parallette, stability-ball and
+  suspension planks fell to strength.
+- The tag also marks moving exercises, such as the planche push-ups, Hollow
+  Body Rock, Dragon Flag and the Knee Hover Quadruped Fire Hydrant. Those stay
+  in reps.
+
+So a reviewed list of 46 true holds is checked first: 20 that v2.9 would file
+as bodyweight and 26 as strength. It includes the 7 loaded planks (the
+kettlebell and dumbbell Copenhagen planks and the dumbbell side plank). The
+bell is logged as added weight. Against the v2.9 workbook, the list changes
+exactly those 46 rows. Each name appears once, and no slug collides.
+
+`drizzle/0037_hold-exercises.sql` moved the catalog rows that earlier imports
+had already written. It matches by slug, because names are not unique. It
+changes only rows with `created_by IS NULL`, not assisted and still
+`bodyweight` or `strength`, so custom exercises with a listed name are left
+alone. Its header comment lists the slugs by their old type and holds the undo.
+
+Adding a hold later takes two changes: the name in the list, which reaches rows
+the import creates or updates, and a new data migration for the rows already in
+a database. Never edit 0037. `tests/unit/hold-exercises.test.ts` checks only
+that 0037's slugs are a subset of the list, so the list can grow without it.
+`tests/integration/exercise-import.test.ts` checks that a fresh import and the
+migration give the 46 the same slugs and type.
 
 The one place `cardio` exists in the catalog is outside this importer: a
 migration (`drizzle/0025_cardio-catalog-and-profile-toggle.sql`) inserts four
@@ -277,8 +315,9 @@ workbook carries no cardio rows to match them, so a re-import leaves them as the
 are. Add further cardio the same way, by migration under that source, rather than
 by teaching the importer to guess a modality.
 
-Rules 1 and 2 are deterministic (both observed as reliable, high-count
-signals in v2.9), so there is no "low confidence" tier for modality itself —
+Rules 0-2 are deterministic (equipment and the tag are reliable, high-count
+signals in v2.9 apart from the holds rule 0 covers), so there is no "low
+confidence" tier for modality itself —
 rows only need review flagging when an _upstream_ field used elsewhere is
 already dirty (see "Row-level warnings" below), not for modality choice
 itself. Do not add `timed`/`distance`/`cardio` heuristics against this

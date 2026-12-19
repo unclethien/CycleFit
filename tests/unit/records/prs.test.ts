@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { RecordSet } from "@/domain/records/e1rm";
+import { estimateSetE1rm, type RecordSet } from "@/domain/records/e1rm";
 import {
   beats,
   RECORD_CATEGORIES,
@@ -216,6 +216,20 @@ describe("candidates from a held position", () => {
 
     expect(candidates.map((entry) => entry.category)).toEqual(["longest_duration"]);
     expect(candidates[0]).toMatchObject({ value: 90, setLogId: "set-2" });
+  });
+
+  it("keeps the longest hold whatever weight a shorter one carried", () => {
+    // 40 s at +10 kg against 50 s with nothing: the record is the 50 s, and the
+    // added weight makes no weight or 1RM record of its own.
+    const sets = [
+      set({ setLogId: "set-1", durationSeconds: 40, addedLoadKg: "10.00", reps: null }),
+      set({ setLogId: "set-2", durationSeconds: 50, reps: null }),
+    ];
+    const candidates = recordCandidates("isometric", sets);
+
+    expect(candidates.map((entry) => entry.category)).toEqual(["longest_duration"]);
+    expect(candidates[0]).toMatchObject({ value: 50, setLogId: "set-2" });
+    expect(sets.map(estimateSetE1rm)).toEqual([null, null]);
   });
 
   it("stays a hold even if a load and reps somehow reached the row", () => {

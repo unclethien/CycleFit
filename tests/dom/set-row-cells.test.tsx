@@ -312,7 +312,8 @@ describe("a number a set cannot hold", () => {
     renderLogger();
 
     await screen.findByTestId(`set-row-${setId}`);
-    await retype("duration", "600");
+    // Under three minutes, so the long-time question stays out of an incline test.
+    await retype("duration", "120");
     await retype("incline", "-1000");
     await tick();
 
@@ -326,7 +327,7 @@ describe("a number a set cannot hold", () => {
 
     await waitFor(async () => expect(await opKinds()).toEqual(["complete_set"]));
     const [op] = await listAllOps(getOfflineDb(userId));
-    expect(op?.payload).toMatchObject({ durationSeconds: 600, inclinePct: -2.5 });
+    expect(op?.payload).toMatchObject({ durationSeconds: 120, inclinePct: -2.5 });
   });
 });
 

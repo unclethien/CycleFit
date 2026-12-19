@@ -1,3 +1,4 @@
+import { isHoldExercise } from "./hold-exercises.ts";
 import { cleanValue, SENTINEL_NO_SECONDARY_EQUIPMENT } from "./normalize.ts";
 import type { ParsedRow } from "./parser.ts";
 
@@ -19,15 +20,26 @@ export const ISOMETRIC_MOVEMENT_PATTERN = "Isometric Hold";
 
 /**
  * Rules in order:
+ *   0. Name on the hold list (`HOLD_EXERCISE_NAMES`)       → isometric
  *   1. Primary equipment "Bodyweight" AND secondary "None" → bodyweight
  *   2. Any movement pattern "Isometric Hold"               → isometric
  *   3. Otherwise                                           → strength
  *
- * Both signals were verified as reliable and high-count in v2.9, so there is no
- * low-confidence tier here — a row is flagged for review only when some other
- * field was already dirty.
+ * Rule 0 exists because the pattern tag does not say which exercises are held.
+ * Rule 1 wins over it, so a bodyweight plank was filed as reps; secondary
+ * equipment such as a bench or rings sends an apparatus plank to strength; and
+ * the tag also marks moving exercises, such as the planche push-ups. A
+ * reviewed list of true holds is the one signal that is right for all of them.
+ * The importer writes only catalog rows, and none of the listed names is
+ * band- or machine-assisted, so the rule needs no other condition.
+ *
+ * Equipment and the tag are otherwise reliable and high-count in v2.9, so there
+ * is no low-confidence tier here: a row is flagged for review only when some
+ * other field was already dirty.
  */
 export function deriveModality(row: ParsedRow): Modality {
+  if (isHoldExercise(row.values.name)) return "isometric";
+
   const primaryEquipment = cleanValue(row.values.primaryEquipment);
   const secondaryEquipment = cleanValue(row.values.secondaryEquipment);
 

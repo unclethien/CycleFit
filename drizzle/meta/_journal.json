@@ -260,6 +260,13 @@
       "when": 1797174788016,
       "tag": "0036_exercise-substitution-time",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797639934344,
+      "tag": "0037_hold-exercises",
+      "breakpoints": true
     }
   ]
 }

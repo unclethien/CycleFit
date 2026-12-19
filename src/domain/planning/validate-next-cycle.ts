@@ -191,6 +191,26 @@ const REFRESH_SOURCE = "refresh";
 /** A week is the unit an approved exercise's once-per-week ceiling is counted in. */
 const DAYS_PER_WEEK = 7;
 
+/** A hold may reach the ceiling or restart with more weight during a cycle.
+ * When its keep restates the duration, a draft must carry that decision. */
+export function revisedHoldActions(
+  actions: readonly ReviewAction[],
+): Map<string, string> {
+  const revised = new Map<string, string>();
+  for (const action of actions) {
+    if (
+      action.exerciseId !== null &&
+      !action.blocked &&
+      action.action === "keep" &&
+      action.current != null &&
+      action.proposed?.targetDurationSeconds != null &&
+      action.proposed.targetDurationSeconds !== action.current.targetDurationSeconds
+    )
+      revised.set(action.exerciseId, action.id);
+  }
+  return revised;
+}
+
 export function validateNextCycle(
   draft: PlanDraftPayload,
   context: NextCycleContext,
@@ -208,6 +228,7 @@ export function validateNextCycle(
   };
 
   const actionsById = new Map(context.actions.map((action) => [action.id, action]));
+  const revisedHolds = revisedHoldActions(context.actions);
   const previousByOffset = new Map(
     context.previous.days.map((day) => [day.dayOffset, day]),
   );
@@ -288,6 +309,16 @@ export function validateNextCycle(
         row.allowedActionId === null &&
         isCardioBlockRow(row, context.candidatesById.get(row.exerciseId))
       ) {
+        continue;
+      }
+
+      const holdAction = revisedHolds.get(row.exerciseId);
+      if (holdAction !== undefined && row.allowedActionId !== holdAction) {
+        fail(
+          12,
+          `${path}.allowedActionId`,
+          `Use the review's keep action ${holdAction} for exercise ${row.exerciseId} and carry its revised duration.`,
+        );
         continue;
       }
 

@@ -161,6 +161,18 @@ Note: unilateral is `laterality`, not a modality. `assisted` is a flag on the
 exercise (see **set_logs**); the set's assistance is still stored in
 set-level assisted_load. Modality enum extension = additive migration.
 
+`isometric` is a held position, logged in seconds. The workbook's equipment and
+its "Isometric Hold" tag do not say which exercises are held, so the importer
+files a name on the reviewed hold list (`HOLD_EXERCISE_NAMES` in
+`src/server/imports/exercise-database/hold-exercises.ts`) as isometric before
+it reads either (docs/EXERCISE_IMPORT.md). Migration `0037` moved the 46
+catalog rows already imported under those names, matched by slug: only rows
+with no owner, not assisted, and still `bodyweight` or `strength` changed, and
+`load_type` (display-only) was not touched. A name added to the list later
+needs its own data migration. A planned row for an isometric exercise takes
+targetDurationSeconds only: a rep range, a load and an effort target are
+refused by `plannedTargetProblem`, and there is no added-weight target.
+
 `assisted` (migration `0034`) says a set of the exercise records the help of a
 band or machine and never a load. It only applies to a `strength` or
 `bodyweight` exercise: the importer sets it for a new built-in row named
@@ -613,7 +625,11 @@ assisted_load, and the modality is `strength` or `bodyweight`
 (`setVariantFor`). The set row records assisted_load_kg and never load_kg: a
 `loadKg` for a flagged exercise is refused on start, `complete_set`, `edit_set`
 and `add_set`, with no leniency for a client that predates the flag (it has to
-reload). No variant is snapshotted per log; anything that reads sets reads the
+reload). **A hold** (`isometric`) records duration_seconds and an optional
+added_load_kg, in that order, and never reps, load_kg or bodyweight_kg; a
+blank added weight is stored as null, not 0. `timed` records duration_seconds
+alone. A hold's added weight adds no volume and sets no weight record: its
+record is `longest_duration`. No variant is snapshotted per log; anything that reads sets reads the
 columns. A planned load target on a flagged exercise is carried but inert: plan
 validation ignores it, the workout snapshot and the cycle editor show it as no
 load target, and the stored plan row is not rewritten. Migration `0034` repaired

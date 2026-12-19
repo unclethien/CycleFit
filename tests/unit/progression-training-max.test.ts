@@ -141,7 +141,10 @@ describe("training max: units and bounds", () => {
     }
   });
 
-  it("has no opinion about a timed exercise", () => {
-    expect(ask([], press({ mode: "time", seconds: 45 })).kind).toBe("off");
+  it("runs a timed exercise as time progression", () => {
+    expect(ask([], press({ mode: "time", seconds: 45 }))).toMatchObject({
+      policy: "time",
+      kind: "first",
+    });
   });
 });

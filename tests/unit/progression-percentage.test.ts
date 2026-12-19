@@ -145,8 +145,11 @@ describe("percentage: units and bounds", () => {
     }
   });
 
-  it("has no opinion about a timed or cardio exercise", () => {
-    expect(ask([], squat({ mode: "time", seconds: 45 })).kind).toBe("off");
+  it("runs a timed exercise as time progression and leaves cardio alone", () => {
+    expect(ask([], squat({ mode: "time", seconds: 45 }))).toMatchObject({
+      policy: "time",
+      kind: "first",
+    });
     expect(ask([], squat({ mode: "cardio" })).kind).toBe("off");
   });
 });

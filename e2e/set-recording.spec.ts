@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import { Pool } from "pg";
+import { uuidv7 } from "uuidv7";
 
 import { register } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
@@ -25,6 +26,9 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
  *    Finish: once applied, once discarded.
  * 4. A cell the row cannot store is refused at the cell, marked with a ring
  *    that holds at 320 px and in forced colours, until the cell is right.
+ * 5. A hold takes an added weight before its timer starts, and "Stop and
+ *    complete set" saves the seconds with that weight, as History shows after
+ *    Finish.
  *
  * Built on a workout the user assembles ("Log a workout"), so no plan target
  * or earlier session fills a cell the journey expects to read empty.
@@ -42,13 +46,59 @@ const BARBELL = "Bench Variation 00";
 const SECOND_BARBELL = "Bench Variation 01";
 const BODYWEIGHT = "Air Squat Variation 18";
 
-test.beforeEach(async () => {
+/**
+ * The browser catalog has no hold, so the hold test adds one as a catalog row
+ * and removes it again; resetting the people leaves catalog rows in place.
+ */
+const HOLD = { name: "Loaded Plank Hold 00", slug: "loaded-plank-hold-00" } as const;
+
+async function withPool<T>(work: (pool: Pool) => Promise<T>): Promise<T> {
   const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
   try {
-    await resetIdentity(pool);
+    return await work(pool);
   } finally {
     await pool.end();
   }
+}
+
+async function removeHold(pool: Pool): Promise<void> {
+  const owned = "select id from exercises where slug = $1";
+  await pool.query(`delete from exercise_muscles where exercise_id in (${owned})`, [
+    HOLD.slug,
+  ]);
+  await pool.query(`delete from exercise_equipment where exercise_id in (${owned})`, [
+    HOLD.slug,
+  ]);
+  await pool.query("delete from exercises where slug = $1", [HOLD.slug]);
+}
+
+async function addHold(pool: Pool): Promise<void> {
+  const id = uuidv7();
+  await pool.query(
+    `insert into exercises
+       (id, name, slug, modality, difficulty, mechanics, laterality, category,
+        body_region, active, source_id, external_source_id, source_version,
+        license, attribution)
+     select $1, $2, $3, 'isometric', 'beginner', 'compound', 'bilateral',
+            'Bodybuilding', 'Core', true, id, $3, '1.0', 'Fixture licence',
+            'Fixture attribution'
+       from exercise_sources limit 1`,
+    [id, HOLD.name, HOLD.slug],
+  );
+  await pool.query(
+    `insert into exercise_muscles (exercise_id, muscle_id, role)
+     select $1, id, 'primary' from muscles where slug = 'chest'`,
+    [id],
+  );
+  await pool.query(
+    `insert into exercise_equipment (exercise_id, equipment_id, role, quantity)
+     select $1, id, 'primary', 1 from equipment where slug = 'bodyweight'`,
+    [id],
+  );
+}
+
+test.beforeEach(async () => {
+  await withPool(resetIdentity);
 });
 
 async function onboard(page: Page): Promise<void> {
@@ -308,6 +358,116 @@ test.describe("recording a set", () => {
       await expect(check(row)).toHaveText("Done", { timeout: 20_000 });
     } finally {
       await authenticator.dispose();
+    }
+  });
+
+  test("times a hold with added weight, saves both on Stop and complete set, and shows them in History", async ({
+    page,
+  }, testInfo) => {
+    await withPool(async (pool) => {
+      await removeHold(pool);
+      await addHold(pool);
+    });
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Hold Logger");
+      await onboard(page);
+      await startFreestyle(page, [HOLD.name]);
+
+      // --- seconds first, then the added weight; no LOAD box and no reps
+      const row = rows(await cardFor(page, HOLD.name)).first();
+      const seconds = row.getByTestId(/^set-duration-[0-9a-f-]{36}$/);
+      const added = row.getByTestId(/^set-added-load-[0-9a-f-]{36}$/);
+      await expect(seconds).toBeVisible({ timeout: 20_000 });
+      await expect(row.locator("input.nx-set-input")).toHaveCount(2);
+      await expect(row.locator("input.nx-set-input").first()).toHaveAttribute(
+        "data-testid",
+        /^set-duration-/,
+      );
+      await expect(added).toHaveAttribute("aria-label", "Added (kg)");
+      await expect(field(row, "load")).toHaveCount(0);
+      await expect(field(row, "reps")).toHaveCount(0);
+
+      // --- the weight goes in before the timer, which locks the screen
+      await added.fill("10");
+      await row.getByTestId(/^work-toggle-/).click();
+      const timer = page.getByTestId("work-timer");
+      await expect(timer).toBeVisible({ timeout: 20_000 });
+      // An unplanned hold has no target, so the clock counts up.
+      await expect(page.getByTestId("work-elapsed")).toHaveText(/^0:0[2-9]$/, {
+        timeout: 15_000,
+      });
+      await shoot(page, testInfo, "hold-timer-running");
+      await page.getByTestId("work-stop-complete").click();
+      await expect(timer).toHaveCount(0);
+
+      // --- one save with the stopped time and the weight typed before it
+      await expect(check(row)).toHaveText("Done", { timeout: 20_000 });
+      await expect(page.getByTestId(/^load-check-/)).toHaveCount(0);
+      await expect(added).toHaveValue("10");
+      const held = Number(await seconds.inputValue());
+      expect(held).toBeGreaterThanOrEqual(2);
+      expect(held).toBeLessThan(60);
+      await shoot(page, testInfo, "hold-done");
+      const setId = ((await row.getAttribute("data-testid")) ?? "").replace(
+        /^set-row-/,
+        "",
+      );
+
+      await page.getByTestId("finish-workout").click();
+      await page.getByTestId("finish-session").click();
+      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+
+      // History reads the server, so the finish has to have reached it.
+      let sessionId = "";
+      await withPool(async (pool) => {
+        await expect
+          .poll(
+            async () => {
+              const result = await pool.query<{ id: string; status: string }>(
+                `select id, status from workout_sessions order by started_at desc limit 1`,
+              );
+              sessionId = result.rows[0]?.id ?? "";
+              return result.rows[0]?.status;
+            },
+            { timeout: 20_000 },
+          )
+          .toBe("completed");
+        const stored = await pool.query<{
+          duration_seconds: number | null;
+          added_load_kg: string | null;
+          load_kg: string | null;
+          reps: number | null;
+          completed: boolean;
+        }>(
+          `select duration_seconds, added_load_kg, load_kg, reps, completed
+             from set_logs where id = $1`,
+          [setId],
+        );
+        expect(stored.rows).toEqual([
+          {
+            duration_seconds: held,
+            added_load_kg: "10.00",
+            load_kg: null,
+            reps: null,
+            completed: true,
+          },
+        ]);
+      });
+
+      await page.goto(`/history/${sessionId}`);
+      await expect(page.getByTestId(`detail-set-${setId}`)).toContainText(
+        `+10 kg · ${String(held)}s`,
+        { timeout: 20_000 },
+      );
+      await shoot(page, testInfo, "hold-in-history");
+    } finally {
+      await authenticator.dispose();
+      // The people first: their workout points at the hold.
+      await withPool(async (pool) => {
+        await resetIdentity(pool);
+        await removeHold(pool);
+      });
     }
   });
 });

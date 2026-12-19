@@ -55,11 +55,13 @@ export type SetVariant = {
 /**
  * The variants, keyed by what PRODUCT_SPEC §13 "Modality UIs" calls them.
  *
- * `isometric` has no line in that list, and is given `timed`'s fields: a held
- * position is measured by how long it was held, which is what §9 says its
- * measurement is. It is a real modality with 148 exercises behind it, so
- * leaving it to fall through to strength would put a LOAD box in front of
- * every plank in the catalog.
+ * `isometric` has no line in that list. A held position is measured by how
+ * long it was held, which is what §9 says its measurement is, so seconds come
+ * first. A hold can also be made harder with a plate on the back or a bell in
+ * the hands, so it takes an optional added weight after the seconds, logged
+ * the way a bodyweight set logs its belt: never a LOAD box, since the body is
+ * still what is held, and left blank for the many holds done with none.
+ * `timed` stays seconds alone; its custom exercises carry no weight.
  */
 const VARIANTS: Record<SetVariantKind, readonly SetField[]> = {
   strength: ["load", "reps", "effort"],
@@ -68,7 +70,7 @@ const VARIANTS: Record<SetVariantKind, readonly SetField[]> = {
   timed: ["duration"],
   distance: ["distance", "duration"],
   cardio: ["duration", "distance", "speed", "incline"],
-  isometric: ["duration"],
+  isometric: ["duration", "addedLoad"],
 };
 
 /**

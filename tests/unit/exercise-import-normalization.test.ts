@@ -268,6 +268,67 @@ describe("deriveModality", () => {
     ).toBe("bodyweight");
   });
 
+  it("makes a listed hold isometric even when its equipment says bodyweight", () => {
+    expect(
+      deriveModality(
+        row({
+          name: "Bodyweight Forearm Plank",
+          primaryEquipment: "Bodyweight",
+          secondaryEquipment: "None",
+          movementPattern1: "Anti-Extension",
+        }),
+      ),
+    ).toBe("isometric");
+  });
+
+  it("makes a listed hold isometric even when secondary equipment says strength", () => {
+    expect(
+      deriveModality(
+        row({
+          name: "Bodyweight Copenhagen Plank",
+          primaryEquipment: "Bodyweight",
+          secondaryEquipment: "Bench (Flat)",
+          movementPattern1: "Hip Adduction",
+        }),
+      ),
+    ).toBe("isometric");
+    expect(
+      deriveModality(
+        row({
+          name: "Single Arm Kettlebell Copenhagen Plank",
+          primaryEquipment: "Kettlebell",
+          secondaryEquipment: "Bench (Flat)",
+        }),
+      ),
+    ).toBe("isometric");
+  });
+
+  it("keeps an unlisted bodyweight row tagged Isometric Hold in reps", () => {
+    expect(
+      deriveModality(
+        row({
+          name: "Bodyweight Hollow Body Rock",
+          primaryEquipment: "Bodyweight",
+          secondaryEquipment: "None",
+          movementPattern1: "Isometric Hold",
+        }),
+      ),
+    ).toBe("bodyweight");
+  });
+
+  it("keeps an unlisted plank-named strength row in reps", () => {
+    expect(
+      deriveModality(
+        row({
+          name: "Slider Plank Jack",
+          primaryEquipment: "Slider",
+          secondaryEquipment: "None",
+          movementPattern1: "Anti-Extension",
+        }),
+      ),
+    ).toBe("strength");
+  });
+
   it("never invents a cardio, timed, or distance modality from this source", () => {
     // The workbook has no cardio equipment and no duration column, so those
     // modalities cannot be derived — only user-created exercises produce them.

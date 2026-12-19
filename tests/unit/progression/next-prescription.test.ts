@@ -174,8 +174,8 @@ describe("policyFor", () => {
     expect(policyFor({ policy: "double" }, "greyskull", "reps")).toBe("double");
   });
 
-  it("refuses a policy that makes no sense for the mode", () => {
-    expect(policyFor({ mode: "time", policy: "greyskull" }, null, "time")).toBe("off");
+  it("runs a hold's reps rule as time and refuses one that makes no sense for the mode", () => {
+    expect(policyFor({ mode: "time", policy: "greyskull" }, null, "time")).toBe("time");
     expect(policyFor({ mode: "cardio", policy: "linear" }, null, "cardio")).toBe("off");
     expect(POLICIES_FOR.cardio).toEqual(["off"]);
   });

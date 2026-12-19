@@ -268,6 +268,23 @@ function carries(
   return sameTargetKg(mine, source.target[field]);
 }
 
+/** Use the captured values when available, otherwise resolve this row's plan. */
+export function displayedTargetValues(
+  set: SetLog,
+  planned: PlannedExercise | null,
+  target?: TargetSet | null,
+): TargetValues {
+  return (
+    target?.values ??
+    resolveDisplayedTargets({
+      planned,
+      setNumber: set.setNumber,
+      side: set.side,
+      isWarmup: set.isWarmup,
+    }).values
+  );
+}
+
 export function setEntryFor(input: {
   set: SetLog;
   planned: PlannedExercise | null;
@@ -290,26 +307,7 @@ export function setEntryFor(input: {
   const { set, planned, unit } = input;
   if (set.completed) return storedEntry(set, unit);
 
-  const displayed = (row: SetLog): TargetValues =>
-    (
-      input.siblingTargets?.find(
-        (target) => target.setNumber === row.setNumber && target.side === row.side,
-      ) ??
-      resolveDisplayedTargets({
-        planned,
-        setNumber: row.setNumber,
-        side: row.side,
-        isWarmup: row.isWarmup,
-      })
-    ).values;
-  const target =
-    input.target?.values ??
-    resolveDisplayedTargets({
-      planned,
-      setNumber: set.setNumber,
-      side: set.side,
-      isWarmup: set.isWarmup,
-    }).values;
+  const target = displayedTargetValues(set, planned, input.target);
   const sourceSet = carrySourceFor(
     input.siblings ?? [],
     set,
@@ -320,7 +318,14 @@ export function setEntryFor(input: {
       ? null
       : {
           set: sourceSet,
-          target: displayed(sourceSet),
+          target: displayedTargetValues(
+            sourceSet,
+            planned,
+            input.siblingTargets?.find(
+              (row) =>
+                row.setNumber === sourceSet.setNumber && row.side === sourceSet.side,
+            ),
+          ),
           otherSide: sourceSet.side !== set.side,
         };
   const carried = (field: LoadField): number | null =>

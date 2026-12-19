@@ -23,17 +23,17 @@ target as immutable evidence of that session’s intention.
 
 ## Policies
 
-| Policy       | Up when…                                                                    | Deload after | Deload to                             |
-| ------------ | --------------------------------------------------------------------------- | ------------ | ------------------------------------- |
-| `off`        | never                                                                       | —            | —                                     |
-| `linear`     | every set hit the target reps                                               | 3 misses     | 90 %, snapped                         |
-| `greyskull`  | the final AMRAP set beat the target; twice the target takes a double jump   | 1 miss       | 90 %, snapped                         |
-| `double`     | every set reached the top of the rep range; reps go back to the bottom      | 3 misses     | 90 %, at the floor                    |
-| `time`       | every set was held for the full duration; the target grows by the increment | 3 misses     | 90 %, snapped                         |
-| `percentage` | every set hit the target at its share of the estimated max                  | 2 misses     | 90 % of the reference, then the share |
-| `tm`         | every set hit the target at its share of the training max                   | 2 misses     | 90 % of the reference, then the share |
-| `volume`     | every set clean; a set is added, and only at the ceiling does load move     | 3 misses     | 90 %, back to the plan's sets         |
-| `wave`       | the week advances on each session that goes well, a miss repeats the week   | by schedule  | the light week                        |
+| Policy       | Up when…                                                                                       | Deload after | Deload to                             |
+| ------------ | ---------------------------------------------------------------------------------------------- | ------------ | ------------------------------------- |
+| `off`        | never                                                                                          | —            | —                                     |
+| `linear`     | every set hit the target reps                                                                  | 3 misses     | 90 %, snapped                         |
+| `greyskull`  | the final AMRAP set beat the target; twice the target takes a double jump                      | 1 miss       | 90 %, snapped                         |
+| `double`     | every set reached the top of the rep range; reps go back to the bottom                         | 3 misses     | 90 %, at the floor                    |
+| `time`       | every set was held for the full duration; the target grows by the increment, to 60 s on a hold | 3 misses     | 90 %, snapped                         |
+| `percentage` | every set hit the target at its share of the estimated max                                     | 2 misses     | 90 % of the reference, then the share |
+| `tm`         | every set hit the target at its share of the training max                                      | 2 misses     | 90 % of the reference, then the share |
+| `volume`     | every set clean; a set is added, and only at the ceiling does load move                        | 3 misses     | 90 %, back to the plan's sets         |
+| `wave`       | the week advances on each session that goes well, a miss repeats the week                      | by schedule  | the light week                        |
 
 A **miss** is a completed session that did not meet the rep or duration target
 the workout captured for that day: a set below it, an unticked set, or fewer sets
@@ -47,6 +47,40 @@ reps instead: one rep at a time to the top of the range, then a set is added and
 reps return to the bottom of the range (`repsMin`: 8 for an 8 to 12 plan, not
 12), up to six sets — past that the prescription holds and
 says load or a harder variation is the next step. There is nothing to deload to.
+
+**Holds** (`isometric`) progress by time, 5 s at a time unless the exercise's
+config says otherwise, and stop at `HOLD_CEILING_SECONDS` = 60 s, which sits
+beside `DEFAULT_SEC_INCREMENT` in `policies.ts`. `from-cyclefit.ts` sets the
+engine config's `maxSeconds` for every isometric exercise, dead hangs included;
+a `timed` custom exercise gets none and keeps growing. When every set held the
+goal, the next target is the goal plus the increment, capped at 60 s (58 s goes
+to 60 s). At or above 60 s the target stays at the goal as kind `hold`, with the
+exported `HOLD_CEILING_WHY`: "Held {0}s on every set. Add weight or move to a
+harder variation." A goal above 60 s that the lifter set is never lowered by
+the ceiling, and a deload works as on any time row. A hold's performed weight is
+its added_load_kg, read once.
+
+**A heavier hold starts a new baseline.** For automatic isometric work the
+engine compares the heaviest completed working weight with the one before
+(no weight counts as zero). When it went up, the new goal comes from the
+shortest completed working hold, with a positive duration, at the new heaviest
+weight. Skipped sets, warm-ups, incomplete side pairs and lighter back-off sets
+never set it, and with no such set there is no new baseline. That duration is
+rounded down to the increment, kept at one increment at least, and capped at
+60 s unless the lifter's goal was already higher: 60 s at no weight followed by
+42 s at +10 kg gives 40 s, and 40 s held at +10 kg then gives 45 s. The why is
+the exported `HEAVIER_HOLD_WHY`: "Heavier hold. Build back up from {0}s." The
+miss streak resets at that workout, both in progression and when the review
+recomputes it, so only misses after the heavier hold count toward a deload.
+The paired-side, manual and non-evaluable safeguards apply unchanged.
+
+The cycle review reads a hold at its ceiling, or at an unchanged baseline, as
+`no_change_needed`, never as `missed_target`, and adds no new reason code, so
+stored reviews still read. A revised hold time, including a ceiling reached during
+the cycle or a heavier hold's new baseline, is carried explicitly into the review's proposal and the next cycle's
+draft, deterministic or AI-assisted, because a `keep` action alone would lose
+it. It is explained as a new baseline, never as a miss, a weight decrease or a
+deload.
 
 A workout with nothing ticked is not bodyweight work. Its sets hold no logged
 load, so the engine reads the load each set was asked for in the workout's
@@ -86,7 +120,13 @@ steps its rep target by two, so each side gets a whole rep.
 | `wave_531`               | `wave`                | Fives, threes, a single, then a light week, off a training max.         |
 
 A policy that makes no sense for the exercise's mode (a time policy on a reps
-exercise, anything but `off` on cardio) resolves to `off`.
+exercise, anything but `off` on cardio) resolves to `off`, with one exception:
+on an exercise logged in seconds, an automatic rule the row itself names
+(`linear`, `double`, `bodyweight_progression` and the rest) runs as `time`
+(`policyFor`). A hold the AI planner, the editor or a carried row gave a reps
+rule therefore still progresses, with no prompt change. `manual`, `off`, a rule
+this build does not know, and a cycle-wide default the row never chose stay
+`off`.
 
 The last four need an exercise logged with BOTH a load and reps, and a row
 measured in reps rather than seconds. `strategyAllowsModality` answers the first

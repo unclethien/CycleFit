@@ -13,6 +13,7 @@ import { Toast } from "@/features/ui/toast";
 import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
+import { loadIncrement } from "@/lib/workouts/load-units";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 import { TestAccountProvider } from "../fixtures/account-provider";
@@ -66,6 +67,8 @@ function snapshot(options: {
   bodyweightKg?: string | null;
   /** One entry per row; a unilateral set is two rows sharing a set number. */
   sides?: readonly ("both" | "left" | "right")[];
+  targetDurationSeconds?: number | null;
+  unitSystem?: "metric" | "imperial";
 }): WorkoutSnapshotPayload {
   const sides = options.sides ?? ["both"];
   setIds = sides.map(() => newOperationId());
@@ -140,7 +143,7 @@ function snapshot(options: {
           targetLoadKg: options.targetLoadKg ?? null,
           targetRir: options.targetRir ?? null,
           targetRpe: null,
-          targetDurationSeconds: null,
+          targetDurationSeconds: options.targetDurationSeconds ?? null,
           targetDistanceM: null,
           targetAssistedLoadKg: options.targetAssistedLoadKg ?? null,
           restSeconds: 120,
@@ -164,7 +167,7 @@ function snapshot(options: {
       },
     ],
     preferences: {
-      unitSystem: "imperial",
+      unitSystem: options.unitSystem ?? "imperial",
       effortScale: "rir",
       bodyweightKg: options.bodyweightKg ?? null,
       bodyweightRecordedOn: null,
@@ -309,13 +312,32 @@ describe("the controls a modality poses", () => {
     expect(screen.queryByTestId(`set-effort-${setIds[0]}`)).toBeNull();
   });
 
-  it("measures an isometric hold by duration rather than by load", async () => {
-    await cache(snapshot({ modality: "isometric" }));
+  it("measures an isometric hold in seconds first, then added weight, and never by load", async () => {
+    await cache(snapshot({ modality: "isometric", targetDurationSeconds: 45 }));
     renderLogger();
 
     await screen.findByTestId(`set-row-${setIds[0]}`);
 
-    expect(controlsOn(setIds[0]!)).toEqual(["set-duration"]);
+    expect(controlsOn(setIds[0]!)).toEqual(["set-duration", "set-added-load"]);
+    expect(screen.queryByTestId(`set-effort-${setIds[0]}`)).toBeNull();
+
+    // The open row's steppers: seconds move by 5, and the added weight's
+    // waits, hidden, for a first value, as a bodyweight set's does.
+    const duration = screen.getByTestId(
+      `set-duration-${setIds[0]}`,
+    ) as HTMLInputElement;
+    expect(duration.value).toBe("45");
+    await userEvent.click(screen.getByTestId(`set-duration-${setIds[0]}-up`));
+    expect(duration.value).toBe("50");
+
+    const addedUp = screen.getByTestId(`set-added-load-${setIds[0]}-up`);
+    expect(addedUp.closest(".nx-stepper")?.hasAttribute("hidden")).toBe(true);
+    await userEvent.type(screen.getByTestId(`set-added-load-${setIds[0]}`), "10");
+    expect(addedUp.closest(".nx-stepper")?.hasAttribute("hidden")).toBe(false);
+    await userEvent.click(addedUp);
+    expect(
+      (screen.getByTestId(`set-added-load-${setIds[0]}`) as HTMLInputElement).value,
+    ).toBe(String(10 + loadIncrement({ unitSystem: "imperial" })));
   });
 
   it("puts no load box in front of a cardio set", async () => {
@@ -457,6 +479,10 @@ describe("what a row is allowed to record", () => {
     await userEvent.type(screen.getByTestId(`set-speed-${setIds[0]}`), "11.5");
     await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
 
+    // With no time target, a 20-minute entry asks before it is saved.
+    await userEvent.click(
+      await screen.findByTestId(`duration-check-${setIds[0]}-confirm`),
+    );
     await waitFor(async () => {
       expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
     });
@@ -522,6 +548,165 @@ describe("what a row is allowed to record", () => {
     expect(op).toMatchObject({
       kind: "edit_set",
       payload: { reps: 6, bodyweightKg: 82.5 },
+    });
+  });
+});
+
+/**
+ * A hold takes an optional added weight: a plate on the back, a bell in the
+ * hands. A tap saves both measurements, asks the question a bodyweight set asks
+ * about an implausible weight, and asks before saving a time far past the
+ * target. A hold with no weight saves at once, with nothing sent for the weight.
+ */
+describe("ticking a hold", () => {
+  const hold = () =>
+    snapshot({
+      modality: "isometric",
+      targetDurationSeconds: 45,
+      unitSystem: "metric",
+    });
+
+  const box = (field: string): HTMLInputElement =>
+    screen.getByTestId(`set-${field}-${setIds[0]}`) as HTMLInputElement;
+
+  async function opsNow() {
+    return listAllOps(getOfflineDb(userId));
+  }
+
+  it("saves 45 seconds and 10 kg added in one tap", async () => {
+    await cache(hold());
+    renderLogger();
+
+    await userEvent.type(
+      await screen.findByTestId(`set-added-load-${setIds[0]}`),
+      "10",
+    );
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+
+    await waitFor(async () => {
+      expect(await opsNow()).toHaveLength(1);
+    });
+    const [op] = await opsNow();
+    expect(op?.kind).toBe("complete_set");
+    const payload = op?.payload as Record<string, unknown>;
+    expect(payload).toMatchObject({
+      durationSeconds: 45,
+      addedLoadKg: 10,
+      entryUnit: "kg",
+    });
+    expect(payload).not.toHaveProperty("loadKg");
+    expect(payload).not.toHaveProperty("reps");
+    expect(payload).not.toHaveProperty("bodyweightKg");
+    expect(payload).not.toHaveProperty("rir");
+  });
+
+  it("saves a hold with no added weight at once, sending none rather than 0", async () => {
+    await cache(hold());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+
+    await waitFor(async () => {
+      expect(await opsNow()).toHaveLength(1);
+    });
+    const [op] = await opsNow();
+    expect(op?.payload).toMatchObject({ durationSeconds: 45 });
+    expect(op?.payload).not.toHaveProperty("addedLoadKg");
+    expect(screen.queryByTestId(`no-weight-${setIds[0]}`)).toBeNull();
+    expect(screen.queryByTestId(`load-check-${setIds[0]}`)).toBeNull();
+  });
+
+  it("clears a stored added weight to null when the cell is emptied on a done hold", async () => {
+    const payload = hold();
+    const stored = payload.activeSession!.exerciseLogs[0]!.setLogs[0]!;
+    stored.completed = true;
+    stored.completedAt = "2026-08-29T15:10:00.000Z";
+    stored.durationSeconds = 45;
+    stored.addedLoadKg = "10.00";
+    stored.entryUnit = "kg";
+    await cache(payload);
+    renderLogger();
+
+    await screen.findByTestId(`set-added-load-${setIds[0]}`);
+    await userEvent.clear(box("added-load"));
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+
+    await waitFor(async () => {
+      expect(await opsNow()).toHaveLength(1);
+    });
+    const [op] = await opsNow();
+    expect(op).toMatchObject({ kind: "edit_set", payload: { addedLoadKg: null } });
+  });
+
+  it("asks about +400 kg before saving, and saves nothing on Change it", async () => {
+    await cache(hold());
+    renderLogger();
+
+    await userEvent.type(
+      await screen.findByTestId(`set-added-load-${setIds[0]}`),
+      "400",
+    );
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+
+    const question = await screen.findByTestId(`load-check-${setIds[0]}`);
+    expect(question.textContent).toContain("Is 400 kg added right?");
+
+    await userEvent.click(screen.getByTestId(`load-check-${setIds[0]}-cancel`));
+    expect(box("added-load").value).toBe("400");
+    expect(await opsNow()).toHaveLength(0);
+
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+    await userEvent.click(await screen.findByTestId(`load-check-${setIds[0]}-confirm`));
+
+    await waitFor(async () => {
+      expect(await opsNow()).toHaveLength(1);
+    });
+    expect((await opsNow())[0]?.payload).toMatchObject({
+      durationSeconds: 45,
+      addedLoadKg: 400,
+    });
+  });
+
+  it("asks before saving a typed time far past the target", async () => {
+    await cache(hold());
+    renderLogger();
+
+    await screen.findByTestId(`set-duration-${setIds[0]}`);
+    await userEvent.clear(box("duration"));
+    await userEvent.type(box("duration"), "720");
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+
+    expect(
+      (await screen.findByTestId(`duration-check-${setIds[0]}`)).textContent,
+    ).toContain("That's 12:00. Keep it?");
+    await userEvent.click(screen.getByTestId(`duration-check-${setIds[0]}-cancel`));
+    expect(box("duration").value).toBe("720");
+    expect(await opsNow()).toHaveLength(0);
+  });
+
+  it("does not ask about a long time again when a done hold's weight is corrected", async () => {
+    const payload = hold();
+    const stored = payload.activeSession!.exerciseLogs[0]!.setLogs[0]!;
+    stored.completed = true;
+    stored.completedAt = "2026-08-29T15:10:00.000Z";
+    stored.durationSeconds = 720;
+    stored.addedLoadKg = "10.00";
+    stored.entryUnit = "kg";
+    await cache(payload);
+    renderLogger();
+
+    await screen.findByTestId(`set-added-load-${setIds[0]}`);
+    await userEvent.clear(box("added-load"));
+    await userEvent.type(box("added-load"), "12");
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+
+    await waitFor(async () => {
+      expect(await opsNow()).toHaveLength(1);
+    });
+    expect(screen.queryByTestId(`duration-check-${setIds[0]}`)).toBeNull();
+    expect((await opsNow())[0]).toMatchObject({
+      kind: "edit_set",
+      payload: { addedLoadKg: 12 },
     });
   });
 });

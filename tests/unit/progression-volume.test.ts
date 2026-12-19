@@ -130,7 +130,10 @@ describe("volume: bounds and edges", () => {
     expect(p.weight).toBe(55);
   });
 
-  it("has no opinion about a timed exercise", () => {
-    expect(ask([], row({ mode: "time", seconds: 45 })).kind).toBe("off");
+  it("runs a timed exercise as time progression", () => {
+    expect(ask([], row({ mode: "time", seconds: 45 }))).toMatchObject({
+      policy: "time",
+      kind: "first",
+    });
   });
 });

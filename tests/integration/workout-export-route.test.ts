@@ -64,6 +64,7 @@ type SetInput = {
   reps?: number | null;
   rir?: number | null;
   assistedLoadKg?: string | null;
+  addedLoadKg?: string | null;
   durationSeconds?: number | null;
 };
 
@@ -72,6 +73,8 @@ type ExerciseInput = {
   name: string;
   position: number;
   notes?: string | null;
+  /** The type the log recorded. Strength unless a case says otherwise. */
+  modality?: "strength" | "isometric";
   sets: SetInput[];
 };
 
@@ -121,7 +124,7 @@ async function logWorkout(input: {
       notes: exercise.notes ?? null,
       exerciseNameSnapshot: exercise.name,
       exerciseSlugSnapshot: `fixture-${String(exercise.exerciseIndex)}`,
-      exerciseModalitySnapshot: "strength",
+      exerciseModalitySnapshot: exercise.modality ?? "strength",
       exerciseLateralitySnapshot: "bilateral",
     });
     await db
@@ -143,6 +146,7 @@ async function logWorkout(input: {
         rir: set.rir ?? null,
         effortScale: set.rir == null ? null : ("rir" as const),
         assistedLoadKg: set.assistedLoadKg ?? null,
+        addedLoadKg: set.addedLoadKg ?? null,
         durationSeconds: set.durationSeconds ?? null,
         completedAt: set.completed === false ? null : startedAt,
       })),
@@ -266,6 +270,55 @@ describe("GET /api/settings/export/workouts", () => {
       "Assistance (kg)": "20",
       Reps: "8",
       "Exercise note": "",
+    });
+  });
+
+  it("writes a hold's seconds and its added weight, with no load or reps", async () => {
+    await logWorkout({
+      startedAt: "2026-11-03T23:30:00Z",
+      exercises: [
+        {
+          exerciseIndex: 2,
+          name: "Forearm Plank",
+          position: 1,
+          modality: "isometric",
+          sets: [
+            {
+              setNumber: 1,
+              loadKg: null,
+              entryUnit: "kg",
+              reps: null,
+              addedLoadKg: "10.00",
+              durationSeconds: 45,
+            },
+            {
+              setNumber: 2,
+              loadKg: null,
+              entryUnit: null,
+              reps: null,
+              durationSeconds: 50,
+            },
+          ],
+        },
+      ],
+    });
+
+    const rows = await readExport(await getExport());
+
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      Exercise: "Forearm Plank",
+      "Load (kg)": "",
+      "Load (entry unit)": "",
+      "Added load (kg)": "10",
+      Reps: "",
+      "Duration (seconds)": "45",
+    });
+    expect(rows[1]).toMatchObject({
+      "Load (kg)": "",
+      "Added load (kg)": "",
+      Reps: "",
+      "Duration (seconds)": "50",
     });
   });
 

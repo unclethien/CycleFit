@@ -2,6 +2,8 @@ import type { TargetBundle } from "@/domain/planning/edit-permissions";
 import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/effort";
 import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
 import {
+  HEAVIER_HOLD_WHY,
+  HOLD_CEILING_WHY,
   NON_EVALUABLE_WHY,
   REP_CLIMB_HOLD_WHY,
   type Prescription,
@@ -291,6 +293,7 @@ function exerciseActions(
       sessions,
       stallCount,
       targets: proposed ?? current,
+      holdStep: decision.holdStep,
     };
 
     return view(input.newId, {
@@ -423,7 +426,10 @@ function proposedFor(
   // rule for choosing a different range, so it offers the change, not a value.
   if (action === "change_rep_range" || action === "no_change") return current;
   if (!engineChose) return null;
-  return decision.action === "keep" ? current : prescribed;
+  if (decision.action !== "keep") return prescribed;
+  // The time actually reached may differ from the plan's starting time,
+  // both at the ceiling and when rebuilding with more weight.
+  return decision.holdStep === undefined ? current : prescribed;
 }
 
 function dayActions(
@@ -677,7 +683,14 @@ export function prescribedBundle(
   };
 }
 
-type Decision = { action: AllowedActionKind; reasonCode: ReasonCode };
+type Decision = {
+  action: AllowedActionKind;
+  reasonCode: ReasonCode;
+  /** A hold at its ceiling, or one rebuilding at a heavier weight. */
+  holdStep?: HoldStep | undefined;
+};
+
+type HoldStep = NonNullable<ExplanationArgs["holdStep"]>;
 
 /**
  * The engine's prescription, named in the action vocabulary.
@@ -716,11 +729,17 @@ function decide(
       return { action: "keep", reasonCode: "progression_off" };
     case "first":
       return { action: "keep", reasonCode: "insufficient_history" };
-    case "hold":
+    case "hold": {
+      const holdStep = holdStepOf(prescription);
       return {
         action: "keep",
-        reasonCode: holdReason(prescription, current, repsOnly),
+        reasonCode:
+          holdStep === undefined
+            ? holdReason(prescription, current, repsOnly)
+            : "no_change_needed",
+        holdStep,
       };
+    }
     case "up": {
       if (grew(prescribed.sets, current.sets))
         return { action: "increase_sets", reasonCode: "top_of_range" };
@@ -768,6 +787,19 @@ function holdReason(
   return noLoadToAdd && atCeiling && atTopOfRange
     ? "bodyweight_max_sets"
     : "missed_target";
+}
+
+/**
+ * A hold at its time ceiling, or a hold rebuilding at a heavier weight. Both
+ * are a decision rather than a shortfall, so the review reads them as nothing
+ * to change, never as a missed target. Matched on the engine's exact template,
+ * as the other holds are.
+ */
+function holdStepOf(prescription: Prescription): HoldStep | undefined {
+  const template = prescription.why?.[0];
+  if (template === HOLD_CEILING_WHY) return "ceiling";
+  if (template === HEAVIER_HOLD_WHY) return "heavier";
+  return undefined;
 }
 
 function upReason(policy: Policy): ReasonCode {

@@ -8,6 +8,7 @@ import {
   discardOperation,
   enqueueOperation,
   keepAsSecondWorkout,
+  listAllOps,
   markFailed,
   markSending,
   STALE_SEND_MS,
@@ -1374,6 +1375,115 @@ describe("the escape hatch", () => {
 
     expect(outcome.sent).toBe(1);
     expect(remote.ids()).toEqual([queued.opId, queued.opId]);
+  });
+});
+
+describe("a weighted hold sent to a server rolled back to before holds took weight", () => {
+  /*
+   * The release's default rollback is the previous image, whose isometric
+   * variant records seconds only: it answers a hold carrying added weight with
+   * 409, the workout's finish waits behind it, and the lifter is told to keep
+   * the queue, restore a compatible build and tap Retry. Reopening the app must
+   * not lose or rewrite the queued hold, and the retry must deliver the same
+   * operations once each.
+   */
+  const OLD_SERVER_REFUSAL = () =>
+    new HttpError(
+      409,
+      "addedLoadKg is not valid for a isometric exercise.",
+      "conflict",
+    );
+
+  async function queueWeightedHoldWorkout(db: OfflineDb) {
+    const sessionId = "019b2a00-0000-7000-8000-00000000a001";
+    const start = await enqueueOperation(db, {
+      operation: startSession({ sessionId }),
+      queueGroup: sessionId,
+    });
+    const hold = await enqueueOperation(db, {
+      operation: {
+        operationId: "019b2a00-0000-7000-8000-00000000a002",
+        kind: "complete_set",
+        entityId: "019b2a00-0000-7000-8000-00000000a003",
+        payload: {
+          completedAt: "2026-08-25T17:05:00.000Z",
+          durationSeconds: 45,
+          addedLoadKg: 10,
+          entryUnit: "kg",
+        },
+      },
+      queueGroup: sessionId,
+    });
+    const finish = await enqueueOperation(db, {
+      operation: finishSession({ sessionId }),
+      queueGroup: sessionId,
+    });
+    return { sessionId, start, hold, finish };
+  }
+
+  it("parks the hold and the finish behind it, keeps both across a reload, and delivers each once on retry", async () => {
+    const db = freshDb();
+    const oldServer = server();
+    // The start carries no measurement, so the old build takes it.
+    oldServer.willAnswer("ok", OLD_SERVER_REFUSAL());
+    const queued = await queueWeightedHoldWorkout(db);
+
+    const refused = await engineFor(db, oldServer).drain();
+
+    expect(refused.sent).toBe(1);
+    expect(refused.failedGroups).toEqual([queued.sessionId]);
+    expect(refused.retryGroups).toEqual([]);
+    // Nothing is sent past the refused hold: the finish never reached the server.
+    expect(oldServer.ids()).toEqual([queued.start.opId, queued.hold.opId]);
+
+    // The app is closed and reopened: a new connection and a new engine, with
+    // nothing in memory carried over.
+    const reopened = secondTab(db);
+    db.close();
+    const kept = await listAllOps(reopened);
+    expect(kept.map(({ opId, status, kind }) => ({ opId, status, kind }))).toEqual([
+      { opId: queued.hold.opId, status: "failed", kind: "complete_set" },
+      { opId: queued.finish.opId, status: "pending", kind: "finish_session" },
+    ]);
+    expect(kept[0]).toMatchObject({ lastErrorCode: "conflict" });
+    expect(kept[0]?.payload).toEqual({
+      completedAt: "2026-08-25T17:05:00.000Z",
+      durationSeconds: 45,
+      addedLoadKg: 10,
+      entryUnit: "kg",
+    });
+
+    // A retry while the old build still serves parks it again and loses nothing.
+    const stillOld = server();
+    stillOld.willAnswer(OLD_SERVER_REFUSAL());
+    const afterReload = engineFor(reopened, stillOld);
+    const again = await afterReload.retry(queued.sessionId);
+    expect(again.sent).toBe(0);
+    expect(again.failedGroups).toEqual([queued.sessionId]);
+    expect(await countPendingOps(reopened)).toBe(2);
+    afterReload.stop();
+
+    // A compatible build is back: Retry sends the same two operations, once each.
+    const compatible = server();
+    const restored = engineFor(reopened, compatible);
+    const outcome = await restored.retry(queued.sessionId);
+
+    expect(outcome.sent).toBe(2);
+    expect(outcome.failedGroups).toEqual([]);
+    expect(compatible.ids()).toEqual([queued.hold.opId, queued.finish.opId]);
+    expect(compatible.sent[0]).toEqual({
+      operationId: queued.hold.opId,
+      kind: "complete_set",
+      entityId: "019b2a00-0000-7000-8000-00000000a003",
+      payload: {
+        completedAt: "2026-08-25T17:05:00.000Z",
+        durationSeconds: 45,
+        addedLoadKg: 10,
+        entryUnit: "kg",
+      },
+    });
+    expect(await countPendingOps(reopened)).toBe(0);
+    expect(restored.getState()).toMatchObject({ pendingCount: 0, failedCount: 0 });
   });
 });
 

@@ -257,9 +257,20 @@ cardio, unilateral, isometric (extensible). Measurements: load, reps, duration,
 distance, speed, incline, bodyweight, added_load, assisted_load, reps_per_side,
 and how the set felt (the logger saves RIR; RPE only on older history or a CSV import). UI adapts by modality; irrelevant fields never shown. Bodyweight is not
 zero load (supports BW, BW+load, BW−assistance). A bodyweight exercise is
-logged in reps: a target held for time on one (a plank set in seconds rather
-than reps) is not offered yet. The work timer appears wherever a set records
-a duration: timed, isometric, distance and cardio exercises.
+logged in reps. A hold, such as a plank, a wall sit or an L-sit, is an
+isometric exercise: it is planned and logged in seconds, never in reps. The
+workbook's tags cannot say which exercises are held, so a reviewed list of 46
+catalog holds is isometric whatever its equipment or patterns
+(docs/EXERCISE_IMPORT.md); exercises with a moving part stay reps. The AI
+planner, the standard plan, the plan editor and Kai give a hold a time target
+only, and a reps target on one is refused with "this exercise is planned by
+time, not reps." Kai adds a hold at the planner's default time (30 s for a
+beginner, 45 s otherwise) and cannot change its seconds yet. A hold takes an
+optional added weight, a plate on the back or a bell in the hand, logged the
+way a bodyweight set logs its belt and shown as "+10 kg · 45s". A plan never
+targets that weight; it comes from what was logged. A timed custom exercise
+logs seconds alone. The work timer appears wherever a set records a duration:
+timed, isometric, distance and cardio exercises.
 
 Volume and records read the external load only. **Volume** is the sum of (load +
 added load) × reps over completed working sets, everywhere it is shown: the
@@ -268,6 +279,8 @@ finished workouts count, including one ended early; an abandoned or still-open
 workout's sets stay in History and add no volume. Each figure names the span it
 covers, such as "Last 26 weeks". A plain
 bodyweight set and an assisted set add 0, and a weighted pull-up adds its plate.
+A hold adds 0 whatever its added weight, and its record is the longest hold,
+with or without weight; it sets no weight or estimated-1RM record.
 An assisted lift (band or machine help, flagged on the exercise) records the
 help in assisted_load and never in load, so it sets no heaviest-set or
 estimated-1RM record. Its record is **Least assistance**: the lowest assistance
@@ -675,6 +688,16 @@ and the editor's week groups all read these weeks.
     or "Add lb"; a done set's reads "No kg" or "No lb". Emptying a stored cell of a
     done set and applying it clears the stored value (and, for a weight, the
     unit it was entered in).
+  - **A long time is asked about.** Before a time is saved, the logger asks
+    "That's {time}. Keep it?" when the time is more than twice the set's
+    target, or more than 3 minutes when the set has no target, on every
+    exercise logged in seconds. Change it keeps the time in its cell to edit;
+    Keep it saves, and the same value is not asked about again. "Stop and
+    complete set" goes through the same questions as a tap, the added-weight
+    question on a hold included, and nothing saves until they are answered;
+    plain Stop fills the cell without saving. A hold with no added weight
+    saves without a weight question, and a blank added weight is stored as
+    none, not 0.
   - **A cell takes a plain number, within what a set can hold.** Every
     measurement cell reads plain decimals ("60", "62.5", "60." and ".5"), and
     one comma is read as the decimal point ("60,5", ",5"). A number typed with
@@ -893,7 +916,14 @@ stall: reduce load/volume, hold, change rep range, change exercise. Pain flags
 override progression/deload. Every decision carries reason_code + human
 explanation (AI may reword, never invent). PRs: highest load, est-1RM, most reps
 @load, longest duration/distance, fastest pace — deterministic; est-1RM only for
-appropriate modalities. Details: docs/PROGRESSION_ENGINE.md.
+appropriate modalities. A hold grows by 5 s once every set held its goal and
+stops at 60 s: there the target stays, and the reason suggests adding weight
+or a harder variation. A goal above 60 s that the lifter set is never lowered.
+A workout at a heavier added weight starts a new baseline from the shortest
+completed working hold at that weight, rounded down to 5 s, with the miss count
+reset, so a heavier hold builds back up rather than counting as a miss. Any
+automatic rule on an exercise logged in seconds runs as time progression. A
+timed custom exercise has no ceiling. Details: docs/PROGRESSION_ENGINE.md.
 
 ## 16. Cycle review & allowed actions (deterministic — AI never computes these)
 
@@ -996,7 +1026,11 @@ ones, with their reasons, behind one closed "Why not other changes?" disclosure
 per scope. A pain-flagged exercise offers only substitute_exercise,
 add_recovery and no_change unblocked (§17). A timed exercise's deload surfaces
 as `decrease_weight` — the engine shortens the hold, and there is no separate
-kind for it. `shorten_workout` weighs a day's estimate against the wall-clock
+kind for it. A hold at its 60 s ceiling, or at an unchanged new baseline, reads
+as no change needed, never as a target it came up short of. A hold time the
+engine revised, such as a heavier hold's new baseline, is carried into the
+review's proposal and the next cycle's draft, and is explained as a new
+baseline rather than a miss, a weight decrease or a deload. `shorten_workout` weighs a day's estimate against the wall-clock
 mean of the sessions that ran their full length; a session the user shortened
 on purpose contributes none, so choosing a 25-minute version on a busy Tuesday
 never argues that the day should lose an exercise for good.
