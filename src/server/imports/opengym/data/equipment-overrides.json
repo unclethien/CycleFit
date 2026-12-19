@@ -1,0 +1,78 @@
+{
+  "0798": {
+    "primary": "stationary-bike",
+    "note": "Filed as a leverage machine; the bike is the kit."
+  },
+  "0938": {
+    "primary": "stepmill",
+    "note": "Filed as a leverage machine; a stepper is the stepmill row."
+  },
+  "1161": {
+    "primary": "rowing-machine",
+    "note": "Filed as a leverage machine; the rower is the kit."
+  },
+  "2331": {
+    "primary": "elliptical",
+    "note": "Filed as a leverage machine; a cycle cross trainer is an elliptical."
+  },
+  "3666": {
+    "primary": "treadmill",
+    "note": "Filed as a leverage machine; the treadmill is the kit."
+  },
+  "9608": {
+    "primary": "treadmill",
+    "note": "Filed as a leverage machine; the treadmill is the kit."
+  },
+  "2197": {
+    "primary": "treadmill",
+    "note": "Filed under the stationary bike; the name says treadmill."
+  },
+  "2259": {
+    "primary": "treadmill",
+    "note": "Filed as body weight; the name says treadmill."
+  },
+  "2526": {
+    "primary": "bodyweight",
+    "note": "A vibration plate is a platform, not a load; CycleFit has no row for it."
+  },
+  "2527": {
+    "primary": "bodyweight",
+    "note": "A vibration plate is a platform, not a load; CycleFit has no row for it."
+  },
+  "3345": {
+    "primary": "bodyweight",
+    "note": "A hand spring gripper is not a plate; CycleFit has no gripper row and logs it unloaded."
+  },
+  "2731": {
+    "primary": "kettlebell",
+    "note": "Weight for height throws a handled weight, the closest row being a kettlebell."
+  },
+  "3307": {
+    "primary": "heavy-sandbag",
+    "note": "A keg is an odd object; the heavy sandbag is the strongman row CycleFit has."
+  },
+  "3317": {
+    "primary": "tire",
+    "note": "A car flip is the tire flip's strongman cousin."
+  },
+  "11716": {
+    "primary": "heavy-sandbag",
+    "note": "A stone is an odd object; the heavy sandbag is the strongman row CycleFit has."
+  },
+  "8891": {
+    "primary": "heavy-sandbag",
+    "note": "The weighted bag is a sandbag held across the back."
+  },
+  "10676": {
+    "primary": "bodyweight",
+    "note": "A loaded backpack walk is conditioning, logged as cardio on the body."
+  },
+  "10677": {
+    "primary": "bodyweight",
+    "note": "A loaded backpack run is conditioning, logged as cardio on the body."
+  },
+  "10182": {
+    "primary": "bodyweight",
+    "note": "The dumbbell is only jumped over; the burpee is unloaded."
+  }
+}

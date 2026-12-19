@@ -1,0 +1,18 @@
+{
+  "0504": {
+    "patterns": ["vertical-push"],
+    "note": "A jumping jack with a dumbbell press overhead; the press is the loaded part."
+  },
+  "3316": {
+    "patterns": ["hip-hinge"],
+    "note": "An Olympic lifting complex, filed with the cleans and snatches."
+  },
+  "3394": {
+    "patterns": ["hip-extension"],
+    "note": "A glute march is a bridge held while the legs march."
+  },
+  "3496": {
+    "patterns": ["anti-extension"],
+    "note": "Lying straight-leg marches brace the trunk like a dead bug."
+  }
+}
