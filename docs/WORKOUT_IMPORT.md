@@ -118,7 +118,7 @@ of an assisted exercise" below.
 On a hold (an `isometric` exercise, such as a plank matched from Strong's
 "Plank") the weight is the plate or bell held, so it is stored as
 `set_logs.added_load_kg`, never `load_kg`, converted and zero-handled the same
-way: `0` stays empty. A hold has no reps, so a `Reps` cell on it is dropped, and
+way: `0` or a negative weight stays empty. A hold has no reps, so a `Reps` cell on it is dropped, and
 its `Seconds` are capped at 86,400, the logger's own limit. When only reps were
 supplied, the set still counts as completed. Its duration stays blank, and it
 cannot set a duration record. The original reps remain in the import record. This applies to a
