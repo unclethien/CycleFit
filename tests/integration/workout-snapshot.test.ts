@@ -1065,6 +1065,7 @@ describe("an exercise's text details", () => {
     // Imported rows have no description; the muscles and equipment stand in.
     expect(row?.details).toEqual({
       description: null,
+      instructions: null,
       primaryMuscles: [group.name, group.child.name],
       secondaryMuscles: [],
       equipment: [kit.name],
@@ -1095,6 +1096,29 @@ describe("an exercise's text details", () => {
       await db
         .update(exercises)
         .set({ description: null })
+        .where(eq(exercises.id, first.exerciseId));
+    }
+  });
+
+  it("carries the catalogue's steps, line breaks kept and the ends trimmed", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const [first] = plannedForDay(plan, 0);
+    if (!first) throw new Error("fixture day has no exercises");
+    await db
+      .update(exercises)
+      .set({ instructions: "\n1. Brace.\n2. Drive the floor away.  " })
+      .where(eq(exercises.id, first.exerciseId));
+
+    try {
+      const snapshot = await getWorkoutSnapshot(userId, NOW);
+      expect(
+        snapshot.exerciseNames.find((row) => row.id === first.exerciseId)?.details
+          ?.instructions,
+      ).toBe("1. Brace.\n2. Drive the floor away.");
+    } finally {
+      await db
+        .update(exercises)
+        .set({ instructions: null })
         .where(eq(exercises.id, first.exerciseId));
     }
   });

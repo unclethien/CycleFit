@@ -695,6 +695,8 @@ export type ExerciseDetail = {
   slug: string;
   name: string;
   description: string | null;
+  /** How to do it, one step per line; plain text, never markup. */
+  instructions: string | null;
   modality: string;
   laterality: string | null;
   difficulty: string | null;
@@ -795,6 +797,7 @@ export async function findExerciseBySlug(
       slug: exercises.slug,
       name: exercises.name,
       description: exercises.description,
+      instructions: exercises.instructions,
       modality: exercises.modality,
       laterality: exercises.laterality,
       difficulty: exercises.difficulty,
@@ -909,6 +912,7 @@ export async function findExerciseBySlug(
     slug: base.slug,
     name: base.name,
     description: base.description,
+    instructions: base.instructions,
     modality: base.modality,
     laterality: base.laterality,
     difficulty: base.difficulty,

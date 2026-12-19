@@ -184,6 +184,7 @@ export type SnapshotExerciseName = {
 /** Text only; see `details` in snapshot.ts. */
 export type SnapshotExerciseDetails = {
   description: string | null;
+  instructions: string | null;
   primaryMuscles: string[];
   secondaryMuscles: string[];
   equipment: string[];
@@ -854,7 +855,11 @@ async function findExerciseDetails(
 
   // One transaction, one connection: the three reads go one after another.
   const rows = await tx
-    .select({ id: exercises.id, description: exercises.description })
+    .select({
+      id: exercises.id,
+      description: exercises.description,
+      instructions: exercises.instructions,
+    })
     .from(exercises)
     .where(and(inArray(exercises.id, ids), visibleExercisesFor(userId)));
   const muscleRows = await tx
@@ -884,6 +889,7 @@ async function findExerciseDetails(
       row.id,
       {
         description: row.description?.trim() ? row.description.trim() : null,
+        instructions: row.instructions?.trim() ? row.instructions.trim() : null,
         primaryMuscles: [],
         secondaryMuscles: [],
         equipment: [],

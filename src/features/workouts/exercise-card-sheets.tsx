@@ -135,7 +135,9 @@ export function hasExerciseDetails(
 ): details is ExerciseDetails {
   if (details === undefined) return false;
   const shown = shownDetails(details);
-  return shown.description !== null || shown.facts.length > 0;
+  return (
+    shown.description !== null || shown.instructions !== null || shown.facts.length > 0
+  );
 }
 
 /**
@@ -144,9 +146,11 @@ export function hasExerciseDetails(
  */
 function shownDetails(details: ExerciseDetails): {
   description: string | null;
+  instructions: string | null;
   facts: [string, string][];
 } {
   const description = details.description?.trim() ?? "";
+  const instructions = details.instructions?.trim() ?? "";
   const lists: [string, readonly string[]][] = [
     ["Main muscles", details.primaryMuscles],
     ["Also works", details.secondaryMuscles],
@@ -161,14 +165,18 @@ function shownDetails(details: ExerciseDetails): {
         .join(", "),
     ])
     .filter(([, values]) => values !== "");
-  return { description: description === "" ? null : description, facts };
+  return {
+    description: description === "" ? null : description,
+    instructions: instructions === "" ? null : instructions,
+    facts,
+  };
 }
 
 /**
  * What the catalogue says about the exercise, from the workout's saved copy:
- * its description when it has one, the muscles it works and the equipment it
- * takes. Read from this phone, so it opens with no connection; the full page
- * with everything else is the library's.
+ * its description and its steps when it has them, the muscles it works and the
+ * equipment it takes. Read from this phone, so it opens with no connection; the
+ * full page with everything else is the library's.
  */
 export function openExerciseDetails({
   name,
@@ -177,13 +185,22 @@ export function openExerciseDetails({
   name: string;
   details: ExerciseDetails;
 }): void {
-  const { description, facts } = shownDetails(details);
+  const { description, instructions, facts } = shownDetails(details);
   openSheet((close) => (
     <div data-testid="exercise-details-sheet" className="grid gap-3">
       <h3>{name}</h3>
       {description === null ? null : (
         <p className="text-[length:var(--nx-fs-secondary)] leading-normal">
           {description}
+        </p>
+      )}
+      {instructions === null ? null : (
+        // One step per line in the stored text, so the line breaks are kept.
+        <p
+          className="text-[length:var(--nx-fs-secondary)] leading-normal whitespace-pre-line"
+          data-testid="exercise-details-instructions"
+        >
+          {instructions}
         </p>
       )}
       {facts.length === 0 ? null : (
