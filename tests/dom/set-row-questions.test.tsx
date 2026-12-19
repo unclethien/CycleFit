@@ -71,6 +71,8 @@ type StoredSet = { loadKg: string | null; reps: number };
 function snapshot(
   options: {
     takesLoad?: boolean;
+    /** The exercise records assistance, as an assisted pull-up machine does. */
+    assisted?: boolean;
     /** Sets already recorded, in order; the rest are still to do. */
     done?: StoredSet[];
     setCount?: number;
@@ -175,6 +177,7 @@ function snapshot(
         mediaImagePath: null,
         demoVideos: [],
         takesLoad: options.takesLoad ?? true,
+        ...(options.assisted === undefined ? {} : { assisted: options.assisted }),
       },
     ],
     preferences: {
@@ -317,6 +320,18 @@ describe("a loaded lift ticked with no weight", () => {
     await waitFor(async () => expect(await opKinds()).toEqual(["complete_set"]));
     expect(screen.queryByTestId(`no-weight-${first}`)).toBeNull();
     expect(input(`set-load-${setIds[1]!}`).placeholder).toBe("—");
+  });
+
+  it("does not ask about an assisted machine, whose equipment is loaded but whose set records the help", async () => {
+    await cache(snapshot({ takesLoad: true, assisted: true }));
+    renderLogger();
+
+    const first = setIds[0]!;
+    await userEvent.click(await screen.findByTestId(`complete-set-${first}`));
+
+    await waitFor(async () => expect(await opKinds()).toEqual(["complete_set"]));
+    expect(screen.queryByTestId(`no-weight-${first}`)).toBeNull();
+    expect(screen.queryByTestId(`set-load-${first}`)).toBeNull();
   });
 
   it("says Add kg in the empty weight cell of a set still to do, and opens the cell from the drawer", async () => {
