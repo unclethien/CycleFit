@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import {
   applyCardioBlock,
+  BUILT_IN_CARDIO_SLUGS,
   CARDIO_BLOCK_SECONDS,
   cardioRow,
   isCardioBlockRow,
@@ -236,6 +239,113 @@ describe("low-impact cardio", () => {
   it("leaves the 12-3-30 to leg days when the treadmill has a plain row too", () => {
     expect(pickCardioExercise([INCLINE_WALK, WALK_OR_RUN])).toBe(WALK_OR_RUN);
     expect(pickCardioExercise([INCLINE_WALK])).toBe(INCLINE_WALK);
+  });
+});
+
+describe("the built-in cardio rows", () => {
+  const row = (
+    n: number,
+    name: string,
+    equipmentSlug: string,
+    slug: string,
+  ): PlanCandidate =>
+    candidate(n, "locomotion", { modality: "cardio", name, equipmentSlug, slug });
+
+  // Built-in rows, with the slugs migrations 0025 and 0026 give them.
+  const builtInBike = row(40, "Stationary Bike", "stationary-bike", "stationary-bike");
+  const builtInWalkRun = row(
+    41,
+    "Treadmill Walk / Run",
+    "treadmill",
+    "treadmill-walk-run",
+  );
+  const builtInIncline = row(
+    42,
+    "Incline Treadmill Walk (12-3-30)",
+    "treadmill",
+    "incline-treadmill-walk-12-3-30",
+  );
+  const builtInElliptical = row(43, "Elliptical", "elliptical", "elliptical");
+
+  // Imported rows on the same machines, named so they sort ahead of the
+  // built-ins, as an easiest-first, alphabetical pool would put them.
+  const bikeRun = row(
+    50,
+    "Stationary Bike Run v. 3",
+    "stationary-bike",
+    "stationary-bike-run-v-3",
+  );
+  const bikeSpin = row(
+    51,
+    "Stationary Bike Easy Spin",
+    "stationary-bike",
+    "stationary-bike-2",
+  );
+  const treadmillSprint = row(52, "Treadmill Sprint", "treadmill", "treadmill-sprint");
+  const treadmillIncline = row(
+    53,
+    "Treadmill Incline Walk Intervals",
+    "treadmill",
+    "treadmill-incline-walk-intervals",
+  );
+  const ellipticalIntervals = row(
+    54,
+    "Elliptical Cross Trainer Intervals",
+    "elliptical",
+    "elliptical-cross-trainer-intervals",
+  );
+
+  it("names exactly the rows the cardio migrations insert", () => {
+    const inserted = [
+      "drizzle/0025_cardio-catalog-and-profile-toggle.sql",
+      "drizzle/0026_low-impact-cardio-catalog.sql",
+    ].flatMap((file) =>
+      [
+        ...readFileSync(file, "utf8").matchAll(
+          /\('019a0000-0000-7000-8000-00000000c0\d\d', '[^']+', '([a-z][a-z0-9-]*)'/g,
+        ),
+      ].map((match) => match[1]),
+    );
+
+    expect(inserted).toHaveLength(8);
+    expect([...BUILT_IN_CARDIO_SLUGS].sort()).toEqual([...inserted].sort());
+  });
+
+  it("opens a day on the built-in row of the preferred machine, whatever sorts first", () => {
+    expect(pickCardioExercise([bikeRun, bikeSpin, builtInBike])).toBe(builtInBike);
+    expect(
+      pickCardioExercise([
+        treadmillSprint,
+        treadmillIncline,
+        builtInIncline,
+        builtInWalkRun,
+      ]),
+    ).toBe(builtInWalkRun);
+    // The treadmill still beats the bike, built-in or not.
+    expect(pickCardioExercise([builtInBike, treadmillSprint])).toBe(treadmillSprint);
+  });
+
+  it("closes a leg day on the built-in low-impact row, whatever sorts first", () => {
+    expect(
+      pickLowImpactCardio([treadmillIncline, bikeSpin, builtInBike, builtInIncline]),
+    ).toBe(builtInIncline);
+    expect(pickLowImpactCardio([bikeSpin, ellipticalIntervals, builtInBike])).toBe(
+      builtInBike,
+    );
+    expect(pickLowImpactCardio([ellipticalIntervals, builtInElliptical])).toBe(
+      builtInElliptical,
+    );
+  });
+
+  it("takes an imported row when its machine has no built-in one", () => {
+    expect(pickCardioExercise([bikeSpin, bikeRun])).toBe(bikeRun);
+    expect(pickLowImpactCardio([bikeRun, bikeSpin])).toBe(bikeSpin);
+  });
+
+  it("never calls a stepmill low-impact, whatever else its name says", () => {
+    for (const name of ["Stepmill Incline Walk", "Step Mill Easy Bike Pace"]) {
+      expect(isLowImpactCardio({ name, modality: "cardio" }), name).toBe(false);
+    }
   });
 });
 

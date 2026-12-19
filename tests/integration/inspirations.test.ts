@@ -680,6 +680,7 @@ describe("deciding what a candidate is", () => {
       {
         exerciseId: row.id,
         name: "Wobbly Bench Squeeze",
+        slug: row.slug,
         modality: "bodyweight",
         assisted: false,
         laterality: row.laterality,
