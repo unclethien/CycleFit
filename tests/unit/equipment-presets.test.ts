@@ -59,7 +59,7 @@ function gymType(id: GymTypeId) {
 
 /**
  * Every slug the migrations write: the 39 rows the curation pass categorised
- * and the 9 inserted after it with their category.
+ * and the 10 inserted after it with their category.
  *
  * Per statement, because the first quoted literal is the bucket and the rest
  * are slugs — and `bodyweight` is both, so filtering the bucket names out of
@@ -93,6 +93,7 @@ describe("curation migration pinned against the bucket list", () => {
       "smith-machine",
       "stepmill",
       "ski-erg",
+      "jump-rope",
     ]);
     for (const item of INSERTED_EQUIPMENT) {
       expect(EQUIPMENT_CATEGORIES as readonly string[]).toContain(item.category);
@@ -121,7 +122,7 @@ describe("curation migration pinned against the bucket list", () => {
 describe("gym types", () => {
   it("name kit the catalog actually has", () => {
     // Pinned so a broken parse cannot turn the loop below into a no-op.
-    expect(REAL_SLUGS.size).toBe(48);
+    expect(REAL_SLUGS.size).toBe(49);
 
     // A typo here would ship a chip that ticks nothing and quietly shrink the
     // planner's candidate pool for anyone who pressed that gym.

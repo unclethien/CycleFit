@@ -70,7 +70,7 @@ const KIT = [
   { slug: "bodyweight", name: "Bodyweight", category: "bodyweight" },
 ];
 
-const ADDED = ["machine", "smith-machine", "stepmill", "ski-erg"];
+const ADDED = ["machine", "smith-machine", "stepmill", "ski-erg", "jump-rope"];
 
 let kitIds: Map<string, string>;
 
@@ -112,7 +112,7 @@ describe("the openGym equipment migration", () => {
     expect(dataStatements).toHaveLength(3);
   });
 
-  it("adds the four rows under the commercial-gym bucket", async () => {
+  it("adds the four machine rows under the commercial-gym bucket and the jump rope under home-basic", async () => {
     await inRolledBackTransaction(async (tx) => {
       await migrate(tx);
 
@@ -125,6 +125,7 @@ describe("the openGym equipment migration", () => {
         .from(equipment)
         .where(inArray(equipment.slug, ADDED));
       expect(rows.sort((a, b) => a.slug.localeCompare(b.slug))).toEqual([
+        { slug: "jump-rope", name: "Jump Rope", category: "home-basic" },
         { slug: "machine", name: "Machine", category: "commercial-gym" },
         { slug: "ski-erg", name: "SkiErg", category: "commercial-gym" },
         { slug: "smith-machine", name: "Smith Machine", category: "commercial-gym" },
