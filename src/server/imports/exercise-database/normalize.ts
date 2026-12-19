@@ -1,4 +1,8 @@
+import { normalizeAlias, slugify } from "../../../lib/exercises/normalize.ts";
 import type { ParsedRow } from "./parser.ts";
+
+// The name rules live in src/lib; re-exported for the workbook modules.
+export { normalizeAlias, slugify };
 
 /**
  * Normalization rules (docs/EXERCISE_IMPORT.md "Normalization rules",
@@ -107,25 +111,6 @@ export function cleanValue(value: string | null): string | null {
   if (trimmed === "" || trimmed === SENTINEL_UNSORTED) return null;
 
   return trimmed;
-}
-
-/** URL-safe identity for an exercise name. */
-export function slugify(name: string): string {
-  return name
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
-/**
- * Match key for aliases and `external_source_id`. Same shape as the slug — the
- * workbook has no native row id, so the normalized name is the stable id
- * (docs/EXERCISE_IMPORT.md "Dedupe strategy").
- */
-export function normalizeAlias(name: string): string {
-  return slugify(name);
 }
 
 /** Quantity columns: blank or unparseable falls back to 1. */

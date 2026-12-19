@@ -43,7 +43,7 @@ import {
   muscles as musclesTable,
 } from "@/server/db/schema";
 import { env } from "@/server/env";
-import { normalizeAlias } from "@/server/imports/exercise-database/normalize";
+import { normalizeAlias } from "@/lib/exercises/normalize";
 import {
   extractFrames,
   FfmpegUnavailableError,

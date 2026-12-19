@@ -5,7 +5,7 @@ import {
   type MatchRung,
   type NormalizedCandidate,
 } from "@/lib/inspiration/contract";
-import { normalizeAlias } from "@/server/imports/exercise-database/normalize";
+import { normalizeAlias } from "@/lib/exercises/normalize";
 
 /**
  * The candidate matching ladder (docs/INSPIRATION_PIPELINE.md).

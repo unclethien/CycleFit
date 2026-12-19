@@ -34,7 +34,7 @@ import {
 } from "@/server/db/schema";
 import { uuidv7 } from "uuidv7";
 
-import { normalizeAlias, slugify } from "@/server/imports/exercise-database/normalize";
+import { normalizeAlias, slugify } from "@/lib/exercises/normalize";
 import type { ExerciseListParams } from "@/lib/exercises/list-params";
 
 /**
