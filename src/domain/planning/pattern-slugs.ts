@@ -8,14 +8,17 @@
  * seed all read it. A fixture can therefore never describe a catalog the
  * template could not plan from.
  *
- * The counts behind this list are being re-derived. The workbook catalog it
- * was checked against on 2026-09-05 had all of the first nineteen slugs, with
- * rank-1 exercise counts from 2 (`hip-dominant`, a near-empty synonym of
- * `hip-hinge`) to 1301 (`knee-dominant`, leg curls among them), out of forty
- * patterns. The openGym catalog that replaces it gives leg curls their own
- * `knee-flexion` pattern, and the per-slug counts are measured again once that
- * catalog is imported. Patterns not named here reach the model through the
- * candidate pool but are never picked by a template slot.
+ * Measured on 2026-12-18 over the openGym catalog (4,377 imported rows on 34
+ * patterns, plus the 8 built-in cardio rows), every slug below has active
+ * rank-1 exercises. Most have hundreds: `knee-dominant` 636, `horizontal-push`
+ * 359, `horizontal-pull` 342, `hip-hinge` 323, `vertical-pull` 192 and
+ * `vertical-push` 188. The thinnest are `anti-rotational` (16),
+ * `loaded-carry` (28), `hip-dominant` (33) and `anti-lateral-flexion` (44).
+ * `knee-flexion`, the leg curls the workbook filed under `knee-dominant`,
+ * holds 51. `tests/integration/opengym-planner-coverage.test.ts` imports the
+ * catalog and checks that none of them is empty. Patterns not named here
+ * reach the model through the candidate pool but are never picked by a
+ * template slot.
  */
 
 /** Template roles. A day is a list of these, filled from the pool. */
