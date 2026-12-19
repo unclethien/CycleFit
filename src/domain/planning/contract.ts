@@ -1,4 +1,4 @@
-import { DEFAULT_REST_PREFERENCE, type RestPreference } from "./rest-preference";
+import { DEFAULT_REST_PREFERENCE, type RestPreference } from "./rest-preference.ts";
 import type {
   EFFORT_SCALES,
   NOVELTY_PREFERENCES,
