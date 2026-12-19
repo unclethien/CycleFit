@@ -68,8 +68,8 @@ import {
  * remembered import name points at is kept as it is. Planned rows are never
  * rewritten by any path here.
  *
- * The database handle is injected, and every import is relative, for the
- * reason the workbook importer gives: this runs under plain `node` from
+ * The database handle is injected, and every import is relative, because
+ * this runs under plain `node` from
  * scripts/import-opengym.ts inside the runtime image, where the app's db client
  * would pull in `server-only` and the full environment contract.
  */

@@ -110,11 +110,6 @@ const nextConfig: NextConfig = {
       // compiled route happens to import it as an external — listing it stops
       // that from being a coincidence the next refactor can remove.
       "./node_modules/pg/**/*",
-      // The exercise import runs the same way
-      // (`docker compose run --rm web pnpm import:exercises <file>`), and its
-      // modules are likewise invisible to tracing: no route imports the
-      // workbook parser, the import pipeline, or SheetJS.
-      "./node_modules/xlsx/**/*",
       // The schema modules are copied as raw source, so their own runtime
       // dependencies have to come along too — tracing only bundled them into
       // the compiled route output, which these files do not go through. zod is
@@ -127,6 +122,10 @@ const nextConfig: NextConfig = {
       // with the same modules the app does, so they ship as raw source too.
       "./src/server/auth/**/*",
       "./src/server/db/schema/**/*",
+      // The exercise import runs the same way
+      // (`docker compose run --rm web pnpm import:exercises`). No route imports
+      // the importer or reads the openGym bundle and reviewed maps it loads
+      // from its data folder, so tracing would copy none of them.
       "./src/server/imports/**/*",
       // The nightly job runs the ledger sweep (`pnpm sweep:ledger`) inside the
       // container, and scripts/sweep-ledger.ts imports the sweep module from

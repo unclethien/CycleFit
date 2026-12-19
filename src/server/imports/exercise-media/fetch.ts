@@ -33,7 +33,7 @@ import {
  * operator's own media volume. That is exactly openGym's posture and the reason
  * this is a script the operator runs rather than a build step.
  *
- * The database handle is injected for the same reason the workbook importer's
+ * The database handle is injected for the same reason the catalog importer's
  * is: this runs under plain `node` from scripts/fetch-exercise-media.ts, where
  * importing the app's db client would pull in `server-only` and demand a full
  * app environment to move some files.

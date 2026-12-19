@@ -210,16 +210,11 @@ const WRITTEN: readonly string[] = SCANNED.flatMap(sourceFiles).flatMap(writtenC
 /*
  * The server's own sentences: refusals and errors a screen shows as the server
  * wrote them, and the reasons the coach is handed and may repeat. Left out are
- * the prompts (instructions to a model, which name the engine's fields), the
- * gateway that stands in for a model in tests, and the column names of the
- * spreadsheet the exercise catalogue is imported from.
+ * the prompts (instructions to a model, which name the engine's fields) and the
+ * gateway that stands in for a model in tests.
  */
 const SERVER_SCANNED = ["src/server", "src/app/api"];
-const SERVER_KEPT = [
-  "src/server/ai/prompts/",
-  "src/server/ai/gateway/fake-gateway.ts",
-  "src/server/imports/exercise-database/parser.ts",
-];
+const SERVER_KEPT = ["src/server/ai/prompts/", "src/server/ai/gateway/fake-gateway.ts"];
 /**
  * Faults rather than refusals: the app's own template failing its gates, which
  * reaches a log, and the start checks that refuse a payload no copy of the app

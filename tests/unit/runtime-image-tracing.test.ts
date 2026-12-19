@@ -38,7 +38,6 @@ import nextConfig from "../../next.config";
  */
 const ENTRY_SCRIPTS = [
   "scripts/db-migrate.ts",
-  "scripts/import-exercises.ts",
   "scripts/import-opengym.ts",
   "scripts/set-password.ts",
   "scripts/sweep-ledger.ts",
