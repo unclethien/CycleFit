@@ -2176,10 +2176,23 @@ describe("a plan that already has problems", () => {
           .update(plannedExercises)
           .set({ sets: offset === NEXT_WEEK ? 1 : 6 })
           .where(eq(plannedExercises.id, row.id));
-    const [crowded, held] = [...(await weekTotals(SECOND)).entries()].sort(
-      (a, b) => b[1] - a[1],
-    )[0]!;
-    expect(held).toBeGreaterThan(COACH_EDIT_LIMITS.setsPerMusclePerWeek);
+    // Busiest first, ties by name, and only a muscle some exercise trains alone,
+    // so the add below raises that muscle and nothing else.
+    const over = [...(await weekTotals(SECOND)).entries()]
+      .filter(([, sets]) => sets > COACH_EDIT_LIMITS.setsPerMusclePerWeek)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    let picked: { crowded: string; held: number; addId: string } | undefined;
+    for (const [muscle, sets] of over) {
+      const addId = await addableTo(NEXT_WEEK, "strength", muscle).catch(
+        () => undefined,
+      );
+      if (addId) {
+        picked = { crowded: muscle, held: sets, addId };
+        break;
+      }
+    }
+    expect(picked).toBeDefined();
+    const { crowded, held, addId } = picked!;
 
     // An edit that leaves every figure alone is not blamed for the old ones.
     const unrelated = await plainRowOn(SECOND);
@@ -2194,12 +2207,12 @@ describe("a plan that already has problems", () => {
       ]),
     );
 
-    // One that raises the busiest muscle is refused, with the figures.
+    // One that raises a muscle already over the limit is refused, with the figures.
     const refused = await refusalOf([
       {
         mode: "add_exercise",
         dayOffset: NEXT_WEEK,
-        exerciseId: await addableTo(NEXT_WEEK, "strength", crowded),
+        exerciseId: addId,
         sets: 1,
         repMin: 10,
         repMax: 12,
