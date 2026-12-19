@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { TEMPLATE_PATTERN_SLUGS } from "@/domain/planning/pattern-slugs";
+import { PATTERN_VOCABULARY } from "@/server/imports/opengym/taxonomy";
 import {
   CATALOG_MOVEMENT_PATTERN_SLUGS,
   MOVEMENT_PATTERN_PLAIN_NAMES,
@@ -30,6 +31,23 @@ describe("restriction examples and plain pattern names", () => {
     for (const slug of Object.keys(MOVEMENT_PATTERN_PLAIN_NAMES)) {
       expect(knownCatalog.has(slug), `plain name for unknown slug ${slug}`).toBe(true);
     }
+  });
+
+  it("knows every pattern the openGym mapping files exercises under", () => {
+    const knownCatalog = new Set<string>(CATALOG_MOVEMENT_PATTERN_SLUGS);
+
+    for (const slug of Object.keys(PATTERN_VOCABULARY)) {
+      expect(knownCatalog.has(slug), slug).toBe(true);
+    }
+  });
+
+  it("names leg curls in plain words in the picker", () => {
+    expect(formatPatternOption({ slug: "knee-flexion", name: "Knee Flexion" })).toEqual(
+      {
+        primary: "Leg curls",
+        secondary: "Knee Flexion",
+      },
+    );
   });
 
   it("puts the plain name first and the biomechanics term second when both exist", () => {

@@ -12,6 +12,7 @@ import {
   type BodyRegion,
   type MuscleLoadRow,
 } from "@/domain/muscles/body-regions";
+import { MUSCLE_VOCABULARY } from "@/server/imports/opengym/taxonomy";
 
 /**
  * Folding CycleFit's muscle vocabulary onto the body the map can draw.
@@ -71,6 +72,14 @@ describe("the region table", () => {
       "triceps",
     ];
     for (const slug of targetGroups) {
+      expect(MUSCLE_REGIONS[slug], `${slug} is unmapped`).toBeTruthy();
+    }
+  });
+
+  it("draws every muscle the openGym import can file an exercise under", () => {
+    // The import maps every upstream muscle onto this vocabulary, so a muscle
+    // here without a region would be a trained muscle the map never colours.
+    for (const slug of Object.keys(MUSCLE_VOCABULARY)) {
       expect(MUSCLE_REGIONS[slug], `${slug} is unmapped`).toBeTruthy();
     }
   });

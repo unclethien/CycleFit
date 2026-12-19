@@ -657,9 +657,18 @@ describe("templateFirstCycle naming the exact lift", () => {
     equipmentSlug,
   });
 
+  /**
+   * The fixture's other days. Its generic lower-body names are shorter than
+   * the real lifts below, and the template takes the shorter of two plain
+   * names, so they are left out where a test names the lift it expects.
+   */
+  const OTHER_DAYS = POOL.filter(
+    (candidate) => !["hinge", "knee"].includes(bucketFor(candidate.patternSlug)),
+  );
+
   /** What a commercial gym's pool holds for the lower body, listed squat-first. */
   const lowerBody = () => [
-    lift("Barbell High Bar Back Squat", "knee-dominant"),
+    lift("Barbell Back Squat", "knee-dominant"),
     lift("Barbell Front Rack Squat", "knee-dominant"),
     lift("Dumbbell Goblet Squat", "knee-dominant", "dumbbell"),
     lift("Barbell Back Rack Cossack Squat", "knee-dominant"),
@@ -699,7 +708,7 @@ describe("templateFirstCycle naming the exact lift", () => {
     profile({ availableDays: WEEKDAYS.slice(0, days), maxWorkoutMinutes });
 
   it("runs a leg day sumo deadlift, squat, Romanian deadlift, hip extension, a split squat superset, then core", () => {
-    const pool = [...lowerBody(), ...POOL];
+    const pool = [...lowerBody(), ...OTHER_DAYS];
     const input = split(6, 120);
     const draft = templateFirstCycle(input, pool, STARTS_ON);
 
@@ -707,7 +716,7 @@ describe("templateFirstCycle naming the exact lift", () => {
     expect(
       inOrder(names, [
         "Barbell Sumo Deadlift",
-        "Barbell High Bar Back Squat",
+        "Barbell Back Squat",
         "Barbell Romanian Deadlift",
         "Barbell Hip Thrust",
         "Barbell Back Rack Split Squat",
@@ -732,7 +741,7 @@ describe("templateFirstCycle naming the exact lift", () => {
     const pool = [
       ...lowerBody().filter((candidate) => candidate.patternSlug !== "hip-extension"),
       legCurl,
-      ...POOL,
+      ...OTHER_DAYS,
     ];
     const input = split(6, 120);
     const draft = templateFirstCycle(input, pool, STARTS_ON);
@@ -740,7 +749,7 @@ describe("templateFirstCycle naming the exact lift", () => {
     expect(
       inOrder(namesOn(draft, pool, "Legs"), [
         "Barbell Sumo Deadlift",
-        "Barbell High Bar Back Squat",
+        "Barbell Back Squat",
         "Barbell Romanian Deadlift",
         "Lever Lying Leg Curl",
         "Barbell Back Rack Split Squat",
@@ -751,7 +760,7 @@ describe("templateFirstCycle naming the exact lift", () => {
 
   it("shares the hamstring accessory between a hip thrust and a leg curl across the week", () => {
     const legCurl = lift("Lever Lying Leg Curl", "knee-flexion", "machine");
-    const pool = [...lowerBody(), legCurl, ...POOL];
+    const pool = [...lowerBody(), legCurl, ...OTHER_DAYS];
     const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
     const draft = templateFirstCycle(split(6, 120), pool, STARTS_ON);
     const legDays = draft.days.filter((day) => day.name === "Legs");
@@ -787,7 +796,7 @@ describe("templateFirstCycle naming the exact lift", () => {
   });
 
   it("keeps a leg day to knee, hinge and core work", () => {
-    const pool = [...lowerBody(), ...POOL];
+    const pool = [...lowerBody(), ...OTHER_DAYS];
     const draft = templateFirstCycle(split(6), pool, STARTS_ON);
     const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
     const legs = draft.days.find((day) => day.name === "Legs");
@@ -802,13 +811,13 @@ describe("templateFirstCycle naming the exact lift", () => {
   it("opens a leg day on a conventional deadlift when the pool has no sumo", () => {
     const pool = [
       ...lowerBody().filter((candidate) => !candidate.name.includes("Sumo")),
-      ...POOL,
+      ...OTHER_DAYS,
     ];
     const draft = templateFirstCycle(split(6), pool, STARTS_ON);
 
     expect(namesOn(draft, pool, "Legs").slice(0, 2)).toEqual([
       "Barbell Conventional Deadlift",
-      "Barbell High Bar Back Squat",
+      "Barbell Back Squat",
     ]);
   });
 
@@ -821,7 +830,7 @@ describe("templateFirstCycle naming the exact lift", () => {
       // Filed as strength by the importer, but it takes no weight either.
       lift("Bodyweight Squat to Bench", "knee-dominant", "bodyweight"),
       ...lowerBody(),
-      ...POOL,
+      ...OTHER_DAYS,
     ];
     const draft = templateFirstCycle(split(4), pool, STARTS_ON);
     const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
@@ -837,7 +846,7 @@ describe("templateFirstCycle naming the exact lift", () => {
   it("still gives a leg day a hinge when no deadlift is on hand", () => {
     const pool = [
       ...lowerBody().filter((candidate) => !/Sumo|Conventional/.test(candidate.name)),
-      ...POOL,
+      ...OTHER_DAYS,
     ];
     const input = split(6);
     const draft = templateFirstCycle(input, pool, STARTS_ON);
@@ -850,25 +859,25 @@ describe("templateFirstCycle naming the exact lift", () => {
   });
 
   it("closes a pull day's compounds on a rack pull, or a conventional deadlift without one", () => {
-    const pool = [...lowerBody(), ...POOL];
+    const pool = [...lowerBody(), ...OTHER_DAYS];
     const withRackPull = templateFirstCycle(split(6), pool, STARTS_ON);
     expect(namesOn(withRackPull, pool, "Pull")[2]).toBe("Barbell Rack Pull");
 
     const noRackPull = [
       ...lowerBody().filter((candidate) => !candidate.name.includes("Rack Pull")),
-      ...POOL,
+      ...OTHER_DAYS,
     ];
     const draft = templateFirstCycle(split(6), noRackPull, STARTS_ON);
     expect(namesOn(draft, noRackPull, "Pull")[2]).toBe("Barbell Conventional Deadlift");
   });
 
   it("runs a lower day squat, deadlift, split squat, Romanian deadlift", () => {
-    const pool = [...lowerBody(), ...POOL];
+    const pool = [...lowerBody(), ...OTHER_DAYS];
     const input = split(4);
     const draft = templateFirstCycle(input, pool, STARTS_ON);
 
     expect(namesOn(draft, pool, "Lower").slice(0, 4)).toEqual([
-      "Barbell High Bar Back Squat",
+      "Barbell Back Squat",
       "Barbell Conventional Deadlift",
       "Barbell Back Rack Split Squat",
       "Barbell Romanian Deadlift",
@@ -876,13 +885,41 @@ describe("templateFirstCycle naming the exact lift", () => {
     expect(validateFirstCycle(draft, contextFor(input, pool)).ok).toBe(true);
   });
 
+  it("opens push and pull days on the lift by name, whatever sorts first", () => {
+    // Real openGym names. The dip, the rear-delt raise and the pullover share
+    // the press's, the row's and the pulldown's patterns and sort first.
+    const pool = [
+      lift("Assisted Chest Dip (Kneeling)", "horizontal-push", "machine"),
+      lift("Barbell Bench Press", "horizontal-push"),
+      lift("Barbell Incline Bench Press", "horizontal-push"),
+      lift("Barbell Incline Lying Rear Delt Raise", "horizontal-pull"),
+      lift("Barbell Bent Over Row", "horizontal-pull"),
+      lift("Barbell Pullover", "vertical-pull"),
+      lift("Cable Pulldown", "vertical-pull", "cable"),
+      ...lowerBody(),
+      ...POOL.filter(
+        (candidate) => !["push", "pull"].includes(bucketFor(candidate.patternSlug)),
+      ),
+    ];
+    const draft = templateFirstCycle(split(5), pool, STARTS_ON);
+
+    expect(namesOn(draft, pool, "Push").slice(0, 2)).toEqual([
+      "Barbell Bench Press",
+      "Barbell Incline Bench Press",
+    ]);
+    expect(namesOn(draft, pool, "Pull").slice(0, 2)).toEqual([
+      "Cable Pulldown",
+      "Barbell Bent Over Row",
+    ]);
+  });
+
   it("names a squat and a Romanian deadlift on a full-body day", () => {
-    const pool = [...lowerBody(), ...POOL];
+    const pool = [...lowerBody(), ...OTHER_DAYS];
     const input = split(3);
     const draft = templateFirstCycle(input, pool, STARTS_ON);
     const names = namesOn(draft, pool, "Full body A");
 
-    expect(names[0]).toBe("Barbell High Bar Back Squat");
+    expect(names[0]).toBe("Barbell Back Squat");
     expect(names[2]).toBe("Barbell Romanian Deadlift");
     expect(validateFirstCycle(draft, contextFor(input, pool)).ok).toBe(true);
   });
