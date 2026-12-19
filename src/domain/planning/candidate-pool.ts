@@ -4,8 +4,15 @@ import type { PlanCandidate, PlannerProfile, PlannerRestriction } from "./contra
 import {
   benchAngleOf,
   hingeStyleOf,
+  isChestPress,
+  isLateralRaise,
+  isRow,
+  isShoulderPress,
+  isShrug,
+  isVerticalPull,
   kneeStyleOf,
   variationPenalty,
+  wordCount,
 } from "./exercise-name-traits";
 import { bucketFor } from "./pattern-slugs";
 
@@ -20,9 +27,9 @@ import { bucketFor } from "./pattern-slugs";
  * list the model was given and the list the draft is validated against must be
  * proven to be the same list.
  *
- * The cap is what keeps this honest at 3,240 exercises. A prompt naming every
- * knee-dominant movement in the catalog is not a prompt, and a pool the model
- * cannot read is a pool it will ignore.
+ * The cap is what keeps this honest at thousands of exercises. A prompt naming
+ * every knee-dominant movement in the catalog is not a prompt, and a pool the
+ * model cannot read is a pool it will ignore.
  */
 
 /** Per movement pattern, not per template bucket — buckets pool several patterns. */
@@ -95,11 +102,15 @@ export function isCandidateWithinCeiling(
  * same pool — two exercises can share a name across sources, and a pool that
  * reordered between two calls would make the template non-reproducible.
  */
+function difficultyRank(candidate: PlanCandidate): number {
+  return candidate.difficulty === null
+    ? -1
+    : (DIFFICULTY_RANK[candidate.difficulty as Difficulty] ?? -1);
+}
+
 export function compareCandidates(a: PlanCandidate, b: PlanCandidate): number {
-  const rankA =
-    a.difficulty === null ? -1 : (DIFFICULTY_RANK[a.difficulty as Difficulty] ?? -1);
-  const rankB =
-    b.difficulty === null ? -1 : (DIFFICULTY_RANK[b.difficulty as Difficulty] ?? -1);
+  const rankA = difficultyRank(a);
+  const rankB = difficultyRank(b);
 
   if (rankA !== rankB) return rankA - rankB;
   if (a.name !== b.name) return a.name < b.name ? -1 : 1;
@@ -160,20 +171,77 @@ export function selectCandidates(
   return unique.filter((row) => chosen.has(row));
 }
 
+/**
+ * The kit a trainer reaches for first when the same lift comes several ways:
+ * the bar, then dumbbells, then a machine or a cable, then the rest, with
+ * bands and bare bodyweight last. Kit not named sits between the two lists.
+ *
+ * It orders the pool's equipment spread and the template's main lifts, never
+ * what a user may be given: equipment the user does not have is already gone.
+ */
+const EQUIPMENT_FIRST = [
+  "barbell",
+  "trap-bar",
+  "dumbbell",
+  "machine",
+  "cable",
+  "smith-machine",
+  "ez-bar",
+  "kettlebell",
+  "landmine",
+] as const;
+/** Bands: the lightest way to load a lift, and the last a trainer would write. */
+export const BAND_EQUIPMENT: ReadonlySet<string> = new Set([
+  "miniband",
+  "superband",
+  "resistance-band",
+]);
+const EQUIPMENT_LAST = [...BAND_EQUIPMENT, "bodyweight"];
+
+/** Lower comes first. */
+export function equipmentRank(equipmentSlug: string): number {
+  const first = (EQUIPMENT_FIRST as readonly string[]).indexOf(equipmentSlug);
+  if (first >= 0) return first;
+  const last = EQUIPMENT_LAST.indexOf(equipmentSlug);
+  return last >= 0 ? EQUIPMENT_FIRST.length + 1 + last : EQUIPMENT_FIRST.length;
+}
+
 /** The style of a lift that is not one the pool names: it only fills leftover room. */
 const UNNAMED_STYLE = "other";
 
 /**
+ * The lift a trainer writes for a pattern, read from its name, where the
+ * pattern also holds other work: a chest press beside dips and push-ups, a row
+ * beside rear-delt raises, a pulldown or pull-up beside pullovers. Each is what
+ * a template slot asks for by name.
+ */
+const NAMED_LIFT: Readonly<Record<string, (name: string) => boolean>> = {
+  "horizontal-pull": isRow,
+  "vertical-pull": isVerticalPull,
+  "vertical-push": isShoulderPress,
+  "shoulder-abduction": isLateralRaise,
+  "scapular-elevation": isShrug,
+};
+
+/**
  * What kind of lift a row is within its pattern, read from its name.
  *
- * A press is told apart by bench angle, a hinge by which hinge it is, and a
- * knee-dominant lift by squat, split squat or lunge. Every other pattern falls
- * back to the bench angle, which is harmless: it tells apart the few incline
- * and decline variants and leaves the rest as one style.
+ * A chest press is told apart by bench angle, a hinge by which hinge it is,
+ * and a knee-dominant lift by squat, split squat or lunge. A pattern with a
+ * named lift has one style, that lift. Every other pattern falls back to the
+ * bench angle, which is harmless: it tells apart the few incline and decline
+ * variants and leaves the rest as one style. What none of these name only
+ * fills the room the named styles leave, so a push-up never takes a gym
+ * user's bench press out of the pool, and still fills it for a bodyweight one.
  */
 function styleOf(row: PlanCandidate): string {
   if (row.patternSlug === "hip-hinge") return hingeStyleOf(row.name);
   if (row.patternSlug === "knee-dominant") return kneeStyleOf(row.name);
+  if (row.patternSlug === "horizontal-push") {
+    return isChestPress(row.name) ? benchAngleOf(row.name) : UNNAMED_STYLE;
+  }
+  const named = NAMED_LIFT[row.patternSlug];
+  if (named) return named(row.name) ? row.patternSlug : UNNAMED_STYLE;
   return benchAngleOf(row.name);
 }
 
@@ -212,17 +280,28 @@ function interleave<T>(queues: readonly (readonly T[])[]): T[] {
  * Kettlebell …" variants and left out the plain barbell bench press, so no
  * planner could build a flat-then-incline-then-decline chest day from it. The
  * same cap would leave the hip-hinge pattern with its cleans and swings and no
- * sumo deadlift, and the knee-dominant one, which has 1,300 exercises, with
- * only lunges.
+ * sumo deadlift, and the knee-dominant one, which held 1,300 exercises in the
+ * workbook catalog, with only lunges.
  *
  * Plain lifts come first: every exercise without a variation marker is offered
  * before any with one. Within that tier the picks rotate across style first —
  * bench angle for a press, which hinge for a hinge, squat or split squat or
  * lunge for a knee lift — and across equipment within a style, so twelve slots
  * hold one of each kind before a second of any. Lifts of no style the pool
- * names (a clean, a leg curl) take only the room the named styles leave.
+ * names (a clean, say) take only the room the named styles leave. Leg curls
+ * have their own pattern, `knee-flexion`, and so their own cap: they never
+ * crowd the squats out, and a pattern with no named style is simply spread
+ * across bench angle and equipment. A row, a pulldown or pull-up, an overhead
+ * press, a lateral raise and a shrug count as named styles of their own
+ * patterns, so a twelve-seat pattern holds the lift by name before the odd
+ * stand-ins that share its pattern.
+ * Within a tier the easiest lifts go first and, among those, the shortest
+ * names — the plain lift ahead of its decorated variants. Equipment is offered
+ * gym kit first (bar, dumbbells, machine, cable) and bands and body weight
+ * last, so a pattern with presses on eight kinds of kit seats the ones a
+ * lifter reaches for.
  * `rows` arrives in the deterministic easiest-first order, which settles every
- * tie the same way on every call.
+ * remaining tie the same way on every call.
  */
 function pickVaried(rows: readonly PlanCandidate[]): PlanCandidate[] {
   if (rows.length <= MAX_CANDIDATES_PER_PATTERN) return [...rows];
@@ -237,9 +316,19 @@ function pickVaried(rows: readonly PlanCandidate[]): PlanCandidate[] {
 
   const picked: PlanCandidate[] = [];
   for (const penalty of [...tiers.keys()].sort((a, b) => a - b)) {
-    const styles = groupInOrder(tiers.get(penalty) ?? [], styleOf);
+    // Easiest first still, and then the shortest name before the alphabet. A
+    // stable sort over rows that arrive easiest first and alphabetical.
+    const tier = [...(tiers.get(penalty) ?? [])].sort(
+      (a, b) =>
+        difficultyRank(a) - difficultyRank(b) || wordCount(a.name) - wordCount(b.name),
+    );
+    const styles = groupInOrder(tier, styleOf);
     const spreadByEquipment = (styleRows: readonly PlanCandidate[]) =>
-      interleave([...groupInOrder(styleRows, (row) => row.equipmentSlug).values()]);
+      interleave(
+        [...groupInOrder(styleRows, (row) => row.equipmentSlug).entries()]
+          .sort(([a], [b]) => equipmentRank(a) - equipmentRank(b))
+          .map(([, equipmentRows]) => equipmentRows),
+      );
 
     const named = [...styles].filter(([style]) => style !== UNNAMED_STYLE);
     const unnamed = styles.get(UNNAMED_STYLE) ?? [];

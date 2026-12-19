@@ -1,8 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { db, pool } from "@/server/db/client";
-import { exerciseMedia, exercisePlanes, exerciseVariants } from "@/server/db/schema";
+import {
+  exerciseMedia,
+  exercisePlanes,
+  exercises,
+  exerciseVariants,
+} from "@/server/db/schema";
 import { findExerciseBySlug } from "@/server/repositories/exercises";
 import {
   CATALOG,
@@ -101,6 +107,26 @@ describe("findExerciseBySlug", () => {
       active: true,
       custom: false,
     });
+  });
+
+  it("returns the steps as stored, and null when the row has none", async () => {
+    expect((await findExerciseBySlug(baseSpec.slug, VIEWER))?.instructions).toBeNull();
+
+    const steps = "1. Lie back on the bench.\n2. Press the bar up.";
+    await db
+      .update(exercises)
+      .set({ instructions: steps })
+      .where(eq(exercises.slug, baseSpec.slug));
+    try {
+      expect((await findExerciseBySlug(baseSpec.slug, VIEWER))?.instructions).toBe(
+        steps,
+      );
+    } finally {
+      await db
+        .update(exercises)
+        .set({ instructions: null })
+        .where(eq(exercises.slug, baseSpec.slug));
+    }
   });
 
   /**

@@ -1,4 +1,4 @@
-import { DEFAULT_REST_PREFERENCE, type RestPreference } from "./rest-preference";
+import { DEFAULT_REST_PREFERENCE, type RestPreference } from "./rest-preference.ts";
 import type {
   EFFORT_SCALES,
   NOVELTY_PREFERENCES,
@@ -76,6 +76,12 @@ export type AllowedAction = {
 export type PlanCandidate = {
   exerciseId: string;
   name: string;
+  /**
+   * `exercises.slug`, unique across the catalog. Read only to tell the
+   * built-in cardio rows apart (`BUILT_IN_CARDIO_SLUGS`); never shown to a
+   * model. Absent reads as "not a built-in row".
+   */
+  slug?: string | undefined;
   /** `exercises.modality` — decides which targets are even meaningful. */
   modality: string;
   /**

@@ -34,7 +34,7 @@ import {
 } from "@/server/db/schema";
 import { uuidv7 } from "uuidv7";
 
-import { normalizeAlias, slugify } from "@/server/imports/exercise-database/normalize";
+import { normalizeAlias, slugify } from "@/lib/exercises/normalize";
 import type { ExerciseListParams } from "@/lib/exercises/list-params";
 
 /**
@@ -695,6 +695,8 @@ export type ExerciseDetail = {
   slug: string;
   name: string;
   description: string | null;
+  /** How to do it, one step per line; plain text, never markup. */
+  instructions: string | null;
   modality: string;
   laterality: string | null;
   difficulty: string | null;
@@ -795,6 +797,7 @@ export async function findExerciseBySlug(
       slug: exercises.slug,
       name: exercises.name,
       description: exercises.description,
+      instructions: exercises.instructions,
       modality: exercises.modality,
       laterality: exercises.laterality,
       difficulty: exercises.difficulty,
@@ -909,6 +912,7 @@ export async function findExerciseBySlug(
     slug: base.slug,
     name: base.name,
     description: base.description,
+    instructions: base.instructions,
     modality: base.modality,
     laterality: base.laterality,
     difficulty: base.difficulty,
@@ -1208,7 +1212,7 @@ export type CreateCustomExerciseResult =
  * `createdBy` is not optional and not cosmetic. It is the only thing that marks
  * a row as hand-authored, and the importer's conflict guard keys on exactly
  * that: an exercise whose `created_by` is null is treated as importer-owned and
- * will be overwritten by the next workbook run. A row created without it is
+ * will be overwritten by the next catalog import. A row created without it is
  * therefore a row the user can lose without being told.
  *
  * One transaction: the exercise and its muscle/equipment links describe one

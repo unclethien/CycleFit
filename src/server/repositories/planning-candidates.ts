@@ -151,6 +151,7 @@ async function readCandidateRows(
     .select({
       exerciseId: exercises.id,
       name: exercises.name,
+      slug: exercises.slug,
       modality: exercises.modality,
       assisted: exercises.assisted,
       laterality: exercises.laterality,

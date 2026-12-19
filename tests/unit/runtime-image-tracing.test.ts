@@ -38,13 +38,23 @@ import nextConfig from "../../next.config";
  */
 const ENTRY_SCRIPTS = [
   "scripts/db-migrate.ts",
-  "scripts/import-exercises.ts",
+  "scripts/import-opengym.ts",
   "scripts/set-password.ts",
   "scripts/sweep-ledger.ts",
   "scripts/backfill-records.ts",
   "scripts/backfill-embeddings.ts",
   "scripts/publish-training-knowledge.ts",
   "scripts/fetch-exercise-media.ts",
+];
+
+/**
+ * Data files the scripts read from disk rather than import, which the walk
+ * below cannot see: the catalog import reads the bundle and the reviewed
+ * adoption map by path.
+ */
+const DATA_FILES = [
+  "src/server/imports/opengym/data/exercises.json",
+  "src/server/imports/opengym/data/adoption-map.json",
 ];
 
 const HEALTH_INCLUDES = nextConfig.outputFileTracingIncludes?.["/api/health"] ?? [];
@@ -75,6 +85,12 @@ type Closure = {
   packages: Set<string>;
   /** Specifiers that looked local but resolved to no file. */
   unresolved: string[];
+  /**
+   * Local specifiers Node itself cannot load: an `@/` alias, or a relative
+   * path without its file extension. The walk above still follows them, as
+   * the bundler would, but plain `node` fails on them with ERR_MODULE_NOT_FOUND.
+   */
+  notNodeResolvable: string[];
 };
 
 function specifiers(source: string): Set<string> {
@@ -125,7 +141,12 @@ function packageName(specifier: string): string {
 }
 
 function walkClosure(entries: string[]): Closure {
-  const closure: Closure = { files: new Set(), packages: new Set(), unresolved: [] };
+  const closure: Closure = {
+    files: new Set(),
+    packages: new Set(),
+    unresolved: [],
+    notNodeResolvable: [],
+  };
   const queue = [...entries];
 
   while (queue.length > 0) {
@@ -143,6 +164,10 @@ function walkClosure(entries: string[]): Closure {
       }
 
       const target = resolveLocal(file, specifier);
+
+      if (specifier.startsWith("@/") || !isFile(join(dirname(file), specifier))) {
+        closure.notNodeResolvable.push(`${file} -> ${specifier}`);
+      }
 
       if (target === null) closure.unresolved.push(`${file} -> ${specifier}`);
       else queue.push(target);
@@ -176,6 +201,13 @@ describe("runtime image tracing", () => {
     expect([...closure.files]).toContain("src/lib/settings/appearance.ts");
   });
 
+  it("names every local import the way plain node resolves it", () => {
+    // A bundler finds "./rest-preference"; Node finds only "./rest-preference.ts".
+    // One such import in the schema's reach once stopped every script that
+    // loads the schema from starting, the password reset among them.
+    expect(closure.notNodeResolvable).toEqual([]);
+  });
+
   it("includes every source file the scripts import in the runtime image", () => {
     const missing = [...closure.files]
       .filter((file) => !ENTRY_SCRIPTS.includes(file))
@@ -183,6 +215,22 @@ describe("runtime image tracing", () => {
       .sort();
 
     expect(missing).toEqual([]);
+  });
+
+  it("includes the data files the catalog import reads by path", () => {
+    for (const file of DATA_FILES) expect(isFile(file)).toBe(true);
+
+    const missing = DATA_FILES.filter(
+      (file) => !HEALTH_INCLUDES.some((include) => coversPath(include, file)),
+    );
+
+    expect(missing).toEqual([]);
+  });
+
+  it("walks the catalog import's own JSON imports", () => {
+    expect([...closure.files]).toContain(
+      "src/server/imports/opengym/data/builtin-duplicates.json",
+    );
   });
 
   it("includes every package those files import, which bundling hides", () => {

@@ -27,7 +27,7 @@ import {
 import { setVariantFor } from "@/lib/workouts/modality";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { env } from "@/server/env";
-import { normalizeAlias } from "@/server/imports/exercise-database/normalize";
+import { normalizeAlias } from "@/lib/exercises/normalize";
 import {
   dataProblems,
   headerProblems,

@@ -82,10 +82,10 @@ export const REGION_NAMES: Record<BodyRegion, string> = {
  * Every slug in the `muscles` table, mapped onto a region the map can draw.
  *
  * Written out rather than derived from `muscles.parent_id` or `muscles.region`,
- * because both come from the import workbook's own grouping column and neither
- * is anatomically usable: the table files `erector-spinae` under glutes,
+ * because rows the earlier workbook import created keep its grouping column, and
+ * it is not anatomically usable: it files `erector-spinae` under glutes,
  * `gluteus-maximus` and `soleus` under quadriceps, `teres-major` under forearms
- * and `triceps-brachii` under shoulders (docs/EXERCISE_IMPORT.md, column F).
+ * and `triceps-brachii` under shoulders (docs/DESIGN_SYSTEM.md).
  * Shading a body from that would put the colour in the wrong place, so the
  * mapping is stated here and the test holds it to the vocabulary in the
  * database rather than to this file.

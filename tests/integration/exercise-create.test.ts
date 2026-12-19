@@ -27,7 +27,7 @@ import {
  *
  * The claim that matters most here is `created_by`. It is what the importer's
  * conflict guard keys on, so an exercise saved without it is not merely
- * mislabelled — the next workbook run treats the row as its own and overwrites
+ * mislabelled — the next catalog import treats the row as its own and overwrites
  * whatever the user typed. Nothing in the type system prevents that; this test
  * is the thing that does.
  */

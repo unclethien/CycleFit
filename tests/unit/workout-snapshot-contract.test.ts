@@ -44,9 +44,9 @@ const serverFitsClient: Extends<WorkoutSnapshot, WorkoutSnapshotPayload> = true;
 // Legacy caches may omit provenance, the cycle's length, the zone the copy was
 // built for, the day a waiting cycle begins, and an exercise's slug and demo
 // videos, whether an exercise is assisted, whether it takes a load, and its
-// text details, and when an exercise was substituted. Every new server snapshot
-// supplies all of them but the details, which are sent only for the workout's
-// own exercises. The retired flag is sent only when true, so it is optional on
+// text details (and, within them, the steps), and when an exercise was
+// substituted. Every new server snapshot supplies all of them but the details,
+// which are sent only for the workout's own exercises. The retired flag is sent only when true, so it is optional on
 // both sides.
 type ServerActiveSession = NonNullable<WorkoutSnapshot["activeSession"]>;
 type LegacyCompatibleSnapshot = Omit<
@@ -68,7 +68,14 @@ type LegacyCompatibleSnapshot = Omit<
     retired?: true | undefined;
     assisted?: boolean | undefined;
     takesLoad?: boolean | undefined;
-    details?: WorkoutSnapshot["exerciseNames"][number]["details"] | undefined;
+    details?:
+      | (Omit<
+          NonNullable<WorkoutSnapshot["exerciseNames"][number]["details"]>,
+          "instructions"
+        > & {
+          instructions?: string | null | undefined;
+        })
+      | undefined;
     slug?: string | undefined;
     demoVideos?: WorkoutSnapshot["exerciseNames"][number]["demoVideos"] | undefined;
   })[];
@@ -251,6 +258,7 @@ const populated: WorkoutSnapshot = {
       takesLoad: true,
       details: {
         description: null,
+        instructions: "Brace and sit down between your heels.\nDrive back up.",
         primaryMuscles: ["Quadriceps", "Gluteus Maximus"],
         secondaryMuscles: ["Adductor Magnus"],
         equipment: ["Barbell"],
@@ -580,6 +588,7 @@ describe("the snapshot wire contract", () => {
     expect(parsed.exerciseNames[0]?.takesLoad).toBe(true);
     expect(parsed.exerciseNames[0]?.details).toEqual({
       description: null,
+      instructions: "Brace and sit down between your heels.\nDrive back up.",
       primaryMuscles: ["Quadriceps", "Gluteus Maximus"],
       secondaryMuscles: ["Adductor Magnus"],
       equipment: ["Barbell"],
@@ -599,6 +608,22 @@ describe("the snapshot wire contract", () => {
     // reads absence as "do not ask" and the details sheet as "nothing to show".
     expect(parsed.data?.exerciseNames[0]?.takesLoad).toBeUndefined();
     expect(parsed.data?.exerciseNames[0]?.details).toBeUndefined();
+  });
+
+  it("reads details cached before they carried steps as having none", () => {
+    const [name] = populated.exerciseNames;
+    if (!name?.details) throw new Error("fixture has no details");
+    const { instructions: _steps, ...detailsWithout } = name.details;
+    const cached: unknown = {
+      ...populated,
+      exerciseNames: [{ ...name, details: detailsWithout }],
+    };
+
+    const parsed = workoutSnapshotSchema.safeParse(cached);
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.exerciseNames[0]?.details?.instructions).toBeUndefined();
+    expect(parsed.data?.exerciseNames[0]?.details?.equipment).toEqual(["Barbell"]);
   });
 
   it("carries when an exercise was substituted and reads an older cache as not saying", () => {
@@ -643,6 +668,7 @@ describe("the snapshot wire contract", () => {
     expect(Object.keys(parsed.exerciseNames[0]?.details ?? {}).sort()).toEqual([
       "description",
       "equipment",
+      "instructions",
       "primaryMuscles",
       "secondaryMuscles",
     ]);

@@ -70,7 +70,7 @@ const TAXONOMY: ExerciseTaxonomy = {
 };
 
 /** Total is far larger than a page, so paging past the end is never the reason. */
-const TOTAL_COUNT = 3240;
+const TOTAL_COUNT = 1000;
 
 function row(index: number): ExerciseListRow {
   return {

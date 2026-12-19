@@ -215,8 +215,8 @@ filters and sort so a library link is shareable; the page index is not in it.
 
 Never load the full table into memory and filter/sort/paginate client-side —
 ARCHITECTURE.md explicitly forbids this ("never load thousands of rows to
-filter client-side"), relevant given the exercise library alone seeds ~3,240
-rows from the Excel import (PRODUCT_SPEC §11).
+filter client-side"), relevant given the exercise library alone seeds about
+4,400 rows from the catalog import (PRODUCT_SPEC §11).
 
 ### Screens: table vs custom UI
 
@@ -279,10 +279,9 @@ entirely (PRODUCT_SPEC §13).
 ## 7. TanStack Virtual
 
 Used only when a concretely large, unbounded-at-render list is justified —
-not by default on any list. Currently justified case: **large import
-previews** (Excel import can produce ~3,240 candidate rows for review before
-commit, PRODUCT_SPEC §11) — virtualizing the preview table body avoids
-mounting thousands of DOM rows at once. Not used for the exercise library
+not by default on any list. The case it was planned for, a large exercise
+import preview, did not arrive: the catalog import runs from the command line
+with no preview (PRODUCT_SPEC §11). Not used for the exercise library
 (paged server-side, §5, so the rendered list grows only by the pages the user
 asks for) or any other current list — server-side pagination already
 bounds render size elsewhere, making virtualization redundant there.

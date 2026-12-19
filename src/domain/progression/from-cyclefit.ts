@@ -320,9 +320,10 @@ export function sessionModeFor(modality: ExerciseModality): SessionMode {
  * taxonomy. Back is deliberately on it: a row or a deadlift moves in fives even
  * though the region column files it under the upper body.
  *
- * The slugs are `slugify` of the import workbook's Target Muscle Group column,
- * whose whole vocabulary is: quadriceps, shoulders, abdominals, back, glutes,
- * chest, biceps, triceps, hip-flexors, calves, hamstrings, forearms, abductors,
+ * The slugs are the catalog's broad muscle groups, the `target` muscle every
+ * row carries (the openGym import's `MUSCLE_VOCABULARY`, the same sixteen the
+ * workbook used): quadriceps, shoulders, abdominals, back, glutes, chest,
+ * biceps, triceps, hip-flexors, calves, hamstrings, forearms, abductors,
  * adductors, trapezius, shins. Anything not listed here reads as upper body.
  */
 export const HEAVY_TARGET_GROUPS: readonly string[] = [

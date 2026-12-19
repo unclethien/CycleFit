@@ -377,10 +377,14 @@ const snapshotExerciseName = z.object({
    * Sent only for the exercises the workout references, not for the
    * substitution shortlist. Optional for the usual reason: absence on an older
    * cache means "no details", and the sheet then says nothing it cannot back.
+   *
+   * `instructions` are the catalogue's steps, one per line, plain text. Added
+   * after the rest, so a copy cached before it reads as "no steps".
    */
   details: z
     .object({
       description: z.string().nullable(),
+      instructions: z.string().nullable().optional(),
       primaryMuscles: z.array(z.string()),
       secondaryMuscles: z.array(z.string()),
       equipment: z.array(z.string()),

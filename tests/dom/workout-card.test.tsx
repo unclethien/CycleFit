@@ -637,6 +637,56 @@ describe("today's workout card", () => {
       ).toBe("/library/back-squat");
     });
 
+    it("shows the catalogue's steps under the animation, one per line, as plain text", async () => {
+      const steps =
+        "1. Brace and sit down between your heels.\n2. <b>Drive</b> back up.";
+      renderCard(
+        withCatalogRow({
+          slug: "back-squat",
+          mediaGifPath: GIF,
+          mediaImagePath: null,
+          details: {
+            description: null,
+            instructions: `  ${steps}\n`,
+            primaryMuscles: [],
+            secondaryMuscles: [],
+            equipment: [],
+          },
+        }),
+      );
+
+      const sheet = await openPreview();
+      const shown = within(sheet).getByTestId("exercise-preview-instructions");
+
+      expect(shown.textContent).toBe(steps);
+      // Third-party text: the tag is shown as typed, never drawn as markup.
+      expect(shown.querySelector("b")).toBeNull();
+      expect(shown.className).toContain("whitespace-pre-line");
+      expect(
+        within(sheet)
+          .getByTestId("exercise-preview-media")
+          .compareDocumentPosition(shown) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("shows no steps for an exercise without them, or a copy saved before they were carried", async () => {
+      renderCard(
+        withCatalogRow({
+          slug: "back-squat",
+          details: {
+            description: "Sit back and down, chest up.",
+            instructions: "   ",
+            primaryMuscles: [],
+            secondaryMuscles: [],
+            equipment: [],
+          },
+        }),
+      );
+      expect(
+        within(await openPreview()).queryByTestId("exercise-preview-instructions"),
+      ).toBeNull();
+    });
+
     describe("the exercise's details with no connection", () => {
       const DETAILS = {
         description: "Sit back and down, chest up.",

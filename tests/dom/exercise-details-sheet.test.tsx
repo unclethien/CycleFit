@@ -45,6 +45,11 @@ describe("whether an exercise has details worth a sheet", () => {
     );
   });
 
+  it("counts steps alone, and not steps that are only spaces", () => {
+    expect(hasExerciseDetails({ ...NOTHING, instructions: "1. Hinge." })).toBe(true);
+    expect(hasExerciseDetails({ ...NOTHING, instructions: " \n " })).toBe(false);
+  });
+
   it("is not offered for a copy saved before details existed", () => {
     expect(hasExerciseDetails(undefined)).toBe(false);
   });
@@ -78,5 +83,29 @@ describe("the details sheet", () => {
     expect(sheet.querySelector("p")).toBeNull();
     expect(sheet.querySelectorAll("dt")).toHaveLength(1);
     expect(sheet.querySelector("dd")?.textContent).toBe("Barbell");
+  });
+
+  it("shows the steps under the description, line breaks kept", () => {
+    render(<Sheets />);
+    act(() =>
+      openExerciseDetails({
+        name: "Back Squat",
+        details: {
+          ...NOTHING,
+          description: "Keep torso upright.",
+          instructions: "1. Sit down.\n2. Stand up.",
+        },
+      }),
+    );
+
+    const sheet = screen.getByTestId("exercise-details-sheet");
+    const steps = screen.getByTestId("exercise-details-instructions");
+    expect(steps.textContent).toBe("1. Sit down.\n2. Stand up.");
+    expect(steps.className).toContain("whitespace-pre-line");
+    const [description] = sheet.querySelectorAll("p");
+    expect(description?.textContent).toBe("Keep torso upright.");
+    expect(
+      description!.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });

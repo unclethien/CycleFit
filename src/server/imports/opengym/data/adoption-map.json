@@ -1,0 +1,393 @@
+{
+  "ab-wheel-kneeling-rollout": {
+    "keep": "legacy"
+  },
+  "bar-dead-hang": {
+    "keep": "retire"
+  },
+  "bar-eccentric-chin-up": {
+    "keep": "retire"
+  },
+  "bar-eccentric-pull-up": {
+    "keep": "retire"
+  },
+  "bar-hanging-knee-raise": {
+    "keep": "retire"
+  },
+  "barbell-back-rack-split-squat": {
+    "keep": "legacy"
+  },
+  "barbell-bench-press": {
+    "openGymId": "0025",
+    "note": "Match: Barbell Bench Press",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "barbell-bent-over-row": {
+    "openGymId": "0027",
+    "note": "Match: Barbell Bent Over Row",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "barbell-bicep-curl": {
+    "openGymId": "0031",
+    "note": "Owner review: Barbell Curl",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "barbell-block-pull-deadlift": {
+    "openGymId": "6034",
+    "note": "Owner review: Barbell Deadlift from Blocks",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "barbell-box-back-squat": {
+    "keep": "legacy"
+  },
+  "barbell-close-grip-decline-bench-press": {
+    "keep": "legacy"
+  },
+  "barbell-conventional-deadlift": {
+    "keep": "retire"
+  },
+  "barbell-decline-bench-skull-crusher": {
+    "keep": "legacy"
+  },
+  "barbell-floor-skull-crusher": {
+    "keep": "legacy"
+  },
+  "barbell-frog-pump": {
+    "keep": "legacy"
+  },
+  "barbell-incline-bench-skull-crusher": {
+    "keep": "retire"
+  },
+  "barbell-inverted-row": {
+    "keep": "retire"
+  },
+  "barbell-kneeling-rollout": {
+    "keep": "retire"
+  },
+  "barbell-low-bar-back-squat": {
+    "keep": "retire"
+  },
+  "barbell-overhead-press": {
+    "keep": "legacy"
+  },
+  "barbell-pendlay-row": {
+    "openGymId": "3017",
+    "note": "Match: Barbell Pendlay Row",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "barbell-rack-pull": {
+    "openGymId": "0074",
+    "note": "LOW CONFIDENCE: Barbell Rack Pull (different target group)",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "barbell-reverse-grip-bicep-curl": {
+    "keep": "retire"
+  },
+  "barbell-romanian-deadlift": {
+    "openGymId": "0085",
+    "note": "Match: Barbell Romanian Deadlift",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "barbell-shrug": {
+    "openGymId": "0095",
+    "note": "Match: Barbell Shrug",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "barbell-sumo-deadlift": {
+    "openGymId": "0117",
+    "note": "LOW CONFIDENCE: Barbell Sumo Deadlift (different target group)",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "battle-rope-russian-twist": {
+    "keep": "retire"
+  },
+  "bodyweight-bent-knee-windshield-wiper": {
+    "keep": "legacy"
+  },
+  "bodyweight-bird-dog": {
+    "keep": "retire"
+  },
+  "bodyweight-bird-dog-knee-to-elbow": {
+    "keep": "retire"
+  },
+  "bodyweight-bulgarian-split-squat": {
+    "keep": "retire"
+  },
+  "bodyweight-butterfly-sit-up": {
+    "keep": "retire"
+  },
+  "bodyweight-crunch": {
+    "openGymId": "0274",
+    "note": "Owner review: Crunch Floor",
+    "expect": {
+      "modality": "bodyweight",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": false
+    }
+  },
+  "bodyweight-curtsy-lunge": {
+    "openGymId": "6318",
+    "note": "LOW CONFIDENCE: Single Curtsy Lunge (different target group)",
+    "expect": {
+      "modality": "bodyweight",
+      "laterality": "unilateral",
+      "assisted": false,
+      "takesLoad": false
+    }
+  },
+  "bodyweight-dead-bug": {
+    "keep": "retire"
+  },
+  "bodyweight-forearm-plank": {
+    "keep": "retire"
+  },
+  "bodyweight-hollow-body-flutter-kicks": {
+    "keep": "retire"
+  },
+  "bodyweight-hollow-body-hold": {
+    "keep": "retire"
+  },
+  "cable-guillotine-curl": {
+    "keep": "retire"
+  },
+  "cable-kneeling-crunch": {
+    "openGymId": "0175",
+    "note": "Match: Cable Kneeling Crunch",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "cable-pallof-press": {
+    "keep": "retire"
+  },
+  "cable-reverse-grip-lat-pulldown": {
+    "openGymId": "5123",
+    "note": "Owner review: Cable Reverse Grip Pulldown",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "cable-rope-decline-bench-skull-crusher": {
+    "keep": "retire"
+  },
+  "cable-rope-hammer-curl": {
+    "openGymId": "0165",
+    "note": "Match: Cable Hammer Curl (With Rope)",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "cable-rope-pullover": {
+    "keep": "legacy"
+  },
+  "cable-straight-bar-pullover": {
+    "keep": "legacy"
+  },
+  "cable-v-grip-lat-pulldown": {
+    "keep": "legacy"
+  },
+  "cable-wide-grip-lat-pulldown": {
+    "openGymId": "2291",
+    "note": "Match: Cable Wide Grip Lat Pulldown",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "double-cable-chest-fly": {
+    "keep": "legacy"
+  },
+  "double-cable-decline-bench-chest-fly": {
+    "keep": "retire"
+  },
+  "double-cable-high-to-low-chest-fly": {
+    "keep": "retire"
+  },
+  "double-dumbbell-arnold-press": {
+    "openGymId": "4108",
+    "note": "Owner review: Dumbbell Standing Arnold Press",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "double-dumbbell-bench-press": {
+    "openGymId": "0289",
+    "note": "Match: Dumbbell Bench Press",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "double-dumbbell-bicep-curl": {
+    "openGymId": "0294",
+    "note": "Match: Dumbbell Biceps Curl",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "double-dumbbell-chest-fly": {
+    "openGymId": "0308",
+    "note": "Owner review: Dumbbell Fly",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "double-dumbbell-close-grip-decline-bench-press": {
+    "keep": "legacy"
+  },
+  "double-dumbbell-decline-bench-skull-crusher": {
+    "keep": "legacy"
+  },
+  "double-dumbbell-front-rack-curtsy-lunge": {
+    "keep": "retire"
+  },
+  "double-dumbbell-front-rack-squat": {
+    "keep": "retire"
+  },
+  "double-dumbbell-incline-bench-hammer-curl": {
+    "openGymId": "0320",
+    "note": "Owner review: Dumbbell Incline Hammer Curl",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "double-dumbbell-incline-bench-prone-row": {
+    "openGymId": "0327",
+    "note": "Owner review: Dumbbell Incline Row",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "double-dumbbell-romanian-deadlift": {
+    "openGymId": "1459",
+    "note": "Match: Dumbbell Romanian Deadlift",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "double-dumbbell-shrug": {
+    "openGymId": "0406",
+    "note": "Match: Dumbbell Shrug",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "double-kettlebell-incline-bench-press": {
+    "keep": "legacy"
+  },
+  "double-kettlebell-overhead-press": {
+    "keep": "retire"
+  },
+  "double-kettlebell-romanian-deadlift": {
+    "keep": "retire"
+  },
+  "ez-bar-decline-bench-skull-crusher": {
+    "keep": "retire"
+  },
+  "ez-bar-floor-skull-crusher": {
+    "keep": "legacy"
+  },
+  "ez-bar-incline-bench-lying-tricep-extension": {
+    "openGymId": "0449",
+    "note": "Owner review: EZ Barbell Incline Triceps Extension",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "kettlebell-sumo-deadlift": {
+    "openGymId": "4046",
+    "note": "LOW CONFIDENCE: Kettlebell Sumo Deadlift (different target group)",
+    "expect": {
+      "modality": "strength",
+      "laterality": "bilateral",
+      "assisted": false,
+      "takesLoad": true
+    }
+  },
+  "superband-assisted-bar-chin-up": {
+    "keep": "legacy"
+  }
+}

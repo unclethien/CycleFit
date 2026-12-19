@@ -9,18 +9,24 @@ import {
   type PlanDraftPayload,
   type PlannerProfile,
 } from "./contract";
+import { BAND_EQUIPMENT, equipmentRank } from "./candidate-pool";
 import { estimateDayMinutes } from "./estimate-duration";
 import {
   benchAngleOf,
   type HingeStyle,
   hingeStyleOf,
+  isChestPress,
   isCloseGrip,
   isFussyLift,
   isLateralRaise,
+  isRow,
   isShoulderPress,
   isShrug,
+  isVerticalPull,
   type KneeStyle,
   kneeStyleOf,
+  variationPenalty,
+  wordCount,
 } from "./exercise-name-traits";
 import { applyCardioBlock } from "./cardio-block";
 import { cardioReserveMinutes } from "./day-kind";
@@ -165,15 +171,21 @@ const superset = (
   ...placement,
 });
 
+/**
+ * The chest presses ask for a press by name at their angle before any lift of
+ * the angle, so a dip or a push-up only fills them in a pool without one.
+ */
 const flatPress: Slot = {
   patterns: ["horizontal-push"],
   bucket: "push",
   variants: ["flat"],
+  shape: isChestPress,
 };
 const inclinePress: Slot = {
   patterns: ["horizontal-push"],
   bucket: "push",
   variants: ["incline"],
+  shape: isChestPress,
 };
 const lowerChestPress: Slot = {
   patterns: ["horizontal-push"],
@@ -203,8 +215,14 @@ const shoulderPress: Slot = {
   strict: true,
   fallback: { ...lateralRaise, fallback: anyShoulderWork },
 };
-const verticalPull: Slot = { patterns: ["vertical-pull"], bucket: "pull" };
-const row: Slot = { patterns: ["horizontal-pull"], bucket: "pull" };
+/** A pulldown or a pull-up by name first, so a pullover never opens a pull day. */
+const verticalPull: Slot = {
+  patterns: ["vertical-pull"],
+  bucket: "pull",
+  shape: isVerticalPull,
+};
+/** A row by name first, so a rear-delt raise filed as a pull never stands in for one. */
+const row: Slot = { patterns: ["horizontal-pull"], bucket: "pull", shape: isRow };
 const shrug: Slot = {
   patterns: ["scapular-elevation"],
   shape: isShrug,
@@ -234,7 +252,15 @@ const romanianDeadlift: Slot = {
   bucket: "hinge",
   variants: ["romanian"],
 };
-const hipExtension: Slot = { patterns: ["hip-extension"], bucket: "hinge" };
+/**
+ * The leg day's hamstring accessory: a hip thrust or bridge, or a leg curl. A
+ * squat slot never takes a curl, because `knee-flexion` is in the hinge bucket,
+ * not the knee one.
+ */
+const hipExtension: Slot = {
+  patterns: ["hip-extension", "knee-flexion"],
+  bucket: "hinge",
+};
 const squat: Slot = {
   patterns: ["knee-dominant"],
   bucket: "knee",
@@ -409,7 +435,18 @@ function widthsOf(slot: Slot): Width[] {
   const widths: Width[] = [];
 
   if (slot.patterns.length > 0) {
+    const shape = slot.shape;
     for (const variant of slot.variants ?? []) {
+      if (shape) {
+        widths.push({
+          key: `${patternKey}@${variant}~plain`,
+          matches: (candidate) =>
+            inPatterns(candidate) &&
+            wantsVariant(candidate, variant) &&
+            shape(candidate.name) &&
+            !isFussyLift(candidate.name),
+        });
+      }
       widths.push({
         key: `${patternKey}@${variant}`,
         matches: (candidate) =>
@@ -417,7 +454,6 @@ function widthsOf(slot: Slot): Width[] {
       });
     }
 
-    const shape = slot.shape;
     if (shape) {
       widths.push(
         {
@@ -459,12 +495,31 @@ function widthsOf(slot: Slot): Width[] {
  * squats rather than the same one on Monday, Wednesday and Friday. It wraps
  * when a list runs short — repeating is better than an empty slot.
  *
+ * Within a width the plain lift comes before a variation, and the shorter name
+ * before the longer: the catalog holds "Dumbbell Bench Press" beside "Band
+ * Alternate Incline Chest Press with Twist", and the pool's alphabetical order
+ * would hand a slot whichever sorts first. A main lift also takes the kit a
+ * trainer would write it for first — a bar, dumbbells, a machine, a cable —
+ * and every other lift only leaves a band for last, so accessories still
+ * spread across the kit on hand.
+ *
  * Cardio is never handed out here. It is a block the app places after the
  * lifting, not a lift, and its `locomotion` pattern would otherwise fill a
  * carry slot.
  */
 function makePicker(pool: readonly PlanCandidate[]) {
   const liftable = pool.filter((candidate) => candidate.modality !== "cardio");
+  const inOrder = (kitRank: (candidate: PlanCandidate) => number) =>
+    [...liftable].sort(
+      (a, b) =>
+        variationPenalty(a.name) - variationPenalty(b.name) ||
+        kitRank(a) - kitRank(b) ||
+        wordCount(a.name) - wordCount(b.name),
+    );
+  const forMain = inOrder((candidate) => equipmentRank(candidate.equipmentSlug));
+  const forOthers = inOrder((candidate) =>
+    BAND_EQUIPMENT.has(candidate.equipmentSlug) ? 1 : 0,
+  );
   const cursor = new Map<string, number>();
 
   const has = (slot: Slot): boolean =>
@@ -484,21 +539,22 @@ function makePicker(pool: readonly PlanCandidate[]) {
      * a bodyweight one.
      */
     next: (slot: Slot, usedToday: ReadonlySet<string>, kind: SlotKind) => {
+      const ordered = kind === "main" ? forMain : forOthers;
       for (const width of widthsOf(slot)) {
         const passes =
           kind === "main"
             ? [
                 {
-                  key: `${width.key}#loaded`,
+                  key: `main:${width.key}#loaded`,
                   matches: (candidate: PlanCandidate) =>
                     width.matches(candidate) && isLoaded(candidate),
                 },
-                width,
+                { key: `main:${width.key}`, matches: width.matches },
               ]
             : [width];
 
         for (const pass of passes) {
-          const available = liftable.filter(pass.matches);
+          const available = ordered.filter(pass.matches);
           const start = cursor.get(pass.key) ?? 0;
 
           for (let step = 0; step < available.length; step += 1) {

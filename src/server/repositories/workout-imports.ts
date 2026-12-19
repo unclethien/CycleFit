@@ -772,7 +772,13 @@ export async function rememberNameMapping(
     });
 }
 
-/** Every answer this person has already given, by normalized source name. */
+/**
+ * Every answer this person has already given, by normalized source name.
+ *
+ * Only answers that name an active exercise count. A mapping to a retired
+ * catalog row is ignored, so the name is asked again instead of resolving to
+ * an exercise the catalog no longer offers.
+ */
 export async function findNameMappings(
   userId: string,
   tx: TransactionRunner = db,
@@ -783,7 +789,8 @@ export async function findNameMappings(
       exerciseId: exerciseNameMappings.exerciseId,
     })
     .from(exerciseNameMappings)
-    .where(eq(exerciseNameMappings.userId, userId));
+    .innerJoin(exercises, eq(exercises.id, exerciseNameMappings.exerciseId))
+    .where(and(eq(exerciseNameMappings.userId, userId), eq(exercises.active, true)));
 
   return new Map(rows.map((row) => [row.sourceName, row.exerciseId]));
 }

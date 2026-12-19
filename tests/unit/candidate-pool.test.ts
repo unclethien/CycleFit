@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_CANDIDATES_PER_PATTERN,
   difficultyCeiling,
+  equipmentRank,
   groupByBucket,
   restrictedPatternSlugsOf,
   selectCandidates,
@@ -399,6 +400,118 @@ describe("selectCandidates", () => {
     expect(pool).not.toContain("single-leg");
   });
 
+  describe("over the openGym catalog's names", () => {
+    /** Horizontal pushes as a commercial gym sees them, alphabetical. */
+    const NAMES: [string, string, string][] = [
+      ["Assisted Chest Dip (Kneeling)", "machine", "beginner"],
+      ["Band Assisted Push Up", "resistance-band", "beginner"],
+      ["Band Bench Press", "resistance-band", "beginner"],
+      ["Barbell Bench Press", "barbell", "intermediate"],
+      ["Barbell Incline Bench Press", "barbell", "intermediate"],
+      ["Bottle Weighted Lying Chest Press", "dumbbell", "beginner"],
+      ["Cable Bench Press", "cable", "beginner"],
+      ["Deep Push Up", "dumbbell", "beginner"],
+      ["Dumbbell Bench Press", "dumbbell", "beginner"],
+      ["Dumbbell Incline Bench Press", "dumbbell", "beginner"],
+      ["Lever Chest Press", "machine", "beginner"],
+      ["Lever Incline Chest Press", "machine", "beginner"],
+      ...Array.from({ length: 12 }, (_unused, n): [string, string, string] => [
+        `Archer Push Up ${String.fromCharCode(65 + n)}`,
+        "bodyweight",
+        "beginner",
+      ]),
+    ];
+    const rows = NAMES.map(([name, equipmentSlug, difficulty]) =>
+      candidate({ exerciseId: name, name, equipmentSlug, difficulty }),
+    );
+    const gym = new Set([
+      "barbell",
+      "dumbbell",
+      "machine",
+      "cable",
+      "resistance-band",
+      "bodyweight",
+    ]);
+
+    it("offers chest presses on the gym's kit before dips, push-ups and stand-ins", () => {
+      const beginner = ids(
+        selectCandidates(
+          rows,
+          filters({ experience: "beginner", equipmentSlugs: gym }),
+        ),
+      );
+      for (const press of [
+        "Dumbbell Bench Press",
+        "Dumbbell Incline Bench Press",
+        "Lever Chest Press",
+        "Lever Incline Chest Press",
+        "Cable Bench Press",
+      ]) {
+        expect(beginner).toContain(press);
+      }
+      expect(beginner).not.toContain("Bottle Weighted Lying Chest Press");
+
+      const intermediate = ids(
+        selectCandidates(
+          rows,
+          filters({ experience: "intermediate", equipmentSlugs: gym }),
+        ),
+      );
+      expect(intermediate).toContain("Barbell Bench Press");
+      expect(intermediate).toContain("Barbell Incline Bench Press");
+    });
+
+    it("gives the bar, dumbbells, a machine and a cable the seats when every kit has a press", () => {
+      const kits: [string, string][] = [
+        ["Band", "resistance-band"],
+        ["Barbell", "barbell"],
+        ["Cable", "cable"],
+        ["Dumbbell", "dumbbell"],
+        ["Kettlebell", "kettlebell"],
+        ["Landmine", "landmine"],
+        ["Lever", "machine"],
+        ["Smith", "smith-machine"],
+      ];
+      const presses = kits.flatMap(([word, equipmentSlug]) =>
+        ["Bench Press", "Incline Bench Press", "Decline Bench Press"].map((lift) =>
+          candidate({
+            exerciseId: `${word} ${lift}`,
+            name: `${word} ${lift}`,
+            equipmentSlug,
+          }),
+        ),
+      );
+      const pool = ids(
+        selectCandidates(
+          presses,
+          filters({ equipmentSlugs: new Set(kits.map(([, slug]) => slug)) }),
+        ),
+      );
+
+      expect(pool).toHaveLength(MAX_CANDIDATES_PER_PATTERN);
+      for (const word of ["Barbell", "Dumbbell", "Lever", "Cable"]) {
+        expect(pool).toContain(`${word} Bench Press`);
+      }
+      expect(pool.some((id) => id.startsWith("Band "))).toBe(false);
+    });
+
+    it("still fills a bodyweight pool with push-ups", () => {
+      const pool = ids(
+        selectCandidates(rows, filters({ equipmentSlugs: new Set(["bodyweight"]) })),
+      );
+      expect(pool).toHaveLength(MAX_CANDIDATES_PER_PATTERN);
+    });
+
+    it("chooses the same pool whatever order the rows arrive in", () => {
+      const forward = selectCandidates(rows, filters({ equipmentSlugs: gym }));
+      const backward = selectCandidates(
+        [...rows].reverse(),
+        filters({ equipmentSlugs: gym }),
+      );
+      expect(ids(backward)).toEqual(ids(forward));
+    });
+  });
+
   it("is a pure function of its input", () => {
     const rows = [candidate({ exerciseId: "a" }), candidate({ exerciseId: "b" })];
     const before = JSON.stringify(rows);
@@ -407,6 +520,24 @@ describe("selectCandidates", () => {
       selectCandidates(rows, filters()),
     );
     expect(JSON.stringify(rows)).toBe(before);
+  });
+});
+
+describe("equipmentRank", () => {
+  it("puts the bar first and bands and bare bodyweight last", () => {
+    const order = [
+      "barbell",
+      "dumbbell",
+      "machine",
+      "cable",
+      "smith-machine",
+      "kettlebell",
+      "medicine-ball",
+      "resistance-band",
+      "bodyweight",
+    ].map(equipmentRank);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(new Set(order).size).toBe(order.length);
   });
 });
 

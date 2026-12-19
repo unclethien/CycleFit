@@ -8,11 +8,17 @@
  * seed all read it. A fixture can therefore never describe a catalog the
  * template could not plan from.
  *
- * Checked against the imported dev catalog on 2026-09-05: all nineteen slugs
- * below exist, with rank-1 exercise counts from 2 (`hip-dominant`, a near-empty
- * synonym of `hip-hinge`) to 1301 (`knee-dominant`). The catalog holds forty
- * patterns in total; the twenty-one not named here reach the model through the
- * candidate pool but are never picked by a template slot.
+ * Measured on 2026-12-18 over the openGym catalog (4,377 imported rows on 34
+ * patterns, plus the 8 built-in cardio rows), every slug below has active
+ * rank-1 exercises. Most have hundreds: `knee-dominant` 636, `horizontal-push`
+ * 359, `horizontal-pull` 342, `hip-hinge` 323, `vertical-pull` 192 and
+ * `vertical-push` 188. The thinnest are `anti-rotational` (16),
+ * `loaded-carry` (28), `hip-dominant` (33) and `anti-lateral-flexion` (44).
+ * `knee-flexion`, the leg curls the workbook filed under `knee-dominant`,
+ * holds 51. `tests/integration/opengym-planner-coverage.test.ts` imports the
+ * catalog and checks that none of them is empty. Patterns not named here
+ * reach the model through the candidate pool but are never picked by a
+ * template slot.
  */
 
 /** Template roles. A day is a list of these, filled from the pool. */
@@ -50,6 +56,12 @@ export const TEMPLATE_PATTERN_SLUGS = {
   "hip-hinge": "hinge",
   "hip-extension": "hinge",
   "hip-dominant": "hinge",
+  /**
+   * Leg curls. Hamstring work, so it is hinge work to the template: the leg
+   * day's hip-extension accessory may be one. Never `knee`, which would let a
+   * curl fill a squat slot.
+   */
+  "knee-flexion": "hinge",
   "knee-dominant": "knee",
   "anti-extension": "core",
   "anti-rotational": "core",

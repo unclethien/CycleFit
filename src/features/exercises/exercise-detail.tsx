@@ -19,9 +19,10 @@ import type { ExerciseDetail } from "@/server/repositories/exercises";
  * read-only render of the catalog with nothing to do offline, and the one
  * control on it that writes is its own client island.
  *
- * Built around the fields the catalog actually fills. Imported rows carry no
- * description (the workbook has no such column, docs/EXERCISE_IMPORT.md), so
- * the page never waits on prose that will not come.
+ * Built around the fields the catalog actually fills. Prose is optional: a
+ * description and step-by-step instructions are drawn when the row has them
+ * and leave no gap when it does not, so the page never waits on text that will
+ * not come. Both are third-party or user text, rendered as plain text only.
  */
 
 const MUSCLE_ROLES: Record<string, string> = {
@@ -158,6 +159,16 @@ export function ExerciseDetailView({
 
         {exercise.description ? (
           <p className="nx-exnote">{exercise.description}</p>
+        ) : null}
+
+        {/* One step per line in the stored text, so the line breaks are kept. */}
+        {exercise.instructions?.trim() ? (
+          <p
+            className="nx-exnote whitespace-pre-line"
+            data-testid="detail-instructions"
+          >
+            {exercise.instructions.trim()}
+          </p>
         ) : null}
 
         {exercise.equipment.length > 0 ? (

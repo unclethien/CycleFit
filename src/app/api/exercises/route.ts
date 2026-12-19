@@ -75,7 +75,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     assisted: body.data.assisted,
     // Load-bearing: a null `created_by` is what the importer reads as "this row
     // is mine", so an exercise saved without it is overwritten by the next
-    // workbook run.
+    // catalog import.
     createdBy: auth.user.id,
   });
 

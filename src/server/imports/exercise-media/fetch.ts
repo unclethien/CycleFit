@@ -1,7 +1,7 @@
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, ne, or } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 import type * as schema from "../../db/schema/index.ts";
@@ -14,6 +14,7 @@ import {
   exerciseSources,
   exercises,
 } from "../../db/schema/index.ts";
+import { LEGACY_ALIAS_SOURCE } from "../opengym/adoption-map.ts";
 import {
   datasetFileSchema,
   matchExerciseMedia,
@@ -32,7 +33,7 @@ import {
  * operator's own media volume. That is exactly openGym's posture and the reason
  * this is a script the operator runs rather than a build step.
  *
- * The database handle is injected for the same reason the workbook importer's
+ * The database handle is injected for the same reason the catalog importer's
  * is: this runs under plain `node` from scripts/fetch-exercise-media.ts, where
  * importing the app's db client would pull in `server-only` and demand a full
  * app environment to move some files.
@@ -99,8 +100,18 @@ export async function readCatalog(db: MediaDatabase): Promise<CatalogExercise[]>
     db
       .select({ exerciseId: exerciseAliases.exerciseId, alias: exerciseAliases.alias })
       .from(exerciseAliases)
-      // Catalog aliases only; a user's own names stay out of media matching.
-      .where(isNull(exerciseAliases.ownerId)),
+      // Catalog aliases only; a user's own names stay out of media matching,
+      // and so does an adopted row's old name, which describes the movement
+      // the row used to be.
+      .where(
+        and(
+          isNull(exerciseAliases.ownerId),
+          or(
+            isNull(exerciseAliases.source),
+            ne(exerciseAliases.source, LEGACY_ALIAS_SOURCE),
+          ),
+        ),
+      ),
 
     db
       .select({ exerciseId: exerciseEquipment.exerciseId, name: equipment.name })

@@ -130,8 +130,8 @@ user approves, because tests assert on it.
 
 ## Evidence on Hand
 
-- Real exercise catalogue from the Functional Fitness Exercise Database
-  workbook (repo root) and matched exercise media from
+- Real exercise catalogue from a filtered, pinned copy of openGym's exercise
+  catalogue (about 4,400 entries, AGPL-3.0) and matched exercise media from
   `hasaneyldrm/exercises-dataset` under that dataset's terms.
 - Real long exercise names (for example "Single-Arm Dumbbell Romanian
   Deadlift") and real set data shapes (load, reps, how it felt, left and

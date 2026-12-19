@@ -45,6 +45,42 @@ export const CARDIO_EQUIPMENT_PREFERENCE = [
   "bodyweight",
 ] as const;
 
+/**
+ * The built-in cardio rows (migrations 0025 and 0026), by slug, which the
+ * block prefers over any other row on the same machine.
+ *
+ * The imported catalog has cardio of its own on the same machines, with names
+ * such as "Stationary Bike Run", and the pool comes sorted easiest first and
+ * then by name, so without this a row nobody chose could open the block ahead
+ * of the plain "Stationary Bike" the block was written around. Slugs are
+ * unique across the catalog and an import never takes a built-in's, so a slug
+ * here can only name the built-in row.
+ */
+export const BUILT_IN_CARDIO_SLUGS = [
+  "treadmill-walk-run",
+  "stationary-bike",
+  "rowing-machine",
+  "brisk-walk-or-easy-jog",
+  "incline-treadmill-walk-12-3-30",
+  "elliptical",
+  "brisk-flat-walk",
+  "arm-ergometer",
+] as const;
+
+const BUILT_IN = new Set<string>(BUILT_IN_CARDIO_SLUGS);
+
+function isBuiltInCardio(candidate: Pick<PlanCandidate, "slug">): boolean {
+  return candidate.slug !== undefined && BUILT_IN.has(candidate.slug);
+}
+
+/** The built-in rows first, each group in the order it came. */
+function builtInsFirst(candidates: readonly PlanCandidate[]): PlanCandidate[] {
+  return [
+    ...candidates.filter(isBuiltInCardio),
+    ...candidates.filter((candidate) => !isBuiltInCardio(candidate)),
+  ];
+}
+
 export const CARDIO_BLOCK_EXPLANATION = `${String(CARDIO_BLOCK_MINUTES)} minutes of steady cardio after the lifting.`;
 
 export const LOW_IMPACT_CARDIO_EXPLANATION = `${String(CARDIO_BLOCK_MINUTES)} minutes of low-impact cardio after the leg work.`;
@@ -54,7 +90,7 @@ export const LOW_IMPACT_CARDIO_EXPLANATION = `${String(CARDIO_BLOCK_MINUTES)} mi
  * walk first, as the user asked, then the bike, the elliptical, a flat walk,
  * and the arm ergometer that spares the legs entirely. Read from the name, as
  * the catalog has no column for it; anything that runs, jogs or climbs stairs
- * is never low-impact, whatever else its name says.
+ * (a stepmill is a staircase) is never low-impact, whatever else its name says.
  */
 const LOW_IMPACT_PREFERENCE = [
   /\b12-3-30\b|\bincline (treadmill )?walk\b/i,
@@ -64,7 +100,8 @@ const LOW_IMPACT_PREFERENCE = [
   /\barm ergometer\b|\bupper body ergometer\b/i,
 ] as const;
 
-const NOT_LOW_IMPACT = /\brun\b|\bjog\b|\bsprint|\bstair|\bair bike\b|\bassault\b/i;
+const NOT_LOW_IMPACT =
+  /\brun\b|\bjog\b|\bsprint|\bstair|\bstep ?mill\b|\bair bike\b|\bassault\b/i;
 
 export function isLowImpactCardio(candidate: Pick<PlanCandidate, "name" | "modality">) {
   return (
@@ -85,30 +122,50 @@ export function liftingCandidates(pool: readonly PlanCandidate[]): PlanCandidate
 
 /**
  * The cardio exercise the user's equipment allows, the most preferred machine
- * first. On one machine the plain row comes before a low-impact one — the
- * treadmill walk or run before the 12-3-30 — which leg days have to themselves.
+ * first. On a machine with a built-in row only the built-in rows are
+ * considered, so the plain "Stationary Bike" is never passed over for an
+ * imported "Stationary Bike Run" just because the bike counts as low-impact.
+ * Among them the plain row comes before a low-impact one — the treadmill walk
+ * or run before the 12-3-30 — which leg days have to themselves.
  */
 export function pickCardioExercise(
   pool: readonly PlanCandidate[],
 ): PlanCandidate | undefined {
-  const cardio = pool.filter((candidate) => candidate.modality === "cardio");
+  const cardio = builtInsFirst(
+    pool.filter((candidate) => candidate.modality === "cardio"),
+  );
   for (const slug of CARDIO_EQUIPMENT_PREFERENCE) {
     const onMachine = cardio.filter((candidate) => candidate.equipmentSlug === slug);
+    const builtIn = onMachine.filter(isBuiltInCardio);
+    const choices = builtIn.length > 0 ? builtIn : onMachine;
     const found =
-      onMachine.find((candidate) => !isLowImpactCardio(candidate)) ?? onMachine[0];
+      choices.find((candidate) => !isLowImpactCardio(candidate)) ?? choices[0];
     if (found) return found;
   }
   return cardio[0];
 }
 
-/** The low-impact cardio the user's equipment allows, in leg-day order. */
+/**
+ * The low-impact cardio the user's equipment allows, in leg-day order: the
+ * built-in rows through the whole order first, then any other row.
+ *
+ * A built-in row is never passed over for an imported one at an earlier step:
+ * the catalog's "Cycle Cross Trainer" is on the elliptical and reads as a bike,
+ * and would otherwise open an elliptical owner's leg day ahead of the built-in
+ * "Elliptical".
+ */
 export function pickLowImpactCardio(
   pool: readonly PlanCandidate[],
 ): PlanCandidate | undefined {
   const lowImpact = pool.filter(isLowImpactCardio);
-  for (const pattern of LOW_IMPACT_PREFERENCE) {
-    const found = lowImpact.find((candidate) => pattern.test(candidate.name));
-    if (found) return found;
+  for (const group of [
+    lowImpact.filter(isBuiltInCardio),
+    lowImpact.filter((candidate) => !isBuiltInCardio(candidate)),
+  ]) {
+    for (const pattern of LOW_IMPACT_PREFERENCE) {
+      const found = group.find((candidate) => pattern.test(candidate.name));
+      if (found) return found;
+    }
   }
   return undefined;
 }

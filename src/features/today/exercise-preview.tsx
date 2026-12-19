@@ -29,6 +29,8 @@ type ExerciseName = WorkoutSnapshotPayload["exerciseNames"][number];
  * library page. The YouTube buttons sit straight under the name, above the
  * animation, so how to do the movement is the first thing the sheet offers. "Last time" reads the same fields, in the same order, as the
  * logger's card, so the preview and the logger never disagree about history.
+ * The catalogue's steps, when the exercise has them, sit under the animation:
+ * they were saved with the workout, so they read offline too.
  */
 export function ExercisePreview({
   exercise,
@@ -55,6 +57,8 @@ export function ExercisePreview({
   const savedDetails = row?.details;
   const offlineDetails =
     useServerUnreachable() && hasExerciseDetails(savedDetails) ? savedDetails : null;
+  // Saved with the workout, so the steps read offline as well.
+  const instructions = savedDetails?.instructions?.trim() || null;
   const previous = exercise.previousPerformanceSummary
     ? previousSummaryCopy(exercise.previousPerformanceSummary, unit)
     : exercise.previousPerformance
@@ -87,6 +91,16 @@ export function ExercisePreview({
         alt={name}
         testId="exercise-preview-media"
       />
+
+      {instructions === null ? null : (
+        // One step per line in the stored text, so the line breaks are kept.
+        <p
+          className="text-[length:var(--nx-fs-secondary)] leading-normal whitespace-pre-line"
+          data-testid="exercise-preview-instructions"
+        >
+          {instructions}
+        </p>
+      )}
 
       {previous === null ? null : (
         <p

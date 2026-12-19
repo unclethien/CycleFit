@@ -5,7 +5,9 @@
  * nothing here may import Drizzle. The bucket values are the literals
  * `drizzle/0010_categorise-equipment.sql` writes into `equipment.category`
  * (and `drizzle/0025_cardio-catalog-and-profile-toggle.sql` and
- * `drizzle/0026_low-impact-cardio-catalog.sql` for the cardio machines);
+ * `drizzle/0026_low-impact-cardio-catalog.sql` for the cardio machines, and
+ * `drizzle/0038_opengym-equipment-and-instructions.sql` for the machines,
+ * the Smith machine, the stepmill and the SkiErg);
  * `tests/unit/equipment-presets.test.ts` pins the two together the same way the
  * onboarding enums are pinned against their Postgres types.
  *
@@ -26,8 +28,8 @@ export type EquipmentCategory = (typeof EQUIPMENT_CATEGORIES)[number];
 
 /**
  * What the picker groups by: a curated category, or `null` for rows that have
- * none. Rows imported after the last curation pass arrive with a NULL category
- * (docs/EXERCISE_IMPORT.md, column J) and must stay reachable, not hidden.
+ * none. A row added without a curated category, as the old workbook import
+ * added them, has a NULL category and must stay reachable, not hidden.
  */
 export type EquipmentBucket = EquipmentCategory | null;
 
@@ -94,17 +96,21 @@ export const GYM_TYPES = [
       "ez-bar",
       "kettlebell",
       "landmine",
+      "machine",
       "medicine-ball",
       "miniband",
       "plyo-box",
       "pull-up-bar",
       "resistance-band",
       "rowing-machine",
+      "ski-erg",
       "slam-ball",
       "sled",
       "sliders",
+      "smith-machine",
       "stability-ball",
       "stationary-bike",
+      "stepmill",
       "superband",
       "suspension-trainer",
       "trap-bar",
@@ -147,9 +153,10 @@ export const GYM_TYPES = [
     label: "Hotel gym",
     hint: "Dumbbells and a bench",
     slugs: [
-      // Deliberately thin. The treadmills and the pin-loaded machines a hotel
-      // does have are not in the catalog, so what is left is honest: light
-      // dumbbells, one flat bench, a mat and a band.
+      // Deliberately thin: light dumbbells, one flat bench, a mat and a band.
+      // The odd pin-loaded machine a hotel has is one tick away, because the
+      // catalog's single Machine row would plan every station a chain gym
+      // has, and a hotel has one or two.
       "bench-flat",
       "bodyweight",
       "dumbbell",

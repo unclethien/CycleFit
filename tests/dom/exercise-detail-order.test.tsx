@@ -27,6 +27,7 @@ function exercise(): ExerciseDetail {
     slug: "barbell-bench-press",
     name: "Barbell Bench Press",
     description: null,
+    instructions: null,
     modality: "strength",
     laterality: "bilateral",
     difficulty: "beginner",
@@ -99,6 +100,43 @@ describe("an exercise's page", () => {
       "Force type",
     ]) {
       expect(facts.textContent).toContain(label);
+    }
+  });
+
+  it("shows the steps under the description, one per line, as plain text", () => {
+    const steps = "1. Lie back on the bench.\n2. Lower the bar to your <b>chest</b>.";
+    render(
+      <ExerciseDetailView
+        exercise={{
+          ...exercise(),
+          description: "A flat press.",
+          instructions: `\n${steps}  `,
+        }}
+        preference={preference}
+      />,
+    );
+
+    const shown = screen.getByTestId("detail-instructions");
+    expect(shown.textContent).toBe(steps);
+    // Third-party text: the tag is shown as typed, never drawn as markup.
+    expect(shown.querySelector("b")).toBeNull();
+    expect(shown.className).toContain("whitespace-pre-line");
+    expect(
+      screen.getByText("A flat press.").compareDocumentPosition(shown) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("draws no steps when the exercise has none or only blank ones", () => {
+    for (const instructions of [null, " \n "]) {
+      const { unmount } = render(
+        <ExerciseDetailView
+          exercise={{ ...exercise(), instructions }}
+          preference={preference}
+        />,
+      );
+      expect(screen.queryByTestId("detail-instructions")).toBeNull();
+      unmount();
     }
   });
 });

@@ -382,6 +382,64 @@ it("reads whether each exercise is assisted and takes a load, as the logger does
   ).toBe(true);
 });
 
+it("reads a machine or a Smith machine as loaded, a stepmill or a SkiErg as not, and an assisted machine as assisted", async () => {
+  const start = await capturedStart();
+  await apply(start);
+  const logs = start.payload.exerciseLogs;
+  if (logs.length < 3) throw new Error("the day has fewer than three logs");
+
+  const kit = await db
+    .insert(equipment)
+    .values([
+      { name: "Machine", slug: "machine", category: "commercial-gym" },
+      { name: "Smith Machine", slug: "smith-machine", category: "commercial-gym" },
+      { name: "Stepmill", slug: "stepmill", category: "commercial-gym" },
+      { name: "SkiErg", slug: "ski-erg", category: "commercial-gym" },
+    ])
+    .returning({ id: equipment.id, slug: equipment.slug });
+  const idOf = (slug: string) => kit.find((row) => row.slug === slug)!.id;
+  const rekit = async (exerciseId: string, slugs: string[]) => {
+    await db
+      .delete(exerciseEquipment)
+      .where(eq(exerciseEquipment.exerciseId, exerciseId));
+    await db.insert(exerciseEquipment).values(
+      slugs.map((slug) => ({
+        exerciseId,
+        equipmentId: idOf(slug),
+        role: "primary" as const,
+        quantity: 1,
+      })),
+    );
+  };
+  const [first, second, third] = logs as [
+    (typeof logs)[number],
+    (typeof logs)[number],
+    (typeof logs)[number],
+  ];
+  await rekit(first.exerciseId, ["machine"]);
+  await rekit(second.exerciseId, ["smith-machine"]);
+  await rekit(third.exerciseId, ["stepmill", "ski-erg"]);
+
+  const read = await findSessionDetail(userId, start.entityId);
+  const byLog = new Map(read?.exercises.map((exercise) => [exercise.id, exercise]));
+  expect(byLog.get(first.id)).toMatchObject({ takesLoad: true, assisted: false });
+  expect(byLog.get(second.id)).toMatchObject({ takesLoad: true });
+  expect(byLog.get(third.id)).toMatchObject({ takesLoad: false });
+
+  // An assisted pull-up machine keeps its machine, so it still reads as
+  // loaded, and it is assisted: the logger lets the assisted variant win and
+  // records the help, never a load.
+  await db
+    .update(exercises)
+    .set({ assisted: true })
+    .where(eq(exercises.id, first.exerciseId));
+  const reread = await findSessionDetail(userId, start.entityId);
+  expect(reread?.exercises.find((exercise) => exercise.id === first.id)).toMatchObject({
+    takesLoad: true,
+    assisted: true,
+  });
+});
+
 it("keeps only the latest swap's moment: a second swap and a swap back move it on and never clear it", async () => {
   const start = await capturedStart();
   await apply(start);

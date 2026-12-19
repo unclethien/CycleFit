@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { normalizeAlias } from "../exercise-database/normalize.ts";
+import { normalizeAlias } from "../../../lib/exercises/normalize.ts";
 
 /**
  * Match Knowledge Base exercises to rows in `hasaneyldrm/exercises-dataset`

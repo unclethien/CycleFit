@@ -267,6 +267,13 @@
       "when": 1797639934344,
       "tag": "0037_hold-exercises",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797651953457,
+      "tag": "0038_opengym-equipment-and-instructions",
+      "breakpoints": true
     }
   ]
 }

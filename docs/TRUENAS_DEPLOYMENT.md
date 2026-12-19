@@ -96,14 +96,13 @@ openssl rand -hex 24      # -> POSTGRES_PASSWORD (hex: it sits unescaped inside
 docker compose run --rm web node scripts/db-migrate.ts
 docker compose up -d
 
-# Seed the Exercise Knowledge Base from the Excel workbook (spec §11). The
-# workbook is gitignored and is in no image layer, so the path has to be a host
-# file bind-mounted into the one-off container — a bare filename resolves inside
-# the container and is not there.
-docker compose run --rm \
-  -v "$PWD/Functional+Fitness+Exercise+Database+(version+2.9).xlsx:/app/catalog.xlsx:ro" \
-  web pnpm import:exercises /app/catalog.xlsx
-# A clean first run reports 3242 rows seen, 3240 created, 2 skipped, 0 failed.
+# Seed the Exercise Knowledge Base from the openGym bundle (spec §11). The
+# bundle and its reviewed maps ship inside the image, so the command takes no
+# file and needs no network. Add --dry-run first to preview the counts.
+docker compose run --rm web pnpm import:exercises
+# A clean first run reports 4377 inserted and 12 built-in copies skipped.
+# An instance that already holds the old workbook rows switches with
+# --retire-workbook after a backup (docs/EXERCISE_IMPORT.md).
 
 # Optional: fetch the exercise animations onto YOUR machine (see the note below).
 docker compose exec web node scripts/fetch-exercise-media.ts
@@ -144,9 +143,8 @@ registry push; the command above downloads them onto your machine, into your
 media dataset, for your own use. If you redistribute a CycleFit deployment with
 the files inside it, you need a licence from Gym visual first.
 
-Sizing: the 45 exercises that match the dataset today cost about 5 MB. The
-whole dataset, if a future catalog import matched all of it, is on the order of
-140 MB. Either way it is small beside Postgres — plan the media dataset around
+Sizing: the whole dataset is 1,324 exercises and on the order of 140 MB, so
+even a catalog that matched every one of them stays that small. Either way it is small beside Postgres — plan the media dataset around
 your own workout photos and videos, not around this.
 
 The same dataset holds the inspiration inbox's uploads, under
@@ -157,7 +155,7 @@ files are private per account and, unlike the animations, are worth having in
 the snapshot and backup schedule.
 
 Skipping it entirely is a supported state: every exercise shows the placeholder
-glyph, which is already what 3,195 of the 3,240 do.
+glyph, as every exercise the dataset does not match already does.
 
 ## Environment reference
 

@@ -495,15 +495,15 @@ describe("the weight band", () => {
   });
 });
 
-describe("Kai and a listed hold", () => {
+describe("Kai and a catalog hold", () => {
   /**
    * The steps the coach proposal takes for a hold, without the database: an
    * addition is prescribed as the planner's accessory and judged by
    * `checkNewRow`, and a target edit on a row by `checkTargets`. Both learn
    * whether the row takes reps from the exercise's stored modality, which the
-   * hold list sets for Side Plank.
+   * catalog import sets for Side Plank.
    */
-  const SIDE_PLANK = "Bodyweight Side Plank";
+  const SIDE_PLANK = "Side Plank";
   const candidate = {
     exerciseId: EXERCISE,
     name: SIDE_PLANK,

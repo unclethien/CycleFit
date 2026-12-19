@@ -43,7 +43,7 @@ import {
   muscles as musclesTable,
 } from "@/server/db/schema";
 import { env } from "@/server/env";
-import { normalizeAlias } from "@/server/imports/exercise-database/normalize";
+import { normalizeAlias } from "@/lib/exercises/normalize";
 import {
   extractFrames,
   FfmpegUnavailableError,
@@ -1086,7 +1086,7 @@ async function writeDecision(
         modality: decision.modality,
         // The user owns it, exactly as they own a hand-created exercise: the
         // importer's conflict guard reads a null `created_by` as its own and
-        // would overwrite the row on the next workbook run.
+        // would overwrite the row on the next catalog import.
         createdBy: userId,
         sourceId,
         attribution: INSPIRATION_ATTRIBUTION,

@@ -24,9 +24,11 @@ import { setLogs, workoutSessions } from "./workouts.ts";
  * re-derived more than once, and re-parsing the original file is a far worse
  * recovery story than re-reading stored JSON.
  *
- * Two kinds of file arrive here: the reference exercise workbook an operator
+ * Two kinds of run arrive here: the reference exercise catalog an operator
  * imports for the whole installation, and a training history a person uploads
- * for themselves. `import_runs.user_id` is what tells them apart, and each has
+ * for themselves. Catalog runs keep the `exercise_excel` kind from the workbook
+ * days; the openGym import records its runs under it, and its source name tells
+ * the two apart. `import_runs.user_id` is what tells them apart, and each has
  * its own record table because a source row becomes an exercise in one case
  * and a logged set in the other.
  */

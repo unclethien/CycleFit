@@ -251,7 +251,7 @@ describe("the first-cycle prompt", () => {
     );
   });
 
-  it("offers a listed hold seconds only, and a bodyweight push-up reps and effort", () => {
+  it("offers a catalog hold seconds only, and a bodyweight push-up reps and effort", () => {
     const named = (name: string, exerciseId: string): PlanCandidate => ({
       exerciseId,
       name,
@@ -261,11 +261,8 @@ describe("the first-cycle prompt", () => {
       patternSlug: "core",
       equipmentSlug: "bodyweight",
     });
-    const plank = named(
-      "Bodyweight Forearm Plank",
-      "00000000-0000-4000-8000-0000000000b1",
-    );
-    const pushUp = named("Bodyweight Push Up", "00000000-0000-4000-8000-0000000000b2");
+    const plank = named("Front Plank", "00000000-0000-4000-8000-0000000000b1");
+    const pushUp = named("Push-Up", "00000000-0000-4000-8000-0000000000b2");
     const fields = (candidate: PlanCandidate) =>
       candidatesBlock([candidate])
         .find((line) => line.includes(candidate.exerciseId))

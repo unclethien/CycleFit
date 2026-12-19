@@ -8,7 +8,7 @@
  * runs this once against their own machine and the files land in their own media
  * volume. Nothing is committed and nothing is baked into an image.
  *
- * Like scripts/import-exercises.ts this does not import src/server/env.ts — a
+ * Like scripts/import-opengym.ts this does not import src/server/env.ts — a
  * media fetch needs two variables, and demanding a full app environment
  * (passkey origins, AI settings) to copy some files would block it on a partly
  * configured host. Per docs/DECISIONS/0004 it runs on Node's native type

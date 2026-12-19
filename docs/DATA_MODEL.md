@@ -142,7 +142,13 @@ neither can put an exercise into a plan that the planning pool refused.
 
 **equipment** — id, name unique, slug unique, category text — curated by hand
 (migration `0010`): `commercial-gym`, `home-basic`, `specialty`,
-`bodyweight`; null for a row imported since the last curation pass.
+`bodyweight`; null for a row imported since the last curation pass. Migration
+`0038` adds the rows the openGym catalog needs: `machine` (every pin- or
+plate-loaded station), `smith-machine`, `stepmill` and `ski-erg` under
+`commercial-gym`, and `jump-rope` under `home-basic`. It also gives `machine`
+and `smith-machine` to every user whose saved equipment has a cable or a
+barbell, because the planner offers only saved equipment. A set on a machine or
+Smith machine exercise takes a load, unless the exercise is assisted.
 
 **movement_patterns** — id, name unique, slug unique.
 
@@ -156,43 +162,47 @@ created_by FK users nullable (null = imported/canonical and shared; set =
 private to that user, `ON DELETE CASCADE`), source_id FK
 exercise_sources nullable, external_source_id text, source_version text,
 attribution text, license text, assisted bool not null default false,
-created_at, updated_at.
+instructions text nullable, created_at, updated_at.
+`instructions` (migration `0038`) is how to do the movement: the source's
+numbered steps as plain text, one step per line. The openGym import fills it;
+older rows keep null. The exercise page, the Today preview and the offline
+details sheet show it as plain text, never as markup.
 Note: unilateral is `laterality`, not a modality. `assisted` is a flag on the
 exercise (see **set_logs**); the set's assistance is still stored in
 set-level assisted_load. Modality enum extension = additive migration.
 
-`isometric` is a held position, logged in seconds. The workbook's equipment and
-its "Isometric Hold" tag do not say which exercises are held, so the importer
-files a name on the reviewed hold list (`HOLD_EXERCISE_NAMES` in
-`src/server/imports/exercise-database/hold-exercises.ts`) as isometric before
-it reads either (docs/EXERCISE_IMPORT.md). Migration `0037` moved the 46
-catalog rows already imported under those names, matched by slug: only rows
-with no owner, not assisted, and still `bodyweight` or `strength` changed, and
-`load_type` (display-only) was not touched. A name added to the list later
-needs its own data migration. A planned row for an isometric exercise takes
+`isometric` is a held position, logged in seconds. The openGym import files an
+entry upstream marks as a hold as isometric, unless a reviewed override says
+otherwise (docs/EXERCISE_IMPORT.md "Logging type"). Migration `0037` moved 46
+holds the earlier workbook import had filed as `bodyweight` or `strength`,
+matched by slug: only rows with no owner, not assisted, and still
+`bodyweight` or `strength` changed, and `load_type` (display-only) was not
+touched. A planned row for an isometric exercise takes
 targetDurationSeconds only: a rep range, a load and an effort target are
 refused by `plannedTargetProblem`, and there is no added-weight target.
 
 `assisted` (migration `0034`) says a set of the exercise records the help of a
 band or machine and never a load. It only applies to a `strength` or
-`bodyweight` exercise: the importer sets it for a new built-in row named
-"Superband Assisted ...", "Band Assisted ..." or "Machine Assisted ..." (hand-,
-wall- and plate-assisted moves stay false, their help cannot be measured), a
-custom exercise carries a toggle the form offers for those two modalities and
-the create route enforces, and a re-import never clears it. A substitution must
+`bodyweight` exercise: the openGym import sets it from upstream's own flag,
+for an assisted pull-up or dip machine, and for a band- or machine-assisted
+name on band, machine or body-weight work (hand-, wall-, box- and
+plate-assisted moves stay false, their help cannot be measured). A custom
+exercise carries a toggle the form offers for those two modalities and the
+create route enforces. The import refuses to change the flag on a row a plan,
+preference, restriction or remembered import name still points at. A substitution must
 share the flag, as it shares modality and laterality.
 
-Built-in cardio (migration `0025`): the workbook has no cardio rows, so the
-migration adds the Locomotion movement pattern, the Treadmill, Stationary Bike,
+Built-in cardio (migration `0025`): the migration adds the Locomotion movement pattern, the Treadmill, Stationary Bike,
 Rowing Machine and Bodyweight equipment, and four `cardio` exercises (treadmill
 walk or run, stationary bike, rowing machine, brisk walk or easy jog) under
-their own `CycleFit built-in` source. They are the only exercises the cardio
-block can place (PRODUCT_SPEC §7); every insert is idempotent. Migration `0026`
+their own `CycleFit built-in` source. Every insert is idempotent. The cardio
+block prefers them over imported cardio on the same machine (PRODUCT_SPEC §7). Migration `0026`
 adds the low-impact rows a leg day's block prefers under the same source: the
 12-3-30 incline treadmill walk, the elliptical, a brisk flat walk and the arm
 ergometer, with Elliptical and Arm Ergometer equipment. Each description holds
-the prescription and how to do it. See
-EXERCISE_IMPORT for how the importer treats them.
+the prescription and how to do it. The openGym import never writes these rows
+and skips the bundle entries that repeat them (docs/EXERCISE_IMPORT.md
+"Built-in cardio").
 
 **exercise_muscles** — exercise_id FK, muscle_id FK, role
 enum(`target`,`primary`,`secondary`,`tertiary`), PK(exercise_id, muscle_id, role).
@@ -202,7 +212,8 @@ enum(`primary`,`secondary`), quantity int default 1,
 PK(exercise_id, equipment_id, role).
 
 **exercise_movement_patterns** — exercise_id FK, movement_pattern_id FK,
-rank int (1-3, workbook has 3 pattern columns), PK(exercise_id, movement_pattern_id).
+rank int (1-3; the openGym import writes rank 1 and, for a name that combines
+two movements, rank 2), PK(exercise_id, movement_pattern_id).
 
 **exercise_planes** — exercise_id FK, plane enum(`sagittal`,`frontal`,
 `transverse`), rank int, PK(exercise_id, plane).
@@ -267,8 +278,11 @@ kind enum(`exercise_excel`,`workout_history`,`wger`), dry_run bool,
 status enum(`running`,`completed`,`failed`), started_at, completed_at,
 rows_seen int, rows_created int, rows_updated int, rows_skipped int,
 rows_failed int, report jsonb. Index (user_id). `user_id` null means the run
-belongs to the installation — the reference workbook an operator imports — and
-a set `user_id` means a file a person uploaded for themselves.
+belongs to the installation — the reference catalog an operator imports — and
+a set `user_id` means a file a person uploaded for themselves. The catalog
+import records its runs as `exercise_excel`, a name kept from the workbook
+importer it replaced; `source_name` (`openGym`) tells the runs apart, and
+`file_hash` is the bundle's hash. It writes no `exercise_import_records`.
 
 **exercise_import_records** — id, import_run_id FK, exercise_id FK nullable
 (null = skipped/failed), source_row_number int, raw_data jsonb (verbatim row),

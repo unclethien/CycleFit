@@ -389,8 +389,9 @@ slugs, so a mapping is unavoidable. `src/domain/muscles/body-regions.ts` states
 it as an explicit table, and three decisions are worth knowing about.
 
 **The mapping is written out, not derived.** The `muscles` table's `parent_id`
-and `region` come from the import workbook's grouping column
-(`docs/EXERCISE_IMPORT.md`), which is not anatomically usable. It files the
+and `region` come from whichever catalog import first wrote the muscle
+(`docs/EXERCISE_IMPORT.md`). Rows the earlier workbook import created keep its
+grouping column, which is not anatomically usable. It files the
 erector spinae under glutes, the gluteus maximus and the soleus under quadriceps,
 the teres major under forearms and the triceps brachii under shoulders. So the
 table is stated by hand, and a test holds it to the vocabulary in the database.

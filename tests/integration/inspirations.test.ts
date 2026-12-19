@@ -638,7 +638,7 @@ describe("deciding what a candidate is", () => {
       slug: expect.stringMatching(/^wobbly-bench-squeeze-[a-z0-9]{6}$/),
       modality: "bodyweight",
       // The user owns it: the importer reads a null `created_by` as its own row
-      // and would overwrite it on the next workbook run.
+      // and would overwrite it on the next catalog import.
       createdBy: userId,
     });
 
@@ -680,6 +680,7 @@ describe("deciding what a candidate is", () => {
       {
         exerciseId: row.id,
         name: "Wobbly Bench Squeeze",
+        slug: row.slug,
         modality: "bodyweight",
         assisted: false,
         laterality: row.laterality,

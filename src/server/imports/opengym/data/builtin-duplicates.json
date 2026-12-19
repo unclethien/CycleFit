@@ -1,0 +1,50 @@
+{
+  "1161": {
+    "builtIn": "rowing-machine",
+    "note": "Steady rowing on an indoor rower, the built-in Rowing Machine session."
+  },
+  "2138": {
+    "builtIn": "stationary-bike",
+    "note": "Steady seated pedalling on a stationary bike."
+  },
+  "2139": {
+    "builtIn": "arm-ergometer",
+    "note": "Hand cranking on an upper-body ergometer, the built-in Arm Ergometer."
+  },
+  "2141": {
+    "builtIn": "elliptical",
+    "note": "A steady walking stride on an elliptical cross trainer."
+  },
+  "2192": {
+    "builtIn": "elliptical",
+    "note": "A steady low-impact walk on the elliptical."
+  },
+  "2197": {
+    "builtIn": "treadmill-walk-run",
+    "note": "A steady run on a treadmill, which the built-in walk or run covers."
+  },
+  "2258": {
+    "builtIn": "brisk-walk-or-easy-jog",
+    "note": "Plain walking at an easy to brisk pace."
+  },
+  "2259": {
+    "builtIn": "treadmill-walk-run",
+    "note": "A steady walk on a treadmill."
+  },
+  "2279": {
+    "builtIn": "stationary-bike",
+    "note": "A steady stationary bike session at a brisk pace."
+  },
+  "3004": {
+    "builtIn": "brisk-flat-walk",
+    "note": "A brisk walk on the flat."
+  },
+  "3666": {
+    "builtIn": "incline-treadmill-walk-12-3-30",
+    "note": "A steady walk on an inclined treadmill."
+  },
+  "4259": {
+    "builtIn": "elliptical",
+    "note": "A steady walking stride on an elliptical trainer."
+  }
+}
