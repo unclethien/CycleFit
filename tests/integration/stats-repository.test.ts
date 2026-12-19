@@ -94,6 +94,8 @@ async function logSession(input: {
   timezone?: string;
   /** Finished unless a case is about a workout still under way. */
   status?: "active" | "completed" | "abandoned";
+  /** The type the log recorded; records are read by it. Strength unless a case says otherwise. */
+  modality?: "strength" | "isometric";
   sets: SetSpec[];
 }): Promise<string> {
   const sessionId = uuidv7();
@@ -117,7 +119,7 @@ async function logSession(input: {
     position: 1,
     exerciseNameSnapshot: "Fixture Exercise",
     exerciseSlugSnapshot: "fixture-exercise",
-    exerciseModalitySnapshot: "strength",
+    exerciseModalitySnapshot: input.modality ?? "strength",
     exerciseLateralitySnapshot: "bilateral",
   });
 
@@ -665,6 +667,39 @@ describe("readRecordTimeline", () => {
   });
 });
 
+describe("the record of a hold", () => {
+  it("is the longest hold, whatever weight a shorter one carried, and no weight or 1RM", async () => {
+    const exerciseId = catalog.idByIndex[2] as string;
+    const sessionId = await logSession({
+      userId,
+      exerciseId,
+      startedAt: daysAgo(1),
+      modality: "isometric",
+      sets: [
+        { durationSeconds: 40, addedLoadKg: "10.00", reps: null },
+        { durationSeconds: 50, reps: null },
+      ],
+    });
+    await writeRecords(userId, sessionId);
+
+    const records = await readRecordTimeline(userId);
+    expect(
+      records.map(({ category, value, setSummary }) => ({
+        category,
+        value,
+        setSummary,
+      })),
+    ).toEqual([
+      {
+        category: "longest_duration",
+        value: 50,
+        setSummary: { loadKg: null, reps: null, durationSeconds: 50, distanceM: null },
+      },
+    ]);
+    expect(await readExerciseRecordHistory(userId, exerciseId)).toEqual([]);
+  });
+});
+
 describe("record counts and per-lift bests past the timeline's limit", () => {
   /**
    * One lift whose best estimate is old, and whose newer, lighter single set
@@ -904,6 +939,29 @@ describe("readWeeklyVolume", () => {
 
     expect(await readWeeklyVolume(userId, dayAgo(21))).toEqual([
       { weekStart: THIS_WEEK, region: "chest", volumeKg: 0, sets: 2 },
+    ]);
+  });
+
+  it("counts a workout of only holds as sets with no volume, weighted or not", async () => {
+    // A hold logs seconds and no reps, so a plate on the back adds no volume.
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[2] as string,
+      startedAt: daysAgo(1),
+      modality: "isometric",
+      sets: [
+        { durationSeconds: 45, addedLoadKg: "10.00" },
+        { durationSeconds: 50 },
+        { durationSeconds: 40, addedLoadKg: "10.00" },
+      ],
+    });
+
+    const weeks = await readWeeklyVolume(userId, dayAgo(21));
+    expect(
+      weeks.map(({ weekStart, volumeKg, sets }) => ({ weekStart, volumeKg, sets })),
+    ).toEqual([{ weekStart: THIS_WEEK, volumeKg: 0, sets: 3 }]);
+    expect(await readHeatmap(userId, dayAgo(21))).toEqual([
+      { date: dayAgo(1), sessions: 1, sets: 3, volumeKg: 0 },
     ]);
   });
 

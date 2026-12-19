@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { FEEL_DROP_WHY } from "@/domain/progression/effort";
 import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
-import type { Prescription } from "@/domain/progression/next-prescription";
+import {
+  HEAVIER_HOLD_WHY,
+  HOLD_CEILING_WHY,
+  type Prescription,
+} from "@/domain/progression/next-prescription";
 import { assembleAllowedActions } from "@/domain/review/allowed-actions";
 import type {
   ReviewCycleDay,
@@ -594,6 +598,140 @@ describe("buildDeterministicDraft", () => {
       repMax: 5,
       targetLoadKg: 90,
       sourceType: "progression",
+    });
+  });
+
+  describe("a hold that keeps or resets its time", () => {
+    const withPlank = (prescription: Prescription) =>
+      new Map([...PRESCRIPTIONS, [PLANK, prescription]]);
+    const heavier = withPlank({
+      policy: "time",
+      kind: "hold",
+      seconds: 40,
+      why: [HEAVIER_HOLD_WHY, 40],
+    });
+    const plankRows = (payload: PlanDraftPayload) =>
+      payload.days.flatMap((day) =>
+        day.exercises.filter((exercise) => exercise.exerciseId === PLANK),
+      );
+
+    it("carries a heavier hold's new time into the draft under its keep", () => {
+      const { payload, actions } = draft(previousCycle(), heavier);
+      const row = rowFor(payload, PLANK);
+
+      expect(row).toMatchObject({
+        targetDurationSeconds: 40,
+        sets: 3,
+        allowedActionId: actionId(actions, PLANK, "keep"),
+        sourceType: "progression",
+      });
+      expect(row.explanation).toContain("held with more weight");
+      expect(row.explanation).not.toMatch(/short|deload|backing off|lighter/i);
+      // The superset still shares its set count, so it stays.
+      expect(
+        payload.days.find((day) => day.exercises.includes(row))?.groups,
+      ).toHaveLength(1);
+      // Counted as held, like any keep; only the squat's stall is a deload.
+      expect(payload.summary).toContain("2 up, 3 held, 1 deloaded");
+      expect(() => storedPlanDraftSchema.parse(payload)).not.toThrow();
+    });
+
+    it("moves every day's hold to the new time and keeps each day's own sets", () => {
+      const twice = previousCycle({
+        days: days().map((day) =>
+          day.dayIndex === 4
+            ? {
+                ...day,
+                exercises: [
+                  ...day.exercises,
+                  planned({
+                    exerciseId: PLANK,
+                    name: "Front Plank",
+                    plannedExerciseId: uuid(299),
+                    sets: 2,
+                    repMin: null,
+                    repMax: null,
+                    targetDurationSeconds: 30,
+                    targetRir: null,
+                    progressionStrategy: "time_progression",
+                  }),
+                ],
+              }
+            : day,
+        ),
+      });
+      const rows = plankRows(draft(twice, heavier).payload);
+
+      expect(rows.map((row) => [row.sets, row.targetDurationSeconds])).toEqual([
+        [3, 40],
+        [2, 40],
+      ]);
+    });
+
+    it("leaves a hold at its ceiling exactly where it was", () => {
+      const { payload, actions } = draft(
+        previousCycle(),
+        withPlank({
+          policy: "time",
+          kind: "hold",
+          seconds: 45,
+          why: [HOLD_CEILING_WHY, 45],
+        }),
+      );
+
+      expect(rowFor(payload, PLANK)).toMatchObject({
+        targetDurationSeconds: 45,
+        allowedActionId: actionId(actions, PLANK, "keep"),
+        sourceType: "established",
+      });
+      expect(rowFor(payload, PLANK).explanation).not.toMatch(/short/i);
+    });
+
+    it("carries a ceiling reached during the cycle beyond the original 45 s plan", () => {
+      const { payload, actions } = draft(
+        previousCycle(),
+        withPlank({
+          policy: "time",
+          kind: "hold",
+          seconds: 60,
+          why: [HOLD_CEILING_WHY, 60],
+        }),
+      );
+      const row = rowFor(payload, PLANK);
+      expect(row).toMatchObject({
+        targetDurationSeconds: 60,
+        allowedActionId: actionId(actions, PLANK, "keep"),
+        sourceType: "progression",
+      });
+      expect(row.explanation).toContain("60");
+    });
+
+    it("keeps the original plan after a miss", () => {
+      const { payload } = draft(
+        previousCycle(),
+        withPlank({
+          policy: "time",
+          kind: "hold",
+          seconds: 50,
+          why: ["Last time came up short. Same target again."],
+        }),
+      );
+
+      expect(rowFor(payload, PLANK)).toMatchObject({
+        targetDurationSeconds: 45,
+        sourceType: "established",
+      });
+    });
+
+    it("leaves every other exercise as the review left it", () => {
+      const before = draft().payload;
+      const after = draft(previousCycle(), heavier).payload;
+      const others = (payload: PlanDraftPayload) =>
+        payload.days.map((day) =>
+          day.exercises.filter((exercise) => exercise.exerciseId !== PLANK),
+        );
+
+      expect(others(after)).toEqual(others(before));
     });
   });
 

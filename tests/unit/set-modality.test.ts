@@ -42,12 +42,27 @@ describe("setVariantFor", () => {
     }
   });
 
-  it("measures an isometric hold by duration rather than putting a load box on every plank", () => {
+  it("measures an isometric hold by duration first, with optional added weight and no load box", () => {
     const variant = setVariantFor({ modality: "isometric" });
 
-    expect([...variant.fields]).toEqual(["duration"]);
+    expect([...variant.fields]).toEqual(["duration", "addedLoad"]);
     expect(variantHasField(variant, "load")).toBe(false);
     expect(variantHasField(variant, "reps")).toBe(false);
+    expect(variantHasField(variant, "effort")).toBe(false);
+  });
+
+  it("keeps a timed exercise to its duration alone", () => {
+    const variant = setVariantFor({ modality: "timed" });
+
+    expect([...variant.fields]).toEqual(["duration"]);
+    expect(variantHasField(variant, "addedLoad")).toBe(false);
+  });
+
+  it("keeps a flagged isometric exercise isometric, with its added weight", () => {
+    const variant = setVariantFor({ modality: "isometric", assisted: true });
+
+    expect(variant.kind).toBe("isometric");
+    expect([...variant.fields]).toEqual(["duration", "addedLoad"]);
   });
 
   it("never offers load, speed or incline to a modality that cannot express them", () => {

@@ -150,8 +150,11 @@ describe("wave: units and bounds", () => {
     }
   });
 
-  it("has no opinion about a timed or cardio exercise", () => {
-    expect(ask([], deadlift({ mode: "time", seconds: 60 })).kind).toBe("off");
+  it("runs a timed exercise as time progression and leaves cardio alone", () => {
+    expect(ask([], deadlift({ mode: "time", seconds: 60 }))).toMatchObject({
+      policy: "time",
+      kind: "first",
+    });
     expect(ask([], deadlift({ mode: "cardio" })).kind).toBe("off");
   });
 });

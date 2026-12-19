@@ -41,6 +41,12 @@ describe("setVolumeKg", () => {
   it("adds nothing for a plain bodyweight set", () => {
     expect(setVolumeKg(set({ reps: 10 }))).toBe(0);
   });
+
+  it("adds nothing for a hold, with or without added weight", () => {
+    // A hold logs seconds and no reps, so a plate on the back adds no volume.
+    expect(setVolumeKg(set({ addedLoadKg: "10.00", reps: null }))).toBe(0);
+    expect(setVolumeKg(set({ reps: null }))).toBe(0);
+  });
 });
 
 describe("volumeOfSets", () => {

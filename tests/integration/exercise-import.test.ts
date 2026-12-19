@@ -1,5 +1,14 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { and, eq } from "drizzle-orm";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
 
 import { db, pool } from "@/server/db/client";
 import {
@@ -19,19 +28,23 @@ import {
   muscles,
   users,
 } from "@/server/db/schema";
+import { HOLD_EXERCISE_NAMES } from "@/server/imports/exercise-database/hold-exercises";
 import {
   runImport,
   SOURCE_NAME,
   type ImporterDatabase,
 } from "@/server/imports/exercise-database/importer";
+import { slugify } from "@/server/imports/exercise-database/normalize";
 import {
   AFTER_TERMINATOR_NAME,
+  baseRow,
   buildBrokenHeaderWorkbook,
   buildFixtureWorkbook,
   buildLeadingOutOfRangeExtentWorkbook,
   buildOutOfRangeExtentWorkbook,
   buildRevisedFixtureWorkbook,
   buildShortExtentWorkbook,
+  buildWorkbook,
   FIXTURE_DATA_ROW_COUNT,
   FIXTURE_EXPECTED,
   FIXTURE_ROW_NUMBERS,
@@ -42,6 +55,11 @@ import {
   SHARED_MUSCLE,
   writeWorkbookFile,
 } from "../fixtures/exercise-workbook";
+import {
+  holdMigrationSlugs,
+  holdMigrationStatement,
+  holdMigrationUndoSlugs,
+} from "../support/hold-exercises-migration";
 
 /**
  * The import pipeline against a real Postgres.
@@ -132,6 +150,12 @@ async function joinRowsFor(exerciseId: string) {
   };
 }
 
+beforeAll(async () => {
+  // Other suites may leave plans referencing the catalog. Clear their owners
+  // before the first catalog reset, just as we clear our own fixture users.
+  await db.delete(users);
+});
+
 beforeEach(async () => {
   await resetKnowledgeBase();
 });
@@ -213,6 +237,104 @@ describe("import of a well-formed workbook", () => {
     expect(bySlug.get(FIXTURE_SLUGS.bodyweightPlank)).toBe("bodyweight");
     expect(bySlug.get(FIXTURE_SLUGS.isometricHold)).toBe("isometric");
     expect(bySlug.get(FIXTURE_SLUGS.benchPress)).toBe("strength");
+  });
+
+  it("stores a listed hold as isometric whatever its equipment or tag says", async () => {
+    const path = writeWorkbookFile(
+      buildWorkbook([
+        {
+          cells: baseRow("Bodyweight Forearm Plank", {
+            primaryEquipment: "Bodyweight",
+            secondaryEquipment: "None",
+            movementPattern1: "Anti-Extension",
+          }),
+        },
+        {
+          cells: baseRow("Single Arm Kettlebell Copenhagen Plank", {
+            primaryEquipment: "Kettlebell",
+            secondaryEquipment: "Bench (Flat)",
+            movementPattern1: "Hip Adduction",
+          }),
+        },
+        // Tagged as a hold, but it moves: it stays in reps.
+        {
+          cells: baseRow("Bodyweight Hollow Body Rock", {
+            primaryEquipment: "Bodyweight",
+            secondaryEquipment: "None",
+            movementPattern1: "Isometric Hold",
+          }),
+        },
+      ]),
+      "holds.xlsx",
+    );
+
+    await runImport({ db: importerDb, filePath: path });
+
+    const rows = await db
+      .select({ slug: exercises.slug, modality: exercises.modality })
+      .from(exercises);
+
+    expect(Object.fromEntries(rows.map((row) => [row.slug, row.modality]))).toEqual({
+      "bodyweight-forearm-plank": "isometric",
+      "single-arm-kettlebell-copenhagen-plank": "isometric",
+      "bodyweight-hollow-body-rock": "bodyweight",
+    });
+  });
+
+  it("gives the 46 holds the same slugs and type as migration 0037 gives the rows it moves", async () => {
+    // Each name with equipment that filed it under its type before 0037: bodyweight
+    // with nothing else for the bodyweight ones, a bench beside it for the others.
+    const before = new Map<string, "bodyweight" | "strength">([
+      ...holdMigrationUndoSlugs("bodyweight").map(
+        (slug) => [slug, "bodyweight"] as const,
+      ),
+      ...holdMigrationUndoSlugs("strength").map((slug) => [slug, "strength"] as const),
+    ]);
+    const workbook = buildWorkbook(
+      HOLD_EXERCISE_NAMES.map((name) => ({
+        cells: baseRow(name, {
+          primaryEquipment: "Bodyweight",
+          secondaryEquipment:
+            before.get(slugify(name)) === "bodyweight" ? "None" : "Bench (Flat)",
+          movementPattern1: "Anti-Extension",
+        }),
+      })),
+    );
+
+    const typeBySlug = async () =>
+      Object.fromEntries(
+        (
+          await db
+            .select({ slug: exercises.slug, modality: exercises.modality })
+            .from(exercises)
+            .where(inArray(exercises.slug, holdMigrationSlugs))
+        ).map((row) => [row.slug, row.modality]),
+      );
+
+    await runImport({
+      db: importerDb,
+      filePath: writeWorkbookFile(workbook, "all-holds.xlsx"),
+    });
+    const imported = await typeBySlug();
+
+    await resetKnowledgeBase();
+    // The rows an earlier import wrote, under their old types.
+    await db.insert(exercises).values(
+      HOLD_EXERCISE_NAMES.map((name) => ({
+        id: uuidv7(),
+        name,
+        slug: slugify(name),
+        modality: before.get(slugify(name)) ?? "strength",
+      })),
+    );
+    const moved = await db.execute(sql.raw(holdMigrationStatement));
+    const migrated = await typeBySlug();
+
+    expect(before.size).toBe(46);
+    expect(moved.rowCount).toBe(46);
+    expect(Object.keys(imported)).toHaveLength(46);
+    expect(migrated).toEqual(imported);
+    expect(new Set(Object.values(imported))).toEqual(new Set(["isometric"]));
   });
 
   it("stores hyperlink targets as media and skips cells with no link", async () => {

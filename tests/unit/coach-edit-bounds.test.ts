@@ -8,6 +8,7 @@ import {
   checkTargets,
   checkVolume,
   COACH_EDIT_LIMITS,
+  COACH_EDIT_MESSAGES,
   coachLoadAnchor,
   loadRange,
   numbersWithinLimits,
@@ -23,6 +24,12 @@ import type {
   HistorySession,
   HistorySetRow,
 } from "@/domain/progression/from-cyclefit";
+import type { PlannerProfile } from "@/domain/planning/contract";
+import { planExercise } from "@/domain/planning/prescribe-exercise";
+import { plannedTargetProblem } from "@/domain/workouts/planned-targets";
+import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
+
+import { catalogModality } from "../fixtures/catalog-hold";
 
 /**
  * What Kai may set, decided without the model: each limit at its edge, the
@@ -485,5 +492,129 @@ describe("the weight band", () => {
       unit: "lb",
     });
     expect(result.ok && result.anchor.weight).toBeGreaterThan(130);
+  });
+});
+
+describe("Kai and a listed hold", () => {
+  /**
+   * The steps the coach proposal takes for a hold, without the database: an
+   * addition is prescribed as the planner's accessory and judged by
+   * `checkNewRow`, and a target edit on a row by `checkTargets`. Both learn
+   * whether the row takes reps from the exercise's stored modality, which the
+   * hold list sets for Side Plank.
+   */
+  const SIDE_PLANK = "Bodyweight Side Plank";
+  const candidate = {
+    exerciseId: EXERCISE,
+    name: SIDE_PLANK,
+    modality: catalogModality(SIDE_PLANK),
+    laterality: "unilateral",
+    difficulty: "beginner",
+    patternSlug: "anti-lateral-flexion",
+    equipmentSlug: "bodyweight",
+  };
+  const profile = (experience: PlannerProfile["experience"]): PlannerProfile => ({
+    goal: "Build strength",
+    experience,
+    availableDays: [1, 3, 5],
+    maxWorkoutMinutes: 60,
+    effortScale: "rir",
+    noveltyPreference: "balanced",
+    unitSystem: "metric",
+    restrictions: [],
+  });
+  const repBased = variantHasField(
+    setVariantFor({ modality: candidate.modality }),
+    "reps",
+  );
+
+  it("adds Side Plank at the default hold time, with no reps, effort or weight", () => {
+    expect(candidate.modality).toBe("isometric");
+    for (const [experience, seconds] of [
+      ["beginner", 30],
+      ["intermediate", 45],
+      ["advanced", 45],
+    ] as const) {
+      const added = planExercise(candidate, profile(experience), "accessory");
+      expect(added).toMatchObject({
+        repMin: null,
+        repMax: null,
+        targetDurationSeconds: seconds,
+        targetRir: null,
+        progressionStrategy: "time_progression",
+      });
+      expect(
+        checkNewRow({
+          sets: 3,
+          repMin: null,
+          repMax: null,
+          repBased: added!.repMin !== null,
+        }),
+      ).toBeNull();
+      expect(
+        plannedTargetProblem(
+          { modality: candidate.modality, laterality: candidate.laterality },
+          { ...added!, targetAssistedLoadKg: null, targetDistanceM: null },
+        ),
+      ).toBeNull();
+    }
+  });
+
+  it("refuses reps on an added Side Plank with the existing reason", () => {
+    const refused = checkNewRow({ sets: 3, repMin: 8, repMax: 10, repBased });
+    expect(refused).toEqual({
+      reason: "reps_not_applicable",
+      message: COACH_EDIT_MESSAGES.reps_not_applicable,
+    });
+  });
+
+  it("refuses a reps edit on a Side Plank row, and still lets its sets change", () => {
+    const hold = row({ repMin: null, repMax: null, repBased });
+    expect(checkTargets(hold, { repMin: 8, repMax: 10 })).toEqual({
+      reason: "reps_not_applicable",
+      message: COACH_EDIT_MESSAGES.reps_not_applicable,
+    });
+    expect(checkTargets(hold, { sets: 4 })).toBeNull();
+  });
+
+  it("gives Kai no weight to set on a hold, even one logged with added weight", () => {
+    const sessionId = `${EXERCISE}-hold`;
+    const performedAt = "2026-09-01T10:00:00.000Z";
+    const sessions: HistorySession[] = [
+      {
+        sessionId,
+        performedAt,
+        painFlag: false,
+        sets: [1, 2, 3].map((setNumber): HistorySetRow => ({
+          exerciseId: EXERCISE,
+          sessionId,
+          startedAt: performedAt,
+          setNumber,
+          isWarmup: false,
+          completed: true,
+          loadKg: null,
+          addedLoadKg: "10.00",
+          assistedLoadKg: null,
+          reps: null,
+          durationSeconds: 45,
+          painFlag: false,
+        })),
+      },
+    ];
+    expect(
+      coachLoadAnchor({
+        row: {
+          sets: 3,
+          repMin: null,
+          repMax: null,
+          targetDurationSeconds: 45,
+          progressionStrategy: "time_progression",
+          plannedSets: null,
+        },
+        facts: { modality: "isometric", targetMuscleSlugs: ["core"] },
+        sessions,
+        unit: "kg",
+      }),
+    ).toEqual({ ok: false, reason: "load_not_applicable" });
   });
 });

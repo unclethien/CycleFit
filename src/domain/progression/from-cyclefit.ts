@@ -13,7 +13,12 @@ import {
   type Prescription,
   type PrescriptionInput,
 } from "./next-prescription";
-import type { Policy, SessionMode, Unit } from "./policies";
+import {
+  HOLD_CEILING_SECONDS,
+  type Policy,
+  type SessionMode,
+  type Unit,
+} from "./policies";
 import { applyFeel } from "./feel-rule";
 import { inCyclePrescription } from "./in-cycle";
 import { mapStrategy, needsLoadedReps } from "./strategy-map";
@@ -265,7 +270,8 @@ export function toGradingEntry(session: HistorySession, unit: Unit): LoggedEntry
             // `readSession` needs when no set at all was performed.
             if (row?.completed === true || logged > 0) return logged;
             // Only the field the row shows: a captured progression load fills
-            // both `loadKg` and `addedLoadKg`, so a sum would double it.
+            // both `loadKg` and `addedLoadKg`, so a sum would double it. A hold
+            // shows its weight as added weight, the way a bodyweight set does.
             const { loadKg, addedLoadKg, assistedLoadKg } = targets[index]!.values;
             const { kind } = setVariantFor({
               modality: snapshot.modality!,
@@ -275,7 +281,7 @@ export function toGradingEntry(session: HistorySession, unit: Unit): LoggedEntry
             const asked =
               kind === "assisted"
                 ? -num(assistedLoadKg)
-                : kind === "bodyweight"
+                : kind === "bodyweight" || kind === "isometric"
                   ? num(addedLoadKg)
                   : num(loadKg);
             return fromKilograms(asked, unit);
@@ -421,6 +427,11 @@ export function toExerciseConfig(
     repsMin: planned.repMin,
     repsMax: planned.repMax,
     seconds: planned.targetDurationSeconds,
+    /*
+     * Every isometric exercise, dead hangs included, stops growing at a minute
+     * on its own. A `timed` custom exercise has no ceiling.
+     */
+    maxSeconds: facts.modality === "isometric" ? HOLD_CEILING_SECONDS : null,
     increment: readIncrement(planned.progressionConfig, unit, mode),
     isUpper: isUpperBody(facts.targetMuscleSlugs),
     repsOnly,

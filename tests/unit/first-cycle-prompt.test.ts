@@ -15,6 +15,8 @@ import {
 } from "@/server/ai/prompts/first-cycle-v1";
 import { candidatesBlock, UNTRUSTED_DATA_NOTE } from "@/server/ai/prompts/plan-rules";
 
+import { catalogModality } from "../fixtures/catalog-hold";
+
 /**
  * What the model is actually told.
  *
@@ -247,6 +249,33 @@ describe("the first-cycle prompt", () => {
     expect(lines.find((line) => line.includes(CANDIDATES[1]!.exerciseId))).toContain(
       "targetDurationSeconds",
     );
+  });
+
+  it("offers a listed hold seconds only, and a bodyweight push-up reps and effort", () => {
+    const named = (name: string, exerciseId: string): PlanCandidate => ({
+      exerciseId,
+      name,
+      modality: catalogModality(name),
+      laterality: "bilateral",
+      difficulty: "beginner",
+      patternSlug: "core",
+      equipmentSlug: "bodyweight",
+    });
+    const plank = named(
+      "Bodyweight Forearm Plank",
+      "00000000-0000-4000-8000-0000000000b1",
+    );
+    const pushUp = named("Bodyweight Push Up", "00000000-0000-4000-8000-0000000000b2");
+    const fields = (candidate: PlanCandidate) =>
+      candidatesBlock([candidate])
+        .find((line) => line.includes(candidate.exerciseId))
+        ?.split(" | ")
+        .at(-1);
+
+    // The line names no reps for the model to write: a plank by reps is the
+    // gate-7 refusal the move to isometric exists to end.
+    expect(fields(plank)).toBe("targetDurationSeconds");
+    expect(fields(pushUp)).toBe("repMin+repMax+effort");
   });
 
   it("tells the planner an assisted candidate takes no maximum-based rule", () => {

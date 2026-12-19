@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/effort";
 import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
 import {
+  HEAVIER_HOLD_WHY,
+  HOLD_CEILING_WHY,
   NON_EVALUABLE_WHY,
   REP_CLIMB_HOLD_WHY,
   type Prescription,
@@ -501,6 +503,79 @@ describe("assembleAllowedActions", () => {
     expect(plank.get("increase_repetitions")?.reasonCode).toBe("held_full_time");
     expect(plank.get("increase_repetitions")?.proposed).toMatchObject({
       targetDurationSeconds: 50,
+    });
+  });
+
+  describe("a hold that keeps or resets its time", () => {
+    const withPlank = (prescription: Prescription) =>
+      assemble({ prescriptions: new Map([...PRESCRIPTIONS, [PLANK, prescription]]) });
+    const MISLEADING = /short|deload|backing off|less weight|lighter|stalled|missed/i;
+
+    it("reads a hold at its ceiling as nothing to change, never as one that came up short", () => {
+      const plank = forExercise(
+        withPlank({
+          policy: "time",
+          kind: "hold",
+          seconds: 45,
+          why: [HOLD_CEILING_WHY, 45],
+        }),
+        PLANK,
+      );
+      const keep = plank.get("keep");
+
+      expect(keep?.blocked).toBe(false);
+      expect(keep?.reasonCode).toBe("no_change_needed");
+      expect(keep?.proposed).toMatchObject({ targetDurationSeconds: 45 });
+      expect(keep?.explanation).toContain("add weight or move to a harder variation");
+      expect(keep?.explanation).not.toMatch(MISLEADING);
+      expect(plank.get("increase_repetitions")?.blocked).toBe(true);
+      expect(plank.get("decrease_weight")?.blocked).toBe(true);
+    });
+
+    it("carries a heavier hold's new time on its keep, without a miss or a deload", () => {
+      const plank = forExercise(
+        withPlank({
+          policy: "time",
+          kind: "hold",
+          seconds: 40,
+          why: [HEAVIER_HOLD_WHY, 40],
+        }),
+        PLANK,
+      );
+      const keep = plank.get("keep");
+
+      expect(keep?.blocked).toBe(false);
+      expect(keep?.reasonCode).toBe("no_change_needed");
+      expect(keep?.current).toMatchObject({ targetDurationSeconds: 45 });
+      expect(keep?.proposed).toEqual({
+        sets: 3,
+        repMin: null,
+        repMax: null,
+        targetLoad: null,
+        targetDurationSeconds: 40,
+      });
+      expect(keep?.explanation).toContain("held with more weight");
+      expect(keep?.explanation).toContain("40");
+      expect(keep?.explanation).not.toMatch(MISLEADING);
+      expect(plank.get("decrease_weight")?.blocked).toBe(true);
+      expect(plank.get("no_change")?.proposed).toMatchObject({
+        targetDurationSeconds: 45,
+      });
+    });
+
+    it("keeps every other hold at the plan's own targets", () => {
+      const keep = forExercise(
+        withPlank({
+          policy: "time",
+          kind: "hold",
+          seconds: 50,
+          why: ["Last time came up short. Same target again."],
+        }),
+        PLANK,
+      ).get("keep");
+
+      expect(keep?.reasonCode).toBe("missed_target");
+      expect(keep?.proposed).toEqual(keep?.current);
     });
   });
 

@@ -118,6 +118,14 @@ export const DELOAD_FACTOR = 0.9;
 export const DEFAULT_SEC_INCREMENT = 5;
 
 /**
+ * Where a held position stops getting longer. Past a minute the honest next
+ * step for a plank or a hang is added weight or a harder variation, not a
+ * longer timer. Applied to isometric exercises only, through the engine
+ * config's `maxSeconds`; a goal the lifter set above it is never lowered.
+ */
+export const HOLD_CEILING_SECONDS = 60;
+
+/**
  * Where adding another set of push-ups stops being progress and starts being a
  * way to spend an evening. Past this the honest advice is load or a harder
  * variation.
@@ -229,5 +237,20 @@ export function policyFor(
   const allowed = POLICIES_FOR[resolved] ?? ["off"];
   const pick =
     config?.policy ?? cyclePolicy ?? (resolved === "reps" ? "linear" : "off");
-  return allowed.includes(pick) ? pick : "off";
+  if (allowed.includes(pick)) return pick;
+  /*
+   * A hold the planner, the editor or a carried row gave a reps rule asked for
+   * automatic progression, and time is the only automatic rule a hold has. The
+   * exercise's own rule only: a cycle-wide default was never chosen for it,
+   * and "off" (manual) or a value this build does not know stays off.
+   */
+  const ownRule = config?.policy;
+  if (
+    resolved === "time" &&
+    ownRule != null &&
+    ownRule !== "off" &&
+    POLICIES.includes(ownRule)
+  )
+    return "time";
+  return "off";
 }

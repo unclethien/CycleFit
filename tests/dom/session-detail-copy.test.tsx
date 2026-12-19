@@ -245,6 +245,50 @@ describe("the history detail of an exercise done as planned", () => {
   });
 });
 
+describe("the history detail of a hold", () => {
+  const renderHold = (sets: LoggedSet[]) => {
+    const session = detail();
+    const exercise = session.exercises[0]!;
+    Object.assign(exercise, {
+      name: "Forearm Plank",
+      slug: "forearm-plank",
+      modality: "isometric",
+      targetSnapshot: {
+        ...snapshot(squatId, { durationSeconds: 45 }, "plan"),
+        modality: "isometric",
+      },
+      sets,
+    });
+    render(<SessionDetailScreen session={session} unitSystem="metric" />);
+    return exercise;
+  };
+
+  it("shows the planned seconds beside the seconds held with their added weight", () => {
+    const exercise = renderHold([
+      logged(1, { durationSeconds: 45, addedLoadKg: "10" }),
+      logged(2, { durationSeconds: 40 }),
+    ]);
+
+    expect(screen.getByTestId(`detail-set-${exercise.sets[0]!.id}`).textContent).toBe(
+      "+10 kg · 45s",
+    );
+    expect(
+      screen.getByTestId(`detail-target-${exerciseLogId}-1-both`).textContent,
+    ).toBe("Target 45 s");
+  });
+
+  it("says nothing about weight for a hold done without any", () => {
+    const exercise = renderHold([
+      logged(1, { durationSeconds: 45, addedLoadKg: "10" }),
+      logged(2, { durationSeconds: 40 }),
+    ]);
+
+    expect(screen.getByTestId(`detail-set-${exercise.sets[1]!.id}`).textContent).toBe(
+      "40s",
+    );
+  });
+});
+
 describe("the history detail of a swapped exercise", () => {
   const renderSwap = (plannedExerciseName: string | null) => {
     const session = detail();

@@ -26,6 +26,7 @@ import {
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { sidesFor } from "@/lib/workouts/modality";
+import type { ExerciseTargetSnapshot } from "@/domain/workouts/exercise-target-snapshot";
 import { seedOwnedTreadmill } from "../fixtures/cardio-catalog";
 import { seedShoulderAndTricepsLifts, splitWeekDays } from "../fixtures/group-lifts";
 import {
@@ -157,7 +158,13 @@ type StartedDay = {
  * Starts the day's workout with a row for every planned set, which is what the
  * phone mints from the snapshot and what the applier insists on.
  */
-async function startDay(dayOffset: number): Promise<StartedDay> {
+async function startDay(
+  dayOffset: number,
+  capture?: (
+    row: PlannedRow,
+    setLogs: readonly { setNumber: number; side?: "left" | "right" }[],
+  ) => ExerciseTargetSnapshot | undefined,
+): Promise<StartedDay> {
   const rows = (await planOf(previousCycleId)).filter(
     (row) => row.dayOffset === dayOffset,
   );
@@ -165,19 +172,24 @@ async function startDay(dayOffset: number): Promise<StartedDay> {
 
   const dayDate = addDays(previousStartsOn, dayOffset);
   const sessionId = uuidv7();
-  const logs = rows.map((row) => ({
-    id: uuidv7(),
-    plannedExerciseId: row.id,
-    exerciseId: row.exerciseId,
-    position: row.position,
-    setLogs: Array.from({ length: row.sets ?? 0 }, (_unused, index) =>
+  const logs = rows.map((row) => {
+    const setLogs = Array.from({ length: row.sets ?? 0 }, (_unused, index) =>
       sidesFor(row.laterality).map((side) => ({
         id: uuidv7(),
         setNumber: index + 1,
         ...(side === "both" ? {} : { side }),
       })),
-    ).flat(),
-  }));
+    ).flat();
+    const targetSnapshot = capture?.(row, setLogs);
+    return {
+      id: uuidv7(),
+      plannedExerciseId: row.id,
+      exerciseId: row.exerciseId,
+      position: row.position,
+      setLogs,
+      ...(targetSnapshot === undefined ? {} : { targetSnapshot }),
+    };
+  });
 
   const started = await applyWorkoutOperation({
     userId,
@@ -205,15 +217,19 @@ async function startDay(dayOffset: number): Promise<StartedDay> {
  * the exercise is logged in: a load and reps for weights, reps alone for
  * bodyweight work, seconds for a hold.
  */
-async function tickEverySet(day: StartedDay): Promise<void> {
+async function tickEverySet(
+  day: StartedDay,
+  measure?: (row: PlannedRow) => Record<string, number> | undefined,
+): Promise<void> {
   for (const [logIndex, log] of day.logs.entries()) {
     const row = day.rows[logIndex]!;
     const measured =
-      row.modality === "isometric" || row.modality === "timed"
+      measure?.(row) ??
+      (row.modality === "isometric" || row.modality === "timed"
         ? { durationSeconds: row.targetDurationSeconds ?? 60 }
         : row.modality === "bodyweight"
           ? { reps: row.repMax ?? 12 }
-          : { reps: row.repMax ?? 12, loadKg: Number(row.targetLoadKg ?? 60) };
+          : { reps: row.repMax ?? 12, loadKg: Number(row.targetLoadKg ?? 60) });
 
     for (const [index, set] of log.setLogs.entries()) {
       const completed = await applyWorkoutOperation({
@@ -781,6 +797,152 @@ describe("an exercise filled to different set counts on different days", () => {
 
     const activated = await activateCycle(userId, created.cycleId);
     expect(activated.ok ? "ok" : activated.reason).toBe("ok");
+  });
+});
+
+describe("a hold done with more weight", () => {
+  /** What the workout froze for a hold: one time for every set and side it logs. */
+  const holdTarget =
+    (seconds: number) =>
+    (
+      row: PlannedRow,
+      setLogs: readonly { setNumber: number; side?: "left" | "right" }[],
+    ): ExerciseTargetSnapshot => ({
+      version: 1,
+      exerciseId: row.exerciseId,
+      plannedExerciseId: row.id,
+      modality: "isometric",
+      manual: false,
+      reason: null,
+      previousSessionId: null,
+      sets: setLogs.map((set) => ({
+        setNumber: set.setNumber,
+        side: set.side ?? "both",
+        isWarmup: false,
+        values: {
+          loadKg: null,
+          addedLoadKg: null,
+          assistedLoadKg: null,
+          reps: null,
+          durationSeconds: seconds,
+          distanceM: null,
+          speedKmh: null,
+          inclinePct: null,
+          rir: null,
+          rpe: null,
+        },
+        sources: {
+          loadKg: "unknown",
+          addedLoadKg: "unknown",
+          assistedLoadKg: "unknown",
+          reps: "unknown",
+          durationSeconds: "plan",
+          distanceM: "unknown",
+          speedKmh: "unknown",
+          inclinePct: "unknown",
+          rir: "unknown",
+          rpe: "unknown",
+        },
+      })),
+    });
+
+  /**
+   * The exercise the hold is: an isometric one the plan already trains on its
+   * first workout day, else that day's first exercise made into one. Every row
+   * of it asks for 60 s, which is the ceiling a hold grows to.
+   */
+  async function holdOnFirstDay(): Promise<{ exerciseId: string; dayOffset: number }> {
+    const dayOffset = (await workoutOffsets())[0]!;
+    const plan = await planOf(previousCycleId);
+    const onDay = plan.filter((row) => row.dayOffset === dayOffset);
+    const chosen =
+      onDay.find((row) => row.modality === "isometric") ??
+      onDay.find((row) => row.progressionStrategy !== "manual");
+    if (!chosen)
+      throw new Error("the first workout day plans nothing to make a hold of");
+
+    await db
+      .update(exercises)
+      .set({ modality: "isometric" })
+      .where(eq(exercises.id, chosen.exerciseId));
+    await db
+      .update(plannedExercises)
+      .set({
+        repMin: null,
+        repMax: null,
+        targetLoadKg: null,
+        targetRir: null,
+        targetRpe: null,
+        plannedSets: null,
+        targetDurationSeconds: 60,
+        progressionStrategy: "time_progression",
+      })
+      .where(
+        inArray(
+          plannedExercises.id,
+          plan
+            .filter((row) => row.exerciseId === chosen.exerciseId)
+            .map((row) => row.id),
+        ),
+      );
+    return { exerciseId: chosen.exerciseId, dayOffset };
+  }
+
+  it("rebuilds the time through the review, the next cycle's plan and its approval", async () => {
+    const hold = await holdOnFirstDay();
+    const isHold = (row: PlannedRow) => row.exerciseId === hold.exerciseId;
+    const capture = (
+      row: PlannedRow,
+      setLogs: Parameters<ReturnType<typeof holdTarget>>[1],
+    ) => (isHold(row) ? holdTarget(60)(row, setLogs) : undefined);
+
+    // A minute unweighted, then the same day a week on at +10 kg for 42 s.
+    const first = await startDay(hold.dayOffset, capture);
+    await tickEverySet(first);
+    await finishDay(first);
+    const heavier = await startDay(hold.dayOffset + WEEK_DAY_COUNT, capture);
+    await tickEverySet(heavier, (row) =>
+      isHold(row) ? { durationSeconds: 42, addedLoadKg: 10 } : undefined,
+    );
+    await finishDay(heavier);
+
+    const computed = await computeCycleReview(userId, previousCycleId);
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+    const keep = computed.review.actions.find(
+      (action) => action.exerciseId === hold.exerciseId && action.action === "keep",
+    );
+    expect(keep).toMatchObject({
+      blocked: false,
+      reasonCode: "no_change_needed",
+      proposed: { targetDurationSeconds: 40 },
+    });
+    expect(keep?.explanation).not.toMatch(/short|deload|backing off|lighter/i);
+    const moves = computed.review.actions.filter(
+      (action) =>
+        action.exerciseId === hold.exerciseId &&
+        !action.blocked &&
+        ["decrease_weight", "increase_repetitions", "decrease_sets"].includes(
+          action.action,
+        ),
+    );
+    expect(moves).toEqual([]);
+
+    const created = await createDeterministicNextCycle(userId, previousCycleId);
+    if (!created.ok)
+      throw new Error(`planning refused: ${created.reason} ${created.message ?? ""}`);
+    const planned = (await planOf(created.cycleId)).filter(isHold);
+    expect(planned.length).toBeGreaterThan(0);
+    expect(planned.map((row) => row.targetDurationSeconds)).toEqual(
+      planned.map(() => 40),
+    );
+
+    const activated = await activateCycle(userId, created.cycleId);
+    expect(activated.ok ? "ok" : activated.reason).toBe("ok");
+    expect(
+      (await planOf(created.cycleId))
+        .filter(isHold)
+        .map((row) => row.targetDurationSeconds),
+    ).toEqual(planned.map(() => 40));
   });
 });
 

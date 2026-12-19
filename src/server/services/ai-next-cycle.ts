@@ -22,6 +22,7 @@ import {
 import { foldFortnight, isSymmetricFortnight } from "@/domain/planning/mirror-week";
 import { validateFirstCycle } from "@/domain/planning/validate-first-cycle";
 import {
+  revisedHoldActions,
   validateNextCycle,
   type NextCycleContext,
   type PreviousCycleForGates,
@@ -372,6 +373,18 @@ async function askTheModel(
   previousIsSymmetric: boolean,
   requestId: string | undefined,
 ): Promise<ModelAttempt> {
+  // Keep the two lists the model sees consistent with the action gate.
+  const revised = revisedHoldActions(actions);
+  const promptActions = context.review.actions.filter((action) => {
+    if (action.exerciseId === null || action.action === "substitute_exercise")
+      return true;
+    const required = revised.get(action.exerciseId);
+    return required === undefined || required === action.id;
+  });
+  const promptContext = {
+    ...context,
+    review: { ...context.review, actions: promptActions },
+  };
   let result: Awaited<ReturnType<AiGateway["generateWorkoutPlan"]>>;
   try {
     result = await gateway.generateWorkoutPlan({
@@ -380,8 +393,8 @@ async function askTheModel(
       startsOn: context.startsOn,
       profile: context.planning.profile,
       candidates: liftingCandidates(context.planning.pool.candidates),
-      allowedActions: offeredActions(context.review.actions),
-      review: reviewPromptData(context, offer, refresh, previousIsSymmetric),
+      allowedActions: offeredActions(promptActions),
+      review: reviewPromptData(promptContext, offer, refresh, previousIsSymmetric),
       ...(requestId === undefined ? {} : { requestId }),
     });
   } catch (error) {
