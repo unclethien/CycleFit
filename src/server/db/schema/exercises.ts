@@ -21,9 +21,10 @@ import { createdAt, primaryKeyId, timestampTz, updatedAt } from "./columns.ts";
 /**
  * Exercise knowledge base (DATA_MODEL.md "Domain: exercise knowledge base (M1)").
  *
- * Seeded from the v2.9 workbook by src/server/imports/exercise-database (see
- * docs/EXERCISE_IMPORT.md), extended later by user-created exercises and, post
- * MVP, by Inspiration Inbox approvals. Every externally-sourced row carries its
+ * Seeded from the pinned openGym bundle by src/server/imports/opengym (see
+ * docs/EXERCISE_IMPORT.md), extended by user-created exercises and Inspiration
+ * Inbox approvals. Rows an earlier workbook import wrote stay as adopted,
+ * legacy or inactive rows, so history keeps their ids. Every externally-sourced row carries its
  * provenance inline (`source_id` and friends) because docs/DATA_SOURCES.md
  * makes attribution a per-row obligation, not a dataset-level footnote.
  */
@@ -31,9 +32,8 @@ import { createdAt, primaryKeyId, timestampTz, updatedAt } from "./columns.ts";
 /**
  * Note (DATA_MODEL.md): unilateral is `laterality`, not a modality, and
  * assisted is the exercise's `assisted` flag (a set of it records an
- * assisted_load). The workbook cannot
- * produce `timed`/`distance`/`cardio` — those arrive with user-created
- * exercises in Phase 2's custom-exercise form.
+ * assisted_load). The catalog import writes strength, bodyweight, isometric,
+ * distance and cardio; `timed` arrives only with user-created exercises.
  */
 export const exerciseModality = pgEnum("exercise_modality", [
   "strength",
@@ -218,8 +218,8 @@ export const exercises = pgTable(
       onDelete: "set null",
     }),
     /**
-     * This source's stable id for the row. The workbook has no native id, so
-     * the importer uses the normalized name (docs/EXERCISE_IMPORT.md).
+     * This source's stable id for the row: upstream's id for openGym. The old
+     * workbook had no native id, so its rows carry the normalized name.
      */
     externalSourceId: text("external_source_id"),
     sourceVersion: text("source_version"),
@@ -339,8 +339,8 @@ export const exerciseAliases = pgTable(
 
 /**
  * Explicit relationships between two exercise rows. Deliberately NOT inferred
- * from the workbook's "Combination Exercises" flag, which is a boolean about
- * one row rather than a link between two (docs/EXERCISE_IMPORT.md).
+ * from a per-row flag such as the old workbook's "Combination Exercises",
+ * which is a boolean about one row rather than a link between two.
  */
 export const exerciseVariants = pgTable(
   "exercise_variants",

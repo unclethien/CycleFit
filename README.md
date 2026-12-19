@@ -54,9 +54,10 @@ openssl rand -base64 32
 pnpm db:migrate
 
 # Load the exercise catalog. The planner and the library have nothing to offer
-# until it is imported. The workbook is tracked at the repo root
-# (docs/DATA_SOURCES.md for its licence, docs/EXERCISE_IMPORT.md for the command).
-pnpm import:exercises "Functional+Fitness+Exercise+Database+(version+2.9).xlsx"
+# until it is imported. It reads the openGym bundle committed under
+# src/server/imports/opengym/data/, so it needs no file and no network
+# (docs/EXERCISE_IMPORT.md for the command, docs/DATA_SOURCES.md for the licence).
+pnpm import:exercises
 
 pnpm dev            # http://localhost:3000
 ```
@@ -91,6 +92,7 @@ Forgotten password, on a deployment:
 | `pnpm db:generate`      | Generate a migration from schema changes. Never `drizzle-kit push`.            |
 | `pnpm db:migrate`       | Apply pending migrations.                                                      |
 | `pnpm db:seed`          | Development seed (nothing to seed in Phase 1).                                 |
+| `pnpm import:exercises` | Import the openGym exercise catalog. `--dry-run` to preview.                   |
 | `pnpm sweep:ledger`     | Delete idempotency-ledger rows past the 90-day window. `--dry-run` to preview. |
 | `pnpm format`           | Prettier.                                                                      |
 
@@ -215,8 +217,9 @@ CycleFit is licensed under the GNU AGPL-3.0-or-later ([`LICENSE`](LICENSE))
 because it derives from openGym; see [`NOTICE.md`](NOTICE.md) for the openGym
 commit, the MuscleMap (MIT) body geometry and the exercise-media terms.
 
-The Exercise Knowledge Base comes from a personal-use-licensed Excel workbook.
-The current workbook predates the ignore rule and remains tracked in this
-private repository; do not make the repository public or redistribute derived
-catalog data without resolving that license. See
-[`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).
+The exercise catalog is imported from a filtered copy of openGym's exercise
+catalogue (AGPL-3.0, with an MIT core from ExerciseDB), pinned to one commit and
+committed under `src/server/imports/opengym/data/`; `NOTICE.md` carries the
+attribution. openGym's own media is never used. The personal-use-licensed
+workbook the catalog used to come from has been removed from this repository
+and its history. See [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).

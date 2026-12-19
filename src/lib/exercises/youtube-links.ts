@@ -35,9 +35,9 @@ export function safeYoutubeUrl(url: string): string | null {
 }
 
 /**
- * What a demonstration is, by its catalog position: the workbook's first
- * YouTube column is a short demonstration and its second an in-depth
- * explanation (docs/EXERCISE_IMPORT.md, columns C and D).
+ * What a demonstration is, by its catalog position: the old workbook import
+ * stored a short demonstration at 1 and an in-depth explanation at 2. The
+ * openGym import stores no video links.
  */
 export function demoVideoLabel(position: number): string {
   if (position === 1) return "Watch demo";
@@ -63,7 +63,7 @@ export function playableDemoVideos(videos: readonly DemoVideo[]): DemoVideo[] {
 
 /**
  * A YouTube search for an exercise's name, offered beside any demonstration the
- * catalog holds: a workbook link is one video of one coach, and the search is
+ * catalog holds: a stored link is one video of one coach, and the search is
  * the way to a second opinion on form. "exercise" is appended because a bare
  * movement name ("Bird Dog", "Farmer's Carry") otherwise surfaces unrelated
  * videos.

@@ -107,9 +107,13 @@ position is in [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).
 
 ## Exercise Knowledge Base
 
-Until the catalog import switches over, the live exercise catalogue is still the
-one imported from a personal-use-licensed Excel workbook. See the licensing note
-in [`README.md`](README.md) and [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).
+The exercise catalog is imported from the openGym catalogue bundle described in
+the next section. An instance that ran the earlier workbook import still holds
+some of its rows: rows rewritten from an openGym entry, which keep only their id,
+slug and old name as an alias; legacy rows a live plan still uses; and inactive
+rows that past workouts point at. That workbook is personal-use licensed and is
+not in this repository or its history. See
+[`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).
 
 ## Catalog data (openGym catalogue)
 

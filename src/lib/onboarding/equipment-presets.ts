@@ -28,8 +28,8 @@ export type EquipmentCategory = (typeof EQUIPMENT_CATEGORIES)[number];
 
 /**
  * What the picker groups by: a curated category, or `null` for rows that have
- * none. Rows imported after the last curation pass arrive with a NULL category
- * (docs/EXERCISE_IMPORT.md, column J) and must stay reachable, not hidden.
+ * none. A row added without a curated category, as the old workbook import
+ * added them, has a NULL category and must stay reachable, not hidden.
  */
 export type EquipmentBucket = EquipmentCategory | null;
 

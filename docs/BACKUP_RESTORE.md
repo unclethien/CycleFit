@@ -300,7 +300,7 @@ TRUNCATE users CASCADE;
 ```
 
 also empties `exercises`, `exercise_embeddings`, and every exercise join table
-— roughly 3,240 catalogue rows plus a multi-minute embedding backfill, silently,
+— several thousand catalogue rows plus a multi-minute embedding backfill, silently,
 from a command that reads like "clear the accounts". Postgres does say so, in a
 `NOTICE` that is easy to miss:
 

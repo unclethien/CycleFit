@@ -33,8 +33,9 @@ import patternOverridesJson from "./data/pattern-overrides.json" with { type: "j
  * The candidate pool admits an unrated row at every ceiling, so difficulty is
  * never null.
  *
- * Rules come first and four reviewed files in `data/` win over them, keyed by
- * the upstream id: equipment, patterns, difficulty and the logging type. Every
+ * Rules come first and five reviewed files in `data/` win over them, keyed by
+ * the upstream id: equipment, patterns, difficulty, the logging type and the
+ * name. Every
  * vocabulary row is named by an existing slug where one exists; the importer
  * resolves rows by slug, then by name.
  *

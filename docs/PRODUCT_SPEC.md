@@ -30,8 +30,8 @@ App remains fully useful when AI is unavailable.
 
 1. Onboarding: goals, height and weight, availability, equipment,
    preferences, limitations, novelty, and the day the first cycle starts.
-2. Exercise Knowledge Base seeded by Excel import (+ user-created + approved
-   inspiration exercises).
+2. Exercise Knowledge Base seeded by the openGym catalog import (+ user-created
+   - approved inspiration exercises).
 3. User follows a training cycle (§12), logs workouts.
 4. Deterministic engine computes progression + review metrics.
 5. End of cycle: engine emits allowed training changes → AI proposes next cycle
@@ -50,8 +50,8 @@ App remains fully useful when AI is unavailable.
   approval → Knowledge Base → future planning (§19).
 - **Exercise Knowledge Base**: normalized DB — exercises, aliases, variants,
   relationships, muscle/equipment mappings, movement patterns, modalities, media,
-  sources, provenance, embeddings. Excel workbook is import source only, never the
-  production datastore.
+  sources, provenance, embeddings. The openGym bundle is an import source only,
+  never the production datastore.
 
 ## 4. Visual identity and openGym boundary
 
@@ -175,7 +175,12 @@ bike, rowing machine) and otherwise a brisk walk or easy jog. A dedicated leg
 day gets low-impact cardio instead, because the legs have already done the
 work: the 12-3-30 incline treadmill walk first, then the stationary bike, the
 elliptical, a brisk flat walk and the arm ergometer; with none of those on hand
-the leg day goes without and says so. A cardio exercise the user swapped into
+the leg day goes without and says so. Those are the app's eight built-in cardio
+rows, and the block prefers them over the imported catalog's cardio: on a machine that has a
+built-in row only the built-in rows are considered, so an imported "Stationary
+Bike Run" never replaces the plain stationary bike, and a leg day tries every
+built-in low-impact row before any imported one. A stepmill is never
+low-impact. A cardio exercise the user swapped into
 the block is kept on the next plan when it still suits the day. The row is
 placed again on every plan, first cycle or next, so the user's current answer
 reaches the very next plan. If the lifting would not leave room, the lifting is
@@ -259,9 +264,9 @@ and how the set felt (the logger saves RIR; RPE only on older history or a CSV i
 zero load (supports BW, BW+load, BW−assistance). A bodyweight exercise is
 logged in reps. A hold, such as a plank, a wall sit or an L-sit, is an
 isometric exercise: it is planned and logged in seconds, never in reps. The
-workbook's tags cannot say which exercises are held, so a reviewed list of 46
-catalog holds is isometric whatever its equipment or patterns
-(docs/EXERCISE_IMPORT.md); exercises with a moving part stay reps. The AI
+catalog import files an exercise openGym marks as a hold as isometric, with
+reviewed overrides for the exceptions (docs/EXERCISE_IMPORT.md); exercises with
+a moving part stay reps. The AI
 planner, the standard plan, the plan editor and Kai give a hold a time target
 only, and a reps target on one is refused with "this exercise is planned by
 time, not reps." Kai adds a hold at the planner's default time (30 s for a
@@ -295,17 +300,25 @@ explicit relationship rows (e.g. Cable Curl → Bayesian/Rope/Single-Arm/Kneelin
 Per-user preference rows track favorite/disliked, interest & novelty scores,
 times_performed, last_performed/suggested, notes.
 
-## 11. Excel import
+## 11. Exercise catalog import
 
-Workbook: `Functional+Fitness+Exercise+Database+(version+2.9).xlsx`, sheet
-`Exercises`, header row 16, ~3,240 rows × 31 cols. Import source only. Command:
-`pnpm import:exercises <file>`. Pipeline: inspect → validate headers → normalize
-(muscles/equipment/movement/modality) → dedupe → transactional insert. Dry-run
-preview + summary report. Track `import_runs` (file hash detects repeats),
-preserve raw rows as JSONB in `exercise_import_records`. Provenance per source:
-name, URL, version, license, attribution, external ID (docs/DATA_SOURCES.md).
-Known quirks: 15 preamble rows; duplicate column names; `Unsorted*` sentinels;
-demo URLs live in hyperlink relationships, not cell text.
+Source: a filtered copy of openGym's exercise catalogue, pinned to one upstream
+commit and committed as `src/server/imports/opengym/data/exercises.json`: about
+4,400 entries on common gym equipment, including machines, the Smith machine,
+cardio machines, bands and kettlebells, in the strength, calisthenics,
+isometric, plyometrics, cardio and olympic categories. Command:
+`pnpm import:exercises` (`--dry-run` to preview). Pipeline: validate the bundle
+→ map each entry (equipment, muscles, patterns, logging type, side, assisted,
+difficulty), with reviewed per-entry overrides winning → match by upstream id →
+one transactional write → an `import_runs` row. A second run changes nothing.
+Built-in cardio rows are never written and the bundle's copies of them are
+skipped. Rows from the earlier workbook catalog that plans, logs, records or
+preferences point at are never deleted: a reviewed adoption map rewrites a row
+from a compatible openGym entry, keeps it as a legacy row, or lets
+`--retire-workbook` turn it off. Each exercise carries its upstream steps as
+plain-text instructions. Provenance per source: name, URL, version, license,
+attribution, external ID (docs/DATA_SOURCES.md). Details:
+docs/EXERCISE_IMPORT.md.
 
 ## 12. Training cycles
 
@@ -1326,7 +1339,7 @@ checks).
 
 ## 25. MVP definition (user-amended 2026-08-24)
 
-MVP = M0 foundation → M1 Excel import + KB → M2 logger WITH offline sync AND
+MVP = M0 foundation → M1 catalog import + KB → M2 logger WITH offline sync AND
 **AI-generated first cycle at onboarding** (user re-sequencing 2026-08-24;
 onboarding-only inputs, validated + approved like any draft; deterministic
 template as ENABLE_AI=false fallback) → M3 deterministic engine + cycle
@@ -1344,7 +1357,7 @@ workout by 2026-10-15, else cut to the deterministic template first cycle
 A history logged in another app becomes this one's, at `/history/import`. Strong
 ships; Hevy, FitNotes and a CycleFit export are the same shape behind one
 contract, `WorkoutImporter { id, detect, parse }`, and the wger importer stays
-lower priority than the exercise workbook. Details: `docs/WORKOUT_IMPORT.md`.
+lower priority than the exercise catalog import. Details: `docs/WORKOUT_IMPORT.md`.
 The way out is a CSV download of every performed set, from Settings:
 `docs/WORKOUT_EXPORT.md`. The importer does not read that file back yet.
 

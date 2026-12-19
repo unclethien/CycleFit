@@ -4,9 +4,9 @@ How a training history logged in another app becomes this one's. Product rules:
 `PRODUCT_SPEC.md` §26 and §27 journey 36. Tables: `DATA_MODEL.md` "Domain:
 imports". This document is about the file, the matching and the arithmetic.
 
-Not to be confused with `EXERCISE_IMPORT.md`, which is the operator-run
-workbook that seeds the exercise catalog. That one writes `exercises`; this one
-writes `workout_sessions`, and the two only meet at `import_runs`.
+Not to be confused with `EXERCISE_IMPORT.md`, the operator-run import that
+seeds the exercise catalog from the openGym bundle. That one writes `exercises`;
+this one writes `workout_sessions`, and the two only meet at `import_runs`.
 
 The other direction, downloading the history as a CSV file, is
 `WORKOUT_EXPORT.md`.

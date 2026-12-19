@@ -9,28 +9,75 @@ either — it records the decision-relevant facts a mapping table can't
 express: who made the data, what they allow, what's still unresolved.
 
 **Rule:** every exercise row created from an external source carries
-`exercises.source_id` (FK → `exercise_sources`) + `exercises.external_source_id`
+`exercises.source_id` (FK → `exercise_sources`) and
+`exercises.external_source_id`, and an `import_runs` row records the run that
+wrote it (docs/EXERCISE_IMPORT.md "Matching and identity"). No exercise data
+enters the Knowledge Base without a traceable source.
 
-- an `import_runs` row for the run that created it (see
-  docs/EXERCISE_IMPORT.md "Idempotency"/"Dedupe strategy"). No exercise data
-  enters the Knowledge Base without a traceable source.
+## Source: openGym exercise catalogue
 
-## Source: Functional Fitness Exercise Database (v2.9)
+- **Repository**: [`DuarteSantos8/openGym`](https://github.com/DuarteSantos8/openGym),
+  folder `catalogue/exercises/`, one JSON file per exercise.
+- **Pinned commit**: `1160bc003c7f568482331a089dcba18e6a472036` (2026-12-13),
+  `OPENGYM_PINNED_COMMIT` in `src/server/imports/opengym/bundle-schema.ts`.
+- **Bundle**: `src/server/imports/opengym/data/exercises.json`, committed, so
+  an import needs no network and a fresh clone imports the same catalog.
+  `pnpm catalog:bundle` rebuilds it from the pinned commit and gives a
+  byte-identical file. It keeps 4,389 of upstream's 5,632 entries: those whose
+  equipment is common gym kit (machines, Smith, cardio machines, bands,
+  kettlebell, the EZ and trap bars, plates, landmine, balls, ab wheel, ropes and
+  body weight) and whose category is strength, calisthenics, isometric,
+  plyometrics, cardio or olympic (owner decision, 2026-12-18). Only text fields
+  are kept.
+- **`exercise_sources` row**: `name = "openGym"`, `kind = 'dataset'`,
+  `url` = the repository, `version` = the pinned commit, `license =
+"AGPL-3.0"`, `attribution = "openGym"`. The importer upserts it.
+- **`external_source_id` convention**: upstream's own id (`"0001"`, `"4108"`),
+  mirrored in `external_references`. It is the importer's only match key;
+  nothing is matched by name or slug across sources.
+- **Per-row licence**: an entry upstream marks `"textSource": "exercisedb"`
+  carries `license = "MIT (ExerciseDB v1 names, muscles and instructions);
+AGPL-3.0 (description)"` and `attribution = "openGym; ExerciseDB (MIT)"`.
+  Every other row carries `AGPL-3.0` and `openGym`.
 
-- **File**: `Functional+Fitness+Exercise+Database+(version+2.9).xlsx`, repo
-  root. Import source only — never the production datastore
-  (docs/PRODUCT_SPEC.md §3).
+### Licence
+
+openGym's own text is AGPL-3.0, the licence CycleFit already carries because
+its progression code derives from openGym. The 1,322-entry core whose names,
+muscles and instructions came from ExerciseDB v1 (via
+`hasaneyldrm/exercises-dataset`) is MIT; openGym wrote their descriptions,
+which are AGPL. Both fit an AGPL repository that is public. `NOTICE.md`
+"Catalog data (openGym catalogue)" carries the attribution and the MIT text.
+
+**Redistribution constraint**: none beyond the AGPL and the MIT notice. The
+catalog rows, a database dump of them and the bundle may be shared on those
+terms.
+
+### Media: none from this source
+
+openGym's stills and animations (`catalogue/media/`) are licensed by Gym visual
+to openGym alone. The bundle script never fetches or reads that folder, and no
+CycleFit row points at it. Exercise pictures still come only from
+`hasaneyldrm/exercises-dataset` through `pnpm media:fetch` (below).
+
+No source supplies a video link any more. An exercise's preview and library page
+offer a "Watch on YouTube" search for its name, built at render time and never
+stored.
+
+## Former source: Functional Fitness Exercise Database (v2.9)
+
+The catalog came from this workbook until the openGym import replaced it. The
+workbook importer, its `xlsx` dependency and the workbook itself have been
+removed. What remains is the data an instance imported from it.
+
 - **`exercise_sources` row**: `name = "Functional Fitness Exercise Database"`,
-  `version = "2.9"` (from filename), `kind = 'dataset'`.
-- **Author**: "Strength to Overcome" — Jensen Van Diepen, Certified Personal
-  Trainer (strengthtoovercome.com). Identified from the workbook's own
-  "Contact Information" sheet, not a third party.
-- **`file_hash`**: not recorded here (would go stale the moment the file
-  changes). Authoritative value is `import_runs.file_hash`, computed and
-  stored at each actual import run. To spot-check the current repo copy:
-  `shasum -a 256 "Functional+Fitness+Exercise+Database+(version+2.9).xlsx"`.
+  `version = "2.9"`, `kind = 'dataset'`. The openGym importer reads it to find
+  the workbook's rows and never writes it.
+- **Author**: "Strength to Overcome", Jensen Van Diepen, Certified Personal
+  Trainer (strengthtoovercome.com), from the workbook's own "Contact
+  Information" sheet.
 
-### License — flagged, not resolved
+### Licence
 
 The workbook's "Contact Information" sheet states, verbatim:
 
@@ -39,67 +86,53 @@ The workbook's "Contact Information" sheet states, verbatim:
 >
 > "©️ Strength to Overcome, 2025. All rights reserved."
 
-This is **not** a redistribution or open-data license. Treat as:
+This is not a redistribution or open-data licence. CycleFit never asked the
+author for more, so:
 
-- Personal/self-hosted use only (matches CycleFit's own self-hosted, single-
-  user-per-instance model — no conflict for the app's actual use).
-- **Do not** redistribute the raw workbook, a full derived export of its
-  exercise metadata, or a bulk dump of the normalized `exercises` rows
-  outside a personal CycleFit instance.
-- Commercial use, publishing, or redistribution requires contacting the
-  author (jensen@strengthtoovercome.com) first — CycleFit has not done this;
-  no such permission is currently held.
-- `exercises.license` / `exercises.attribution` per row should reflect this
-  (e.g. `license = "personal use only — see docs/DATA_SOURCES.md"`,
-  `attribution = "Strength to Overcome (strengthtoovercome.com)"`), not a
-  fabricated open license string.
+- Do not redistribute the workbook, an export of its exercise metadata, or a
+  dump of rows whose text came from it outside a personal CycleFit instance.
+- The rows it left behind keep the per-row `license` and `attribution` the
+  workbook import wrote.
 
-### The workbook is tracked in this repository
+### Rows it left behind
 
-Stated plainly because the rest of this document reads as though it is not, and
-because `.gitignore` contains a `*.xlsx` entry that suggests the same.
+The openGym import does not delete workbook rows, because plans, logs, records
+and preferences point at them by id. On an instance that held them, each ends
+up as one of three kinds (docs/EXERCISE_IMPORT.md "Workbook rows"):
 
-The workbook was committed to this **private** repository (`b91b45c`).
-`.gitignore` does not apply to files already tracked, so that entry does not and
-will not remove it. The file is also in git history permanently — deleting it in
-a later commit would not change that.
+- **Adopted**: rewritten from one reviewed openGym entry. It keeps its id, slug
+  and `active` flag; every catalog field, join and reference now comes from
+  openGym, and its workbook name survives only as an alias. Its text is
+  openGym's.
+- **Legacy**: kept active and unchanged, because a live plan, a preference, a
+  restriction or a remembered import name points at it and no openGym entry is
+  a safe replacement. Its text is still the workbook's.
+- **Retired**: set `active = false` by `--retire-workbook`. Past workouts still
+  open it by id; nothing new can pick it.
 
-This is accepted rather than accidental:
+`--retire-workbook` also deletes every `external_demo_url` media row of the
+workbook source: the YouTube demonstration and explanation links it carried
+were links to third-party videos, never downloaded or rehosted, and they are
+not kept.
 
-- The repository is private, so no redistribution has occurred. "Do not
-  redistribute" above still governs, and making this repository public would
-  breach it — treat that as a licensing decision, not a visibility toggle.
-- `.dockerignore` still excludes the workbook, so it is not baked into images.
-- Removing it from history means a rewrite and a force-push. Not worth it while
-  the repository is private; revisit before any change in visibility, before
-  adding a collaborator, and before publishing a mirror.
+### Removed from the repository and its history
 
-The `*.xlsx` gitignore entry stays: it keeps _further_ workbooks — a v3.0, a
-licensed export — from being added by reflex. It is a guard for what has not
-happened yet, not a claim about what already has.
+The workbook was committed at the repository root while the repository was
+private, in a commit that every later commit carried. When the repository was
+made public under AGPL-3.0, the file became publicly reachable, which the
+licence above does not allow.
 
-**Unresolved**: whether CycleFit's use (self-hosted, single-tenant, non-
-commercial) definitively satisfies "personal use" has not been confirmed with
-the author. Flagged for the project owner to decide before any scenario
-beyond "one person's self-hosted instance" (e.g. sharing the DB dump, multi-
-tenant hosting, publishing derived content).
+On 2026-12-18 (America/Chicago) the file was purged from every branch and
+commit with `git filter-repo`, and the rewritten branches were force-pushed.
+`main` moved from `93d45ccd` to `9c629ea3`; a fresh clone holds no commit or
+object with the file. **Every commit SHA quoted from before 2026-12-18**, in
+these docs, in decision records or in plans, **refers to the old history** and
+does not resolve in the current one. GitHub keeps pull-request refs and cached
+commit views that a push cannot rewrite; dropping them is a request to GitHub
+Support.
 
-### Media license (separate from exercise metadata license)
-
-`exercise_media` rows created from this source (`kind='external_demo_url'`,
-per docs/EXERCISE_IMPORT.md) are **links to third-party YouTube videos**, not
-content the workbook's author owns or that CycleFit owns. These are a
-distinct license domain from the workbook's own metadata:
-
-- Never download, re-encode, or rehost the video files. `exercise_media`
-  stores `external_url` only — no `storage_path` for these rows.
-  `MEDIA_STORAGE_PATH` (docs/ARCHITECTURE.md "Media") is for CycleFit-owned
-  media (the exercise photos and clips a user uploads, including inspiration entries), not this
-  source's videos.
-- Linking/embedding a public YouTube URL is within normal platform use;
-  CycleFit makes no ownership claim over the linked video and attributes it
-  to whatever channel the URL resolves to at render time, not to "Strength
-  to Overcome."
+The `*.xlsx` entries in `.gitignore` and `.dockerignore` stay, so no workbook
+can be committed or baked into an image by reflex.
 
 ## Source: hasaneyldrm/exercises-dataset (exercise media)
 
@@ -155,8 +188,8 @@ adds nothing to it.
   `exercise_media.license` column carries the same terms URL.
 - Files stay at the 180×180 the permission covers. Nothing is re-encoded,
   upscaled, or cropped.
-- **Redistribution constraint: personal use.** Same practical limit as the
-  workbook above. Anyone redistributing a CycleFit instance with media inside
+- **Redistribution constraint: personal use.** The media, unlike the openGym
+  catalog text above, is not open. Anyone redistributing a CycleFit instance with media inside
   it — a public demo, a published image, a shared volume — must license the
   media from Gym visual first. Stripping the media volume is the other way out.
 
@@ -183,14 +216,14 @@ starts an importer.
 When adding any future exercise data source (wger, a second dataset, etc.),
 record here — not just in code — before the first import:
 
-| Field                           | Fill in                                                                                                                                                                                                                                                                                                                        |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Source name                     | Human-readable name for `exercise_sources.name`                                                                                                                                                                                                                                                                                |
-| `exercise_sources.kind`         | `dataset` (bulk external dataset, e.g. wger, this workbook) / `inspiration` (Inspiration Inbox approvals, one row per approved entry) / `user` (user-created exercises, no external origin) / `importer` (created incidentally by a non-KB importer, e.g. an unrecognized exercise met during a `WorkoutImporter` run per §26) |
-| License                         | Exact terms, quoted if available; mark `UNKNOWN` explicitly if unverified — never assume permissive                                                                                                                                                                                                                            |
-| Attribution requirement         | What must be shown/stored per row                                                                                                                                                                                                                                                                                              |
-| `external_source_id` convention | How a source row's stable ID is derived (native ID if the source has one; otherwise document the fallback, e.g. this workbook's normalized-name fallback in docs/EXERCISE_IMPORT.md)                                                                                                                                           |
-| Redistribution constraint       | Personal-use-only / open / unknown — state the practical limit on what CycleFit can do with the data                                                                                                                                                                                                                           |
+| Field                           | Fill in                                                                                                                                                                                                                                                                                                                  |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Source name                     | Human-readable name for `exercise_sources.name`                                                                                                                                                                                                                                                                          |
+| `exercise_sources.kind`         | `dataset` (bulk external dataset, e.g. openGym, wger) / `inspiration` (Inspiration Inbox approvals, one row per approved entry) / `user` (user-created exercises, no external origin) / `importer` (created incidentally by a non-KB importer, e.g. an unrecognized exercise met during a `WorkoutImporter` run per §26) |
+| License                         | Exact terms, quoted if available; mark `UNKNOWN` explicitly if unverified — never assume permissive                                                                                                                                                                                                                      |
+| Attribution requirement         | What must be shown/stored per row                                                                                                                                                                                                                                                                                        |
+| `external_source_id` convention | How a source row's stable ID is derived (native ID if the source has one; e.g. openGym's upstream id; otherwise document the fallback)                                                                                                                                                                                   |
+| Redistribution constraint       | Personal-use-only / open / unknown — state the practical limit on what CycleFit can do with the data                                                                                                                                                                                                                     |
 
 User-created exercises (`kind='user'`) and Inspiration-approved exercises
 (`kind='inspiration'`, docs/PRODUCT_SPEC.md §19) don't need a license entry
