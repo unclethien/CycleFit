@@ -7,7 +7,6 @@ import {
 } from "@simplewebauthn/server";
 import type {
   AuthenticationResponseJSON,
-  AuthenticatorTransportFuture,
   PublicKeyCredentialCreationOptionsJSON,
   PublicKeyCredentialRequestOptionsJSON,
   RegistrationResponseJSON,
@@ -131,7 +130,7 @@ export async function buildRegistrationOptions(params: {
     // Stops the OS from silently creating a duplicate passkey for this account.
     excludeCredentials: existing.map((credential) => ({
       id: credential.credentialId,
-      transports: (credential.transports ?? []) as AuthenticatorTransportFuture[],
+      transports: credential.transports ?? [],
     })),
   });
 
@@ -246,7 +245,7 @@ export async function verifyAuthentication(
         id: stored.credentialId,
         publicKey: new Uint8Array(stored.publicKey),
         counter: stored.counter,
-        transports: (stored.transports ?? []) as AuthenticatorTransportFuture[],
+        transports: stored.transports ?? [],
       },
       requireUserVerification: true,
     });
