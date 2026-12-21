@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -205,6 +205,15 @@ function controlsOn(setId: string): string[] {
   return [...row.querySelectorAll("input[data-testid]")].map(
     (input) => input.getAttribute("data-testid")?.replace(`-${setId}`, "") ?? "",
   );
+}
+
+/**
+ * A finished exercise opens folded, its sets hidden, so a lifter opens it before
+ * correcting a done set. The cells cannot take focus until then.
+ */
+async function showSets() {
+  const card = await screen.findByTestId(`exercise-${logId}`);
+  await userEvent.click(within(card).getByRole("button", { name: "Show sets" }));
 }
 
 beforeEach(() => {
@@ -536,6 +545,7 @@ describe("what a row is allowed to record", () => {
     renderLogger();
 
     const reps = await screen.findByTestId(`set-reps-${setIds[0]}`);
+    await showSets();
     await userEvent.clear(reps);
     await userEvent.type(reps, "6");
     await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
@@ -628,6 +638,7 @@ describe("ticking a hold", () => {
     renderLogger();
 
     await screen.findByTestId(`set-added-load-${setIds[0]}`);
+    await showSets();
     await userEvent.clear(box("added-load"));
     await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
 
@@ -696,6 +707,7 @@ describe("ticking a hold", () => {
     renderLogger();
 
     await screen.findByTestId(`set-added-load-${setIds[0]}`);
+    await showSets();
     await userEvent.clear(box("added-load"));
     await userEvent.type(box("added-load"), "12");
     await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
